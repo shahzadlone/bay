@@ -6,7 +6,7 @@ use clap::{Parser, ValueEnum};
 use serde::Serialize;
 
 use crate::diff::Diffs;
-use crate::review::{Action, Choice, Direction, Plan, Request};
+use crate::review::{Action, Choice, Decision, Direction, Plan, Request};
 use crate::store::Store;
 use crate::tree::Image;
 use crate::{Error, Pair, Result, transaction};
@@ -35,6 +35,12 @@ struct Args {
     confirm: Option<String>,
     #[arg(long)]
     path: Vec<String>,
+    #[arg(long, conflicts_with_all = ["confirm", "choice"])]
+    use_source: Vec<String>,
+    #[arg(long, conflicts_with_all = ["confirm", "choice"])]
+    keep_destination: Vec<String>,
+    #[arg(long, conflicts_with_all = ["confirm", "choice"])]
+    accept_deletion: Vec<String>,
     #[arg(long)]
     from: Option<String>,
     #[arg(long, conflicts_with_all = ["path", "from", "receipt"])]
@@ -64,6 +70,21 @@ impl Args {
                 && !(self.command == Command::Resolve && self.direction == Some(Direction::Apply))
         {
             return Err(Error::Unsafe("option not valid for this transfer command"));
+        }
+        let mut decisions = std::collections::BTreeMap::new();
+        for (paths, decision) in [
+            (self.use_source, Decision::UseSource),
+            (self.keep_destination, Decision::KeepDestination),
+            (self.accept_deletion, Decision::AcceptDeletion),
+        ] {
+            for path in paths {
+                if self.command != Command::Resolve {
+                    return Err(Error::Unsafe("per-file decisions require resolve"));
+                }
+                if decisions.insert(path, decision).is_some() {
+                    return Err(Error::Unsafe("choose only one decision per path"));
+                }
+            }
         }
         let direction = match self.command {
             Command::Apply => Direction::Apply,
@@ -98,6 +119,7 @@ impl Args {
             direction,
             from: self.from.filter(|id| id != "current"),
             paths: self.path,
+            decisions,
             choice: self.choice,
             save_as: self.save_as,
             merge_dir: self.merge_dir,
@@ -336,6 +358,14 @@ fn prompt(verb: &str, count: usize) -> Result<bool> {
     Ok(line.trim() == phrase)
 }
 
+fn only_path<'a, I>(mut paths: I) -> Option<&'a String>
+where
+    I: Iterator<Item = &'a String>,
+{
+    let first = paths.next()?;
+    paths.next().is_none().then_some(first)
+}
+
 pub(crate) fn run(
     ws: &Path,
     host: &Path,
@@ -361,10 +391,22 @@ pub(crate) fn run(
         .map(|id| store.plan(&id).map(|plan| (id, plan)))
         .transpose()?;
     let mut pair = Pair::open(ws, host).map_err(|error| {
-        let paths = confirmed
-            .as_ref()
-            .map_or(&args.path, |(_, plan)| &plan.request.paths);
-        if let [path] = paths.as_slice() {
+        let single = match &confirmed {
+            Some((_, plan)) => only_path(
+                plan.request
+                    .paths
+                    .iter()
+                    .chain(plan.request.decisions.keys()),
+            ),
+            None => only_path(
+                args.path
+                    .iter()
+                    .chain(&args.use_source)
+                    .chain(&args.keep_destination)
+                    .chain(&args.accept_deletion),
+            ),
+        };
+        if let Some(path) = single {
             if matches!(error, Error::HostBusy(_))
                 && path.len() <= 256
                 && crate::tree::validate(path).is_ok()

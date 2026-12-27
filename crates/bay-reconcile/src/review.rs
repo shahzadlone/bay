@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::path::PathBuf;
 
@@ -46,12 +46,22 @@ pub(crate) enum Choice {
     Both,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum Decision {
+    UseSource,
+    KeepDestination,
+    AcceptDeletion,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Request {
     pub direction: Direction,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<String>,
     pub paths: Vec<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub decisions: BTreeMap<String, Decision>,
     pub choice: Option<Choice>,
     pub save_as: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -194,14 +204,18 @@ impl Plan {
     fn compare(&mut self, state: &State, source: &File, dest: &File) -> Result<()> {
         let mut names = BTreeSet::new();
         let paths = &self.request.paths;
-        if paths.is_empty() {
+        let decisions = &self.request.decisions;
+        if decisions.is_empty() && paths.is_empty() {
             for root in [source, dest] {
                 tree::list(root, "", false, &mut names, &mut self.excluded)?;
             }
             names.extend(state.base.keys().cloned());
         }
-        for path in paths {
+        for path in paths.iter().chain(decisions.keys()) {
             if let Some(subtree) = path.strip_suffix('/') {
+                if !decisions.is_empty() {
+                    return Err(Error::Unsafe("batch decisions require exact file paths"));
+                }
                 validate(subtree)?;
                 for root in [source, dest] {
                     tree::list(root, subtree, false, &mut names, &mut self.excluded)?;
@@ -209,7 +223,9 @@ impl Plan {
                 names.extend(state.base.keys().filter(|p| p.starts_with(path)).cloned());
             } else {
                 validate(path)?;
-                names.insert(path.clone());
+                if !names.insert(path.clone()) && !decisions.is_empty() {
+                    return Err(Error::Unsafe("select each path only once"));
+                }
             }
         }
         for path in names {
@@ -219,7 +235,12 @@ impl Plan {
             let before = selected_image(&dst, &path)?;
             let base = state.base.get(&path);
             let risky = sensitive(&path, &incoming, &before);
+            let decision = decisions.get(&path);
+            let invalid = |reason| Error::Path(path.clone(), Box::new(Error::Unsafe(reason)));
             let mut action = if equivalent(incoming.as_ref(), before.as_ref()) {
+                if decision.is_some() {
+                    return Err(invalid("cannot resolve an unchanged path"));
+                }
                 if equivalent(base, incoming.as_ref()) {
                     continue;
                 }
@@ -227,7 +248,10 @@ impl Plan {
             } else if equivalent(incoming.as_ref(), base) {
                 Action::DestinationOnly
             } else if equivalent(before.as_ref(), base) {
-                if !paths.contains(&path) && (risky || before.is_none() || incoming.is_none()) {
+                if (risky || before.is_none() || incoming.is_none())
+                    && decisions.is_empty()
+                    && !paths.contains(&path)
+                {
                     Action::RequiresExactPath
                 } else {
                     operation(&incoming, &before)
@@ -235,8 +259,22 @@ impl Plan {
             } else {
                 Action::Conflict
             };
+            let choice = match decision {
+                Some(Decision::AcceptDeletion) if incoming.is_none() => Some(Choice::Source),
+                Some(Decision::AcceptDeletion) => {
+                    return Err(invalid("cannot accept deletion of a present source"));
+                }
+                Some(Decision::UseSource) if incoming.is_none() => {
+                    return Err(invalid(
+                        "source is absent; use --accept-deletion or omit this file",
+                    ));
+                }
+                Some(Decision::UseSource) => Some(Choice::Source),
+                Some(Decision::KeepDestination) => Some(Choice::Destination),
+                None => self.request.choice,
+            };
             if matches!(action, Action::Conflict | Action::DestinationOnly) {
-                match self.request.choice {
+                match choice {
                     Some(Choice::Source) => action = operation(&incoming, &before),
                     Some(Choice::Destination) => action = Action::KeepDestination,
                     Some(Choice::Both) => {
@@ -270,8 +308,16 @@ impl Plan {
                     }
                     Some(Choice::Merge) | None => {}
                 }
-            } else if self.request.choice.is_some() {
-                return Err(Error::Unsafe("selected path is not a conflict"));
+            } else if choice.is_some() && decision != Some(&Decision::AcceptDeletion) {
+                return Err(invalid("selected path is not a conflict"));
+            }
+            if !decisions.is_empty()
+                && action == Action::Delete
+                && decision != Some(&Decision::AcceptDeletion)
+            {
+                return Err(invalid(
+                    "select batch deletions with --accept-deletion FILE",
+                ));
             }
             self.entries.push(Entry {
                 path,

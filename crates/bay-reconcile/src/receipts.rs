@@ -28,6 +28,7 @@ pub fn review_undo(ws: &Path, host: &Path, receipt: &str) -> Result<UndoReview> 
         direction,
         from: None,
         paths: Vec::new(),
+        decisions: Default::default(),
         choice: None,
         save_as: None,
         merge_dir: None,

@@ -176,6 +176,7 @@ pub(crate) fn suggest(
     let request = Request {
         direction: args.direction,
         paths: vec![args.path],
+        decisions: Default::default(),
         from: args.from.filter(|id| id != "current"),
         choice: None,
         save_as: None,

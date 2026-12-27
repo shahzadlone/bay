@@ -335,6 +335,114 @@ fn resolve_conflict_requires_separate_direction_bound_confirmation() -> Result<(
 }
 
 #[test]
+fn batch_decisions_never_broaden_scope_or_advance_skipped_paths() -> Result<()> {
+    for (direction, wrong) in [("apply", "absorb"), ("absorb", "apply")] {
+        let p = Project::new()?;
+        let (src, dst) = if direction == "apply" {
+            (&p.draft, &p.host)
+        } else {
+            (&p.host, &p.draft)
+        };
+        fs::write(src.join("src/a"), "incoming")?;
+        fs::write(dst.join("src/a"), "local")?;
+        fs::write(src.join("src/b"), "rejected")?;
+        fs::write(dst.join("src/b"), "keep")?;
+        fs::write(dst.join("src/remove"), "discard")?;
+        fs::write(src.join("src/add"), "new")?;
+        fs::write(src.join("src/outside"), "unselected")?;
+        let args = [
+            "resolve",
+            "--direction",
+            direction,
+            "--use-source",
+            "src/a",
+            "--keep-destination",
+            "src/b",
+            "--accept-deletion",
+            "src/remove",
+            "--path",
+            "src/add",
+            "-n",
+        ];
+        let skipped =
+            || Ok::<_, Error>(review_file(&p.ws, &p.host, Source::Draft, "src/b".into(), &p)?.base);
+        let original = skipped()?;
+        let stale = p.preview(&args)?;
+        assert!(p.command(&[wrong, "--confirm", &stale]).is_err());
+        fs::write(dst.join("src/b"), "keep newer")?;
+        assert!(matches!(
+            p.command(&[direction, "--confirm", &stale]),
+            Err(Error::Stale)
+        ));
+        assert_eq!(fs::read(dst.join("src/a"))?, b"local");
+        assert!(!dst.join("src/add").exists());
+        let id = p.preview(&args)?;
+        p.command(&[direction, "--confirm", &id])?;
+        assert_eq!(fs::read(dst.join("src/a"))?, b"incoming");
+        assert_eq!(fs::read(dst.join("src/b"))?, b"keep newer");
+        assert_eq!(fs::read(dst.join("src/add"))?, b"new");
+        assert!(!dst.join("src/remove").exists() && !dst.join("src/outside").exists());
+        assert_eq!(skipped()?, original);
+        let undo = p.preview(&["undo", &id, "-n"])?;
+        p.command(&["undo", "--confirm", &undo])?;
+        assert_eq!(fs::read(dst.join("src/a"))?, b"local");
+        assert_eq!(fs::read(dst.join("src/b"))?, b"keep newer");
+        assert_eq!(fs::read(dst.join("src/remove"))?, b"discard");
+        assert!(!dst.join("src/add").exists());
+    }
+    Ok(())
+}
+
+#[test]
+fn incomplete_or_ambiguous_decisions_do_not_authorize_any_write() -> Result<()> {
+    let p = Project::new()?;
+    fs::write(p.host.join("src/a"), "host")?;
+    fs::write(p.draft.join("src/a"), "draft")?;
+    fs::remove_file(p.draft.join("src/b"))?;
+    let prefix = ["resolve", "--direction", "apply", "--use-source", "src/a"];
+    for tail in [
+        ["--use-source", "src/a"],
+        ["--keep-destination", "src/a"],
+        ["--path", "src/a"],
+        ["--path", "src/"],
+        ["--path", "src/b"],
+        ["--use-source", "src/b"],
+        ["--accept-deletion", "missing"],
+        ["--choice", "source"],
+        ["--confirm", "not-an-approval"],
+    ] {
+        assert!(
+            p.command(&[&prefix[..], &tail].concat()).is_err(),
+            "{tail:?}"
+        );
+    }
+    assert!(p.command(&["apply", "--use-source", "src/a"]).is_err());
+    assert!(
+        p.command(&[
+            "resolve",
+            "--direction",
+            "apply",
+            "--accept-deletion",
+            "src/a"
+        ])
+        .is_err()
+    );
+    p.command(&[
+        "resolve",
+        "--direction",
+        "apply",
+        "--accept-deletion",
+        "src/b",
+        "--path",
+        "src/a",
+        "-n",
+    ])?;
+    assert!(p.plans()?.is_empty());
+    assert_eq!(fs::read(p.host.join("src/b"))?, b"original");
+    Ok(())
+}
+
+#[test]
 fn keep_both_only_creates_and_reverses_the_reviewed_sibling() -> Result<()> {
     let p = Project::new()?;
     fs::write(p.host.join("src/a"), b"host")?;

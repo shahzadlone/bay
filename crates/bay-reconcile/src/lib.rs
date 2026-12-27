@@ -330,6 +330,7 @@ impl Source<'_> {
             direction,
             from,
             paths: Vec::new(),
+            decisions: BTreeMap::new(),
             choice: None,
             save_as: None,
             merge_dir: None,

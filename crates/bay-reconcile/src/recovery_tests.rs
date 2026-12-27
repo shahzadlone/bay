@@ -26,6 +26,7 @@ fn interruption_rolls_back_only_known_postimages_and_blocks_on_a_third_value() -
         direction: Direction::Apply,
         from: None,
         paths: Vec::new(),
+        decisions: Default::default(),
         choice: None,
         save_as: None,
         merge_dir: None,

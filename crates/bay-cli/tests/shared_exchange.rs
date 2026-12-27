@@ -152,6 +152,49 @@ fn synchronized_confirms_have_one_shared_winner_and_an_independent_receipt() {
 }
 
 #[test]
+fn busy_hint_counts_the_whole_conflict_selection_before_and_after_review() {
+    let lab = Lab::new();
+    let shared = lab.source("shared");
+    let id = lab.draft("example", &shared);
+    fs::write(shared.join("note.txt"), "local").unwrap();
+    fs::write(lab.workspace(&id).join("project/added"), "new").unwrap();
+    let one = [
+        "resolve",
+        "--id",
+        &id,
+        "--direction",
+        "apply",
+        "--use-source",
+        "note.txt",
+        "-n",
+        "--json",
+    ];
+    let many = [&one[..], &["--path", "added"]].concat();
+    let single = lab.json(&one);
+    let batch = lab.json(&many);
+    assert_eq!(batch["writes"], 2);
+    let (_guard, _, _) = bay_reconcile::comparison_base(&lab.workspace(&id), &shared).unwrap();
+    for (args, plan, sole) in [(&one[..], single, true), (&many[..], batch, false)] {
+        for reason in [
+            lab.refused(args),
+            lab.refused(&[
+                "apply",
+                "--id",
+                &id,
+                "--confirm",
+                plan["plan_id"].as_str().unwrap(),
+            ]),
+        ] {
+            assert!(reason.contains("busy"), "{reason}");
+            assert_eq!(reason.contains("Selected path"), sole, "{reason}");
+            if sole {
+                assert!(reason.contains("\"note.txt\""));
+            }
+        }
+    }
+}
+
+#[test]
 fn shared_destination_excludes_other_drafts_but_not_independent_applies() {
     let lab = Lab::new();
     let shared = lab.source("shared");

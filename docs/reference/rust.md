@@ -314,6 +314,19 @@ After a batch controller crashes, emergency shutdown waits up to three seconds f
 
 **Emergency stop from a trusted host terminal:** `bay emergency-stop NAME` stops a terminal, `bay exec` or adapter command in that workspace without a Stop checkpoint. `bay emergency-stop --all` also covers registered Trials. Check `BAY_HOME` first. Stop new launches: this is a sweep, not a persistent lockout. Bay asks each reachable controller to stop its own workload, then checks workspace release and scope removal. The report lists UUIDs; nonzero means shutdown was not fully verified. An absent or invalid entry does not prevent other valid entries from being checked. An interrupted adapter run reports `cancelled` without a Stop checkpoint; saved files are not rolled back. This does not stop external agents, other registries or legacy guests. For a VM in custody, use its individual stop command.
 
+**Resolve several files together.** Use each exact project-relative name once. The source is the Draft (or `--from POINT`) for Apply and the host for Absorb. For example, take the Draft's conflicting parser, keep the host's edited README, accept a deletion and include one ordinary change:
+
+```sh
+bay resolve --direction apply --use-source src/parser.rs \
+  --keep-destination README.md --accept-deletion obsolete.txt \
+  --path tests/parser.rs -n --diff
+bay apply --confirm PLAN_ID
+```
+
+Repeat flags to include more files. Only named files are reviewed. `--use-source` needs an existing source and a conflict or independent destination change. It never selects a deletion. `--keep-destination` preserves a conflict or independent edit without advancing its base. `--accept-deletion` requires an absent source and an existing destination. `--path` adds ordinary files; a remaining conflict blocks the entire batch. Omit files to leave them out. Directory scopes and single-file `--choice` cannot be mixed with these decisions. Use separate reviews for Keep both or a staged merge.
+
+Review every path, especially automation and deletions. Stop external writers first. A change to even a skipped input before confirmation invalidates the review. One successful transfer gives one receipt; Undo reverses only its writes. Files can become visible individually. After interruption check `bay exchange receipts` rather than repeating the transfer.
+
 **Generate a three-way candidate.** Use a stopped Draft with exchange enabled. Prepare a new private directory outside the registry and all projects. Put the exact last agreed file in `base` there. Do not create `result`. For example, with a trusted matching copy in `$HOME/private-backup/parser.rs`:
 
 ```sh
