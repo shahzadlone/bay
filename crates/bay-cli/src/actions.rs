@@ -1709,18 +1709,20 @@ pub(crate) fn stopped_at(
             let mut published = if let Some(original) = cfg.workspace.original() {
                 let approved = bay_history::original_directory(ws, original)?;
                 if let Some(base) = base {
-                    return output(&bay_transfer::export_original_incremental(
-                        ws,
-                        &path,
-                        &base,
-                        &dest,
-                        base_sha256.as_deref(),
-                        (original, approved),
-                    )?);
+                    return crate::portable::delta_receipt(
+                        &bay_transfer::export_original_incremental(
+                            ws,
+                            &path,
+                            &base,
+                            &dest,
+                            base_sha256.as_deref(),
+                            (original, approved),
+                        )?,
+                    );
                 }
                 bay_transfer::export_original(ws, &path, &dest, original, approved)?
             } else if let Some(base) = base {
-                return output(&bay_transfer::export_incremental(
+                return crate::portable::delta_receipt(&bay_transfer::export_incremental(
                     ws,
                     &path,
                     &base,
@@ -1733,8 +1735,9 @@ pub(crate) fn stopped_at(
             if let Some(index) = verified_index {
                 let digest = published.authenticate(&path, &dest, cfg.id).map_err(|_| Error::Refused(
                     "Archive published but verification failed. Check the archive with bay verify before relying on it.".into()))?;
-                crate::resource_view::recovery::record(ws, &cfg, digest,index).map_err(|_| Error::Refused(
+                let receipt = crate::resource_view::recovery::record(ws, &cfg, digest,index).map_err(|_| Error::Refused(
                     "Archive published and verified but recording the local receipt failed. Use bay verify --receipt.".into()))?;
+                crate::portable::archive_receipt(&serde_json::to_string_pretty(&receipt)?)?;
             }
         }
         "observe" if rest.is_empty() => {

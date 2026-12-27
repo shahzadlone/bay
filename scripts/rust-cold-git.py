@@ -64,7 +64,18 @@ def drill(bay, base, live, incremental):
         baseline = disk / 'base.bay'
         delta = disk / 'current.delta'
         full = json.loads(cli('export', '--id', old, '--key', key, '--out', baseline, '--verify'))
-        cli('export', '--id', old, '--key', key, '--base', baseline, '--out', disk / 'prior.delta')
+        with open('/dev/full', 'wb') as blocked:
+            cli('export', '--id', old, '--key', key, '--base', baseline, '--out', disk / 'prior.delta',
+                stdout=blocked, refuse='Delta published but receipt output failed')
+        assert (disk / 'prior.delta').is_file()
+    else:
+        prior = disk / 'prior.bay'
+        with open('/dev/full', 'wb') as blocked:
+            cli('export', '--id', old, '--key', key, '--out', prior, '--verify',
+                stdout=blocked, refuse='Archive published but receipt output failed')
+        recorded = json.loads(cli('resources', old, '--recovery', '--json'))['last_verified_export']
+        assert recorded['backup_sha256'] == hashlib.sha256(prior.read_bytes()).hexdigest()
+        cli('verify', '--key', key, '--sha256', recorded['backup_sha256'], prior)
     (project / 'tracked').write_text('in index')
     git(project, 'add', 'tracked')
     index = (project / '.git/index').read_bytes()
@@ -103,9 +114,11 @@ def drill(bay, base, live, incremental):
                    '--sha256', delta_pin, '--receipt', '--delta')
         cli(*combine, disk / 'prior.delta', refuse='SHA-256')
         assert not archive.exists()
-        receipt = json.loads(cli(*combine, delta))
+        line = cli(*combine, delta)
+        receipt = json.loads(line)
         digest = receipt['backup_sha256']
-        assert receipt == json.loads(cli('verify', '--receipt', '--key', key, '--sha256', digest, archive))
+        assert '\n' not in line
+        assert line == cli('verify', '--receipt', '--key', key, '--sha256', digest, archive)
         lost = disk / 'receipt-lost.bay'
         with open('/dev/full', 'wb') as blocked:
             cli('combine', '--key', key, '--base', baseline, '--delta', delta, '--out', lost,

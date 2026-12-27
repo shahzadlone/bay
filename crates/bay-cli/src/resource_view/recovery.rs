@@ -19,7 +19,12 @@ struct Receipt {
     index_sha256: Option<String>,
 }
 
-pub(crate) fn record(ws: &Path, cfg: &Config, digest: String, index: String) -> Result<()> {
+pub(crate) fn record(
+    ws: &Path,
+    cfg: &Config,
+    digest: String,
+    index: String,
+) -> Result<impl Serialize + use<>> {
     let current = bay_history::index_summary(ws)?;
     require!(
         !current.interrupted && current.index_sha256 == index,
@@ -37,7 +42,7 @@ pub(crate) fn record(ws: &Path, cfg: &Config, digest: String, index: String) -> 
         backup_sha256: digest,
     };
     store::put(&ws.join(LAST), &serde_json::to_vec(&receipt)?)?;
-    crate::actions::output(&receipt)
+    Ok(receipt)
 }
 
 #[derive(Serialize, PartialEq)]

@@ -6,6 +6,28 @@ use crate::{
 use serde_json::{Value, json};
 use std::{fs, path::Path};
 
+pub(crate) fn archive_receipt(json: &str) -> Result<()> {
+    deliver(
+        json,
+        "Archive published but receipt output failed. Recover its digest with `bay verify --receipt --key KEY ARCHIVE`.",
+    )
+}
+
+pub(crate) fn delta_receipt(receipt: &bay_transfer::DeltaReceipt) -> Result<()> {
+    deliver(
+        &serde_json::to_string_pretty(receipt)?,
+        "Delta published but receipt output failed. Keep the base. Export again to a fresh path for a trusted delta pin.",
+    )
+}
+
+fn deliver(json: &str, failure: &str) -> Result<()> {
+    use std::io::Write;
+    let mut out = std::io::stdout().lock();
+    writeln!(out, "{json}")
+        .and_then(|()| out.flush())
+        .map_err(|_| crate::Error::Refused(failure.into()))
+}
+
 pub(crate) fn combine(root: &Path, args: &[String]) -> Result<()> {
     use clap::Parser;
     use std::path::PathBuf;
@@ -35,13 +57,7 @@ pub(crate) fn combine(root: &Path, args: &[String]) -> Result<()> {
         opts.sha256.as_deref(),
         opts.receipt,
     )? {
-        use std::io::Write;
-        let mut out = std::io::stdout().lock();
-        writeln!(out, "{}", serde_json::to_string(&receipt)?)
-            .and_then(|()| out.flush())
-            .map_err(|_| crate::Error::Refused(
-                "Archive published but receipt output failed. Recover it with `bay verify --receipt --key KEY ARCHIVE`.".into()
-            ))?;
+        archive_receipt(&serde_json::to_string(&receipt)?)?;
     }
     Ok(())
 }

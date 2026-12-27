@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**R1 · Export receipt delivery (Partial).** Linux debug
+`56d12db85570ee583aabda1843ac4a34d5e3558222b46ec3bee6746f36582db8`.
+`scripts/rust-cold-git.py` redirected full and incremental export receipts
+to `/dev/full` for both modes. Full verification remained recorded and
+independently checkable. A new delta to a different path recovered the
+workflow without advancing the full record. In a separate disposable
+registry a directory occupying `last-export.json` caused a distinct
+recording error; the published archive passed `verify --receipt`.
+
 **R1 · Reconstructed archive receipt (Partial).** Linux debug
 `76a1fe61682b8c11c199f376be6442b6f55f1c17c16fe20af86d9651562bd683`.
 `scripts/rust-cold-git.py` compared Live and Draft `combine --receipt`

@@ -1338,6 +1338,12 @@ of the same workspace. Incremental export reports `workspace_id`,
 and bytes written, not a successful restore. The last verified **full**
 export shown in Resources does not advance.
 
+**If receipt output fails:** a verified full export can still be recorded
+in Resources. Compare its digest with `bay verify --receipt` on the archive
+before using that record. A delta has no registry receipt. Keep its full
+base and repeat the export to a **new** path while the source is still
+available. The new receipt describes only the new delta.
+
 `--sha256` identifies the exact encrypted **delta**, not the base or the
 newly encrypted result. Without it, another valid delta for the same base
 could restore an older state. The delta always requires its own exact base.
