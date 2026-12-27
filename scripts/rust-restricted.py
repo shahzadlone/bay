@@ -117,8 +117,15 @@ max_ttl_seconds=300
         grant(*forbidden, '-n', denied=True)
     assert not (ws / 'broker.json').exists()
     assert json.loads(run(bay,'plan',ident))['required_routes'] == 'blocked'
+    def required(chat, read):
+        report = json.loads(grant('required'))
+        assert report['required'] == {'chat:model.chat': chat, 'read:git.fetch': read}
+        assert report['blocked'] == (chat != 'eligible' or read != 'eligible')
+        assert report['workspace_id'] == ident and host not in json.dumps(report)
+    required('missing', 'missing')
     (ws / 'broker.json').write_text('malformed')
     assert json.loads(run(bay,'plan',ident))['required_routes'] == 'unavailable'
+    assert not grant('required', denied=True)
     (ws / 'broker.json').unlink()
     inside('touch', 'unexpected', denied=True)
     run(bay, 'start', ident, denied=True)
@@ -132,6 +139,7 @@ max_ttl_seconds=300
         review = json.loads(grant(*args, '-n'))
         grant(*args, '--confirm', review['plan_id'])
         if args == model:
+            required('eligible', 'missing')
             inside('touch', 'unexpected', denied=True)
             assert not (ws / 'project/unexpected').exists()
     assert not server.seen
@@ -165,12 +173,20 @@ max_ttl_seconds=300
     path = ws / 'broker.json'
     record = json.loads(path.read_text())
     read = next(g for g in record['grants'] if g['name'] == 'read')
+    def publish_record():
+        canonical = json.dumps([record['version'], record['binding'], record['grants']], separators=(',', ':'))
+        record['revision'] = hashlib.sha256(canonical.encode()).hexdigest()
+        path.write_text(json.dumps(record))
+        (ws / 'broker.lock').write_text(record['revision'])
+    expiry = read['expires']
+    read['expires'] = 1
+    publish_record()
+    required('eligible', 'expired')
+    read['expires'] = expiry
     read['operation'] = 'push'
-    canonical = json.dumps([record['version'], record['binding'], record['grants']], separators=(',', ':'))
-    record['revision'] = hashlib.sha256(canonical.encode()).hexdigest()
-    path.write_text(json.dumps(record))
-    (ws / 'broker.lock').write_text(record['revision'])
+    publish_record()
     assert [r['status'] for r in json.loads(grant('list'))] == ['withheld'] * 4
+    required('withheld', 'wrong_operation')
     inside('curl', '-fsS', proxy + '/download/package', denied=True)
     grant('revoke', '--all')
     inside(*post, json.dumps(body), denied=True)
@@ -187,18 +203,23 @@ max_ttl_seconds=300
     plan = json.loads(run(bay, *restore, '-n'))
     run(bay, *restore, '--confirm', plan['plan_id'])
     assert json.loads(run(bay, 'status', '--id', 'offline', '--json'))['network'] == 'off'
+    offline = json.loads(run(bay, 'policy', 'required', '--id', 'offline'))
+    assert offline['required'] == {} and not offline['blocked']
     assert run(bay, 'exec', 'offline', '--', 'echo', 'offline') == 'offline'
     # A model must never satisfy a same-name Git dependency or vice versa.
     wrong = ['grant-model', 'read', *model[2:]]
     for args in [model, wrong]:
         grant(*args, '--confirm', json.loads(grant(*args, '-n'))['plan_id'])
+    required('eligible', 'wrong_operation')
     inside('touch', 'wrong-operation', denied=True)
     assert not (ws / 'project/wrong-operation').exists()
     grant('revoke', '--all')
     for args in [model, repo + ['fetch']]:
         grant(*args, '--confirm', json.loads(grant(*args, '-n'))['plan_id'])
+    required('eligible', 'eligible')
     run(bay, 'start', ident)
     try:
+        assert not grant('required', denied=True)
         grant('revoke', '--all')
         for args in [model, repo + ['fetch']]:
             grant(*args, '--confirm', json.loads(grant(*args, '-n'))['plan_id'])

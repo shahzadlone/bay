@@ -567,12 +567,16 @@ impl Config {
     }
 }
 
-pub(crate) fn eligible(routes: &[bay_broker::RouteSummary], spec: &str) -> bool {
-    spec.split_once(':').is_some_and(|(name, op)| {
-        routes
-            .iter()
-            .any(|r| r.name == name && r.operation == op && r.status == "eligible")
-    })
+/// A saved policy is not evidence of a live lease or reachable provider.
+pub(crate) fn route_status(routes: &[bay_broker::RouteSummary], spec: &str) -> &'static str {
+    let Some((name, operation)) = spec.split_once(':') else {
+        return "invalid";
+    };
+    match routes.iter().find(|route| route.name == name) {
+        None => "missing",
+        Some(route) if route.operation != operation => "wrong_operation",
+        Some(route) => route.status,
+    }
 }
 
 /// Metadata-only cold-start check. A running listener may have admitted an
@@ -598,7 +602,10 @@ impl RouteCheck {
         let Ok(routes) = bay_broker::routes(ws) else {
             return Self::Unavailable;
         };
-        if required.iter().all(|spec| eligible(&routes, spec)) {
+        if required
+            .iter()
+            .all(|spec| route_status(&routes, spec) == "eligible")
+        {
             Self::Eligible
         } else {
             Self::Blocked

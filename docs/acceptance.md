@@ -6,6 +6,16 @@
 
 ## Development checks outside the frozen kit
 
+**D3/W3 · Explain required routes (Partial).** Linux debug
+`a4426cd4467c76a00c9fba1cc7f73196d1b8b32678074b6c5795b19db5444c7e`.
+`rust-restricted.py` and both `rust-routes.py` modes passed, as did
+three group checks. The stopped report distinguished missing, expired,
+wrong-operation, withheld and eligible dependencies. Withdrawing a
+synthetic credential changed both the report and the Service routes
+panel. No unrelated grant, credential path or URL appeared in the report.
+Malformed policy and running-state requests failed with empty stdout.
+A restored offline kit had no dependencies. No subscription tested.
+
 **W4b · Search retained points (Partial).** Linux debug
 `b38c5a031bc660af512d35ff78053e9a88c1ca9bcc5373411e8fd0568eecce6d`.
 The `rust-palette.py` `history_pages` drill passed on a monochrome

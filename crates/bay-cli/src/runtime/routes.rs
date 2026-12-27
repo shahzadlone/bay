@@ -7,6 +7,35 @@ use std::{collections::BTreeMap, fmt::Write, time::Duration};
 
 const OPERATIONS: [&str; 4] = ["model.chat", "git.fetch", "git.push", "package.download"];
 
+pub(crate) fn required(root: &Path, ws: &Path) -> Result<()> {
+    let guard = super::inspect_stopped(ws)?;
+    super::require_custody(ws)?;
+    let cfg = config::load(root, ws)?;
+    let specs = cfg.network.required.as_deref().unwrap_or_default();
+    let routes = if specs.is_empty() {
+        Vec::new()
+    } else {
+        bay_broker::routes(ws).map_err(|_| {
+            Error::Refused(
+                "Cannot verify saved routes. Inspect bay policy list on the host.".into(),
+            )
+        })?
+    };
+    let mut blocked = false;
+    let mut required = BTreeMap::new();
+    for spec in specs {
+        let status = config::route_status(&routes, spec);
+        blocked |= status != "eligible";
+        required.insert(spec, status);
+    }
+    drop(guard);
+    crate::actions::output(&serde_json::json!({
+        "workspace_id":cfg.id, "generation":cfg.generation,
+        "network":cfg.network.mode, "required":required, "blocked":blocked,
+        "scope":"saved_requirements_only"
+    }))
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Reading {

@@ -67,6 +67,15 @@ max_ttl_seconds = 3600
     run(*package, '--confirm', review['plan_id'])
     routes = json.loads(run('policy', 'list', '--id', ident))
 
+    def required(status):
+        assert json.loads(run('policy', 'required', '--id', ident)) == {
+            'workspace_id': ident, 'generation': 1, 'network': 'balanced',
+            'required': {'local:model.chat': status}, 'blocked': status != 'eligible',
+            'scope': 'saved_requirements_only',
+        }
+
+    required('eligible')
+
     def policy():
         return {p: p.read_bytes() for p in ws.glob('broker*') if p.is_file()}
 
@@ -122,6 +131,7 @@ max_ttl_seconds = 3600
               'Check account binding and expiry.', 'package.download · eligible', 'Esc back')
         library(b'q', ident)
         header.unlink()
+        required('withheld')
         changed = json.loads(run('policy', 'list', '--id', ident))
         assert changed[0]['withheld_reason'] == 'credential_reference'
         assert changed[1]['withheld_reason'] == 'account_binding'
@@ -131,7 +141,8 @@ max_ttl_seconds = 3600
         frame(b'p', 'BAY / Next open', 'Cold open blocked', 'Esc, then r', 'Required route missing')
         library(b'\x1b', ident)
         unavailable = ('Pi staged', 'no eligible model route', 'Provider not verified.') if pi else ()
-        frame(b'r', 'model.chat · withheld', 'git.fetch · withheld', 'git.push · eligible',
+        frame(b'r', 'Required local:model.chat: withheld; blocks launch',
+              'model.chat · withheld', 'git.fetch · withheld', 'git.push · eligible',
               'Check credential file and permissions.', 'Esc back', *unavailable)
         frame(b'\x1b[F', 'package.download · eligible', 'Esc back')
         library(b'q', ident)

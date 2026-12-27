@@ -168,17 +168,16 @@ pub(super) fn review(root: &Path, row: &Value) -> Result<String> {
         out.push_str("Balanced allows brokered routes, not open Internet.\n");
     }
     for spec in cfg.network.required.iter().flatten() {
-        let eligible = crate::config::eligible(&routes, spec);
-        writeln!(
-            out,
-            "Required {spec}: {}",
-            if eligible {
-                "eligible for launch check"
-            } else {
-                "unavailable; blocks launch"
-            }
-        )
-        .unwrap();
+        let status = crate::config::route_status(&routes, spec);
+        let reason = match status {
+            "eligible" => "eligible for launch check",
+            "wrong_operation" => "wrong operation; blocks launch",
+            "expired" => "expired; blocks launch",
+            "withheld" => "withheld; blocks launch",
+            "missing" => "missing; blocks launch",
+            _ => "unavailable; blocks launch",
+        };
+        writeln!(out, "Required {spec}: {reason}").unwrap();
     }
     if let Some(agent) = process_agent(&cfg) {
         writeln!(
