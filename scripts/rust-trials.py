@@ -59,6 +59,75 @@ def staged_recovery(run, state, destination, lost_output):
         assert not wrapper.exists() and (state / 'trials' / destination).is_dir()
 
 
+def run_recovery(bay, env, source, state, run, left, right, previous):
+    trial = state / 'trials' / left
+    project = trial / 'project'
+    op = str(uuid.uuid4())
+
+    def start(marker, command, *flags):
+        child = subprocess.Popen([bay, 'trial', 'exec', left, '--timeout-ms', '6000', *flags,
+                                  '--', 'bash', '-ec', f'touch {marker}; {command}'],
+                                 env=env, cwd=source, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                 text=True)
+        deadline = time.monotonic() + 4
+        while not (project / marker).exists():
+            assert time.monotonic() < deadline and child.poll() is None
+            time.sleep(0.01)
+        return child
+
+    child = start('started', 'sleep 30 & wait', '--operation', op)
+    assert json.loads(run('trial', 'receipt', left, op))['state'] == 'running'
+    run('trial', 'cancel', right, op, ok=False)
+    old = json.loads(run('trial', 'cancel', left, previous))
+    assert not old['requested'] and old['state'] == 'exited'
+    assert run('trial', 'exec', right, '--', 'echo', 'independent') == 'independent'
+    assert child.poll() is None
+    result = json.loads(run('trial', 'cancel', left, op))
+    assert result['requested'] and result['state'] == 'cancel_requested'
+    _, err = child.communicate(timeout=6)
+    assert child.returncode and 'Cancelled' in err
+    assert json.loads(run('trial', 'receipt', left, op))['state'] == 'cancelled'
+    assert not json.loads(run('trial', 'cancel', left, op))['requested']
+    assert not (trial / 'scope').exists()
+    (project / 'started').unlink()
+
+    operations = trial / 'operations'
+    before = set(operations.iterdir())
+    child = start('proof', 'until test -f release; do sleep 0.02; done')
+    journal, = set(operations.iterdir()) - before
+    journal.chmod(0o500)
+    try:
+        (project / 'release').touch()
+        _, err = child.communicate(timeout=8)
+        assert child.returncode and f'bay trial receipt {left} {journal.name}' in err, err
+        assert (project / 'proof').is_file()
+        lookup = ('trial', 'receipt', left, journal.name)
+        fd = os.open(journal, os.O_DIRECTORY | os.O_RDONLY)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            assert json.loads(run(*lookup))['state'] == 'lost'
+        finally:
+            os.close(fd)
+        journal.chmod(0o100)
+        run(*lookup, ok=False)
+    finally:
+        journal.chmod(0o700)
+    assert json.loads(run(*lookup))['state'] == 'lost'
+    assert not json.loads(run('trial', 'cancel', left, journal.name))['requested']
+    next_id = str(uuid.uuid4())
+    newer = start('new-run', 'sleep 30', '--operation', next_id)
+    assert json.loads(run(*lookup))['state'] == 'lost'
+    old = json.loads(run('trial', 'cancel', left, journal.name))
+    assert old['state'] == 'lost' and not old['requested']
+    assert newer.poll() is None
+    assert json.loads(run('trial', 'cancel', left, next_id))['requested']
+    newer.communicate(timeout=6)
+    assert json.loads(run('trial', 'receipt', left, next_id))['state'] == 'cancelled'
+    (project / 'new-run').unlink()
+    (project / 'proof').unlink()
+    (project / 'release').unlink()
+
+
 def exercise(bay, base):
     state = base / 'state'
     source = base / 'source'
@@ -198,6 +267,7 @@ def exercise(bay, base):
     run('trial', 'exec', left, '--operation', op, '--timeout-ms', '200', '--', 'sleep', '30', ok=False)
     assert json.loads(run('trial', 'receipt', left, op))['state'] == 'timed_out'
     assert execute(left, 'test ! -e wrong; echo ready') == 'ready'
+    run_recovery(bay, env, source, state, run, left, right, operation)
     assert len(json.loads(run('trial', 'list'))) == 2
     for ident, data in [(left, 'left'), (right, 'right')]:
         execute(ident, 'test "$(cat work)" = start; test ! -e private; test ! -e .secret; '

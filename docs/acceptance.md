@@ -6,6 +6,16 @@
 
 ## Development checks outside the frozen kit
 
+**R2 · Cancel a Trial command (Partial).** Linux debug
+`5758f5a0bef7d8efbbce21936d66718b3684f99e6c231b06d25ba2ce9de206c9`.
+A sleeping child and its shell stopped after an exact request. A sibling
+ran independently. Blocking receipt publication left an observable file
+and a `lost` result with the generated ID. A concurrent shared reader
+also saw `lost`; inaccessible locks failed. Cancelling that abandoned ID
+while another command ran left the new writer intact. The v1 adapter
+disconnect and transfer drills passed. Older attempts without a scope
+epoch can still report `cleanup_pending` conservatively.
+
 **R2 · Trial run budgets (Partial).** Linux debug
 `645b8307fd23379aea061abbc9e92208f13489d9e0ae93a10ab8f7b5cb43fddf`.
 `rust-trials.py` checked exact per-stream capture, zero and truncated

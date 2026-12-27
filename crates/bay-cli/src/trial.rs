@@ -82,6 +82,11 @@ enum Command {
         id: Uuid,
         operation: Uuid,
     },
+    /// Request cancellation of this run only. Check its receipt afterwards.
+    Cancel {
+        id: Uuid,
+        operation: Uuid,
+    },
     /// Inspect one shared result against its starting version and stopped Draft.
     Compare {
         id: Uuid,
@@ -852,7 +857,12 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
             review,
         } => return cleanup(root, id, &review),
         Command::Inspect { id } => return actions::output(&status(root, id)?),
-        Command::Receipt { id, operation } => return adapter::trial_receipt(root, id, operation),
+        Command::Receipt { id, operation } => {
+            return adapter::trial_operation(root, id, operation, false);
+        }
+        Command::Cancel { id, operation } => {
+            return adapter::trial_operation(root, id, operation, true);
+        }
         Command::Exec {
             id,
             operation,

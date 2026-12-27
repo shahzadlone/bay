@@ -1888,6 +1888,15 @@ does not replay output. A recorded operation cannot run again in that
 Trial. A missing receipt is not proof that a command never started.
 Inspect the private files before deciding whether to use a fresh ID.
 
+From another host terminal, `bay trial cancel "$attempt" "$run_id"`
+targets only that operation. `requested: true` means the request was
+recorded, not that the worker stopped. Check `bay trial receipt` again.
+A racing command can still finish normally. `requested: false` reports
+the observed state without cancelling a newer run. `lost` means the
+writer disappeared without a final receipt, not that its writes were
+undone. `cleanup_pending` requires recovery before reuse. Check the
+Trial files and preserve the receipt before discard.
+
 To run a staged harness in a Trial, add `--tool gents` (or `omp` or `pi`) to **both** creation commands. Review the exact SHA-256 in the preview. Bay copies a pin, not the executable or the parent identity. A parent update does not change an existing Trial. Omit `--tool` to grant no staged binaries. Promotions copy project data only; install any required tools separately.
 
 For a stopped **Process** parent, select the checkpoint inputs explicitly. Each Trial receives a different UUID, a private copy of the selected project data, an empty home and, by default, no grants or network. It never runs the parent's entry command. Review the selected manifests, including ignored files, before confirmation.

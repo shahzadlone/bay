@@ -416,12 +416,27 @@ fn target(ws: &Path, cfg: &Config, access: Option<&crate::trial::Access>) -> Res
         policy,
     })
 }
-pub(crate) fn trial_receipt(root: &Path, id: Uuid, operation: Uuid) -> Result<()> {
+pub(crate) fn trial_operation(root: &Path, id: Uuid, operation: Uuid, cancel: bool) -> Result<()> {
     let ws = root.join("trials").join(id.to_string());
     store::private(&ws)?;
     let cfg = config::load(root, &ws)?;
+    let expected = if cancel {
+        Some(target(&ws, &cfg, Some(&crate::trial::access(&ws, &cfg)?))?)
+    } else {
+        None
+    };
     let mut response = Response::new(Uuid::new_v4());
-    observe(&ws, &cfg, operation, None, &mut response)?;
+    observe(&ws, &cfg, operation, expected, &mut response)?;
+    if cancel {
+        require!(
+            response.meta.state != State::Stale,
+            "Trial operation target changed"
+        );
+        return crate::actions::output(&serde_json::json!({
+            "trial":id,"operation":operation,"state":response.meta.state,
+            "requested":response.meta.state == State::CancelRequested
+        }));
+    }
     crate::actions::output(&response.meta.receipt)
 }
 
@@ -440,7 +455,9 @@ pub(crate) fn trial_exec(root: &Path, id: Uuid, operation: Uuid, task: Task) -> 
         },
         &[],
         &mut response,
-    )?;
+    ).map_err(|error| crate::Error::Refused(format!(
+        "Trial run outcome uncertain: {error}. Do not repeat. Check bay trial receipt {id} {operation} and inspect the Trial's private files."
+    )))?;
     require!(
         !response.meta.replay,
         "Trial operation already recorded. No rerun or output replay. Inspect bay trial receipt {id} {operation}"
@@ -650,6 +667,27 @@ fn dispatch(root: &Path, action: Action, input: &[u8], response: &mut Response) 
 fn journal(ws: &Path, operation: Uuid) -> PathBuf {
     ws.join("operations").join(operation.to_string())
 }
+fn abandoned(ws: &Path, dir: &Path) -> Result<State> {
+    let current = match crate::scope::Scope::recorded_epoch(ws) {
+        Err(crate::Error::Io(e)) if e.kind() == io::ErrorKind::NotFound => return Ok(State::Lost),
+        result => result?,
+    };
+    let binding = dir.join("scope-epoch");
+    if crate::workspace::present(&binding)? {
+        let saved = store::read(&binding)?;
+        require!(
+            Uuid::try_parse(&saved)
+                .is_ok_and(|id| id.get_version_num() == 4 && id.to_string() == saved),
+            "invalid operation scope epoch"
+        );
+        if saved != current.to_string() {
+            return Ok(State::Lost);
+        }
+    }
+    // Older receipts and interruptions during setup have no epoch.
+    Ok(State::CleanupPending)
+}
+
 fn observe(
     ws: &Path,
     cfg: &Config,
@@ -671,24 +709,27 @@ fn observe(
     };
     let mut receipt = read()?;
     if receipt.state == State::Running {
-        if let Ok(_guard) = store::lock(&dir) {
-            // A lost writer must never turn a receipt lookup into another execution.
-            receipt = read()?;
-            if receipt.state == State::Running {
-                receipt.state = if ws.join("scope").try_exists()? {
-                    State::CleanupPending
-                } else {
-                    State::Lost
-                };
+        match store::DirectoryLock::Shared.acquire(&dir) {
+            Ok(_guard) => {
+                // Other observers can share this lock. Only a writer
+                // holds it exclusively while an operation is in flight.
+                receipt = read()?;
+                if receipt.state == State::Running {
+                    receipt.state = abandoned(ws, &dir)?;
+                }
             }
-        } else if let Some(expected) = cancel {
-            if expected != receipt.target {
-                response.meta.state = State::Stale;
-                return Ok(());
+            Err(crate::Error::Busy(_)) => {
+                if let Some(expected) = cancel {
+                    if expected != receipt.target {
+                        response.meta.state = State::Stale;
+                        return Ok(());
+                    }
+                    store::put(&dir.join("cancel"), b"")?;
+                    response.meta.state = State::CancelRequested;
+                    return Ok(());
+                }
             }
-            store::put(&dir.join("cancel"), b"")?;
-            response.meta.state = State::CancelRequested;
-            return Ok(());
+            Err(error) => return Err(error),
         }
     }
     response.finish(receipt, true);
@@ -811,6 +852,10 @@ impl Job<'_> {
         response: &mut Response,
     ) -> Result<()> {
         let (scope, broker) = runtime::prepare(self.ws, self.cfg)?;
+        store::put(
+            &journal(self.ws, self.operation).join("scope-epoch"),
+            scope.epoch.to_string().as_bytes(),
+        )?;
         let broker = match self.access {
             Some(access) => access.broker(self.ws.parent().unwrap().parent().unwrap())?,
             None => broker,
