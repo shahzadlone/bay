@@ -5976,6 +5976,7 @@ fn tool_exchange_and_service_approval_cannot_inherit_each_others_reviews() {
     f.ok(&grant);
     f.bad(&change);
     f.bad(&apply);
+    f.bad(&["recipe", "--id", &id, "--remove", "omp", "-n"]);
     assert_eq!(recipe(), original);
     fs::remove_file(ws.join("broker.json")).unwrap();
     f.bad(&apply);
@@ -6084,6 +6085,15 @@ fn single_tool_replacement_preserves_other_pins_and_requires_new_rollback_consen
     missing[4] = "gents";
     f.bad(&missing);
     let initial = f.json(&replace);
+    let remove = ["recipe", "--id", &id, "--remove", "omp"];
+    let before = f.json(&remove);
+    assert_eq!(before["installed"]["tools"]["omp"], previous);
+    assert_eq!(
+        before["proposed"]["tools"],
+        serde_json::json!({"pi":previous})
+    );
+    f.bad(&[&replace[..], &["--remove", "pi"]].concat());
+    f.bad(&["recipe", "--id", &id, "--remove", "gents"]);
     // An interrupted publication can advance just the review generation.
     // Keep the exact prior tools directory, including all of its timestamps.
     let marker = ws.join("tool-revision");
@@ -6121,6 +6131,14 @@ fn single_tool_replacement_preserves_other_pins_and_requires_new_rollback_consen
     f.ok(&approve);
     f.bad(&confirm);
     assert_eq!(read(), original);
+    check_sibling();
+    let remove_with =
+        |r: &Value| f.run(&[&remove[..], &["--confirm", r["plan_id"].as_str().unwrap()]].concat());
+    assert!(!remove_with(&before).status.success());
+    let approved = f.json(&[&remove[..], &["-n"]].concat());
+    assert!(remove_with(&approved).status.success());
+    assert!(!remove_with(&approved).status.success());
+    assert!(!ws.join("tools/omp").exists() && old.exists());
     check_sibling();
 }
 
@@ -6161,6 +6179,15 @@ fn reviewed_removal_preserves_shared_pins_and_rollback_requires_fresh_consent() 
     remove.push("omp");
     let plan = f.json(&remove);
     assert_eq!(plan["remove"], "omp");
+    f.bad(&[
+        "recipe",
+        "--id",
+        "one",
+        "--remove",
+        "omp",
+        "--confirm",
+        plan["plan_id"].as_str().unwrap(),
+    ]);
     remove.extend(["--confirm", plan["plan_id"].as_str().unwrap()]);
     f.ok(&remove);
     assert_eq!(

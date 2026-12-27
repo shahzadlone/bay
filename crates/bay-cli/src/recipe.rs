@@ -42,7 +42,7 @@ struct Options {
     artifacts: Option<PathBuf>,
     #[arg(long, requires = "install")]
     manifest_sha256: Option<String>,
-    #[arg(long, requires = "install")]
+    #[arg(long, conflicts_with_all = ["bundle", "replace"])]
     remove: Option<String>,
     #[arg(short = 'n', long, conflicts_with = "confirm")]
     dry_run: bool,
@@ -197,6 +197,19 @@ fn replacement(old: &Recipe, name: &str, pin: &str) -> Result<Recipe> {
     })
 }
 
+// Consume consent before changing the installation. A crash here can require
+// a fresh review but cannot revive a pre-rollback plan on coarse clocks.
+fn advance_revision(ws: &Path, prior: &Installation) -> Result<()> {
+    require!(
+        prior == &installation(ws)?,
+        "tool installation changed during staging"
+    );
+    store::put(
+        &ws.join(REVISION),
+        uuid::Uuid::new_v4().to_string().as_bytes(),
+    )
+}
+
 pub(crate) fn run(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
     let opt = Options::try_parse_from(args)?;
     let old = current(ws, cfg)?;
@@ -207,13 +220,27 @@ pub(crate) fn run(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
         );
         return bundle(ws, cfg, &old, &out, opt.confirm.as_deref());
     }
-    let next = match (&opt.install, &opt.replace, &opt.sha256) {
-        (Some(path), _, _) => read_recipe(path, opt.manifest_sha256.as_deref())?,
-        (_, Some(name), Some(pin)) => replacement(&old, name, pin)?,
+    let removal = opt.remove.as_deref().filter(|_| opt.install.is_none());
+    let next = match (&opt.install, &opt.replace, &opt.sha256, removal) {
+        (Some(path), _, _, _) => read_recipe(path, opt.manifest_sha256.as_deref())?,
+        (_, Some(name), Some(pin), _) => replacement(&old, name, pin)?,
+        (_, _, _, Some(name)) => {
+            let mut tools = old.tools.clone();
+            require!(
+                tools.remove(name).is_some(),
+                "remove requires a staged tool"
+            );
+            Recipe {
+                version: old.version,
+                platform: old.platform.clone(),
+                barrier: old.barrier.clone(),
+                tools,
+            }
+        }
         _ => {
             require!(
                 !opt.dry_run && opt.confirm.is_none(),
-                "select --install, --replace or --bundle"
+                "select --install, --replace, --remove or --bundle"
             );
             print!("{}", toml::to_string_pretty(&old)?);
             return Ok(());
@@ -263,7 +290,9 @@ pub(crate) fn run(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
         };
         inputs.push((name, input));
     }
-    let operation = if opt.replace.is_some() {
+    let operation = if removal.is_some() {
+        "recipe-remove"
+    } else if opt.replace.is_some() {
         "recipe-replace"
     } else {
         "recipe"
@@ -271,12 +300,25 @@ pub(crate) fn run(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
     let prior = installation(ws)?;
     let plan = actions::review_id(cfg, operation, (&old, &next, &prior, &opt.manifest_sha256))?;
     let Some(approval) = opt.confirm else {
+        let effect = if removal.is_some() {
+            "Remove only the named installation. A standalone executable is deleted; shared store bytes remain. Back up separately and check scripts for dependencies. Startup and network settings stay unchanged."
+        } else {
+            "Replace staged binaries. Check custom commands for dependencies. Startup and network settings stay unchanged. Review service grants again before use; every process can use an approved route."
+        };
         return actions::output(
-            &serde_json::json!({"plan_id":plan,"installed":old,"proposed":next,"remove":opt.remove,"replace":opt.replace,"manifest_sha256":opt.manifest_sha256,"effect":"Replace staged binaries. Check custom commands for dependencies. Startup and network settings stay unchanged. Review service grants again before use; every process can use an approved route."}),
+            &serde_json::json!({"plan_id":plan,"installed":old,"proposed":next,"remove":opt.remove,"replace":opt.replace,"manifest_sha256":opt.manifest_sha256,"effect":effect}),
         );
     };
     require!(approval == plan, "recipe review expired");
     let policy = bay_broker::require_ungranted(ws).map_err(withdrawal)?;
+    if let Some(name) = removal {
+        let target = ws.join("tools");
+        advance_revision(ws, &prior)?;
+        fs::remove_file(target.join(name))?;
+        File::open(target)?.sync_all()?;
+        drop(policy);
+        return actions::output(&next);
+    }
     let stage = tempfile::Builder::new()
         .prefix(".tools-")
         .permissions(fs::Permissions::from_mode(0o700))
@@ -302,16 +344,7 @@ pub(crate) fn run(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
     } else {
         RenameFlags::NOREPLACE
     };
-    require!(
-        prior == installation(ws)?,
-        "tool installation changed during staging"
-    );
-    // Consume consent before the exchange. A crash here can require a
-    // fresh review but cannot revive a pre-rollback plan on coarse clocks.
-    store::put(
-        &ws.join(REVISION),
-        uuid::Uuid::new_v4().to_string().as_bytes(),
-    )?;
+    advance_revision(ws, &prior)?;
     if let Some(name) = opt.replace {
         // Leave existing siblings in place, including legacy standalone
         // executables that must not acquire a shared-store dependency.

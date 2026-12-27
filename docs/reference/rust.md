@@ -2566,7 +2566,27 @@ If interrupted during replacement, inspect `bay recipe --id demo` before
 retrying. Even if the old version remains, start a new review. To add a
 tool or change several together, use a complete recipe with `--install`.
 
-**Remove or roll back a shared tool.** Stop the Bay, save its recipe as a private file (0600), and edit a separate copy to omit one tool. Change the startup entry first if it uses that executable. Check scripts yourself: Bay cannot infer indirect dependencies. Use the absolute registry path below. Each preview needs its own confirmation; repeat the same command with `--confirm PLAN_ID` instead of `-n`.
+**Remove one tool.** Stop the Bay and withdraw service grants. Keep a
+verified bundle for rollback, especially for a standalone executable:
+removing its installation deletes the private binary. Change the startup
+entry first if it uses that executable. Check scripts yourself: Bay cannot
+infer indirect dependencies.
+
+```sh
+bay recipe --id demo --remove omp -n
+read -r review
+bay recipe --id demo --remove omp --confirm "$review"
+```
+
+Compare the `installed` and `proposed` pins before confirming. No manifest
+edit or artifacts directory is needed. Other tools stay in place, including
+standalone siblings. Shared bytes remain in the store. If interrupted,
+inspect `bay recipe --id demo` before making a new review.
+
+**Remove during a full install or roll back.** Save the original recipe
+as a private file (0600) and edit a separate copy to omit one tool. Use
+the absolute registry path below. Each preview needs its own confirmation;
+repeat the same command with `--confirm PLAN_ID` instead of `-n`.
 
 ```sh
 bay recipe --id demo --install "$lab/without-omp.toml" --artifacts "$BAY_HOME/tool-store" --remove omp -n

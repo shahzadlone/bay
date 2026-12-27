@@ -210,6 +210,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay recipe [--install FILE --artifacts DIR [--manifest-sha256 PIN] {-n | --confirm PLAN}]
   bay recipe --bundle NEW_DIRECTORY {-n | --confirm PLAN}
   bay recipe --replace TOOL --from FILE --sha256 PIN {-n | --confirm PLAN}
+  bay recipe --remove TOOL {-n | --confirm PLAN}  remove one staged tool, keep siblings
   bay tool list | tool verify [--all] | tool prune SHA256 {-n | --confirm PLAN}
   bay tool verify --bundle DIR --sha256 MANIFEST_PIN   no registry required
   bay tool restore SHA256 --from FILE {-n | --confirm PLAN}
