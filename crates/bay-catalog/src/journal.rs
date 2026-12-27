@@ -78,8 +78,19 @@ pub struct Recovery {
     pub export: Export,
 }
 
+/// Counts of approved references, never profile names or revision identifiers.
+#[derive(Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Profiles {
+    pub pinned: u32,
+    pub current: u32,
+    pub changed: u32,
+    pub unavailable: u32,
+}
+
 #[derive(Default)]
 pub struct Samples {
+    pub profiles: Option<Profiles>,
     pub git: Option<Git>,
     pub barrier: Option<Barrier>,
     pub recovery: Option<Recovery>,
@@ -120,12 +131,21 @@ pub(crate) struct Observation {
         skip_serializing_if = "Option::is_none"
     )]
     pub recovery: Option<Recovery>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub profiles: Option<Profiles>,
 }
 
 impl Observation {
     fn digest(&self) -> Result<[u8; 32]> {
         let mut digest = Sha256::new();
-        if (self.git.is_some() || self.barrier.is_some() || self.recovery.is_some())
+        if (self.git.is_some()
+            || self.barrier.is_some()
+            || self.recovery.is_some()
+            || self.profiles.is_some())
             && !matches!(self.phase, Phase::Stopped)
         {
             return Err(Error::Integrity);
@@ -141,6 +161,10 @@ impl Observation {
             {
                 return Err(Error::Integrity);
             }
+        }
+        if self.profiles.is_some() {
+            digest.update(b"bay:operator:workspace-observation:v5\0");
+        } else if self.recovery.is_some() {
             digest.update(b"bay:operator:workspace-observation:v4\0");
         } else if self.barrier.is_some() {
             digest.update(b"bay:operator:workspace-observation:v3\0");
@@ -312,6 +336,7 @@ pub(crate) fn append(
         git,
         barrier,
         recovery,
+        profiles,
     } = samples;
     let id = parse_id(id)?;
     let phase = match phase {
@@ -321,7 +346,7 @@ pub(crate) fn append(
         "unknown" => Phase::Unknown,
         _ => return Err(Error::Observation),
     };
-    if (git.is_some() || barrier.is_some() || recovery.is_some())
+    if (git.is_some() || barrier.is_some() || recovery.is_some() || profiles.is_some())
         && !matches!(phase, Phase::Stopped)
     {
         return Err(Error::Observation);
@@ -350,6 +375,7 @@ pub(crate) fn append(
         git,
         barrier,
         recovery,
+        profiles,
     };
     let record = Record {
         signature: hex::encode(key.sign(&observation.digest()?).to_bytes()),

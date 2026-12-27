@@ -174,7 +174,7 @@ fn now_ms() -> Result<u64> {
     Ok(SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis() as u64)
 }
 
-pub use journal::{Barrier, Export, Git, Recovery, Samples, Tracking};
+pub use journal::{Barrier, Export, Git, Profiles, Recovery, Samples, Tracking};
 pub use query::{Counts, Coverage, coverage};
 
 /// Explicitly record a host observation. `dirty` counts paths changed from the
@@ -236,12 +236,13 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
                     println!("{}", serde_json::to_string(&preview)?);
                 } else {
                     println!(
-                        "DefraDB preview: {} missing of {} observations ({} include Git, {} include barrier, {} include recovery); no writes",
+                        "DefraDB preview: {} missing of {} observations ({} include Git, {} include barrier, {} include recovery, {} include profiles); no writes",
                         preview.missing,
                         preview.cursor,
                         preview.missing_git,
                         preview.missing_barrier,
-                        preview.missing_recovery
+                        preview.missing_recovery,
+                        preview.missing_profiles
                     );
                     println!("bay catalog rebuild --defra --confirm {}", preview.plan_id);
                 }

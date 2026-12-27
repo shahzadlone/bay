@@ -51,6 +51,8 @@ struct Row {
     barrier: Option<journal::Barrier>,
     #[serde(skip_serializing_if = "Option::is_none")]
     recovery: Option<journal::Recovery>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    profiles: Option<journal::Profiles>,
 }
 
 #[derive(Serialize)]
@@ -119,6 +121,7 @@ fn report(snapshot: Snapshot, options: &Options, after: u64, now: u64) -> Report
                 git: observation.git,
                 barrier: observation.barrier,
                 recovery: observation.recovery,
+                profiles: observation.profiles,
             })
         })
         .collect();
@@ -164,6 +167,8 @@ struct Member {
     barrier: Option<journal::Barrier>,
     #[serde(skip_serializing_if = "Option::is_none")]
     recovery: Option<journal::Recovery>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    profiles: Option<journal::Profiles>,
 }
 
 /// Last-observed evidence only; it does not check registration or live state.
@@ -252,6 +257,7 @@ pub fn coverage(root: &Path, ids: &[Uuid], max_age_ms: u64, defra: bool) -> Resu
                 git: entry.as_ref().and_then(|row| row.git),
                 barrier: entry.as_ref().and_then(|row| row.barrier),
                 recovery: entry.as_mut().and_then(|row| row.recovery.take()),
+                profiles: entry.as_mut().and_then(|row| row.profiles.take()),
                 phase: entry.map(|row| row.phase),
             }
         })
@@ -345,6 +351,12 @@ pub(crate) fn run(root: &Path, options: Options) -> Result<()> {
                 "{} {:?} unapplied paths: {dirty} | observed {} (Unix ms), age {age}",
                 row.id, row.phase, row.observed_at_ms
             );
+            if let Some(p) = row.profiles {
+                println!(
+                    "  Profiles: {} pinned; followed heads: {} current, {} changed, {} unavailable",
+                    p.pinned, p.current, p.changed, p.unavailable
+                );
+            }
             if let Some(recovery) = row.recovery {
                 use journal::Export;
                 let export = match recovery.export {
@@ -455,6 +467,8 @@ pub(crate) fn compare_unapplied(root: &Path, changed: Uuid, cursor: u64) -> Resu
             assert!(matches!(left.barrier, Some(journal::Barrier::Gvisor)));
             assert!(matches!(right.barrier, Some(journal::Barrier::Gvisor)));
             assert_eq!(left.recovery.as_ref().unwrap().retained, 1);
+            assert_eq!(left.profiles.as_ref().unwrap().changed, 2);
+            assert_eq!(left.profiles, right.profiles);
             assert_eq!(
                 serde_json::to_value(&left.recovery)?,
                 serde_json::to_value(&right.recovery)?

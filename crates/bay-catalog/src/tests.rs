@@ -82,6 +82,44 @@ fn mixed_git_history_rejects_unsigned_changes_and_downgrades() -> Result<()> {
 }
 
 #[test]
+fn signed_profiles_reject_count_changes_and_names() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let id = Uuid::new_v4().to_string();
+    observe(root, &id, "stopped", None)?;
+    observe_draft(
+        root,
+        &id,
+        None,
+        Samples {
+            profiles: Some(Profiles {
+                pinned: 1,
+                current: 2,
+                changed: 3,
+                unavailable: 4,
+            }),
+            ..Default::default()
+        },
+    )?;
+    assert_eq!(journal::read(root, true, None)?.cursor, 2);
+    let path = root.join("catalog/00000000000000000002");
+    let mut event: Value = serde_json::from_slice(&fs::read(&path)?)?;
+    for (key, value) in [
+        ("changed", Value::from(0)),
+        ("name", Value::from("private")),
+    ] {
+        event["observation"]["profiles"][key] = value;
+        fs::write(&path, serde_json::to_vec(&event)?)?;
+        assert!(matches!(
+            journal::read(root, true, None),
+            Err(Error::Integrity)
+        ));
+        event["observation"]["profiles"]["changed"] = 3.into();
+    }
+    Ok(())
+}
+
+#[test]
 fn signed_recovery_refuses_private_labels_and_changed_protection() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let root = dir.path();

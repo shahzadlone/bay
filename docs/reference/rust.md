@@ -4093,7 +4093,22 @@ The native trial does not put Vera in front of every database protocol message. 
 `bay observe` records a stopped workspace without finishing interrupted
 operations or cleaning up a stale terminal socket. Finish Stop or recovery
 first. Plain observation checks the original folder's identity for Live;
-the optional Git, barrier and recovery samples require a stopped Draft.
+the optional Git, barrier, recovery and profile samples require a stopped Draft.
+
+**Which Bays follow changed profiles?** Run `bay observe --profiles` on
+each selected Bay and inspect `bay catalog query --json`. `profiles`
+counts approved fixed references (`pinned`) separately from followed
+heads: `current` matches the approved revision, `changed` differs, and
+`unavailable` could not be resolved. These are samples of published heads,
+not checks of host source edits, candidate settings, managed files or
+whether adoption would succeed. No proposal is installed. Names, hashes,
+paths and contents stay out of the sample. A plain observation supersedes
+the sample without deleting history. Check `missing_profiles` in the
+private replay preview before submitting historical records.
+
+`--profiles` selects signed v5 even in combination with other flags;
+earlier readers cannot replay this journal. Omission means **not sampled**,
+not zero changes.
 
 **Did my checkpoint history change since export?** Run
 `bay observe --recovery` and then `bay catalog query --id "$id" --json`.
@@ -4106,7 +4121,7 @@ receipts without an index digest). A match does **not** verify the
 archive still exists, include unsaved edits or check checkpoint contents.
 No archive path, digest, conversation metadata or label is recorded.
 
-`--recovery` writes signed v4 observations even when combined with
+Without `--profiles`, `--recovery` writes signed v4 observations even when combined with
 `--git` or `--barrier`. Older readers cannot replay that journal.
 Group observations use only the latest sample per member. A subsequent
 observation without `--recovery` omits it, but earlier samples remain
@@ -4123,7 +4138,7 @@ and `--max-age-ms` for sample age, not backup age.
 **Which barrier was approved?** `bay observe --barrier` records the
 stopped Draft's approved provider (`process`, `container`, `gvisor`,
 `microvm` or `fullvm`), not a proposed change or proof of enforcement.
-Combine with `--git` for a single observation. Without `--recovery`,
+Combine with `--git` for a single observation. Without `--recovery` or `--profiles`,
 `--barrier` writes a signed v3 event; older readers cannot replay the journal.
 This does not record image names, paths or policy. `catalog query` and
 `group observations` show `barrier` only when present in the latest

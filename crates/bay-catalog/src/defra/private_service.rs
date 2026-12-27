@@ -193,6 +193,12 @@ fn private_defra_scoped_projection() -> Result<()> {
                     }),
                 }),
                 barrier: Some(crate::Barrier::Gvisor),
+                profiles: Some(crate::Profiles {
+                    pinned: 1,
+                    current: 3,
+                    changed: 2,
+                    unavailable: 1,
+                }),
                 recovery: Some(crate::Recovery {
                     latest: "origin".into(),
                     protected: "origin".into(),
@@ -203,6 +209,7 @@ fn private_defra_scoped_projection() -> Result<()> {
         )?;
         let pending = preview(root, &journal::read(root, true, None)?)?;
         assert_eq!(pending.missing_recovery, 1);
+        assert_eq!(pending.missing_profiles, 1);
         assert_eq!(
             (
                 pending.missing,

@@ -142,6 +142,28 @@ fn preview(args: &[String], hash: &str) -> Result<bool> {
     }
 }
 
+fn profile_observation(root: &Path, cfg: &Config) -> Result<bay_catalog::Profiles> {
+    require!(
+        cfg.profiles.len() == cfg.pins.len(),
+        "incomplete approved profile pins"
+    );
+    let mut counts = bay_catalog::Profiles::default();
+    for (reference, pin) in cfg.profiles.iter().zip(&cfg.pins) {
+        let (_, _, follows) = bay_profiles::revision(reference, pin)
+            .ok_or_else(|| Error::Refused("invalid approved profile revision".into()))?;
+        if !follows {
+            counts.pinned += 1;
+            continue;
+        }
+        match bay_profiles::pin(root, reference) {
+            Ok(head) if head == *pin => counts.current += 1,
+            Ok(_) => counts.changed += 1,
+            Err(_) => counts.unavailable += 1,
+        }
+    }
+    Ok(counts)
+}
+
 fn selected_draft<'a>(root: &Path, cfg: &'a Config) -> bay_reconcile::SelectedDraft<'a> {
     let id = cfg.id.to_string();
     // Advisory only. An unavailable sibling must not block a UUID-addressed
@@ -1722,21 +1744,23 @@ pub(crate) fn stopped_at(
     let rollback = matches!(args, [cmd, op, ..] if cmd == "migrate" && op == "verify");
     let inventory = args == ["profile", "status", "--recovery"];
     let (mut observe_git, mut observe_barrier, mut observe_recovery) = (false, false, false);
+    let mut observe_profiles = false;
     if args[0] == "observe" {
         for flag in &args[1..] {
             match flag.as_str() {
                 "--git" if !observe_git => observe_git = true,
                 "--barrier" if !observe_barrier => observe_barrier = true,
                 "--recovery" if !observe_recovery => observe_recovery = true,
+                "--profiles" if !observe_profiles => observe_profiles = true,
                 _ => {
                     return Err(Error::Refused(
-                        "usage: bay observe [--git] [--barrier] [--recovery]".into(),
+                        "usage: bay observe [--git] [--barrier] [--recovery] [--profiles]".into(),
                     ));
                 }
             }
         }
     }
-    let sampling = observe_git || observe_barrier || observe_recovery;
+    let sampling = observe_git || observe_barrier || observe_recovery || observe_profiles;
     let managed = inventory
         || args == ["profile", "status", "--files"]
         || matches!(args, [cmd, op, ..] if cmd == "profile" && op == "repair");
@@ -2012,7 +2036,7 @@ pub(crate) fn stopped_at(
                 !sampling
                     || (cfg.workspace.mode == "copy"
                         && !workspace::present(&ws.join("original.json"))?),
-                "Git, barrier and recovery observations require a stopped Draft"
+                "Git, barrier, recovery and profile observations require a stopped Draft"
             );
             let changed = if cfg.workspace.exchange {
                 Some(bay_reconcile::changed(ws)?)
@@ -2056,6 +2080,9 @@ pub(crate) fn stopped_at(
                     &cfg.id.to_string(),
                     changed,
                     bay_catalog::Samples {
+                        profiles: observe_profiles
+                            .then(|| profile_observation(root, &cfg))
+                            .transpose()?,
                         git,
                         barrier,
                         recovery,

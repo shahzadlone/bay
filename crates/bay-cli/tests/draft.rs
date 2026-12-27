@@ -548,6 +548,7 @@ fn plain_observation_preserves_unrelated_runtime_state_and_checks_live_identity(
     live.ok(&["observe"]);
     live.bad(&["observe", "--barrier"]);
     live.bad(&["observe", "--recovery"]);
+    live.bad(&["observe", "--profiles"]);
     live.bad(&["observe", "--git"]);
     let ws = live.root.join("workspaces").join(&id);
     let binding = ws.join("original.json");
@@ -614,6 +615,7 @@ fn git_observation_never_labels_a_held_or_recovering_tree_as_current() {
         f.bad(&["observe", "--barrier"]);
         f.bad(&["observe", "--git", "--barrier"]);
         f.bad(&["observe", "--recovery"]);
+        f.bad(&["observe", "--profiles"]);
         assert!(!f.root.join("catalog").exists());
         let row = f.json(&status);
         assert_eq!(row["git"], "unknown", "{marker}");
@@ -4070,7 +4072,29 @@ fn profile_head_changes_require_review_for_each_follower() {
     };
     let left = enroll("left");
     let right = enroll("right");
+    let sample = || {
+        f.ok(&["observe", "--profiles", "--id", "left"]);
+        let report = f.json(&["catalog", "query", "--json"]);
+        let text = report.to_string();
+        for forbidden in ["daily", ".vimrc", "set number", "nonumber"] {
+            assert!(!text.contains(forbidden));
+        }
+        report["observations"][0]["profiles"].clone()
+    };
+    f.bad(&["observe", "--profiles", "--profiles", "--id", "left"]);
+    assert_eq!(sample()["current"], 1);
     publish("set nonumber\n");
+    assert_eq!(
+        sample(),
+        serde_json::json!({"pinned":0,"current":0,"changed":1,"unavailable":0})
+    );
+    assert!(f.ok(&["catalog", "query"]).contains("0 current, 1 changed"));
+    f.ok(&["observe", "--id", "left"]);
+    assert!(
+        f.json(&["catalog", "query", "--json"])["observations"][0]
+            .get("profiles")
+            .is_none()
+    );
     let pinned = f.ok(&["config", "explain", "--preferences", "--id", "left"]);
     let frozen: toml::Table = toml::from_str(&pinned).unwrap();
     let approved = f.json(&["config", "explain", "--sources", "--id", "left"]);
@@ -4079,6 +4103,25 @@ fn profile_head_changes_require_review_for_each_follower() {
         approved["active"]["pins"]
     );
     assert_ne!(approved["active"]["pins"], approved["candidate"]["pins"]);
+    let fixed = f.ok(&[
+        "enroll",
+        "fixed",
+        "--empty",
+        "--profile",
+        approved["active"]["pins"][0].as_str().unwrap(),
+        "--yes",
+    ]);
+    let head = f.root.join("profiles/daily/channel.json");
+    let saved = head.with_extension("saved");
+    fs::rename(&head, &saved).unwrap();
+    assert_eq!(sample()["unavailable"], 1);
+    f.ok(&["observe", "--profiles", "--id", &fixed]);
+    let report = f.json(&["catalog", "query", "--id", &fixed, "--json"]);
+    assert_eq!(
+        report["observations"][0]["profiles"],
+        serde_json::json!({"pinned":1, "current":0, "changed":0, "unavailable":0})
+    );
+    fs::rename(saved, head).unwrap();
     for name in ["left", "right"] {
         assert_eq!(f.json(&["plan", name])["settings_review"], "pending");
     }

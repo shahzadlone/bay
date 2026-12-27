@@ -6,6 +6,13 @@
 
 ## Development checks outside the frozen kit
 
+**X2 · Profile adoption samples (Partial).** Debug Bay
+`3a211a85ed0e2ef48a4c662cc87fa96a5dd6d5a541a32b3c7567cfc38f219015`
+distinguished fixed pins from current, changed and unavailable channel
+heads. The private DefraDB drill counted missing profile samples and
+compared a combined signed v5 observation against the host journal.
+This is local operator evidence, not peer discovery or approval.
+
 **X3 · Prepare and pin a direct poll (Partial).** Stripped build
 `064186148d513d6971138b8ab11a1cc9442df939cced763160a585527fd3cba9`.
 The two-guest rerun stopped at the unchanged host pressure guard
