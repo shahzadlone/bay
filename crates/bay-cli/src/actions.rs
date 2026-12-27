@@ -559,6 +559,19 @@ fn capture_command(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
     }
 }
 
+pub(crate) fn bind_inputs(
+    ws: &Path,
+    cfg: &Config,
+    review: &mut bay_history::CaptureReview,
+    selected: &[uuid::Uuid],
+) -> Result<()> {
+    if !selected.is_empty() {
+        let root = ws.parent().unwrap().parent().unwrap();
+        review.bind_sealed(crate::sealed::references(root, cfg.id, selected)?)?;
+    }
+    Ok(())
+}
+
 // Caller owns the stopped workspace lock. Never keep it while waiting for input.
 pub(crate) fn capture_review(
     ws: &Path,
@@ -597,10 +610,7 @@ pub(crate) fn capture_review(
         Some(host) => bay_history::review_host(ws, host, paired)?,
         None => bay_history::review_session(ws, None)?,
     };
-    if !opts.sealed.is_empty() {
-        let root = ws.parent().unwrap().parent().unwrap();
-        review.bind_sealed(crate::sealed::references(root, cfg.id, &opts.sealed)?)?;
-    }
+    bind_inputs(ws, cfg, &mut review, &opts.sealed)?;
     let with_session = (workspace || paired)
         && !opts.files_only
         && cfg.checkpoints.include_session
@@ -896,14 +906,27 @@ pub(crate) fn manual_save(
     Ok(())
 }
 
+#[derive(clap::Parser)]
+#[command(name = "bay checkpoint reset", disable_help_flag = true)]
+struct ResetOptions {
+    #[arg(long)]
+    sealed: Vec<uuid::Uuid>,
+    #[arg(short = 'n', long, conflicts_with = "confirm")]
+    dry_run: bool,
+    #[arg(long)]
+    confirm: Option<String>,
+}
+
 fn reset_history(ws: &Path, cfg: &Config, options: &[String]) -> Result<()> {
+    use clap::Parser;
     use std::io::{self, IsTerminal};
-    let result = if options.first().is_some_and(|s| s == "--confirm") {
-        require!(options.len() == 2, "expected --confirm REVIEW_ID");
-        reset_commit(ws, cfg, &options[1])?
+    let opts = ResetOptions::try_parse_from(
+        std::iter::once("reset").chain(options.iter().map(String::as_str)),
+    )?;
+    let result = if let Some(id) = &opts.confirm {
+        reset_commit(ws, cfg, id, &opts.sealed)?
     } else {
-        let (id, lines) = reset_preview(ws, cfg)?;
-        preview(options, &id)?;
+        let (id, lines) = reset_preview(ws, cfg, &opts.sealed)?;
         for line in lines {
             println!("{line}");
         }
@@ -916,7 +939,7 @@ fn reset_history(ws: &Path, cfg: &Config, options: &[String]) -> Result<()> {
             "Type reset to replace this history [Cancel]: ",
         )?;
         require!(reply == "reset", "history reset cancelled");
-        reset_commit(ws, cfg, &id)?
+        reset_commit(ws, cfg, &id, &opts.sealed)?
     };
     after_save(&ws.join("history"));
     history_result(
@@ -965,10 +988,15 @@ fn reset_decision(
     Ok((id, space, low))
 }
 
-pub(crate) fn reset_preview(ws: &Path, cfg: &Config) -> Result<(String, Vec<String>)> {
+pub(crate) fn reset_preview(
+    ws: &Path,
+    cfg: &Config,
+    selected: &[uuid::Uuid],
+) -> Result<(String, Vec<String>)> {
     let (source, _host) = reset_source(ws, cfg)?;
     let session = automatic::snapshot(ws, cfg)?;
-    let impact = bay_history::reset_impact(ws, source)?;
+    let mut impact = bay_history::reset_impact(ws, source)?;
+    bind_inputs(ws, cfg, &mut impact.review, selected)?;
     let (id, space, low) = reset_decision(ws, cfg, source, &impact.review, session.as_deref())?;
     let mut lines = reset_summary(ws, cfg, source, &impact);
     let files = impact.review.files;
@@ -990,6 +1018,11 @@ pub(crate) fn reset_preview(ws: &Path, cfg: &Config) -> Result<(String, Vec<Stri
     } else {
         lines.push("New Beginning: files only. No conversation backup.".into());
     }
+    for revision in selected {
+        lines.push(format!(
+            "Sealed reference only: {revision}. No ciphertext or permission copied."
+        ));
+    }
     Ok((id, lines))
 }
 
@@ -1010,11 +1043,17 @@ pub(crate) fn reset_result(result: &bay_history::ResetResult) -> String {
     )
 }
 
-pub(crate) fn reset_commit(ws: &Path, cfg: &Config, id: &str) -> Result<bay_history::ResetResult> {
+pub(crate) fn reset_commit(
+    ws: &Path,
+    cfg: &Config,
+    id: &str,
+    selected: &[uuid::Uuid],
+) -> Result<bay_history::ResetResult> {
     let (source, _host) = reset_source(ws, cfg)?;
     // Re-read managed journals after interactive approval, not just on --confirm.
     let session = automatic::snapshot(ws, cfg)?;
-    let review = bay_history::review_reset(ws, source)?;
+    let mut review = bay_history::review_reset(ws, source)?;
+    bind_inputs(ws, cfg, &mut review, selected)?;
     let (current, _, _) = reset_decision(ws, cfg, source, &review, session.as_deref())?;
     require!(
         current == id,

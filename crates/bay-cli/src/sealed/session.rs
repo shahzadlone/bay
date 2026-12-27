@@ -19,6 +19,8 @@ use std::{
 struct Create {
     #[arg(long, required = true)]
     include_session: bool,
+    #[arg(long)]
+    sealed: Vec<uuid::Uuid>,
     #[arg(long, default_value="workspace", value_parser=["workspace", "paired"])]
     scope: String,
     #[arg(long)]
@@ -34,6 +36,8 @@ struct Create {
 struct Reset {
     #[arg(long, required = true)]
     include_session: bool,
+    #[arg(long)]
+    sealed: Vec<uuid::Uuid>,
     #[arg(long, required = true)]
     quiesced: bool,
     #[command(flatten)]
@@ -277,7 +281,13 @@ impl Operation {
                     opts.review.key.is_some(),
                     "explicit session reset requires --key; use checkpoint reset for managed capture"
                 );
-                open(opts.review.key.as_deref(), false)?.capture(&opts.review, paired, None, true)
+                open(opts.review.key.as_deref(), false)?.capture(
+                    &opts.review,
+                    paired,
+                    None,
+                    true,
+                    &opts.sealed,
+                )
             }
             Self::Create => {
                 let opts = Create::try_parse_from(&args[1..])?;
@@ -295,6 +305,7 @@ impl Operation {
                     paired,
                     opts.name.as_deref(),
                     false,
+                    &opts.sealed,
                 )
             }
             Self::Restore => unreachable!("parsed before locking"),
@@ -507,6 +518,7 @@ impl<'a> Custody<'a> {
         paired: bool,
         name: Option<&str>,
         reset: bool,
+        sealed: &[uuid::Uuid],
     ) -> Result<()> {
         let cfg = self.cfg;
         let ws = self.ws;
@@ -546,7 +558,7 @@ impl<'a> Custody<'a> {
             )
         };
         let data = snapshot()?;
-        let (review, retention, retiring) = if reset && request.confirm.is_some() {
+        let (mut review, retention, retiring) = if reset && request.confirm.is_some() {
             (bay_history::review_reset(ws, host)?, None, None)
         } else if reset {
             let impact = bay_history::reset_impact(ws, host)?;
@@ -561,6 +573,7 @@ impl<'a> Custody<'a> {
                 None,
             )
         };
+        actions::bind_inputs(ws, cfg, &mut review, sealed)?;
         let folder = ws.join("history");
         let space = bay_history::capacity(&folder)?;
         space.check_write(data.len() as u64)?;

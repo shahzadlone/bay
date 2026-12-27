@@ -129,7 +129,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay wip tick --policy UUID | unschedule   changed trees only; no timer installed
   bay checkpoint [--save-anyway] [--label TEXT]   save a recovery point
   bay checkpoint create --scope workspace|host|paired [--quiesced] [--files-only] [--name TEXT] [-n | --confirm PLAN]
-  bay checkpoint create --include-session --key KEY [--scope workspace|paired] [--quiesced] [-n | --confirm PLAN]
+  bay checkpoint create --include-session --key KEY [--scope workspace|paired] [--quiesced] [--sealed REVISION] [-n | --confirm PLAN]
   bay checkpoint browse ID [--host] [--text FILE]   list saved paths or show escaped text
   bay checkpoint browse ID --conversation [--adapter omp|pi --cwd project:/PATH]
   bay checkpoint extract ID --out NEW_DIRECTORY [--host | --receipt]   recover files separately
@@ -144,7 +144,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay checkpoint key --out NEW_FILE [--ancestry] [--adapter omp|pi --cwd project:/PATH] [-n | --confirm PLAN]
   bay checkpoint key recover --from FILE [--adapter omp|pi --cwd project:/PATH] [-n | --confirm PLAN]
   bay checkpoint key rotate --previous FILE --next FILE [-n | --confirm PLAN]
-  bay checkpoint reset [--include-session --key KEY --quiesced] [-n | --confirm PLAN]
+  bay checkpoint reset [--include-session --key KEY --quiesced] [--sealed REVISION] [-n | --confirm PLAN]
   bay checkpoint budget BYTES|10GiB|unlimited [-n | --confirm PLAN]
   bay restore POINT [--path RELATIVE] [-n | --confirm PLAN]
   bay restore POINT --session-only [--ancestry] [--adapter omp|pi --cwd project:/PATH] [--key KEY] [-n | --confirm PLAN]

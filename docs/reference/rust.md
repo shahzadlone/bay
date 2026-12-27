@@ -2560,6 +2560,16 @@ references. Automatic checkpoints do not inherit selections. The first
 save with references upgrades the history index to version 7. Older
 controllers cannot open that history, even after Reset.
 
+To record a selection on a **new Beginning**, preview
+`bay checkpoint reset --sealed REVISION -n` and repeat the same selection
+with `--confirm REVIEW_ID`. Reset refuses while any point is pinned.
+After you unpin, Reset retires **all** prior points. Omit `--sealed` and
+the new Beginning records no inputs. A Beginning with references requires
+index version 8, which later resets preserve.
+Either Create or Reset can combine these references with
+`--include-session --key FILE --quiesced`. That key protects the
+conversation, not the inputs. A selection cannot restore an export grant.
+
 History details show the IDs. Status checks local ciphertext, not the
 ability to decrypt or export. A missing revision does not block file
 recovery. Corrupt local records fail inspection; investigate with

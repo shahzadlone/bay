@@ -156,6 +156,20 @@ fn sealed_selection_fences_legacy_writers_even_after_reset() -> Result<()> {
         }
         crate::reset(&ws, None, &crate::review_reset(&ws, None)?)?;
         assert_eq!(Store::read(&ws)?.state.version, 7);
+        let mut reset = crate::review_reset(&ws, None)?;
+        reset.bind_sealed(refs[..1].to_vec())?;
+        crate::reset(&ws, None, &reset)?;
+        {
+            let mut store = Store::read(&ws)?;
+            assert_eq!(store.state.version, 8);
+            assert_eq!(store.verified("origin")?.sealed_refs(), &refs[..1]);
+            store.state.version = 7;
+            assert!(store.verified("origin").is_err());
+        }
+        crate::reset(&ws, None, &crate::review_reset(&ws, None)?)?;
+        let store = Store::read(&ws)?;
+        assert_eq!(store.state.version, 8);
+        assert!(store.verified("origin")?.sealed_refs().is_empty());
     }
     Ok(())
 }
@@ -659,7 +673,7 @@ impl State {
 
     fn validate(&self, workspace: &str) -> Result<()> {
         check(
-            matches!(self.version, 1..=7)
+            matches!(self.version, 1..=8)
                 && self.workspace == workspace
                 && Uuid::parse_str(&self.history_id).is_ok(),
             "wrong history version or workspace identity",
@@ -1187,7 +1201,13 @@ impl Store {
                     self.state.version >= 5
                         && p.valid()
                         && (p.sealed.is_empty()
-                            || (self.state.version >= 7 && m.tree.is_some() && m.cause == "manual"))
+                            || (self.state.version >= 7
+                                && m.tree.is_some()
+                                && (m.cause == "manual"
+                                    || (self.state.version >= 8
+                                        && index == 0
+                                        && m.cause == "beginning"
+                                        && m.reason.as_deref() == Some("reset")))))
                 })
                 && m.session.as_ref().is_none_or(|session| {
                     (1..=crate::MAX_SESSION_BYTES as u64).contains(&session.size)
@@ -1380,10 +1400,14 @@ impl Store {
     fn stage_event(&mut self, mut m: Manifest, capture: SessionCapture<'_>) -> Result<()> {
         if let Some(record) = &m.provenance {
             // Fence old index-only writers before publishing an extended manifest.
-            self.state.version =
-                self.state
-                    .version
-                    .max(if record.sealed.is_empty() { 5 } else { 7 });
+            let required = if record.sealed.is_empty() {
+                5
+            } else if m.cause == "beginning" {
+                8
+            } else {
+                7
+            };
+            self.state.version = self.state.version.max(required);
             for tree in m.trees() {
                 self.fence_layout(tree);
             }
@@ -1501,8 +1525,8 @@ impl Store {
         let (mut provenance, encoding) = self.deployment()?;
         if let Some(r) = review.filter(|r| !r.sealed.is_empty()) {
             check(
-                cause == "manual" && !host_only,
-                "sealed references require manual workspace capture",
+                (cause == "manual" || reset) && !host_only,
+                "sealed references require manual workspace capture or reset",
             )?;
             let record = provenance.as_mut().ok_or(Error::Invalid(
                 "sealed references require a deployment lock",
