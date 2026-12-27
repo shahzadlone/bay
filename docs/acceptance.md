@@ -6,6 +6,17 @@
 
 ## Development checks outside the frozen kit
 
+**X1 · Operator key lifecycle (Partial).** Linux debug
+`0f38fc74f5000077a1ec197379c138b27ab9979b3b673ecd42f9ae51e2f6e163`.
+`scripts/rust-operator.py --bay target/debug/bay --races` used independent
+disposable Ed25519 keys in one account. Initial possession, separate
+settings/current/replacement signatures, wrong signer, substituted PEM,
+removal and active timer refusal passed. GDB stopped a real Trial before
+spawn and a grant before broker publication. Concurrent signed key
+changes failed, the admitted operations completed and the grant was
+withdrawn. Six pipe, four adapter and four grant regressions passed.
+Registry owner remains trusted; not hardware-backed authentication.
+
 **BAY-24 · Recovery receipt counts (Partial).** Linux debug
 `39b06d54345f412b70672ff3a4581b9412ff2cf42c3b44792771556d6e035c63`.
 `scripts/rust-palette.py` functions `narrow_recovery`, `history_reset`,

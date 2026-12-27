@@ -15,6 +15,9 @@ pub type CancellationCheck<'scope> = &'scope dyn Fn() -> bool;
 pub type ClearScope<'scope> = &'scope dyn Fn() -> io::Result<()>;
 
 pub struct Control<'scope> {
+    /// Serialize admission with policy changes through spawn, not for the
+    /// lifetime of an already authorized command.
+    pub spawn_guard: Option<std::fs::File>,
     pub deadline: Instant,
     /// Maximum retained bytes on each output, not a limit on bytes drained.
     pub limit: usize,
@@ -203,12 +206,13 @@ fn reap(mut child: Child, exited: bool, control: &Control<'_>) -> io::Result<Exi
 
 /// Execute the prepared argv without an interpreter. Every successful spawn
 /// is paired with scope cleanup, including failures setting up or pumping I/O.
-pub fn run(command: &mut Command, input: &[u8], control: Control<'_>) -> io::Result<Output> {
+pub fn run(command: &mut Command, input: &[u8], mut control: Control<'_>) -> io::Result<Output> {
     let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()?;
+    drop(control.spawn_guard.take());
     let mut stdout = Capture::default();
     let mut stderr = Capture::default();
     let result = pump(&mut child, input, &control, &mut stdout, &mut stderr);
@@ -236,6 +240,7 @@ mod tests {
 
     fn control(limit: usize) -> Control<'static> {
         Control {
+            spawn_guard: None,
             deadline: Instant::now() + Duration::from_secs(3),
             limit,
             cancelled: &|| false,

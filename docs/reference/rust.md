@@ -81,6 +81,31 @@ and warm Process joins remain available. Back these public pins up
 separately, outside the project. Reinstall and check the effective
 fingerprints after restoring to a different host.
 
+### Install, rotate or remove a workspace signing key
+
+Use a trusted host terminal. Stop the Bay. For a settings change,
+unschedule recurring Git uploads first. Use a private (`0600`) standalone
+**public** Ed25519 PEM outside the project. Never give Bay the private key.
+
+```sh
+bay operator settings --id "$workspace_uuid" --public-key "$PWD/approver.pub" -n
+bay operator settings --id "$workspace_uuid" --public-key "$PWD/approver.pub" --confirm "$plan_id"
+bay operator start --id "$workspace_uuid" --public-key "$PWD/start.pub" -n
+bay operator start --id "$workspace_uuid" --public-key "$PWD/start.pub" --confirm "$start_plan_id"
+bay plan --id "$workspace_uuid"
+```
+
+Check `current_sha256`, `next_sha256` and the ordered `signatures`
+against your own copies. Sign each fresh `bay-settings-v1` line as
+above, checking the exact plan ID, target and role. The current settings
+approver goes first, then the current start signer if changing Start
+and different, then the replacement proves possession. Initial setup
+without a settings key still requires the new signer. To remove a gate,
+replace `--public-key FILE` with `--disable`; review and sign again.
+There is no replacement prompt for removal. These commands cannot change
+registry-wide keys. On interrupted output, inspect `bay plan` before
+retrying. This does not protect against manual edits by the registry owner.
+
 ### Require a separate settings signature
 
 Install an Ed25519 public key in `$BAY_HOME/operator-settings.pem` with

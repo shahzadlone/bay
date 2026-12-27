@@ -1,11 +1,13 @@
 //! Optional registry-local admission, independent of project configuration.
 //! The controller creates the challenge under the writer lock. Only the
 //! trusted host client sees the prompt. No signature is saved for later use.
+mod change;
 use crate::{
     Error, Result,
     config::{self, Config},
     store, workspace,
 };
+pub(crate) use change::run;
 use ed25519_dalek::{Signature, VerifyingKey, pkcs8::DecodePublicKey};
 use rustix::time::{ClockId, clock_gettime};
 use std::{
@@ -53,12 +55,11 @@ enum Gate {
 
 impl Gate {
     fn inspect(root: &Path, id: Uuid, file: &str) -> Self {
-        use sha2::{Digest, Sha256};
         match key(root, id, file) {
             Ok(None) => Self::Off,
             Err(_) => Self::Unavailable,
             Ok(Some(public)) => Self::Configured {
-                sha256: format!("{:x}", Sha256::digest(public.as_bytes())),
+                sha256: change::fingerprint(&public),
             },
         }
     }
@@ -330,15 +331,25 @@ pub(crate) fn grant(
     ws: &Path,
     cfg: &Config,
     approval: bay_broker::GrantApproval<'_>,
-) -> Result<()> {
-    match approval {
-        bay_broker::GrantApproval::Direct => require!(
-            key(root, cfg.id, SETTINGS)?.is_none(),
-            "Operator signatures require a reviewed service grant. Preview with -n, then use --confirm PLAN."
-        ),
-        bay_broker::GrantApproval::Reviewed(plan) => transition(ws, cfg, "grant", Some(plan))?,
+) -> Result<std::fs::File> {
+    let admitted = match approval {
+        bay_broker::GrantApproval::Direct => None,
+        bay_broker::GrantApproval::Reviewed(plan) => settings(root, ws, cfg, "grant", plan)?,
+    };
+    // Do not hold a registry lock across a human prompt. Serialize the
+    // final comparison, including absence, through broker publication.
+    let guard = store::DirectoryLock::Shared.acquire(root)?;
+    require!(
+        settings_signer(root, cfg.id)? == admitted,
+        "Operator signatures require a current service grant review. Preview with -n, then use --confirm PLAN."
+    );
+    if admitted.is_some() {
+        crate::runtime::require_custody(ws)?;
+        if cfg.workspace.exchange {
+            bay_reconcile::ensure_ready(ws)?;
+        }
     }
-    Ok(())
+    Ok(guard)
 }
 
 // A Trial cannot turn a protected parent's start into an unattended run.

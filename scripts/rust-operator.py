@@ -69,6 +69,7 @@ def uploads(base, env, run, interactive, transition, gate, public, other, ident,
         assert git('show', f'refs/heads/bay-wip/{ident}/signed:data', cwd=remote) == b'first'
         interactive(transition(schedule), 'ok')
         timer = wip('status')['schedule']['id']
+        assert 'unschedule' in run('operator', 'settings', '--id', ident, '--disable', '-n', ok=False)
         (project / 'data').write_text('next')
         assert wip('tick', '--policy', timer)['publication'] == 'confirmed'
         assert len(server.requests) == 4
@@ -99,6 +100,105 @@ def uploads(base, env, run, interactive, transition, gate, public, other, ident,
         assert wip('inspect', str(status['latest']['sequence']))['save'] == status['latest']
         server.shutdown()
     print('Signed WIP: exact Git ref, authorized tick, rotated or removed signer pauses, unsigned cancellation passed')
+
+
+def administer(bay, base, env, run, console, openssl, ident, races):
+    public = {}
+    digest = {}
+    for name in ('operator', 'second'):
+        public[name] = base / (name + '.pub')
+        public[name].write_bytes(openssl('pkey', '-in', name, '-pubout'))
+        digest[name] = hashlib.sha256(openssl('pkey', '-in', name, '-pubout', '-outform', 'DER')[-32:]).hexdigest()
+
+    def change(target, new, expected, fail=None):
+        args = ['operator', target, '--id', ident]
+        args.extend(['--public-key', public[new]] if new else ['--disable'])
+        preview = json.loads(run(*args, '-n'))
+        assert preview['review']['signatures'] == [
+            {'role': role, 'sha256': digest[name]} for role, name in expected]
+        command = [*args, '--confirm', preview['plan_id']]
+        run(*command, ok=False)
+        ui = console(bay, base, env, *command[1:], command='operator')
+        try:
+            for index, (role, name) in enumerate(expected):
+                frame = ui.step(None, b'Signature (hex)')
+                message = next(line for line in frame.splitlines() if line.startswith(b'bay-settings-v1:'))
+                assert message.split(b':')[2] == ident.encode()
+                assert f":operator-{target}-{role}:{preview['plan_id']}:".encode() in message
+                (base / 'message').write_bytes(message)
+                if fail == 'wrong' and not index:
+                    name = 'second' if name == 'operator' else 'operator'
+                if fail == 'replace' and not index:
+                    public[new].write_bytes(public['operator'].read_bytes())
+                signature = openssl('pkeyutl', '-sign', '-rawin', '-inkey', name, '-in', 'message')
+                ui.send(signature.hex().encode() + b'\r')
+                if fail == 'wrong':
+                    break
+            assert ui.process.wait(5) == int(bool(fail))
+        finally:
+            ui.abort()
+        info = json.loads(run('plan', ident))['operator'][target]
+        assert info.get('sha256') == (preview['review']['current_sha256'] if fail else digest.get(new))
+        if fail == 'replace':
+            public[new].write_bytes(openssl('pkey', '-in', new, '-pubout'))
+        if not fail:
+            run(*command, ok=False)
+
+    run('operator', 'settings', '--id', ident, '--disable', '-n', ok=False)
+    run('operator', 'settings', '--id', ident, '--public-key', base / 'operator', '-n', ok=False)
+    change('settings', 'operator', [('replacement', 'operator')], 'wrong')
+    change('settings', 'operator', [('replacement', 'operator')])
+    start = [('settings', 'operator'), ('replacement', 'second')]
+    change('start', 'second', start, 'replace')
+    change('start', 'second', start)
+    change('start', 'operator', [('settings', 'operator'), ('current', 'second'), ('replacement', 'operator')])
+    change('start', None, [('settings', 'operator')])
+    change('settings', 'second', [('settings', 'operator'), ('replacement', 'second')])
+    change('settings', None, [('settings', 'second')])
+    print('Operator keys: install, replacement proof, conflicting roles, input substitution and disable passed')
+    if not races:
+        return
+
+    def contend(symbol, command, target):
+        # Pause this fixture's process after admission but before publication/spawn.
+        cmd = ['gdb', '-q', '-nx', '-batch', '-ex', 'set debuginfod enabled off',
+               '-ex', 'tbreak ' + symbol, '-ex', 'run', '-ex', 'shell echo ADMISSION; read resume',
+               '-ex', 'continue', '--args', bay, *command]
+        with subprocess.Popen(cmd, cwd=base, env=dict(env, DEBUGINFOD_URLS=''), stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as debugger:
+            try:
+                log = bytearray()
+                until = time.monotonic() + 25
+                while b'ADMISSION' not in log:
+                    left = until - time.monotonic()
+                    assert left > 0 and select.select([debugger.stdout], [], [], left)[0], log[-800:]
+                    part = os.read(debugger.stdout.fileno(), 4096)
+                    assert part, log[-800:]
+                    log.extend(part)
+                assert b'Temporary breakpoint 1,' in log, log[-800:]
+                change(target, 'operator', [('replacement', 'operator')], 'busy')
+                tail = debugger.communicate(b'continue\n', timeout=15)[0]
+                assert b'exited normally' in tail, tail[-800:]
+            finally:
+                if debugger.poll() is None:
+                    debugger.kill()
+                    debugger.wait()
+
+    child = run('trial', 'create', '--id', ident, '--path', 'hello', '-n')
+    child = run('trial', 'create', '--id', ident, '--path', 'hello', '--confirm', json.loads(child)['plan_id'])
+    contend('bay_execution::pipes::run', ['trial', 'exec', child, '--timeout-ms', '30000',
+                                         '--', '/bin/sh', '-c', 'echo launched > proof'], 'start')
+    assert (Path(env['BAY_HOME']) / 'trials' / child / 'project/proof').read_text() == 'launched\n'
+    ident = run('enroll', 'grant-race', '--empty', '--network', 'balanced', '--yes')
+    broker = Path('crates/bay-broker/src/policy/operator.rs')
+    lines = (Path(__file__).resolve().parents[1] / broker).read_text().splitlines()
+    publish = next(n for n, line in enumerate(lines, 1) if line.startswith('fn publish('))
+    contend(f'{broker}:{publish}',
+            ['policy', 'grant-model', 'demo', '--id', ident, '--model', 'demo', '--ttl', '5m',
+             '--url', 'http://127.0.0.1:9090/v1/chat/completions'], 'settings')
+    assert len(json.loads(run('policy', 'list', '--id', ident))) == 1
+    run('policy', 'revoke', '--all', '--id', ident)
+    print('Operator keys: concurrent changes excluded during Trial launch and grant publication')
 
 
 def pairing(bay, base, env, interactive, public):
@@ -165,7 +265,7 @@ ttl_seconds = 120
     print('Signed pairing: both pin substitutions denied, status accepted once, pause blocks cached answer')
 
 
-def exercise(bay, base):
+def exercise(bay, base, races):
     root = base / 'state'
     env = dict(BAY_HOME=str(root), HOME=str(base), PATH='/usr/bin:/bin', TERM='xterm')
 
@@ -459,6 +559,7 @@ def exercise(bay, base):
         gate.rename(scoped)
         gate = scoped
         assert json.loads(run('plan', sibling))['operator']['settings']['state'] == 'off'
+        administer(bay, base, env, run, console, openssl, sibling, races)
         assert json.loads(run('plan', ident))['operator']['settings']['sha256'] == fingerprint
         rename = ['rename', 'renamed-grants', '--id', ident]
         command = transition(rename)
@@ -530,9 +631,10 @@ def exercise(bay, base):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bay', type=Path, required=True)
+    parser.add_argument('--races', action='store_true', help='also exercise admission races with GDB and a debug binary')
     args = parser.parse_args()
     if not __debug__ or os.getuid() == 0:
         raise SystemExit('run as an unprivileged user without -O')
     os.umask(0o077)
     with tempfile.TemporaryDirectory(dir='/tmp', prefix='bay-operator-') as tmp:
-        exercise(args.bay.resolve(strict=True), Path(tmp))
+        exercise(args.bay.resolve(strict=True), Path(tmp), args.races)

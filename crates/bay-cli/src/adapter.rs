@@ -959,13 +959,17 @@ impl Job<'_> {
         response: &mut Response,
     ) -> Result<()> {
         let root = self.ws.parent().unwrap().parent().unwrap();
-        if self
-            .access
-            .is_some_and(|access| !access.permits_start(root))
-        {
-            record.state = State::PolicyDenied;
-            return Ok(());
-        }
+        let spawn_guard = if let Some(access) = self.access {
+            // The child lock alone cannot exclude a change to its parent.
+            let guard = store::DirectoryLock::Shared.acquire(root)?;
+            if !access.permits_start(root) {
+                record.state = State::PolicyDenied;
+                return Ok(());
+            }
+            Some(guard)
+        } else {
+            None
+        };
         let (scope, broker) =
             match runtime::prepare(self.ws, self.cfg, crate::operator::Start::Unattended) {
                 Err(crate::Error::OperatorRequired) => {
@@ -997,6 +1001,7 @@ impl Job<'_> {
         let stop = runtime::batch::Stop::bind(self.ws, self.cfg)?;
         let emergency = std::cell::Cell::new(false);
         let control = api::Control {
+            spawn_guard,
             deadline: exec.deadline,
             limit: exec.limit,
             cancelled: &|| {

@@ -236,6 +236,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay profile status --files              inspect all approved managed destinations while stopped
   bay profile status --recovery [NUMBER]  count host-only repair copies or check one target
   bay profile repair PATH [-n | --confirm PLAN]  restore one approved managed file
+  bay operator start|settings {--public-key PEM | --disable} {-n | --confirm PLAN}
   bay rename NEW_NAME [-n | --confirm PLAN]    keep workspace UUID and history
   bay remap DIR|--clear [-n | --confirm PLAN]  change or remove only the Draft shortcut
   bay default --show                      which Bay would open from here? No launch
@@ -550,7 +551,7 @@ fn run(mut args: Vec<String>) -> Result<()> {
         | "checkpoint" | "wip" | "ancestry" | "restore" | "peer" | "sealed" | "policy"
         | "migrate" | "mode" | "manifest" | "task" | "recipe" | "clone" | "remap" | "exchange"
         | "entry" | "rename" | "config" | "profile" | "apply" | "absorb" | "undo" | "resolve"
-        | "export" | "observe" => dispatch(&root, args, bare),
+        | "operator" | "export" | "observe" => dispatch(&root, args, bare),
         _ => Err(clap::Error::raw(
             clap::error::ErrorKind::UnknownArgument,
             format!("invalid command or arguments for {cmd:?}; see bay --help\n"),
@@ -845,9 +846,10 @@ fn dispatch(root: &Path, mut args: Vec<String>, bare: bool) -> Result<()> {
         }
         "policy" => {
             let command = bay_broker::PolicyCommand::parse(&args)?;
-            if let Some(grant) = command.grant_approval() {
-                operator::grant(root, &ws, &cfg, grant)?;
-            }
+            let _guard = command
+                .grant_approval()
+                .map(|grant| operator::grant(root, &ws, &cfg, grant))
+                .transpose()?;
             Ok(command.run(&ws)?)
         }
         "status" if rest == ["--tab-label"] => {

@@ -2170,6 +2170,7 @@ pub(crate) fn stopped_at(
         "restore" => return restore(ws, &cfg, rest),
         "migrate" => return crate::migration::run(root, ws, &cfg, args),
         "mode" => return crate::migration::mode::run(root, ws, &cfg, args),
+        "operator" => return crate::operator::run(root, ws, &cfg, args),
         "manifest" if rest.is_empty() => return output(&crate::portable::manifest(ws, &cfg)?),
         "task" => return crate::task::run(root, &cfg, args),
         "recipe" => return crate::recipe::run(ws, &cfg, args),
