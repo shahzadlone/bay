@@ -2461,6 +2461,8 @@ Read `review.inventory` before confirming. `source` and `generation` identify th
 
 ```sh
 bay kit verify "$disk/demo.kit" --key "$keys/settings.key" --signer "$public"
+# If the kit lists standalone tools, check its companion recipe bundle:
+bay kit verify "$disk/demo.kit" --key "$keys/settings.key" --signer "$public" --bundle "$disk/toolkit"
 bay kit verify "$disk/demo.kit" --key "$keys/settings.key" --signer "$public" --show-profiles
 bay kit restore fresh "$disk/demo.kit" --key "$keys/settings.key" --signer "$public" -n
 bay kit restore fresh "$disk/demo.kit" --key "$keys/settings.key" --signer "$public" \
@@ -2468,6 +2470,14 @@ bay kit restore fresh "$disk/demo.kit" --key "$keys/settings.key" --signer "$pub
 bay plan fresh
 bay open fresh
 ```
+
+`--bundle` checks a complete `bay recipe --bundle` directory against
+the canonical `tools.toml` reconstructed from the signed kit. It checks
+the exact barrier and tool slots, not just the presence of binaries.
+Read `verified_bundle` for the manifest digest, unique executable count
+and bytes. Extra files, unsafe permissions, edited manifests and
+mismatched executables fail the check. Omit this flag for a kit with no
+standalone tools. No installation, launch or approval occurs.
 
 Install the exact approved image first when one is named. For staged tools, add `--artifacts "$disk/toolkit"` to both restore commands. Verification alone does not test local provider availability. Restore refuses missing or changed dependencies. Review the new name, proposed UUID, storage warning and changes. Do not reuse the export approval.
 

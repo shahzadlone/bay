@@ -67,6 +67,8 @@ enum Operation {
         input: Input,
         #[arg(long)]
         show_profiles: bool,
+        #[arg(long)]
+        bundle: Option<PathBuf>,
     },
     Restore {
         name: String,
@@ -309,7 +311,15 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
     };
     let mut opened = decode(root, &data, &input.signer)?;
     match opts.operation {
-        Operation::Verify { show_profiles, .. } => {
+        Operation::Verify {
+            show_profiles,
+            bundle,
+            ..
+        } => {
+            if let Some(dir) = bundle {
+                opened.review["verified_bundle"] =
+                    recipe::kit_bundle(&dir, &opened.kit.inventory.recipe)?;
+            }
             if show_profiles {
                 opened.review["approved_profiles"] = serde_json::to_value(&opened.kit.snapshots)?;
             }

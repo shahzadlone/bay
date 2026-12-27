@@ -405,6 +405,19 @@ pub(crate) fn verify_bundle(dir: &Path, expected: &str) -> Result<()> {
         bay_core::valid_digest(expected),
         "expected a SHA-256 manifest pin"
     );
+    actions::output(&check_bundle(dir, expected)?)
+}
+
+pub(super) fn kit_bundle(dir: &Path, recipe: &Recipe) -> Result<serde_json::Value> {
+    require!(
+        !recipe.tools.is_empty(),
+        "kit does not request host executables"
+    );
+    let expected = manifest_pin(&toml::to_string_pretty(recipe)?);
+    check_bundle(dir, &expected)
+}
+
+fn check_bundle(dir: &Path, expected: &str) -> Result<serde_json::Value> {
     store::private(dir)?;
     let directory = stamp(dir)?;
     let manifest = dir.join("tools.toml");
@@ -461,8 +474,8 @@ pub(crate) fn verify_bundle(dir: &Path, expected: &str) -> Result<()> {
         stamp(&manifest)? == original && stamp(dir)? == directory,
         "tool bundle changed during verification"
     );
-    actions::output(
-        &serde_json::json!({"manifest_sha256":expected,"verified_artifacts":files.len(),
+    Ok(
+        serde_json::json!({"manifest_sha256":expected,"verified_artifacts":files.len(),
         "artifact_bytes":bytes,"tools":recipe.tools}),
     )
 }

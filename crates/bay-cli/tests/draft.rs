@@ -5675,7 +5675,27 @@ fn configuration_kit_rebuilds_only_approved_settings_on_a_clean_host() {
     let inventory = fresh.json(&verify);
     assert_eq!(inventory["inventory"]["source"], id);
     assert!(!inventory.to_string().contains("approved-vimrc"));
-    let details = fresh.ok(&[&verify[..], &["--show-profiles"]].concat());
+    assert!(inventory.get("verified_bundle").is_none());
+    let paired = [&verify[..], &["--bundle", tools]].concat();
+    let matched = fresh.json(&paired);
+    assert_eq!(
+        matched["verified_bundle"]["manifest_sha256"],
+        bundle["review"]["manifest_sha256"]
+    );
+    assert_eq!(matched["verified_bundle"]["verified_artifacts"], 1);
+    assert!(!matched.to_string().contains("approved-vimrc"));
+    let dir = Path::new(tools);
+    let manifest = dir.join("tools.toml");
+    let text = read(&manifest);
+    fs::write(&manifest, text.replace("pi =", "omp =")).unwrap();
+    fresh.bad(&paired);
+    fs::write(&manifest, text).unwrap();
+    let artifact = dir.join(matched["verified_bundle"]["tools"]["pi"].as_str().unwrap());
+    let bytes = fs::read(&artifact).unwrap();
+    fs::write(&artifact, b"changed").unwrap();
+    fresh.bad(&paired);
+    fs::write(&artifact, bytes).unwrap();
+    let details = fresh.ok(&[&paired[..], &["--show-profiles"]].concat());
     assert!(details.contains("approved-vimrc"));
     for secret in ["private-vimrc", "login-canary", "example.org"] {
         assert!(!details.contains(secret));
