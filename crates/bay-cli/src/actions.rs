@@ -1621,10 +1621,10 @@ pub(crate) fn stopped_at(
     let recovering_settings = matches!(args, [cmd, op, ..] if cmd == "config" && op == "recover");
     let refreshing = matches!(args, [cmd, op, tail @ ..] if matches!(cmd.as_str(), "config" | "profile")
         && (op == "refresh" || (op == "status" && tail.is_empty())));
-    let exporting = args == ["config", "explain", "--preferences"];
+    let explaining = matches!(args, [cmd, op, ..] if cmd == "config" && op == "explain");
     let lock = if recovering_settings || refreshing {
         runtime::settings(ws, recovering_settings)
-    } else if inspecting || bounded_history || managed || exporting || rollback {
+    } else if inspecting || bounded_history || managed || explaining || rollback {
         runtime::inspect_stopped(ws)
     } else if saved_only {
         runtime::offline_history(ws)
@@ -1647,7 +1647,7 @@ pub(crate) fn stopped_at(
         generation.is_none_or(|g| g == cfg.generation),
         "Workspace changed; review again"
     );
-    if exporting || inventory || rollback {
+    if explaining || inventory || rollback {
         runtime::require_custody(ws)?;
     }
     if rollback {

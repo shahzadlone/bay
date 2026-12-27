@@ -4719,6 +4719,40 @@ fn checkpoint_review_resolves_presets_and_replaces_write_triggers() {
 }
 
 #[test]
+fn settings_explanations_leave_interrupted_work_and_stale_socket_intact() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let socket = ws.join("control.sock");
+    drop(std::os::unix::net::UnixListener::bind(&socket).unwrap());
+    for args in [
+        &["config", "explain"][..],
+        &["config", "explain", "--sources"],
+        &["config", "explain", "checkpoints.retain"],
+        &["config", "explain", "entry"],
+    ] {
+        f.ok(args);
+        assert!(socket.exists());
+        for marker in [
+            "history/capture",
+            "history/restore-stage",
+            "migrating",
+            "transfer.hold",
+            "updating",
+            "machine.json",
+        ] {
+            let path = ws.join(marker);
+            fs::write(&path, "unsettled").unwrap();
+            f.bad(args);
+            assert_eq!(read(&path), "unsettled");
+            assert!(socket.exists());
+            fs::remove_file(path).unwrap();
+        }
+    }
+    f.bad(&["config", "explain", "--invalid"]);
+    assert!(socket.exists());
+}
+
+#[test]
 fn rebuilt_preferences_keep_approved_defaults_without_reusing_a_broken_candidate() {
     let f = Fixture::new();
     let ws = f.enroll();
@@ -8833,6 +8867,14 @@ fn live_history_can_be_extracted_elsewhere_after_directory_loss() {
     assert_eq!(read(&moved.join("hello")), "last save");
     let review = base.join("review");
     fs::remove_dir_all(&moved).unwrap();
+    let approved = f.ok(&["config", "explain", "--id", &id]);
+    let lock: toml::Table = toml::from_str(&approved).unwrap();
+    assert_eq!(lock["workspace"]["mode"].as_str(), Some("original"));
+    assert_eq!(
+        f.json(&["config", "explain", "entry", "--id", &id])["id"],
+        id
+    );
+    f.bad(&["config", "refresh", "-n", "--id", &id]);
     assert_eq!(f.json(&["checkpoint", "list", "--id", &id])[0]["id"], point);
     assert_eq!(
         f.json(&["checkpoint", "verify", "--all", "--id", &id])["verified_points"],

@@ -908,6 +908,13 @@ For example, `bay config explain lifecycle.empty_grace_seconds` shows the delay 
 
 `migration_required` compares the **current proposal** to the approved barrier and image, not the hypothetical fallback. If true, the proposal is shown without validating it for launch. A shell at the project root uses `/bin/sh` on either VM and `/bin/bash -i` on Process, Container or gVisor. In a microVM, manual entry (`none`) and a shell configured with a subdirectory use `/bin/sh -i`. Removing only `[entry]` keeps the proposed barrier.
 
+**Missing Live folder?** Use `bay config explain --id UUID` to inspect
+approved settings on a stopped Bay even if the original was moved or
+replaced. This does not authorize a replacement folder. Explanations
+do not settle interrupted operations or remove a stale terminal socket.
+Finish pending recovery first. Refresh still requires the approved
+Live directory.
+
 **Lost or damaged `bay.toml`?** On the host, stop the Bay. Save its
 approved settings to a **new private file outside the workspace**:
 
