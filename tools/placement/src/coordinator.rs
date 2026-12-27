@@ -144,7 +144,7 @@ pub(super) async fn run(wire: &mut Wire<impl Hosted>, job: Job) -> Result<()> {
     }
     // Reconstruct the terminal state from disk before the next reply.
     let expected = assignment.result.take().ok_or(Error::Protocol)?;
-    assignment.result = Some(crate::decision::interrupt(expected).await?);
+    assignment.result = Some(crate::decision::interrupt(job, expected).await?);
     let Reply::Cached(replay) = wire.ask(dispatch).await? else {
         return Err(Error::Protocol);
     };

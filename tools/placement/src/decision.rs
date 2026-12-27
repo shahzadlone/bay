@@ -13,8 +13,8 @@ fn valid(grade: Grade, job: Job) -> bool {
         && grade.passed == CASES.map(|(value, estimate)| value.isqrt() == estimate)
 }
 
-fn commit(root: &Path, grade: Grade) -> Result<()> {
-    if !valid(grade, grade.lease.job) {
+fn commit(root: &Path, job: Job, grade: Grade) -> Result<()> {
+    if !valid(grade, job) {
         return Err(Error::Protocol);
     }
     let temp = tempfile::NamedTempFile::new_in(root)?;
@@ -36,17 +36,27 @@ fn recover(root: &Path, job: Job) -> Result<Grade> {
     Ok(recorded)
 }
 
+fn write_decision(root: &Path, mut input: impl Read) -> Result<()> {
+    let mut job = [0; 32];
+    input.read_exact(&mut job)?;
+    let mut header = [0; 2];
+    input.read_exact(&mut header)?;
+    let mut frame = [0; MAX_FRAME];
+    let body = link::body(header, &mut frame)?;
+    input.read_exact(body)?;
+    if input.read(&mut [0])? != 0 {
+        return Err(Error::Protocol);
+    }
+    commit(root, job, serde_json::from_slice(body)?)
+}
+
 pub(super) fn writer() -> Result<()> {
-    let mut input = io::stdin().lock();
-    let grade = serde_json::Deserializer::from_reader(&mut input)
-        .into_iter::<Grade>()
-        .next()
-        .ok_or(Error::Protocol)??;
-    commit(Path::new("."), grade)?;
+    write_decision(Path::new("."), io::stdin().lock())?;
     // Fault injection barrier, not a reply to the worker or evaluator.
     io::stdout().write_all(b"!")?;
     io::stdout().flush()?;
-    input.read_exact(&mut [0])?;
+    // Input is closed before commit. Never leave an orphan parked forever.
+    std::thread::sleep(crate::LEASE);
     Err(Error::Protocol)
 }
 
@@ -62,11 +72,15 @@ pub(super) fn reader() -> Result<()> {
     Ok(())
 }
 
-pub(super) async fn interrupt(grade: Grade) -> Result<Grade> {
+pub(super) async fn interrupt(job: Job, grade: Grade) -> Result<Grade> {
+    let mut frame = [0; MAX_FRAME];
+    let len = link::encode(&grade, &mut frame)?;
     let mut child = crate::child::Helper::spawn("decide")?;
     let mut mark = [0];
     tokio::time::timeout(crate::LEASE, async {
-        child.send(&serde_json::to_vec(&grade)?).await?;
+        child.send(&job).await?;
+        child.send(&frame[..len]).await?;
+        child.close_input();
         child.receive(&mut mark).await
     })
     .await??;
@@ -77,7 +91,7 @@ pub(super) async fn interrupt(grade: Grade) -> Result<Grade> {
     // The replacement sees the job pin, not a copy of the original result.
     let reader = crate::child::Helper::spawn("verify")?;
     tokio::time::timeout(crate::LEASE, async {
-        reader.send(&grade.lease.job).await?;
+        reader.send(&job).await?;
         let mut header = [0; 2];
         reader.receive(&mut header).await?;
         let mut frame = [0; MAX_FRAME];
@@ -99,6 +113,42 @@ mod tests {
     use crate::Lease;
 
     #[test]
+    fn only_one_complete_frame_for_the_assigned_job_can_publish() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let job = [255; 32];
+        let grade = Grade {
+            lease: Lease { job, epoch: 2 },
+            passed: [true, true, false, true],
+        };
+        let mut frame = [0; MAX_FRAME];
+        let len = link::encode(&grade, &mut frame).unwrap();
+        let input = [job.as_slice(), &frame[..len]].concat();
+        for n in 0..input.len() {
+            assert!(write_decision(root, &input[..n]).is_err());
+        }
+        let mut wrong = input.clone();
+        wrong[0] = 1;
+        let mut extra = serde_json::to_value(grade).unwrap();
+        extra["extra"] = true.into();
+        let mut buf = [0; MAX_FRAME];
+        let size = link::encode(&extra, &mut buf).unwrap();
+        for invalid in [
+            wrong,
+            [job.as_slice(), &[0, 0]].concat(),
+            [job.as_slice(), &[255, 255]].concat(),
+            [job.as_slice(), &buf[..size]].concat(),
+            [input.as_slice(), &frame[..len]].concat(),
+        ] {
+            assert!(write_decision(root, &invalid[..]).is_err());
+        }
+        assert!(!root.join("decision").exists());
+        write_decision(root, &input[..]).unwrap();
+        assert!(write_decision(root, &input[..]).is_err());
+        assert_eq!(recover(root, job).unwrap(), grade);
+    }
+
+    #[test]
     fn committed_evidence_cannot_be_replaced_or_rebound() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
@@ -111,10 +161,10 @@ mod tests {
         };
         let job = grade.lease.job;
         assert!(recover(root, job).is_err());
-        commit(root, grade).unwrap();
+        commit(root, job, grade).unwrap();
         let mut other = grade;
         other.lease.job = [2; 32];
-        assert!(commit(root, other).is_err());
+        assert!(commit(root, other.lease.job, other).is_err());
         assert!(recover(root, other.lease.job).is_err());
         assert_eq!(recover(root, job).unwrap(), grade);
         let path = root.join("decision");
@@ -129,7 +179,7 @@ mod tests {
             },
         ] {
             std::fs::remove_file(&path).unwrap();
-            assert!(commit(root, invalid).is_err());
+            assert!(commit(root, job, invalid).is_err());
             assert!(!path.exists());
             let file = tempfile::NamedTempFile::new_in(root).unwrap();
             serde_json::to_writer(file.as_file(), &invalid).unwrap();

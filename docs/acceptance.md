@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**X4 · Placement decision writer (Partial).** Linux lab debug
+`79803436d7910266fa17b59c6e1028a75dbb13b44c6a236e4fa0d9f086bc7135`.
+In `tools/placement`, `cargo test --locked --offline --features vm-lab`
+passed 14 cases, including every truncated prefix, an oversized frame,
+different job, duplicate decision and pipe close before acknowledgment.
+Clippy and Dylint passed. Local helper tests only. Repeat the guarded
+pair before relying on this build; independent devices remain unqualified.
+
 **X1 · Peer pause verification (Partial).** Linux debug
 `1879a73abc0e2a04706a83aeeec5b29eaf3c0fef2bf12a7e8e3b590a198dd164`.
 67 peer cases including the PINC/Vera pair, two host file acceptance

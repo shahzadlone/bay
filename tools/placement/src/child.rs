@@ -47,6 +47,10 @@ impl Helper {
         }
     }
 
+    pub(super) fn close_input(&mut self) {
+        self.input.take();
+    }
+
     pub(super) async fn receive(&self, mut bytes: &mut [u8]) -> Result<()> {
         while !bytes.is_empty() {
             self.output.readable().await?;
@@ -91,6 +95,26 @@ impl Drop for Helper {
 mod tests {
     use super::*;
     use tokio::time::timeout;
+
+    #[test]
+    fn closing_the_request_pipe_preserves_the_reply_and_interrupt_barrier() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let mut helper=Helper::start(Command::new("sh").args(["-c", "read -r line || exit 1; if read -r extra; then exit 1; fi; printf '%s' \"$line\"; exec sleep 3"])).unwrap();
+            timeout(Duration::from_secs(1),async {
+                helper.send(b"done\n").await.unwrap();
+                helper.close_input();
+                assert!(matches!(helper.send(b"again").await,Err(Error::Protocol)));
+                let mut reply=[0;4];
+                helper.receive(&mut reply).await.unwrap();
+                assert_eq!(&reply,b"done");
+                helper.interrupt().unwrap();
+            }).await.unwrap();
+        });
+    }
 
     #[test]
     fn partial_frame_and_stalled_exit_yield_to_the_supervisor() {

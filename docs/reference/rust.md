@@ -4556,7 +4556,10 @@ One guest offers a fixed arithmetic grade to the other over mutually pinned PINC
 
 Both guest binaries must speak placement lab version 2. After killing
 the decision writer, the supervisor starts a new verifier with just the
-job pin. That process reads the private journal, checks the job and
+job pin. The writer requires the supervisor's original job pin and one
+complete bounded result frame before saving a decision. Truncation,
+a second frame or a different job prevents publication.
+The verifier reads the private journal, checks the job and
 second epoch, and computes the expected outcomes independently. The
 supervisor compares the returned record with the accepted result. This
 does not recover a lost supervisor, peer identity or running lease.
