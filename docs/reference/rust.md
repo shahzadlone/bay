@@ -1201,7 +1201,23 @@ Zero shortfall does not reserve space or account for allocation rounding,
 filesystem metadata, quotas, permissions or free inodes. `same_filesystem`
 is not a test of backup independence. No journal, ID or output is created.
 Use an independently saved `--sha256` to identify the intended backup.
-For existing transfers use `--resume ID --inspect` instead.
+For existing transfers use `--resume ID --inspect` to read current progress,
+or `--resume ID -n` to preview the next step with the same limits you
+intend to use. For example:
+
+```sh
+bay transfer --key "$lab/key" --out "$lab/second.bay" --resume TRANSFER_ID -n --max-chunks 2 "$lab/demo.bay"
+```
+
+`resume_preview` separates verified `current` progress from proposed
+`invocation_bytes`. A matched partial chunk reduces the write estimate,
+not the verified count. `remaining_growth_bytes` covers the entire
+remaining payload, excluding the journal already on disk. `shortfall_bytes`
+checks that growth plus reserve when a step is allowed. `would_publish`
+means the step reaches publication **if successful**, even with zero
+writes for an already staged file. A completed copy or exhausted ceiling
+does not publish. Cancellation returns its existing status. The preview
+does not repair, copy or publish. Repeat any original `--sha256` pin.
 
 `--max-chunks` counts additional 1 MiB chunks. `--bytes-per-second 4194304` limits new ciphertext writes to 4 MiB/s for this invocation, not reads, verification, metadata or other transfers. Repeat the flag to keep the limit on resume. Omit it for unrestricted copying.
 

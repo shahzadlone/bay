@@ -158,6 +158,15 @@ fn pinned_transfer_rejects_changed_or_missing_receipt_and_preserves_publication(
     );
     assert!(!f.out.exists());
     let args = ["--resume", &id, "--sha256", &pin];
+    assert!(f.options(&["--resume", &id, "-n"]).is_err());
+    assert!(
+        f.options(&["--resume", &id, "-n", "--sha256", &wrong])
+            .is_err()
+    );
+    let preview = f.options(&[&args[..], &["-n"]].concat())?;
+    assert_eq!(preview["current"]["phase"], "paused");
+    assert_eq!(preview["invocation_bytes"], bytes.len() - MIB);
+    assert!(!f.out.exists());
     let result = f.options(&args)?;
     assert_eq!(result["phase"], "complete");
     assert_eq!(result["reused_bytes"], MIB);
@@ -200,6 +209,8 @@ fn cancellation_is_terminal_even_across_a_cut_before_space_reclamation() -> Resu
         if cut {
             fs::rename(&payload, &retired)?;
             assert_eq!(f.inspect(id)?["phase"], "cancelling");
+            assert_eq!(f.options(&["--resume", id, "-n"])?, f.inspect(id)?);
+            assert_eq!(retired.metadata()?.len(), MIB as u64);
             assert_eq!(f.copy(Some(id), "1")?["phase"], "cancelling");
             assert_eq!(retired.metadata()?.len(), MIB as u64);
         }
@@ -481,6 +492,65 @@ fn transfer_refuses_wrong_generation_target_key_and_collisions() -> Result<()> {
     assert!(matches!(f.copy(Some(id), "1"), Err(Error::Transfer)));
     assert_eq!(payload.metadata()?.len(), MIB as u64);
     assert!(!f.out.exists());
+    Ok(())
+}
+
+#[test]
+fn preview_resume_distinguishes_writes_publication_and_terminal_receipts() -> Result<()> {
+    let f = Fixture::new(2 * MIB)?;
+    let paused = f.copy(None, "1")?;
+    let id = paused["transfer_id"].as_str().unwrap();
+    let preview = |limit| {
+        f.options(&[
+            "--resume",
+            id,
+            "-n",
+            "--through-chunk",
+            limit,
+            "--bytes-per-second",
+            "1000",
+        ])
+    };
+    let payload = f.stage(id).join("payload");
+    let wire = fs::read(&f.source)?;
+    let file = File::options().write(true).open(&payload)?;
+    file.write_all_at(&[wire[MIB] ^ 1], MIB as u64)?;
+    assert!(matches!(preview("2"), Err(Error::Chunk)));
+    assert_eq!(preview("1")?["invocation_bytes"], 0);
+    file.write_all_at(&wire[MIB..MIB + 13], MIB as u64)?;
+    let partial = preview("2")?;
+    assert_eq!(partial["current"], f.inspect(id)?);
+    assert_eq!(partial["would_publish"], false);
+    assert_eq!(partial["invocation_bytes"], MIB - 13);
+    assert_eq!(partial["minimum_write_ms"], MIB - 13);
+    assert_eq!(partial["remaining_growth_bytes"], wire.len() - MIB - 13);
+    assert_eq!(file.metadata()?.len(), (MIB + 13) as u64);
+    let step = f.options(&["--resume", id, "-n", "--max-chunks", "1"])?;
+    assert_eq!(
+        step["invocation_bytes"],
+        f.copy(Some(id), "1")?["copied_bytes"]
+    );
+    assert_eq!(preview("3")?["would_publish"], true);
+    file.write_all_at(&wire[2 * MIB..], (2 * MIB) as u64)?;
+    assert_eq!(preview("2")?["would_publish"], false);
+    let staged = preview("3")?;
+    assert_eq!(staged["current"]["phase"], "staged");
+    assert_eq!(staged["invocation_bytes"], 0);
+    assert_eq!(staged["would_publish"], true);
+    assert!(!f.out.exists());
+    f.copy(Some(id), "1")?;
+    assert_eq!(preview("3")?["would_publish"], false);
+    assert_eq!(preview("3")?["current"]["phase"], "complete");
+    assert_eq!(fs::read(&f.out)?, wire);
+    let other = Fixture::new(MIB)?;
+    let begin = other.copy(None, "1")?;
+    let cancelled = begin["transfer_id"].as_str().unwrap();
+    other.options(&["--resume", cancelled, "--cancel"])?;
+    assert_eq!(
+        other.options(&["--resume", cancelled, "-n"])?["phase"],
+        "cancelled"
+    );
+    assert!(!other.out.exists());
     Ok(())
 }
 

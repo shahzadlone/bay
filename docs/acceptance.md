@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**W7 · Preview continuation (Partial).** Debug host
+`b124eb0aed2e40258d4590ccdfc7d64557f1318ec342c004ff07a0fffeb20682`:
+21 transfer cases, two adapter tests and transfer/CLI Clippy and Dylint
+passed. Three focused cases reran with extra pin and cancellation checks.
+A torn 13-byte suffix reduced the next MiB write by exactly 13 bytes.
+Wrong and missing pins failed. Preview distinguished paused, staged,
+completed, cancelling and cancelled copies without publishing or reclaiming
+the payload. This is a local estimate, not a reservation or custody change.
+
 **D5 · Quarantine guidance (Partial).** Debug host
 `2ae3b3fc55a931dc73821f69baaa18d33b1ab2b84ac9a38034692f22ce089d68`:
 nine Draft tests, CLI/history Clippy/Dylint and the `rust-palette.py` trash PTY

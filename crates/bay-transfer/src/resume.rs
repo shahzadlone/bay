@@ -31,8 +31,8 @@ pub(super) struct Args {
     /// Pin the exact encrypted backup. Repeat this digest on every invocation.
     #[arg(long)]
     sha256: Option<String>,
-    /// Authenticate a new copy and show size, reserve and pacing without writing.
-    #[arg(short = 'n', long, conflicts_with_all = ["begin", "resume", "cancel", "repair", "inspect"])]
+    /// Preview a new copy or an existing Resume without writing or publishing.
+    #[arg(short = 'n', long, conflicts_with_all = ["begin", "cancel", "repair", "inspect"])]
     dry_run: bool,
     /// Retire this unpublished copy and release its payload space.
     #[arg(long, requires = "resume", conflicts_with_all = ["inspect","repair","max_chunks","bytes_per_second"])]
@@ -503,7 +503,7 @@ impl Stage {
 
     // Never write a source range until its full chunk has authenticated.
     // A cut during repair is still detectable against the original manifest.
-    fn fetch(
+    fn authenticate(
         &self,
         source: &File,
         offset: u64,
@@ -530,6 +530,19 @@ impl Stage {
         } else {
             partial
         };
+        Ok(keep)
+    }
+
+    fn fetch(
+        &self,
+        source: &File,
+        offset: u64,
+        partial: usize,
+        buf: &mut [u8],
+        args: &Args,
+    ) -> Result<usize> {
+        let keep = self.authenticate(source, offset, partial, buf, args)?;
+        let digest = self.chunks[(offset / CHUNK) as usize];
         let suffix = &buf[keep..];
         let mut pos = offset + keep as u64;
         if let Some(rate) = args.bytes_per_second {
@@ -602,7 +615,7 @@ impl Stage {
 
     // A fresh reader may see a previous process's writes in the page cache,
     // or a publication rename that has not reached both directories yet.
-    fn observe(self, plan: &Plan, args: &Args, key: &[u8; 32]) -> Result<Progress> {
+    fn observe(&mut self, plan: &Plan, args: &Args, key: &[u8; 32]) -> Result<Progress> {
         if self.published {
             self.sync_publication(plan)?;
         } else {
@@ -611,7 +624,7 @@ impl Stage {
         self.inspect(plan, args, key)
     }
 
-    fn inspect(mut self, plan: &Plan, args: &Args, key: &[u8; 32]) -> Result<Progress> {
+    fn inspect(&mut self, plan: &Plan, args: &Args, key: &[u8; 32]) -> Result<Progress> {
         let meta = self.payload.metadata()?;
         let present = meta.len();
         if present > plan.size || (self.published && present != plan.size) {
@@ -724,6 +737,17 @@ impl Stage {
 #[serde(untagged)]
 pub(super) enum Outcome {
     Progress(Progress),
+    ResumePreview {
+        phase: &'static str,
+        current: Progress,
+        invocation_bytes: u64,
+        remaining_growth_bytes: u64,
+        minimum_write_ms: Option<u64>,
+        available_bytes: u64,
+        reserve_bytes: u64,
+        shortfall_bytes: u64,
+        would_publish: bool,
+    },
     Preview {
         phase: &'static str,
         backup_sha256: String,
@@ -737,6 +761,82 @@ pub(super) enum Outcome {
         shortfall_bytes: u64,
         same_filesystem: bool,
     },
+}
+
+fn pacing(args: &Args, bytes: u64) -> Result<Option<u64>> {
+    args.bytes_per_second
+        .map(|rate| (u128::from(bytes) * 1000).div_ceil(u128::from(rate.get())))
+        .map(u64::try_from)
+        .transpose()
+        .map_err(|_| Error::StreamLimit)
+}
+
+fn preview_resume(plan: &Plan<'_>, args: &Args, key: &[u8; 32]) -> Result<Outcome> {
+    let mut stage = Stage::resume(plan, key, true)?;
+    if stage.cancelled {
+        return stage.retire(plan, args, key).map(Outcome::Progress);
+    }
+    let before = stage.payload.metadata()?;
+    let current = stage.observe(plan, args, key)?;
+    stage.check_name(&before, plan)?;
+    let present = before.len();
+    let admitted = !stage.published
+        && args
+            .through_chunk
+            .is_none_or(|limit| required_chunk(present, plan.size) <= limit.get());
+    let ceiling = args
+        .through_chunk
+        .map(NonZeroU64::get)
+        .or_else(|| {
+            args.max_chunks
+                .map(|n| current.verified_chunks.saturating_add(n.get()))
+        })
+        .unwrap_or(u64::MAX);
+    let end = if admitted {
+        plan.size.min(ceiling.saturating_mul(CHUNK))
+    } else {
+        present
+    };
+    // Authenticate exactly the source ranges the proposed step would use.
+    // A torn suffix reduces the write estimate only after matching its source.
+    if end > present {
+        let mut offset = current.verified_bytes;
+        let mut buf = vec![0; CHUNK.min(end - offset) as usize];
+        while offset < end {
+            let len = CHUNK.min(end - offset);
+            stage.authenticate(
+                &plan.source,
+                offset,
+                present.saturating_sub(offset) as usize,
+                &mut buf[..len as usize],
+                args,
+            )?;
+            offset += len;
+        }
+    }
+    stage.recheck(plan, args, key)?;
+    stage.check_name(&before, plan)?;
+    if !stage.published {
+        plan.out.require_new()?;
+    }
+    let available_bytes = storage::available(plan.out.path().parent().ok_or(Error::Output)?)?;
+    let remaining_growth_bytes = plan.size - present;
+    let invocation_bytes = end - present;
+    Ok(Outcome::ResumePreview {
+        phase: "resume_preview",
+        current,
+        invocation_bytes,
+        remaining_growth_bytes,
+        minimum_write_ms: pacing(args, invocation_bytes)?,
+        available_bytes,
+        reserve_bytes: storage::RESERVE,
+        shortfall_bytes: if admitted {
+            storage::shortfall(available_bytes, remaining_growth_bytes)?
+        } else {
+            0
+        },
+        would_publish: admitted && end == plan.size,
+    })
 }
 
 fn preview(plan: Plan<'_>, args: &Args, key: &[u8; 32]) -> Result<Outcome> {
@@ -769,12 +869,7 @@ fn preview(plan: Plan<'_>, args: &Args, key: &[u8; 32]) -> Result<Outcome> {
     let limit = args.max_chunks.or(args.through_chunk);
     let invocation_bytes =
         limit.map_or(plan.size, |n| plan.size.min(n.get().saturating_mul(CHUNK)));
-    let minimum_write_ms = args
-        .bytes_per_second
-        .map(|rate| (u128::from(invocation_bytes) * 1000).div_ceil(u128::from(rate.get())))
-        .map(u64::try_from)
-        .transpose()
-        .map_err(|_| Error::StreamLimit)?;
+    let minimum_write_ms = pacing(args, invocation_bytes)?;
     Ok(Outcome::Preview {
         phase: "preview",
         backup_sha256,
@@ -794,6 +889,9 @@ pub(super) fn transfer(root: &Path, args: &Args) -> Result<Outcome> {
     let key = storage::key(&args.key)?;
     let plan = Plan::new(root, args)?;
     if args.dry_run {
+        if args.resume.is_some() {
+            return preview_resume(&plan, args, &key);
+        }
         return preview(plan, args, &key);
     }
     copy(root, args, &key, plan).map(Outcome::Progress)
@@ -801,7 +899,7 @@ pub(super) fn transfer(root: &Path, args: &Args) -> Result<Outcome> {
 
 fn copy(root: &Path, args: &Args, key: &[u8; 32], plan: Plan<'_>) -> Result<Progress> {
     let observe = args.inspect || (args.begin.is_some() && plan.stage.try_exists()?);
-    let stage = if args.resume.is_some() || observe {
+    let mut stage = if args.resume.is_some() || observe {
         Stage::resume(&plan, key, observe)?
     } else {
         Stage::begin(root, args, &plan, key)?
