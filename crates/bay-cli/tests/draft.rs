@@ -416,6 +416,13 @@ fn git_counts_distinguish_dirty_from_unpushed_without_disclosing_refs() {
     };
     let review = || f.json(&["list", "--git-review", "--json"]);
     assert_eq!(review(), serde_json::json!([]));
+    let desktop = |flagged: bool| {
+        let snapshot = f.json(&["desktop", "snapshot", "--git"]);
+        let row = &snapshot["rows"][0];
+        assert_eq!(row["attention"], flagged, "{row}");
+        assert!(!row.to_string().contains("private-"));
+    };
+    desktop(false);
     let observe = || {
         f.ok(&["observe", "--git"]);
         f.json(&["catalog", "query", "--json"])["observations"][0]["git"].clone()
@@ -437,6 +444,7 @@ fn git_counts_distinguish_dirty_from_unpushed_without_disclosing_refs() {
     git(&["add", "."]);
     git(&["commit", "--allow-empty", "-qm", "base"]);
     assert_eq!(review()[0]["git_report"]["tracking"], "no-upstream");
+    desktop(true);
     assert_eq!(
         observe(),
         serde_json::json!({"state":"repo","dirty_paths":0,"tracking":null})
@@ -453,19 +461,33 @@ fn git_counts_distinguish_dirty_from_unpushed_without_disclosing_refs() {
     git(&["update-ref", "refs/remotes/origin/private-ref", "HEAD"]);
     git(&["branch", "-u", "origin/private-ref"]);
     assert_eq!(review(), serde_json::json!([]));
+    desktop(false);
+    let prefs = ws.join("bay.toml");
+    let previous = read(&prefs);
+    fs::write(&prefs, format!("{previous}\n[invalid\n")).unwrap();
+    desktop(true);
+    fs::write(&prefs, previous).unwrap();
+    desktop(false);
     observe();
     assert_eq!(recorded()["observations"], serde_json::json!([]));
     fs::write(project.join("hello"), "dirty only").unwrap();
     assert_eq!(review()[0]["git_report"]["dirty"], 1);
+    desktop(true);
+    assert_eq!(
+        f.json(&["desktop", "snapshot"])["rows"][0]["attention"],
+        false
+    );
     assert_eq!(recorded()["observations"], serde_json::json!([]));
     observe();
     assert_eq!(recorded()["observations"][0]["git"]["dirty_paths"], 1);
     git(&["restore", "hello"]);
     git(&["commit", "--allow-empty", "-qm", "ahead"]);
     assert!(f.ok(&["list", "--git-review"]).contains("1 ahead"));
+    desktop(true);
     git(&["update-ref", "refs/remotes/origin/private-ref", "HEAD"]);
     git(&["reset", "--soft", "HEAD^"]);
     assert_eq!(review()[0]["git_report"]["behind"], 1);
+    desktop(true);
     observe();
     assert_eq!(
         recorded()["observations"][0]["git"]["tracking"]["behind"],
@@ -479,6 +501,7 @@ fn git_counts_distinguish_dirty_from_unpushed_without_disclosing_refs() {
     assert_eq!(observe()["tracking"]["ahead"], 1);
     assert_eq!(recorded()["observations"][0]["git"]["tracking"]["ahead"], 1);
     fs::write(project.join("private-path"), "changed").unwrap();
+    desktop(true);
     let list = f.json(&["list", "--git", "--json"]);
     for row in [&list[0], &f.json(&["status", "--git", "--json"])] {
         let report = &row["git_report"];
@@ -842,6 +865,8 @@ fn git_observation_never_labels_a_held_or_recovering_tree_as_current() {
             assert!(indicator.contains("settings interrupted"));
         }
         assert_eq!(f.json(&["list", "--json", "--git"])[0]["git"], "unknown");
+        let desktop = f.json(&["desktop", "snapshot", "--git"]);
+        assert_eq!(desktop["rows"][0]["attention"], true, "{marker}: {desktop}");
         assert_eq!(
             f.json(&["list", "--json", "--git-review"])[0]["git"],
             "unknown"

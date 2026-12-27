@@ -514,10 +514,6 @@ fn annotate_git(row: &mut Value, (label, at): Observation) {
     row["git_observed_at"] = at.into();
 }
 
-fn git_observation(root: &Path, row: &Value) -> Observation {
-    observe(root, row).unwrap_or_else(|_| ("unknown".into(), None))
-}
-
 fn observe(root: &Path, row: &Value) -> Result<Observation> {
     git_report(root, row).map(git_label)
 }

@@ -1,6 +1,6 @@
 //! Only display data crosses this pipe. In particular never send a serialized
 //! dashboard row, configuration, checkpoint label, error or workload text.
-use super::{current, git_observation, local, preference_state};
+use super::{current, git_label, git_report, local, needs_review, preference_state};
 use crate::{Error, Result, config, resource_view, resources::State, runtime, store};
 use bay_inspector_model::{MAX_ROWS, Row, Snapshot};
 use std::{
@@ -181,7 +181,12 @@ fn project(root: &Path, ws: &Path, owner: &str, observation: Observation) -> Res
         }
         history(ws, &mut row);
         if matches!(observation, Observation::Git) {
-            row.git = git_observation(root, &local).0;
+            let report = git_report(root, &local);
+            row.attention |= needs_review(&report);
+            row.git = match report {
+                Ok(result) => git_label(result).0,
+                Err(_) => "unknown".into(),
+            };
         }
     }
     current(root, &local)?;

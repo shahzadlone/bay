@@ -2878,6 +2878,12 @@ bay policy revoke local
 
 `bay desktop snapshot` reads the Rust registry once. Add `--git` for a local Git check, not a fetch. Pipe the result directly to **one** inspector. These experimental clients are separate from the CLI and the preview kit. Neither is required for `bay -i`.
 
+With `--git`, **Needs attention** includes the same cases as
+`bay list --git-review`: local edits, ahead or behind commits, missing
+tracking or uncertain results. A plain folder does not raise a Git flag.
+Without `--git`, **No flags** says nothing about uncommitted or unpushed
+work. Check the Git line before closing a project.
+
 ```sh
 # From the checkout. Build only the client you want.
 cargo +1.100.0 build --locked --manifest-path tools/inspector/Cargo.toml -p bay-inspector-iced

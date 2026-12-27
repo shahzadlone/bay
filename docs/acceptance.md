@@ -6,6 +6,16 @@
 
 ## Development checks outside the frozen kit
 
+**W4e · Git attention (Partial).** Linux debug
+`7359b8d13340b63d472ffc8fbbbf9024df53131dd5a689e31f5df5d3b7b0a8a6`.
+Pipe `desktop snapshot --git` from a disposable stopped Draft containing
+one untracked file in a new repository to each Linux prototype. Both
+Iced and WebKit displayed **Needs attention** under isolated Xvfb (OCR).
+The document portal lacked FUSE; no file actions were tested. Five
+collector and CLI cases covered clean tracking, missing upstream,
+dirty, ahead, behind, inaccessible status, settings and redaction.
+Watch still skips Git. No remote fetch or non-Linux claim.
+
 **W2 · Repair copy provenance (Partial).** Linux debug
 `0b5e2c6b547c53d5c3fa54f58a560297a45f3b9050c19672e4979ad2f706736a`.
 Two `bay-profiles` repair cases and four CLI Draft cases passed.
