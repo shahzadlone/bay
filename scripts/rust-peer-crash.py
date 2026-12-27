@@ -12,6 +12,8 @@ CUTS = {
     'before-swap': 'bay_history::store::Store::swap',
     'after-swap': 'bay_history::store::Store::finish_exchange',
     'before-ack': 'bay_peers::store::Store::commit',
+    'lost-output': None,
+    'lost-after-undo': 'bay_peers::store::Store::commit',
 }
 
 
@@ -68,6 +70,32 @@ ttl_seconds = 300
     accept = ('peer', '--id', receiver, 'accept-file', sender, ticket)
     review = read(*accept, '-n')
     assert bytes.fromhex(review['hex']) == payload
+    assert 'undo_preview' not in review
+    if cut == 'lost-output':
+        history = state / 'workspaces' / receiver / 'history'
+        origin = read('checkpoint', 'list', '--id', receiver)[0]
+        manifest = history / 'manifests' / origin['manifest_sha256']
+        held = base / 'held'
+        manifest.rename(held)
+        confirm = [bay, *accept, '--confirm', review['plan_id']]
+        denied = subprocess.run(confirm, cwd=source, env=env, capture_output=True, timeout=10)
+        assert denied.returncode > 0 and not incoming.exists() and not (history / 'capture').exists()
+        held.rename(manifest)
+        with open('/dev/full', 'wb') as out:
+            lost = subprocess.run(confirm, cwd=source, env=env, stdout=out, stderr=subprocess.PIPE,
+                                  text=True, timeout=10)
+        records = read('checkpoint', 'receipts', '--id', receiver)
+        assert len(records) == 1 and lost.returncode == 1 and incoming.read_bytes() == payload
+        preview = f"bay restore --undo {records[0]['id']} -n --id {receiver}"
+        assert preview in lost.stderr and 'Receipt acknowledged' in lost.stderr, lost.stderr
+        assert ('Reopen the replaced host folder' in lost.stderr) == live
+        assert 'approved' not in lost.stderr and 'share/report' not in lost.stderr
+        assert payload.hex()[:16] not in lost.stderr
+        plan = read(*preview.split()[1:])
+        run('restore', '--id', receiver, '--undo', records[0]['id'], '--confirm', plan['plan_id'])
+        assert not incoming.exists() and (project / 'other').read_bytes() == b'keep'
+        print('Live' if live else 'Draft', cut, 'recovered Undo after confirmed receipt')
+        return
     prior = set(state.iterdir())
     command = ['gdb', '-nx', '-batch', '-iex', 'set auto-load off', '-ex', 'set confirm off',
                '-ex', 'set disable-randomization off', '-ex', 'break ' + CUTS[cut],
@@ -80,8 +108,9 @@ ttl_seconds = 300
     assert incoming.exists() == applied
     history = state / 'workspaces' / receiver / 'history'
     stage = history / 'restore-stage'
-    assert (history / 'capture').exists() == (cut != 'before-ack')
-    assert stage.exists() == (cut != 'before-ack')
+    interrupted = cut in ('before-swap', 'after-swap')
+    assert (history / 'capture').exists() == interrupted
+    assert stage.exists() == interrupted
     if stage.exists():
         assert (stage / 'other').read_bytes() == b'keep'
         assert (stage / 'share/report').exists() != applied
@@ -103,8 +132,29 @@ ttl_seconds = 300
     assert bool(fresh.get('already_committed')) == applied
     if applied:
         assert fresh['undo_receipt'] == recovered[0]['id']
+    if cut == 'lost-after-undo':
+        undo = ('restore', '--id', receiver, '--undo', fresh['undo_receipt'])
+        run(*undo, '--confirm', read(*undo, '-n')['plan_id'])
+        saved = read(*receipts)
+        for flags, committed in [(('-n',), False), (('--confirm', fresh['plan_id']), True)]:
+            with open('/dev/full', 'wb') as out:
+                lost = subprocess.run([bay, *accept, *flags], cwd=source, env=env, stdout=out,
+                                      stderr=subprocess.PIPE, text=True, timeout=10)
+            assert lost.returncode == 1 and fresh['undo_preview'] in lost.stderr
+            assert 'No file written this time' in lost.stderr
+            assert ('Receipt acknowledged' in lost.stderr) == committed
+            assert ('Review only' in lost.stderr) != committed
+            assert payload.hex()[:16] not in lost.stderr and 'share/report' not in lost.stderr
+            assert not incoming.exists() and read(*receipts) == saved
+        assert read('peer', '--id', receiver, 'list', sender)[0]['state'] == 'received'
+        print('Live' if live else 'Draft', cut, 'acknowledged after Undo without re-import')
+        return
     reply = read(*accept, '--confirm', fresh['plan_id'])
     assert reply['state'] == 'received'
+    assert reply['undo_preview'] == f"bay restore --undo {reply['undo_receipt']} -n --id {receiver}"
+    assert ('No file written this time' in reply['notice']) == applied
+    if applied:
+        assert fresh['undo_preview'] == reply['undo_preview']
     repeated = subprocess.run([bay, *accept, '--confirm', fresh['plan_id']], cwd=source,
                               env=env, capture_output=True, timeout=10)
     assert repeated.returncode > 0

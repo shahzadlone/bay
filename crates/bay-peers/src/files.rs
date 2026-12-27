@@ -128,6 +128,7 @@ impl Offer<'_> {
         if collision {
             return Err(Error::Destination);
         }
+        bay_history::check_restore_inputs(&ws, policy.before_save.is_some())?;
         let before = &tree.digest;
         let bytes = Zeroizing::new(hex::decode(self.text).map_err(|_| Error::Custody)?);
         let save = policy

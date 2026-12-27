@@ -16,6 +16,40 @@ where
     Ok(())
 }
 
+pub(crate) fn peer_file_result(cfg: &Config, mut result: serde_json::Value) -> Result<()> {
+    use std::io::Write;
+
+    let mut out = std::io::stdout().lock();
+    let Some(id) = result["undo_receipt"].as_str() else {
+        writeln!(out, "{}", serde_json::to_string_pretty(&result)?)?;
+        return Ok(out.flush()?);
+    };
+    let preview = format!("bay restore --undo {id} -n --id {}", cfg.id);
+    let prior = result["already_committed"] == true;
+    let status = if prior {
+        "Prior file receipt found. No file written this time."
+    } else if cfg.workspace.original().is_some() {
+        "File accepted into Live. Reopen the replaced host folder."
+    } else {
+        "File accepted into the private Draft."
+    };
+    result["notice"] = status.into();
+    result["undo_preview"] = preview.as_str().into();
+    let text = serde_json::to_string_pretty(&result)?;
+    writeln!(out, "{text}")
+        .and_then(|()| out.flush())
+        .map_err(|_| {
+            let decision = if result["state"] == "received" {
+                "Receipt acknowledged. Do not repeat."
+            } else {
+                "Review only. No acknowledgment sent."
+            };
+            Error::Refused(format!(
+                "{status} {decision} Output failed. Check Undo: {preview}"
+            ))
+        })
+}
+
 pub(crate) fn review_id<T>(cfg: &Config, kind: &str, state: T) -> Result<String>
 where
     T: Serialize,

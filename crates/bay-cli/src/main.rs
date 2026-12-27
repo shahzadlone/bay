@@ -612,7 +612,8 @@ fn dispatch(root: &Path, mut args: Vec<String>, bare: bool) -> Result<()> {
                     }),
                 retain: cfg.checkpoints.limit(),
             };
-            actions::output(&bay_peers::accept_file(root, &ws, &rest[1..], policy)?)
+            let result = bay_peers::accept_file(root, &ws, &rest[1..], policy)?;
+            actions::peer_file_result(&cfg, result)
         }
         "peer" if rest.first().is_some_and(|v| v == "transform") => {
             task::project(root, &ws, &rest[1..])

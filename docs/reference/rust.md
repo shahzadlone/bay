@@ -2716,6 +2716,12 @@ The receiving operator reviews the current tree, content hash, exact bytes and c
 
 The `peer-accept` checkpoint trigger applies if enabled. Acceptance never advances protection. Keep the returned `undo_receipt` and preview `bay restore --id "$receiver" --undo "$undo_receipt" -n`. If interrupted, keep both trees intact, finish stopped-workspace recovery and inspect `bay checkpoint receipts --id "$receiver"` before retrying. A committed receipt prevents a second import even after Undo. Later edits block Undo rather than being overwritten.
 
+`undo_preview` gives the exact command for the receiving Bay. A prior
+receipt is evidence of an earlier write, not proof that the file is
+still present. If output fails after acknowledgment, use the command on
+stderr instead of accepting again. If a retained manifest needed for
+cleanup is missing, recover it before attempting a new import.
+
 After an interruption, run `bay checkpoint receipts --id "$receiver"` on the stopped receiver, then preview `accept-file` again while the offer is still valid. If `already_committed` is true, compare `undo_receipt` with the recovered receipt. Confirmation acknowledges the existing import; it does not write the file again. Without a committed receipt, review the new preview as a **new write**. Do not delete the recovery directory or run an old confirmation blindly. Sealing protects the offer in transit between local Bays, **not** the imported file, workspace history or recovery stage.
 
 ### Transform a note before review

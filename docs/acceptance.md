@@ -6,6 +6,16 @@
 
 ## Development checks outside the frozen kit
 
+**W6 · File acceptance recovery (Partial).** Linux debug
+`3b6f5f0451896e826111c436ce8e6a9bd9786b130c68d83c9ac4482ef7fa858a`.
+`scripts/rust-peer-crash.py --bay target/debug/bay` passed ten Live and
+Draft cases. A missing cleanup manifest blocked import. A full output
+device after acceptance still gave the receiver an exact Undo preview.
+After interruption before inbox acknowledgment, Undo and two more lost
+replies, the review remained distinct from acknowledgment. Neither
+recreated the file nor exposed payload hex or the path on stderr.
+Local peers only.
+
 **D2 · Isolated checkpoint inspection (Partial).** Linux debug
 `113f6147d5f4c51e45cef39e6bfeea1962270268c6362cb660e8fe588d5c5845`.
 With `retain=1`, `list --point` distinguished protected, expired and
