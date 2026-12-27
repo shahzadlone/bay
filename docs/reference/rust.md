@@ -3426,16 +3426,27 @@ Printing the fragment neither changes the workspace nor starts a command.
 
 **On the destination.** Use an initialized registry. Check the signer against your independent copy. A valid signature identifies the signer, not the latest version or the safety of a shell startup file. Compare `inventory_and_policy_sha256` with the saved review. In a private terminal use `--show-profiles` to inspect the approved text, including scripts, before authorizing installation.
 
+To reject a different kit from the same signer, save
+`review.inventory_and_policy_sha256` from the trusted export preview
+separately (`inventory_and_policy_sha256` after successful export).
+Pass it as `--inventory-sha256` to **every** verify and restore invocation,
+including preview and confirmation. A mismatch stops before showing
+private entries or profiles or installing anything. This is a lowercase
+digest of the signed inventory and policy, including the inventory's
+ciphertext pins, not a hash of the encrypted archive. It checks your
+selection, not whether a newer backup exists.
+
 ```sh
-bay kit verify "$disk/demo.kit" --key "$keys/settings.key" --signer "$public"
+set -- "$disk/demo.kit" --key "$keys/settings.key" --signer "$public" \
+  --inventory-sha256 "$saved_digest"
+bay kit verify "$@"
 # On the destination, check any pinned image without starting it:
-bay kit verify "$disk/demo.kit" --key "$keys/settings.key" --signer "$public" --check-image
+bay kit verify "$@" --check-image
 # If the kit lists standalone tools, check its companion recipe bundle:
-bay kit verify "$disk/demo.kit" --key "$keys/settings.key" --signer "$public" --bundle "$disk/toolkit"
-bay kit verify "$disk/demo.kit" --key "$keys/settings.key" --signer "$public" --show-profiles
-bay kit restore fresh "$disk/demo.kit" --key "$keys/settings.key" --signer "$public" -n
-bay kit restore fresh "$disk/demo.kit" --key "$keys/settings.key" --signer "$public" \
-  --confirm "$restore_plan"
+bay kit verify "$@" --bundle "$disk/toolkit"
+bay kit verify "$@" --show-profiles
+bay kit restore fresh "$@" -n
+bay kit restore fresh "$@" --confirm "$restore_plan"
 bay plan fresh
 bay open fresh
 ```

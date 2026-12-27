@@ -6787,14 +6787,44 @@ fn kit_entries_stay_private_and_inert_across_registry_loss() {
     drop(source);
     fs::remove_file(sign).unwrap();
     let fresh = Fixture::new();
-    let input = [file, "--key", key, "--signer", &signer];
+    let pin = preview["review"]["inventory_and_policy_sha256"]
+        .as_str()
+        .unwrap();
+    let wrong = standard["review"]["inventory_and_policy_sha256"]
+        .as_str()
+        .unwrap();
+    assert_ne!(pin, wrong);
+    let input = [
+        file,
+        "--key",
+        key,
+        "--signer",
+        &signer,
+        "--inventory-sha256",
+        pin,
+    ];
     let verify = [&["kit", "verify"][..], &input].concat();
     let inventory = fresh.json(&verify);
     assert_eq!(inventory["entry_archive"]["named_count"], 1);
+    for flag in ["--entries-toml", "--show-entries", "--show-profiles"] {
+        let result = fresh.run(&[&verify[..verify.len() - 1], &[wrong, flag]].concat());
+        assert!(!result.status.success() && result.stdout.is_empty());
+        private(&String::from_utf8_lossy(&result.stderr));
+    }
     private(&inventory.to_string());
     let restore = [&["kit", "restore", "replacement"][..], &input].concat();
     let review = fresh.json(&[&restore[..], &["-n"]].concat());
     private(&review.to_string());
+    let mut stale = restore.clone();
+    *stale.last_mut().unwrap() = wrong;
+    fresh.bad(&[&stale[..], &["-n"]].concat());
+    fresh.bad(
+        &[
+            &stale[..],
+            &["--confirm", review["plan_id"].as_str().unwrap()],
+        ]
+        .concat(),
+    );
     let new = fresh.ok(&[
         &restore[..],
         &["--confirm", review["plan_id"].as_str().unwrap()],

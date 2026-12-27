@@ -57,6 +57,8 @@ struct Input {
     key: PathBuf,
     #[arg(long)]
     signer: String,
+    #[arg(long)]
+    inventory_sha256: Option<String>,
 }
 
 #[derive(Parser)]
@@ -461,6 +463,12 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
         bay_transfer::open_settings(root, &input.key, &input.signer, &input.archive)?
     };
     let mut opened = decode(root, &data, &input.signer)?;
+    if let Some(pin) = &input.inventory_sha256 {
+        require!(
+            opened.review["inventory_and_policy_sha256"].as_str() == Some(pin.as_str()),
+            "settings kit does not match the trusted inventory digest"
+        );
+    }
     match opts.operation {
         Operation::Verify {
             show_profiles,
