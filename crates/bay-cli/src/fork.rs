@@ -350,18 +350,65 @@ impl Prepared {
 
 pub(crate) fn ancestor(ws: &Path) -> Result<PathBuf> {
     let receipt: serde_json::Value = serde_json::from_str(&store::read(&ws.join("fork.json"))?)?;
+    Ok(ancestor_from(ws, &receipt)?.0)
+}
+
+fn ancestor_from(ws: &Path, receipt: &serde_json::Value) -> Result<(PathBuf, Uuid)> {
     let source = receipt["source"]
         .as_str()
         .ok_or_else(|| Error::Refused("invalid fork receipt".into()))?;
-    require!(
-        Uuid::try_parse(source).is_ok_and(|id| id.to_string() == source),
-        "invalid ancestor UUID"
-    );
+    let id = Uuid::try_parse(source)
+        .ok()
+        .filter(|id| id.to_string() == source)
+        .ok_or_else(|| Error::Refused("invalid ancestor UUID".into()))?;
     let ancestry = ws.join("ancestry");
     store::private(&ancestry)?;
     let old = ancestry.join(source);
     store::private(&old)?;
-    Ok(old)
+    Ok((old, id))
+}
+
+#[derive(Parser)]
+#[command(name = "bay ancestry compare", no_binary_name = true)]
+struct Compare {
+    archive: PathBuf,
+    #[arg(long)]
+    key: PathBuf,
+    #[arg(long)]
+    sha256: String,
+}
+
+// Called under the same stopped-workspace guard as ancestry verification.
+pub(crate) fn compare(ws: &Path, cfg: &config::Config, args: &[String]) -> Result<()> {
+    let opts = Compare::try_parse_from(args)?;
+    require!(
+        cfg.workspace.original().is_none() && !workspace::present(&ws.join("original.json"))?,
+        "compare only stopped private Drafts"
+    );
+    let record: serde_json::Value = serde_json::from_str(&store::read(&ws.join("fork.json"))?)?;
+    let (old, source) = ancestor_from(ws, &record)?;
+    require!(
+        source != cfg.id && record["owner"] == cfg.owner && record["archive_sha256"] == opts.sha256,
+        "fork receipt does not match the selected backup or registry"
+    );
+    let points = bay_history::verify_settled(&old)?;
+    let group = bay_transfer::compare_fork(ws, source, &opts.key, &opts.archive, &opts.sha256)?;
+    let expected = group.map(|(id, revision)| json!({"id":id,"revision":revision}));
+    require!(
+        record.get("group") == expected.as_ref()
+            && if group.is_some() {
+                record["writer_transfer"] == false
+            } else {
+                record.get("writer_transfer").is_none()
+            },
+        "fork membership differs from the archived source"
+    );
+    actions::output(&json!({
+        "comparison":"matched", "workspace":cfg.id, "source":source,
+        "archive_sha256":opts.sha256, "verified_points":points, "group":expected,
+        "coverage":["project","home","ancestral_settings","ancestral_history"],
+        "writer_transfer":false,
+    }))
 }
 
 pub(crate) fn ancestry(ws: &Path, args: &[String]) -> Result<()> {

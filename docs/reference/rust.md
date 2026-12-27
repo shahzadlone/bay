@@ -1978,6 +1978,7 @@ bay fork recovered --key "$lab/key" "$lab/demo.bay" --confirm "$plan_id"
 bay ancestry --id recovered
 bay ancestry --id recovered --verify
 bay checkpoint verify --all --id recovered
+bay ancestry compare "$lab/demo.bay" --key "$lab/key" --sha256 "$backup_sha256" --id recovered
 
 # Inspect the inherited snapshot before extracting anything.
 bay ancestry browse POINT --id recovered
@@ -1995,6 +1996,21 @@ bay ancestry --id recovered --receipts
 mkdir -m 700 "$lab/before-restore"
 bay ancestry --id recovered RECEIPT_ID --out "$lab/before-restore" --receipt
 ```
+
+**Did the recovered files match the backup?** Before opening the
+recovered Draft, run `ancestry compare` with the digest saved separately
+at export. It checks the current project and private home, archived
+settings and inherited timeline against the encrypted backup without
+writing another copy. A later edit or changed modification time can
+break the match without damaging the backup. `ancestry --verify` alone
+checks the inherited points, not the working files.
+
+For a Draft recovered from a group, use the **full group archive and
+its digest**. Bay uses the original member ID in the fork receipt.
+It verifies the rest of the archive but does not inspect any sibling's
+current files or list sibling IDs. Use `group receipt --compare` to
+check all recovered members together. Neither check covers current
+grants, startup, new history or ownership transfer.
 
 **Which Beginning am I looking at?** `ancestry browse origin` opens
 the original Bay's saved Beginning. `checkpoint browse origin` opens

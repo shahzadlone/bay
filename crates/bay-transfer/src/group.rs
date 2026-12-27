@@ -115,6 +115,15 @@ struct Compare<'reader, 'archive> {
     buffer: zeroize::Zeroizing<Vec<u8>>,
 }
 
+impl<'reader, 'archive> Compare<'reader, 'archive> {
+    fn new(reader: &'reader mut Reader<'archive>) -> Self {
+        Self {
+            reader,
+            buffer: zeroize::Zeroizing::new(vec![0; 64 * 1024]),
+        }
+    }
+}
+
 impl workspace::Sink for Compare<'_, '_> {
     fn write(&mut self, mut bytes: &[u8]) -> Result<()> {
         while !bytes.is_empty() {
@@ -167,10 +176,7 @@ pub fn compare_group_fork(
     if reader.version != Version::Group {
         return Err(Error::Unsupported);
     }
-    let mut compare = Compare {
-        reader: &mut reader,
-        buffer: zeroize::Zeroizing::new(vec![0; 64 * 1024]),
-    };
+    let mut compare = Compare::new(&mut reader);
     let header = serde_json::to_vec(source)?;
     compare.write(&(header.len() as u32).to_be_bytes())?;
     compare.write(&header)?;
@@ -182,11 +188,7 @@ pub fn compare_group_fork(
     wire.check_digest(digest)
 }
 
-pub(super) fn receive(
-    mut reader: Reader<'_>,
-    mut stage: Option<&mut Stage>,
-    member: Option<Uuid>,
-) -> Result<Inventory> {
+fn read_header(reader: &mut Reader<'_>) -> Result<(GroupKit, Vec<u8>)> {
     let len = u32::from_be_bytes(reader.array()?) as usize;
     if len > 256 << 10 {
         return Err(Error::StreamLimit);
@@ -198,6 +200,54 @@ pub(super) fn receive(
     if serde_json::to_vec(&group)? != header {
         return Err(Error::Manifest);
     }
+    Ok((group, header))
+}
+
+/// Compare one stopped Draft and its ancestry. For a selected member,
+/// authenticate every sibling too, without staging or disclosing its files.
+pub fn compare_fork(
+    ws: &Path,
+    source: Uuid,
+    key: &Path,
+    archive: &Path,
+    digest: &str,
+) -> Result<Option<(Uuid, u64)>> {
+    let mut wire = crate::pinned_wire(archive, digest)?;
+    let mut reader = Reader::new(&mut wire, &*storage::key(key)?)?;
+    let group = match reader.version {
+        Version::Workspace => {
+            workspace::compare_fork(ws, source, &mut Compare::new(&mut reader))?;
+            None
+        }
+        Version::Group => {
+            let (group, _) = read_header(&mut reader)?;
+            if group.members.binary_search(&source).is_err() {
+                return Err(Error::Member);
+            }
+            for id in group.members {
+                if id == source {
+                    workspace::compare_fork(ws, source, &mut Compare::new(&mut reader))?;
+                } else {
+                    workspace::receive_member(&mut reader, None, Some(id), &mut |r, n| {
+                        r.file(n, &mut std::io::sink())
+                    })?;
+                }
+            }
+            Some((group.id, group.revision))
+        }
+        _ => return Err(Error::Unsupported),
+    };
+    reader.finish()?;
+    wire.check_digest(digest)?;
+    Ok(group)
+}
+
+pub(super) fn receive(
+    mut reader: Reader<'_>,
+    mut stage: Option<&mut Stage>,
+    member: Option<Uuid>,
+) -> Result<Inventory> {
+    let (group, header) = read_header(&mut reader)?;
     if member.is_some_and(|id| group.members.binary_search(&id).is_err()) {
         return Err(Error::Member);
     }

@@ -1440,6 +1440,28 @@ fn group_fork_binds_the_whole_kit_but_restores_only_the_selected_draft() {
     assert_eq!(fs::read(restored.join("home/note")).unwrap(), b"private");
     assert!(!restored.join("project/peer-only").exists());
     assert!(!restored.join("ancestry").join(peer).exists());
+    let compare = [
+        "ancestry",
+        "compare",
+        "kit",
+        "--key",
+        "key",
+        "--sha256",
+        receipt["archive_sha256"].as_str().unwrap(),
+        "--id",
+        &new,
+    ];
+    let report = host.ok(&compare);
+    assert!(!report.contains(peer));
+    let checked: Value = serde_json::from_str(&report).unwrap();
+    assert_eq!(checked["comparison"], "matched");
+    assert_eq!(checked["group"], receipt["group"]);
+    assert_eq!(checked["source"], *selected);
+    for file in ["damaged", "older", "edited"] {
+        let mut wrong = compare;
+        wrong[2] = file;
+        host.reject(&wrong);
+    }
     assert_eq!(bay_history::list(&restored).unwrap().len(), 1);
     let ancestry: Value = serde_json::from_str(&host.ok(&["ancestry", "--id", &new])).unwrap();
     assert_eq!(ancestry["source"], *selected);
@@ -1457,6 +1479,7 @@ fn group_fork_binds_the_whole_kit_but_restores_only_the_selected_draft() {
     ]);
     assert_eq!(fs::read(out.join("note")).unwrap(), b"saved");
     fs::write(restored.join("project/note"), "fork edit").unwrap();
+    host.reject(&compare);
     let original = base.join("source/workspaces").join(selected);
     assert_eq!(fs::read(original.join("project/note")).unwrap(), b"current");
 }

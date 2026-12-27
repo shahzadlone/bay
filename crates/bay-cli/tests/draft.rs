@@ -9390,7 +9390,29 @@ fn live_backup_forks_privately_with_independent_history() {
     assert!(cfg["binding"].is_null());
     let project = f.root.join("workspaces").join(&fork).join("project/hello");
     assert_eq!(read(&project), "after beginning");
+    let compare = [
+        "ancestry",
+        "compare",
+        archive,
+        "--key",
+        key,
+        "--sha256",
+        receipt["backup_sha256"].as_str().unwrap(),
+        "--id",
+        "trial",
+    ];
+    let matched = f.json(&compare);
+    assert_eq!(matched["comparison"], "matched");
+    assert_eq!(matched["source"], source);
+    assert_eq!(matched["workspace"], fork);
+    assert!(matched["group"].is_null());
+    let mut wrong = compare;
+    let pin = "0".repeat(64);
+    wrong[6] = &pin;
+    f.bad(&wrong);
     fs::write(&project, "fork edit").unwrap();
+    f.bad(&compare);
+    assert_eq!(read(&project), "fork edit");
     assert_eq!(read(&f.src.join("hello")), "after beginning");
     let ancestry = f.json(&["ancestry", "--id", "trial"]);
     assert_eq!(ancestry["source"], source);

@@ -1955,6 +1955,9 @@ pub(crate) fn stopped_at(
     }
     match cmd {
         "checkpoint" => return checkpoint(ws, &cfg, rest),
+        "ancestry" if rest.first().is_some_and(|op| op == "compare") => {
+            return crate::fork::compare(ws, &cfg, &rest[1..]);
+        }
         "ancestry" => return crate::fork::ancestry(ws, rest),
         "restore" => return restore(ws, &cfg, rest),
         "migrate" => return crate::migration::run(root, ws, &cfg, args),
