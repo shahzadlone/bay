@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**R2 · Trial source identity (Partial).** Linux debug
+`8e6df75daeda73a5fa9ec5ade8896fdbedaf103237bf28c76defd413284b826e`.
+`scripts/rust-trials.py` under delegation withheld each of two manifests.
+An intact selection remained reviewable; missing latest never fell back.
+Expired IDs and consent from before a Reset reusing `origin` failed;
+a fresh approval succeeded. The bound parent correctly refused Reset
+without paired read permission, so the positive Reset used an independent
+folderless Draft. Offline Process only, not a disk quota.
+
 **R1 · Export receipt delivery (Partial).** Linux debug
 `56d12db85570ee583aabda1843ac4a34d5e3558222b46ec3bee6746f36582db8`.
 `scripts/rust-cold-git.py` redirected full and incremental export receipts

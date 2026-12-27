@@ -1134,7 +1134,11 @@ impl Store {
     }
 
     pub fn checked_manifest(&self, id: &str) -> Result<Manifest> {
-        let m = self.load(self.state.locate(id)?)?;
+        self.checked_at(self.state.locate(id)?)
+    }
+
+    fn checked_at(&self, index: usize) -> Result<Manifest> {
+        let m = self.load(index)?;
         Self::check_trees(&m)?;
         Ok(m)
     }
@@ -1148,7 +1152,26 @@ impl Store {
     }
 
     pub fn verified(&self, id: &str) -> Result<Manifest> {
-        let m = self.checked_manifest(id)?;
+        self.verified_at(self.state.locate(id)?)
+    }
+
+    pub(crate) fn trial_source(&self, from: &str) -> Result<(Manifest, String)> {
+        let index = if from == "latest" {
+            self.retained()
+                .next_back()
+                .ok_or(Error::Invalid("empty history"))?
+                .0
+        } else {
+            self.state.locate(from)?
+        };
+        Ok((
+            self.verified_at(index)?,
+            self.state.events[index].digest.clone(),
+        ))
+    }
+
+    fn verified_at(&self, index: usize) -> Result<Manifest> {
+        let m = self.checked_at(index)?;
         self.check_objects(&m, std::io::sink())?;
         Ok(m)
     }

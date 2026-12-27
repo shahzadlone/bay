@@ -389,12 +389,8 @@ fn create(root: &Path, seed: Seed, request: Approval, operation: Option<Uuid>) -
         cfg.barrier.kind == "process",
         "Trial requires Process; no barrier downgrade"
     );
-    let point = bay_history::list(&parent)?
-        .into_iter()
-        .find(|p| seed.from == "latest" || p.id == seed.from)
-        .ok_or_else(|| Error::Refused("checkpoint unavailable".into()))?;
     let selection =
-        bay_history::trial_selection(&parent, &point.id, &seed.paths, api::MAX_DATA as u64)?;
+        bay_history::trial_selection(&parent, &seed.from, &seed.paths, api::MAX_DATA as u64)?;
     let (inputs, input_bytes, input_files) = inspect_inputs(&selection, &seed.paths)?;
     let policy = config::digest(&cfg)?;
     let tools = review_tools(&parent, &seed.tools)?;
@@ -403,8 +399,8 @@ fn create(root: &Path, seed: Seed, request: Approval, operation: Option<Uuid>) -
         .as_deref()
         .map(|name| bay_broker::TrialModel::review(&parent, name))
         .transpose()?;
-    let mut details = json!({"action":"create","parent":cfg.id,"policy":policy,"point":point.id,
-        "digest":point.manifest_sha256,"inputs":inputs,"input_bytes":input_bytes,"input_files":input_files,"ttl_seconds":seed.ttl,"tools":tools,
+    let mut details = json!({"action":"create","parent":cfg.id,"policy":policy,"point":selection.point,
+        "digest":selection.manifest_sha256,"inputs":inputs,"input_bytes":input_bytes,"input_files":input_files,"ttl_seconds":seed.ttl,"tools":tools,
         "effect":"Offline Process copy. Includes selected ignored files and only explicitly named read-only tools. No home data, grants, automatic entry or host binding."});
     if let Some(route) = &model {
         details["model"] = json!(route);
@@ -441,8 +437,8 @@ fn create(root: &Path, seed: Seed, request: Approval, operation: Option<Uuid>) -
         id,
         owner: cfg.owner,
         parent: cfg.id,
-        point: point.id,
-        digest: point.manifest_sha256,
+        point: selection.point,
+        digest: selection.manifest_sha256,
         source_policy: policy,
         expires: now()? + seed.ttl * 1000,
         inputs,

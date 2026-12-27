@@ -100,7 +100,21 @@ def exercise(bay, base):
     (nested / 'zero').touch()
     (nested / 'bin').write_bytes(b'run')
     (nested / 'bin').chmod(0o751)
-    run('checkpoint', '--label', 'new')
+    latest = run('checkpoint', '--label', 'new')
+    recent, beginning = json.loads(run('checkpoint', 'list'))
+    manifests = ws / 'history/manifests'
+    for absent, readable in [(beginning, recent), (recent, beginning)]:
+        path = manifests / absent['manifest_sha256']
+        path.rename(base / 'withheld')
+        try:
+            run('trial', 'create', '--from', absent['id'], '--path', 'work', '-n', ok=False)
+            run('trial', *create, '-n', ok=absent == beginning)
+            chosen = json.loads(run('trial', 'create', '--from', readable['id'], '--path', 'work', '-n'))
+            assert chosen['review']['digest'] == readable['manifest_sha256']
+            assert chosen['review']['point'] == readable['id']
+            assert not (state / 'trials').exists()
+        finally:
+            (base / 'withheld').rename(path)
     stamp = state.stat().st_mtime_ns
     run('trial', *create, '--confirm', old, ok=False)
     assert state.stat().st_mtime_ns == stamp
@@ -108,6 +122,7 @@ def exercise(bay, base):
     receipt = json.loads(run('trial', *both, '-n'))
     assert state.stat().st_mtime_ns == stamp
     info = receipt['review']
+    assert info['point'] == latest and info['digest'] == recent['manifest_sha256']
     assert info['input_bytes'] == 8 and info['input_files'] == 3
     assert [entry['path'] for entry in info['inputs']] == ['work', 'src']
     selected = run('trial', *both, '--confirm', receipt['plan_id'])
@@ -361,6 +376,29 @@ def exercise(bay, base):
         assert (nested / 'zero').read_bytes() == b'sibling'
     approved('discard', branch)
     assert json.loads(run('trial', 'list')) == []
+    # Same selected bytes and point ID across Reset must not revive consent.
+    run('checkpoint', 'reset', '-n', ok=False)  # no paired host read
+    detached = run('enroll', 'separate', '--empty', '--yes')
+    (state / 'workspaces' / detached / 'project/work').write_text('start')
+    reset = ('checkpoint', 'reset', '--id', detached)
+
+    def new_history():
+        plan = run(*reset, '-n').split('Review ID: ')[1]
+        run(*reset, '--confirm', plan)
+
+    new_history()
+    origin = ('create', '--id', detached, '--from', 'origin', '--path', 'work')
+    before = preview(*origin)
+    expired = run('checkpoint', '--id', detached)
+    for _ in range(3):
+        run('checkpoint', '--id', detached)
+    run('trial', 'create', '--id', detached, '--from', expired, '--path', 'work', '-n', ok=False)
+    assert preview(*origin) == before
+    new_history()
+    assert preview(*origin) != before
+    run('trial', *origin, '--confirm', before, ok=False)
+    assert json.loads(run('trial', 'list')) == []
+    approved('discard', approved(*origin))
     print('Trials: independent writes, cold recovery, expiry, stale review, nested import/undo, promotion and discard retries passed')
 
 

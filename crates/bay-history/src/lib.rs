@@ -612,6 +612,8 @@ pub fn materialize(ws: &Path, id: &str, dest: &Path) -> Result<String> {
 /// Verified selection, not a plaintext staging directory. Keep the workspace
 /// stopped and locked through review or extraction.
 pub struct TrialSelection<'a> {
+    pub point: String,
+    pub manifest_sha256: String,
     ws: &'a Path,
     objects: PathBuf,
     tree: Tree,
@@ -626,14 +628,18 @@ pub struct TrialEntry<'a> {
 
 pub fn trial_selection<'a>(
     ws: &'a Path,
-    id: &str,
+    from: &str,
     paths: &[String],
     limit: u64,
 ) -> Result<TrialSelection<'a>> {
-    let store = Store::read(ws)?;
-    let mut tree = store.verified(id)?.into_workspace()?;
+    let store = Store::try_settled(ws)?;
+    let (mut manifest, manifest_sha256) = store.trial_source(from)?;
+    let point = std::mem::take(&mut manifest.id);
+    let mut tree = manifest.into_workspace()?;
     tree.trial_inputs(paths, limit)?;
     Ok(TrialSelection {
+        point,
+        manifest_sha256,
         ws,
         objects: store.objects,
         tree,
@@ -645,7 +651,7 @@ impl TrialSelection<'_> {
         self.tree.trial_entries()
     }
 
-    pub fn extract(self, dest: &Path) -> Result<()> {
+    pub fn extract(&self, dest: &Path) -> Result<()> {
         check_destination(self.ws, dest)?;
         self.tree.extract(&self.objects, dest, true)?;
         Ok(())

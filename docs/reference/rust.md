@@ -1782,6 +1782,13 @@ This checks unique node identities, crash recovery and refreshed private GraphQL
 
 ## Try changes without sharing a home
 
+`--from latest` means the newest retained checkpoint, **not** unsaved
+files. Check `point` and `digest` in the preview. If another save arrives
+before confirmation, review again or name the earlier retained ID.
+Bay verifies the selected checkpoint, not every older manifest. A missing
+newest manifest never causes fallback. Use `bay checkpoint verify --all`
+to check the rest of the history.
+
 To run a staged harness in a Trial, add `--tool gents` (or `omp` or `pi`) to **both** creation commands. Review the exact SHA-256 in the preview. Bay copies a pin, not the executable or the parent identity. A parent update does not change an existing Trial. Omit `--tool` to grant no staged binaries. Promotions copy project data only; install any required tools separately.
 
 For a stopped **Process** parent, select the checkpoint inputs explicitly. Each Trial receives a different UUID, a private copy of the selected project data, an empty home and, by default, no grants or network. It never runs the parent's entry command. Review the selected manifests, including ignored files, before confirmation.
