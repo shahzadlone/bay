@@ -2222,6 +2222,13 @@ again. Never regrant automatically. Review any remaining matches separately.
 
 `bay policy audit --unknown --id UUID` shows intents with no matching completion, including requests still in flight. Check current grants and the provider before retrying: an interruption may have happened after delivery. An absent log gives an empty list, not proof there was no activity. A damaged, foreign or changing log fails inspection rather than returning a partial report. This local journal is not an independently authenticated record.
 
+To recheck just one operation, copy its `correlation` from that list and run
+`bay policy audit --id UUID --correlation CORRELATION_UUID`. Bay validates
+the whole journal but prints only that decision as a JSON object. A later
+completion can replace `unknown` without repeating the operation. A missing
+ID or conflicting record fails without a report. This never contacts the
+provider or renews approval.
+
 `bay policy audit --capacity --id UUID` checks the same records without printing routes. JSON reports decision and unresolved counts and bytes used and remaining under the journal's 16 MiB limit. `absent` means no journal, `normal` means more than 2 MiB remain, `low` means 1 KiB to 2 MiB remain, and `exhausted` means less than one maximum-size entry (1 KiB) remains. Smaller entries may still fit. This is not free disk space or a guarantee another request will fit: one operation may need multiple entries. If the broker cannot record intent it refuses the operation. If it cannot record completion, check the provider before retrying. Inspection never rotates, deletes or repairs records.
 
 **Stop and withdraw access.** Plain `bay emergency-stop NAME` ends the run without a checkpoint but leaves saved approvals available until revoked or expired. Use `bay emergency-stop NAME --revoke` to also withdraw every saved model and Git route for that Process workspace, even when stopped. `bay emergency-stop --all --revoke` sweeps the selected registry, including inactive Process workspaces. Trials are stopped, not separate grant owners. Neither command stops unrelated host agents, sweeps other registries or revokes credentials at their provider.

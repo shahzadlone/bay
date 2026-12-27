@@ -25,6 +25,8 @@ enum Command {
         unknown: bool,
         #[arg(long, conflicts_with = "unknown")]
         capacity: bool,
+        #[arg(long, conflicts_with_all = ["unknown", "capacity"])]
+        correlation: Option<Uuid>,
     },
     GrantModel {
         #[command(flatten)]
@@ -820,10 +822,15 @@ pub fn run(ws: &Path, args: &[String]) -> Result<()> {
         "expected policy command",
     )?;
     let command = Command::try_parse_from(args).map_err(|_| Error::Invalid(
-        "policy list | audit [--unknown | --capacity] | revoke NAME|--account SLOT|--all | grant-package NAME --url URL --sha256 HEX --ttl DURATION {-n | --confirm PLAN} | grant-model NAME --model ID | grant-git NAME --operation fetch|push; model and Git require --ttl DURATION with --account NAME {-n | --confirm PLAN} or --url URL [--header Authorization|X-Api-Key --credential-ref PATH] [-n | --confirm PLAN]",
+        "policy list | audit [--unknown | --capacity | --correlation UUID] | revoke NAME|--account SLOT|--all | grant-package NAME --url URL --sha256 HEX --ttl DURATION {-n | --confirm PLAN} | grant-model NAME --model ID | grant-git NAME --operation fetch|push; model and Git require --ttl DURATION with --account NAME {-n | --confirm PLAN} or --url URL [--header Authorization|X-Api-Key --credential-ref PATH] [-n | --confirm PLAN]",
     ))?;
-    if let Command::Audit { unknown, capacity } = command {
-        return super::decisions::inspect(ws, unknown, capacity);
+    if let Command::Audit {
+        unknown,
+        capacity,
+        correlation,
+    } = command
+    {
+        return super::decisions::inspect(ws, unknown, capacity, correlation);
     }
     if let Command::List = command {
         let value = list(ws)?;

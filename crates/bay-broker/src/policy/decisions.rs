@@ -171,10 +171,42 @@ fn reconcile(bytes: &[u8], ws: Uuid) -> Result<Vec<Decision<'_>>> {
     Ok(rows)
 }
 
+struct Journal {
+    source: Option<Approval>,
+    bytes: Vec<u8>,
+}
+
+impl Journal {
+    fn read(ws: &Path) -> Result<Self> {
+        let (source, bytes) =
+            match Approval::read(ws.join("broker-audit.jsonl"), crate::audit::MAX_BYTES)? {
+                Some((source, bytes)) => (Some(source), bytes),
+                None => (None, Vec::new()),
+            };
+        Ok(Self { source, bytes })
+    }
+
+    fn rows(&self, ws: &Path, id: Uuid) -> Result<Vec<Decision<'_>>> {
+        let rows = reconcile(&self.bytes, id)?;
+        // A completion can arrive while parsing a long log. Do not report
+        // an interrupted intent from a snapshot already superseded on disk.
+        let unchanged = match &self.source {
+            Some(source) => source.unchanged(),
+            None => std::fs::symlink_metadata(ws.join("broker-audit.jsonl"))
+                .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound),
+        };
+        if !unchanged {
+            return Err(Error::Audit);
+        }
+        Ok(rows)
+    }
+}
+
 /// Export only the reconciled, validated decision log, never a grant or credential.
 pub fn policy_history(ws: &Path, id: Uuid) -> Result<Vec<u8>> {
     let mut out = Vec::new();
-    write_history(ws, id, false, &mut out)?;
+    let journal = Journal::read(ws)?;
+    serde_json::to_writer(&mut out, &journal.rows(ws, id)?).map_err(|_| Error::Audit)?;
     Ok(out)
 }
 
@@ -201,16 +233,14 @@ pub fn audit_capacity(ws: &Path, id: Uuid) -> Result<AuditCapacity> {
 fn capacity_snapshot(ws: &Path, active: &Active) -> Result<AuditCapacity> {
     let id = active.binding.id;
     let limit = crate::audit::MAX_BYTES;
-    let snapshot = Approval::read(ws.join("broker-audit.jsonl"), limit)?;
-    let bytes = snapshot
-        .as_ref()
-        .map_or(&[][..], |(_, bytes)| bytes.as_slice());
-    let rows = reconcile(bytes, id)?;
+    let snapshot = Journal::read(ws)?;
+    let rows = snapshot.rows(ws, id)?;
+    let bytes = &snapshot.bytes;
     if !active.source.unchanged() {
         return Err(Error::Audit);
     }
     let remaining = limit - bytes.len() as u64;
-    let state = if snapshot.is_none() {
+    let state = if snapshot.source.is_none() {
         "absent"
     } else if remaining < crate::audit::MAX_RECORD_BYTES as u64 {
         "exhausted"
@@ -231,27 +261,84 @@ fn capacity_snapshot(ws: &Path, active: &Active) -> Result<AuditCapacity> {
     })
 }
 
-pub(super) fn inspect(ws: &Path, unknown: bool, capacity: bool) -> Result<()> {
+pub(super) fn inspect(
+    ws: &Path,
+    unknown: bool,
+    capacity: bool,
+    correlation: Option<Uuid>,
+) -> Result<()> {
     let active = Active::load(ws)?.ok_or(Error::Audit)?;
     let mut out = std::io::stdout().lock();
     if capacity {
         let summary = capacity_snapshot(ws, &active)?;
         serde_json::to_writer(&mut out, &summary).map_err(|_| Error::Audit)?;
     } else {
-        write_history(ws, active.binding.id, unknown, &mut out)?;
+        let journal = Journal::read(ws)?;
+        let mut rows = journal.rows(ws, active.binding.id)?;
+        if !active.source.unchanged() {
+            return Err(Error::Audit);
+        }
+        if let Some(id) = correlation {
+            let row = rows
+                .iter()
+                .find(|row| row.start.correlation == id)
+                .ok_or(Error::Invalid("no broker decision for this correlation ID"))?;
+            serde_json::to_writer(&mut out, row).map_err(|_| Error::Audit)?;
+        } else {
+            if unknown {
+                rows.retain(|row| row.completed_at.is_none());
+            }
+            serde_json::to_writer(&mut out, &rows).map_err(|_| Error::Audit)?;
+        }
     }
     std::io::Write::write_all(&mut out, b"\n")?;
     Ok(())
 }
 
-fn write_history(ws: &Path, id: Uuid, unknown: bool, out: &mut dyn std::io::Write) -> Result<()> {
-    let snapshot = Approval::read(ws.join("broker-audit.jsonl"), crate::audit::MAX_BYTES)?;
-    let bytes = snapshot
-        .as_ref()
-        .map_or(&[][..], |(_, bytes)| bytes.as_slice());
-    let mut rows = reconcile(bytes, id)?;
-    if unknown {
-        rows.retain(|row| row.completed_at.is_none());
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::OpenOptionsExt;
+
+    #[test]
+    fn a_late_completion_cannot_be_reported_as_an_unknown_outcome() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = dir.path();
+        let id = Uuid::new_v4();
+        let log = crate::audit::Audit::new(ws, id, 1, &"a".repeat(64), true);
+        let request = Uuid::new_v4();
+        let scope = Some(("chat", "model.chat", 100));
+        log.record(request, "use-intent", scope).unwrap();
+        let pending = Journal::read(ws).unwrap();
+        assert_eq!(pending.rows(ws, id).unwrap()[0].outcome, "unknown");
+        log.record(request, "accepted", scope).unwrap();
+        assert!(matches!(pending.rows(ws, id), Err(Error::Audit)));
+        let current = Journal::read(ws).unwrap();
+        assert_eq!(current.rows(ws, id).unwrap()[0].outcome, "accepted");
     }
-    serde_json::to_writer(out, &rows).map_err(|_| Error::Audit)
+
+    #[test]
+    fn a_late_creation_or_replacement_invalidates_an_empty_observation() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = dir.path();
+        let id = Uuid::new_v4();
+        let path = ws.join("broker-audit.jsonl");
+        let absent = Journal::read(ws).unwrap();
+        std::fs::File::options()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&path)
+            .unwrap();
+        assert!(matches!(absent.rows(ws, id), Err(Error::Audit)));
+        let empty = Journal::read(ws).unwrap();
+        std::fs::rename(&path, ws.join("previous")).unwrap();
+        std::fs::File::options()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&path)
+            .unwrap();
+        assert!(matches!(empty.rows(ws, id), Err(Error::Audit)));
+    }
 }

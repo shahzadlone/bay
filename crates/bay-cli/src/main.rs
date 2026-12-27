@@ -164,7 +164,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay policy runtime                       this run's route counts, not saved approvals
   bay policy inventory --account SLOT        saved grants and separate WIP schedules
   bay policy withdraw --account SLOT UUID... {-n | --confirm PLAN}
-  bay policy audit [--unknown | --capacity]  broker decisions or journal space
+  bay policy audit [--unknown | --capacity | --correlation UUID]  broker decisions or journal space
   bay policy grant-package NAME --url URL --sha256 HEX --ttl TTL {-n | --confirm PLAN}
   bay policy grant-model NAME --model ID (--url URL | --account SLOT) --ttl TTL [-n | --confirm PLAN]
   bay policy grant-git NAME --operation fetch|push (--url URL | --account SLOT) --ttl TTL [-n | --confirm PLAN]

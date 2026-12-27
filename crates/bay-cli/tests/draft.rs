@@ -2443,6 +2443,19 @@ fn policy_audit_distinguishes_interrupted_intents_and_rejects_untrusted_rows() {
     assert_eq!(report[0]["outcome"], "approved");
     assert_eq!(report[1]["outcome"], "revoked");
     assert_eq!(f.json(&unknown), serde_json::json!([]));
+    let correlation = report[0]["correlation"].as_str().unwrap();
+    let exact = ["policy", "audit", "--correlation", correlation];
+    assert_eq!(f.json(&exact), report[0]);
+    f.bad(&["policy", "audit", "--correlation", "not-a-uuid"]);
+    f.bad(&[
+        "policy",
+        "audit",
+        "--correlation",
+        "00000000-0000-4000-8000-000000000003",
+    ]);
+    for flag in ["--unknown", "--capacity"] {
+        f.bad(&["policy", "audit", "--correlation", correlation, flag]);
+    }
     assert!(!report.to_string().contains("example.org"));
     let text = read(&path);
     let mut lines = text.lines();
@@ -2453,10 +2466,15 @@ fn policy_audit_distinguishes_interrupted_intents_and_rejects_untrusted_rows() {
     let unresolved = f.json(&unknown);
     assert_eq!(unresolved[0]["outcome"], "unknown");
     assert_eq!(unresolved[0]["correlation"], report[0]["correlation"]);
+    assert_eq!(f.json(&exact), unresolved[0]);
     assert!(unresolved[0]["completed_at"].is_null());
     assert_eq!(unresolved.as_array().unwrap().len(), 1);
     fs::write(&path, format!("{intent}\n{revoked}\n{completion}\n")).unwrap();
     assert_eq!(f.json(&audit), report);
+    assert_eq!(f.json(&exact), report[0]);
+    fs::write(&path, format!("{text}invalid\n")).unwrap();
+    let invalid = f.run(&exact);
+    assert!(!invalid.status.success() && invalid.stdout.is_empty());
     let id = ws.file_name().unwrap().to_str().unwrap();
     for invalid in [
         format!("{intent}\n{completion}"),
