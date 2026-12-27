@@ -156,6 +156,63 @@ fn replay_fills_gaps_verifies_membership_and_deduplicates_after_a_retry() -> Res
 }
 
 #[test]
+fn workspace_replay_needs_exact_scope_even_when_every_row_matches() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let id = Uuid::new_v4();
+    observe(root, &id.to_string(), "running", None)?;
+    let all = journal::read(root, true, None)?;
+    let only = journal::read(root, true, Some(id))?;
+    let blank = journal::read(root, true, Some(Uuid::new_v4()))?;
+    assert!(matches!(preview(root, &blank), Err(Error::NoRecords)));
+    assert!(matches!(rebuild(root, &only, None), Err(Error::Usage)));
+    let pending = [&only.documents[0]];
+    let global = plan_id(&all, &pending)?;
+    let scoped = plan_id(&only, &pending)?;
+    assert_ne!(global, scoped);
+    let empty = json!({"data":{"BayObservation":[]}});
+    let server = serve(
+        root,
+        vec![
+            Step::DenyRead,
+            Step::DenyCreate,
+            Step::Query(empty.clone()),
+            Step::DenyRead,
+            Step::DenyCreate,
+            Step::Query(empty.clone()),
+            Step::DenyRead,
+            Step::DenyCreate,
+            Step::Query(empty),
+            Step::Add(json!(only.documents[0])),
+            Step::Query(json!({"data":{"BayObservation":only.documents}})),
+        ],
+        true,
+    )?;
+    assert!(matches!(
+        rebuild(root, &all, Some(&scoped)),
+        Err(Error::Changed)
+    ));
+    assert!(matches!(
+        rebuild(root, &only, Some(&global)),
+        Err(Error::ScopedChanged(workspace)) if workspace == id
+    ));
+    let id = id.to_string();
+    let args = [
+        "catalog",
+        "rebuild",
+        "--defra",
+        "--id",
+        &id,
+        "--confirm",
+        &scoped,
+        "--json",
+    ]
+    .map(String::from);
+    crate::run(root, &args)?;
+    server.join().unwrap()
+}
+
+#[test]
 fn preview_counts_historical_git_gaps_without_rebuild_access() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let root = dir.path();

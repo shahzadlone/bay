@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**X2 · Single-workspace DefraDB replay (Partial).** Linux debug
+`f7209afdff5fdaccb834e623259c54c0837192cb56324c71dc388084159c5ea3`.
+Ten protocol tests, the scoped private node fixture and a separate
+loopback-only CLI exercise passed. Replaying only one of two Drafts
+left the other gap visible. Cross-scope confirmation failed even with
+identical selections. After JSON and text output loss to `/dev/full`,
+fresh previews and verified queries confirmed each submission. The
+selection does not restrict the node-wide rights of the service principal.
+
 **X2 · Checkpoint evidence lookup (Partial).** Linux debug
 `85fe9535f2f3450b8fe70847ea31fb8cb5f2f8057450515bd4a2c19b2f968021`.
 Four catalog and two CLI cases passed, covering distinct Beginnings,

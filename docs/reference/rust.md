@@ -5087,6 +5087,26 @@ replay interrupts the operation; check the approved service and preview
 again. This checks local socket continuity, not the identity of a node
 behind a relay.
 
+**Replay one Draft without submitting its siblings.** Use the exact UUID
+from the signed observations. A scoped replay needs a fresh confirmation:
+
+```sh
+bay catalog rebuild --defra --id "$id" -n --json
+bay catalog rebuild --defra --id "$id" --confirm "$plan_id"
+bay catalog query --defra --id "$id" --json
+```
+
+Check `workspace` and `selected` (all samples for that UUID), not just
+`cursor` (the whole local journal). `missing` and the disclosure counts
+refer only to the selection. The complete local chain is verified; only
+selected records are submitted and compared. Their sequence numbers,
+predecessor hashes and common operator identity can reveal that other
+events exist. This uses the same private audience, not a new access rule.
+An absent UUID fails. A whole-journal confirmation cannot be used for
+one workspace or vice versa, even if all events belong to that workspace.
+After interruption repeat the scoped preview. Whole-catalog queries
+remain stale until every gap in their scope is filled.
+
 Only one local rebuild can submit from the same journal at a time.
 Observations and previews remain available during replay; a newer event
 will need another replay. This does not coordinate separate copies of

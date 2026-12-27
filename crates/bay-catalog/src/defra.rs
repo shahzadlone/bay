@@ -131,6 +131,9 @@ fn gaps<'journal>(
 #[derive(Serialize)]
 pub(crate) struct Preview {
     pub plan_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<Uuid>,
+    pub selected: usize,
     pub cursor: u64,
     pub missing: usize,
     pub missing_git: usize,
@@ -147,7 +150,12 @@ fn plan_id(snapshot: &Snapshot, pending: &[&Document]) -> Result<String> {
     // Predecessors bind observations, not the encoded signatures submitted
     // with them. Include the exact projected records and the ordered gaps.
     let mut hash = Sha256::new();
-    hash.update(b"bay:operator:catalog-rebuild:v2\0");
+    if let Some(id) = snapshot.workspace {
+        hash.update(b"bay:operator:catalog-rebuild:workspace:v1\0");
+        hash.update(id.as_bytes());
+    } else {
+        hash.update(b"bay:operator:catalog-rebuild:v2\0");
+    }
     hash.update(snapshot.audience.as_deref().ok_or(Error::Empty)?.as_bytes());
     hash.update([0]);
     hash.update(snapshot.cursor.to_be_bytes());
@@ -180,7 +188,10 @@ pub(crate) fn preview(root: &Path, snapshot: &Snapshot) -> Result<Preview> {
         revision: Option<serde::de::IgnoredAny>,
     }
 
-    let pending = gaps(root, snapshot, None)?;
+    if snapshot.documents.is_empty() {
+        return Err(Error::NoRecords);
+    }
+    let pending = gaps(root, snapshot, snapshot.workspace)?;
     let mut missing_git = 0;
     let mut missing_barrier = 0;
     let mut missing_recovery = 0;
@@ -208,6 +219,8 @@ pub(crate) fn preview(root: &Path, snapshot: &Snapshot) -> Result<Preview> {
     }
     Ok(Preview {
         plan_id: plan_id(snapshot, &pending)?,
+        workspace: snapshot.workspace,
+        selected: snapshot.documents.len(),
         cursor: snapshot.cursor,
         missing: pending.len(),
         missing_git,
@@ -229,20 +242,28 @@ pub(crate) fn verify(root: &Path, snapshot: &Snapshot, id: Option<Uuid>) -> Resu
 }
 
 pub(crate) fn rebuild(root: &Path, snapshot: &Snapshot, confirm: Option<&str>) -> Result<usize> {
+    if snapshot.documents.is_empty() {
+        return Err(Error::NoRecords);
+    }
+    if snapshot.workspace.is_some() && confirm.is_none() {
+        return Err(Error::Usage);
+    }
     let _writer = crate::journal::replay_writer(root)?;
     let client = Client::open(root, Access::Rebuild)?;
     require_denied(&client, READ_PROBE)?;
     require_denied(&client, WRITE_PROBE)?;
-    let pending = missing(&client, snapshot, None)?;
+    let pending = missing(&client, snapshot, snapshot.workspace)?;
     if let Some(reviewed) = confirm {
         if plan_id(snapshot, &pending)? != reviewed {
-            return Err(Error::Changed);
+            return Err(snapshot
+                .workspace
+                .map_or(Error::Changed, Error::ScopedChanged));
         }
     }
     for document in &pending {
         add(&client, document)?;
     }
-    if !pending.is_empty() && !missing(&client, snapshot, None)?.is_empty() {
+    if !pending.is_empty() && !missing(&client, snapshot, snapshot.workspace)?.is_empty() {
         return Err(Error::Stale);
     }
     Ok(pending.len())

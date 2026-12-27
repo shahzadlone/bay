@@ -128,9 +128,15 @@ pub enum Error {
         "catalog replay review no longer matches; preview again with catalog rebuild --defra -n"
     )]
     Changed,
+    #[error(
+        "workspace replay review no longer matches; preview again with bay catalog rebuild --defra --id {0} -n"
+    )]
+    ScopedChanged(uuid::Uuid),
     #[error("another local catalog rebuild is active; preview again after it finishes")]
     Rebuilding,
-    #[error("DefraDB projection is stale; preview with catalog rebuild --defra --dry-run")]
+    #[error(
+        "DefraDB projection is stale; preview catalog rebuild --defra with -n and the same workspace selection. Omitting --id selects every workspace."
+    )]
     Stale,
     #[error(
         "missing, future or expired observation; check the host clock and run bay observe for the selected Drafts"
@@ -162,8 +168,14 @@ pub enum Error {
     PointMissing,
     #[error("conflicting checkpoint observations; inspect the original history")]
     PointConflict,
+    #[error("no signed observations for that workspace; check the exact UUID before replay")]
+    NoRecords,
     #[error(
-        "usage: catalog query [--id UUID] [--unapplied | --git-review | --recovery-review | --profile-review] [--at SEQUENCE | --at-ms UNIX_MS | --after SEQUENCE | --since TOKEN] [--max-age-ms MS] [--defra] [--json] | catalog query --timeline --id UUID [--sample git|barrier|recovery|profiles|checkpoint|restore-receipt|policy] [--limit 1..100] [--since TOKEN] [--defra] [--json] | catalog checkpoint HISTORY_UUID POINT --id WORKSPACE_UUID [--defra] | catalog receipt UUID --id WORKSPACE_UUID [--defra] | catalog anchor [--at SEQUENCE | --check] [--defra] | catalog rebuild --defra [--dry-run | --confirm PLAN] [--json]"
+        "DefraDB replay completed but the report failed. Preview the same scope again with -n; do not resubmit blindly."
+    )]
+    RebuildOutput,
+    #[error(
+        "usage: catalog query [--id UUID] [--unapplied | --git-review | --recovery-review | --profile-review] [--at SEQUENCE | --at-ms UNIX_MS | --after SEQUENCE | --since TOKEN] [--max-age-ms MS] [--defra] [--json] | catalog query --timeline --id UUID [--sample git|barrier|recovery|profiles|checkpoint|restore-receipt|policy] [--limit 1..100] [--since TOKEN] [--defra] [--json] | catalog checkpoint HISTORY_UUID POINT --id WORKSPACE_UUID [--defra] | catalog receipt UUID --id WORKSPACE_UUID [--defra] | catalog anchor [--at SEQUENCE | --check] [--defra] | catalog rebuild --defra [--id UUID] [--dry-run | --confirm PLAN] [--json]"
     )]
     Usage,
 }
@@ -208,6 +220,9 @@ enum Action {
     Rebuild {
         #[arg(long, required = true)]
         defra: bool,
+        /// Replay only this workspace. Requires a preview or its exact confirmation.
+        #[arg(long)]
+        id: Option<String>,
         /// Count missing records with the query identity. Never submit a mutation.
         #[arg(short = 'n', long)]
         dry_run: bool,
@@ -298,20 +313,38 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
         Action::Anchor { at, check, defra } => anchor::run(root, defra, at, check),
         Action::Rebuild {
             defra: true,
+            id,
             json,
             dry_run,
             confirm,
         } => {
-            let snapshot = journal::read(root, true, None)?;
+            use std::io::Write;
+            let workspace = id.as_deref().map(journal::parse_id).transpose()?;
+            if workspace.is_some() && !dry_run && confirm.is_none() {
+                return Err(Error::Usage);
+            }
+            let snapshot = journal::read(root, true, workspace)?;
+            let scope = workspace
+                .map(|id| format!(" --id {id}"))
+                .unwrap_or_default();
             if dry_run {
                 let preview = defra::preview(root, &snapshot)?;
                 if json {
-                    println!("{}", serde_json::to_string(&preview)?);
+                    return print_record(&preview);
                 } else {
-                    println!(
+                    let mut out = std::io::stdout().lock();
+                    if let Some(id) = workspace {
+                        writeln!(
+                            out,
+                            "Workspace {id} only; journal cursor {}",
+                            preview.cursor
+                        )?;
+                    }
+                    writeln!(
+                        out,
                         "DefraDB preview: {} missing of {} observations ({} include Git, {} include barrier, {} include recovery, {} include profiles, {} include profile digests, {} include verified checkpoints, {} include Restore receipts, {} include policy digests); no writes",
                         preview.missing,
-                        preview.cursor,
+                        preview.selected,
                         preview.missing_git,
                         preview.missing_barrier,
                         preview.missing_recovery,
@@ -320,23 +353,32 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
                         preview.missing_verified_points,
                         preview.missing_verified_receipts,
                         preview.missing_policy
-                    );
-                    println!("bay catalog rebuild --defra --confirm {}", preview.plan_id);
+                    )?;
+                    writeln!(
+                        out,
+                        "bay catalog rebuild --defra{scope} --confirm {}",
+                        preview.plan_id
+                    )?;
+                    out.flush()?;
                 }
                 return Ok(());
             }
             let added = defra::rebuild(root, &snapshot, confirm.as_deref())?;
+            let verified = snapshot.documents.len();
             if json {
-                println!(
-                    "{}",
-                    serde_json::json!({
-                        "source": "defra", "verified": snapshot.cursor, "added": added
-                    })
-                );
+                let mut result =
+                    serde_json::json!({"source":"defra","verified":verified,"added":added});
+                if let Some(id) = workspace {
+                    result["workspace"] = id.to_string().into();
+                    result["cursor"] = snapshot.cursor.into();
+                }
+                print_record(&result).map_err(|_| Error::RebuildOutput)
             } else {
-                println!("DefraDB: {} verified, {added} added", snapshot.cursor);
+                let mut out = std::io::stdout().lock();
+                writeln!(out, "DefraDB{scope}: {verified} verified, {added} added")
+                    .and_then(|()| out.flush())
+                    .map_err(|_| Error::RebuildOutput)
             }
-            Ok(())
         }
         Action::Rebuild { defra: false, .. } => Err(Error::Usage),
     }

@@ -360,7 +360,29 @@ fn private_defra_scoped_projection() -> Result<()> {
         fs::write("continuation", next)?;
     } else {
         // A new in-memory store and fresh principals, same signed local journal.
-        assert_eq!(rebuild(root, &snapshot, Some(&plan.plan_id))?, PAGE + 2);
+        let other = snapshot.documents[PAGE].workspace;
+        let only = journal::read(root, true, Some(other))?;
+        let scoped = preview(root, &only)?;
+        assert_eq!(scoped.workspace, Some(other));
+        assert_eq!(
+            (scoped.selected, scoped.missing, scoped.missing_policy),
+            (1, 1, 0)
+        );
+        let stale = rebuild(root, &only, Some(&plan.plan_id)).unwrap_err();
+        assert!(
+            stale
+                .to_string()
+                .contains(&format!("bay catalog rebuild --defra --id {other} -n"))
+        );
+        assert_eq!(rebuild(root, &only, Some(&scoped.plan_id))?, 1);
+        verify(root, &only, Some(other))?;
+        assert!(matches!(verify(root, &snapshot, None), Err(Error::Stale)));
+        let remaining = preview(root, &snapshot)?;
+        assert_eq!(remaining.missing, PAGE + 1);
+        assert_eq!(
+            rebuild(root, &snapshot, Some(&remaining.plan_id))?,
+            PAGE + 1
+        );
         let token = fs::read_to_string("continuation")?;
         let id = snapshot.documents[0].workspace;
         let (same, position) = crate::query::projected_since(root, id, Some(token.clone()))?;

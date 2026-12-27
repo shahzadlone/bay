@@ -375,6 +375,7 @@ struct Record {
 #[derive(Default)]
 pub(crate) struct Snapshot {
     pub cursor: u64,
+    pub workspace: Option<Uuid>,
     pub continuation: Option<String>,
     pub audience: Option<String>,
     pub as_of_sequence: Option<u64>,
@@ -712,6 +713,7 @@ pub(crate) fn replay(
     drop(lock);
     let mut snapshot = Snapshot {
         cursor,
+        workspace: id,
         as_of_sequence: at.or_else(|| at_ms.map(|_| 0)),
         audience: project.then(|| format!("operator:{}", hex::encode(key.as_bytes()))),
         ..Default::default()
