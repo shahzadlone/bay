@@ -4132,8 +4132,9 @@ including older samples superseded by later observations. `missing_git`
 is the subset of those gaps containing Git status. Conflicting or duplicate
 rows fail the preview. This is not approval or a test of write access.
 Use `bay catalog rebuild --defra --confirm PLAN` with the returned
-`plan_id` to require the reviewed journal and exact missing set before
-submission. A changed selection, even at the same count, requires a new
+`plan_id` to require the same encoded records (including signatures)
+and exact missing set before submission. A changed selection, even at
+the same count, requires a new
 preview. Execution still probes anonymous denial before disclosing the
 audience. The plan does not attest the service identity or lock the remote
 store. A partial send or lost reply calls for another preview, not a blind

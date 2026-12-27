@@ -218,6 +218,42 @@ fn public_or_header_injecting_credentials_never_reach_the_socket() -> Result<()>
 }
 
 #[test]
+fn review_includes_the_exact_historical_signature_sent_to_the_projection() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let id = Uuid::new_v4().to_string();
+    observe(root, &id, "running", Some(0))?;
+    observe(root, &id, "stopped", Some(1))?;
+    let original = journal::read(root, true, None)?;
+    let pin = plan_id(&original, &[&original.documents[0]])?;
+    let path = root.join("catalog/00000000000000000001");
+    let mut event: Value = serde_json::from_slice(&fs::read(&path)?)?;
+    event["signature"] = event["signature"]
+        .as_str()
+        .unwrap()
+        .to_ascii_uppercase()
+        .into();
+    fs::write(path, serde_json::to_vec(&event)?)?;
+    let updated = journal::read(root, true, None)?;
+    assert_eq!(original.documents[1], updated.documents[1]);
+    assert_ne!(original.documents[0], updated.documents[0]);
+    let server = serve(
+        root,
+        vec![
+            Step::DenyRead,
+            Step::DenyCreate,
+            Step::Query(json!({"data":{"BayObservation":[original.documents[1]]}})),
+        ],
+        true,
+    )?;
+    assert!(matches!(
+        rebuild(root, &updated, Some(&pin)),
+        Err(Error::Changed)
+    ));
+    server.join().unwrap()
+}
+
+#[test]
 fn same_count_different_gap_or_new_journal_requires_review() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let root = dir.path();

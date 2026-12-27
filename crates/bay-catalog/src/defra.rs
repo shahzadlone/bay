@@ -137,14 +137,16 @@ pub(crate) struct Preview {
 }
 
 fn plan_id(snapshot: &Snapshot, pending: &[&Document]) -> Result<String> {
-    // The final signed record commits to the entire local predecessor chain.
-    // Each gap has a unique fixed-width ordinal within that chain.
-    let last = snapshot.documents.last().ok_or(Error::Empty)?;
+    // Predecessors bind observations, not the encoded signatures submitted
+    // with them. Include the exact projected records and the ordered gaps.
     let mut hash = Sha256::new();
-    hash.update(b"bay:operator:catalog-rebuild:v1\0");
-    hash.update(last.audience.as_bytes());
+    hash.update(b"bay:operator:catalog-rebuild:v2\0");
+    hash.update(snapshot.audience.as_deref().ok_or(Error::Empty)?.as_bytes());
     hash.update([0]);
-    hash.update(Sha256::digest(last.record.as_bytes()));
+    hash.update(snapshot.cursor.to_be_bytes());
+    for document in &snapshot.documents {
+        hash.update(Sha256::digest(document.record.as_bytes()));
+    }
     for document in pending {
         hash.update(document.ordinal.as_bytes());
     }
