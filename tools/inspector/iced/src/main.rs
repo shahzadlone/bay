@@ -1,9 +1,9 @@
 mod reveal;
 mod view;
 
-use std::rc::Rc;
+use std::{sync::Arc, time::Duration};
 
-use bay_inspector_model::Snapshot;
+use bay_inspector_model::{Feed, Snapshot, Status};
 use iced::keyboard::{self, Key, key::Named};
 use iced::widget::operation;
 use iced::{Event, Size, Task, Theme, event, window};
@@ -14,13 +14,13 @@ const PICKED: &str = "picked";
 const DETAILS: &str = "details";
 
 fn main() -> iced::Result {
-    let snapshot = Rc::new(bay_inspector_model::read().unwrap_or_else(|error| {
+    let feed = Feed::open().unwrap_or_else(|error| {
         eprintln!("Bay Inspector: {error}");
         std::process::exit(1);
-    }));
+    });
 
     iced::application(
-        move || Inspector::new(Rc::clone(&snapshot)),
+        move || Inspector::new(feed.clone()),
         Inspector::update,
         Inspector::view,
     )
@@ -32,12 +32,25 @@ fn main() -> iced::Result {
         ..window::Settings::default()
     })
     .centered()
-    .subscription(|_| event::listen_with(|event, _, _| shortcut(event)))
+    .subscription(|state| {
+        let keys = event::listen_with(|event, _, _| shortcut(event));
+        if state.status.active() {
+            iced::Subscription::batch([
+                keys,
+                iced::time::every(Duration::from_secs(1)).map(|_| Message::Refresh),
+            ])
+        } else {
+            keys
+        }
+    })
     .run()
 }
 
 struct Inspector {
-    snapshot: Rc<Snapshot>,
+    snapshot: Arc<Snapshot>,
+    status: Status,
+    feed: Feed,
+    missing: bool,
     query: String,
     visible: Vec<usize>,
     position: usize,
@@ -50,7 +63,8 @@ enum Message {
     Filter(String),
     Move(isize),
     Page(f32),
-    Pick(usize),
+    Pick(String),
+    Refresh,
 }
 
 // Listen even when the search field captures Escape to release focus.
@@ -70,8 +84,12 @@ fn shortcut(event: Event) -> Option<Message> {
 }
 
 impl Inspector {
-    fn new(snapshot: Rc<Snapshot>) -> Self {
+    fn new(feed: Feed) -> Self {
+        let (status, snapshot) = feed.latest();
         Self {
+            status,
+            feed,
+            missing: false,
             visible: (0..snapshot.rows.len()).collect(),
             selected: (!snapshot.rows.is_empty()).then_some(0),
             snapshot,
@@ -80,13 +98,36 @@ impl Inspector {
         }
     }
 
-    fn update(&mut self, message: Message) -> Task<Message> {
-        let previous = self.visible.get(self.position).copied();
+    fn update(&mut self, mut message: Message) -> Task<Message> {
+        let refreshing = matches!(message, Message::Refresh);
+        if refreshing {
+            let (status, next) = self.feed.latest();
+            self.status = status;
+            if Arc::ptr_eq(&self.snapshot, &next) {
+                return Task::none();
+            }
+            if let Some(index) = self.selected {
+                let id = &self.snapshot.rows[index].id;
+                self.selected = next.rows.iter().position(|row| &row.id == id);
+                self.missing = self.selected.is_none();
+            }
+            self.snapshot = next;
+            message = Message::Filter(std::mem::take(&mut self.query));
+        }
+        let previous = if refreshing {
+            self.selected
+        } else {
+            self.visible.get(self.position).copied()
+        };
         match message {
+            Message::Refresh => unreachable!(),
             Message::Find => {
                 return operation::focus(SEARCH).chain(operation::select_all(SEARCH));
             }
             Message::Filter(query) => {
+                if !refreshing {
+                    self.missing = false;
+                }
                 let needle = query.trim().to_lowercase();
                 self.query = query;
                 self.visible.clear();
@@ -102,20 +143,44 @@ impl Inspector {
                         self.visible.push(i);
                     }
                 }
+                if refreshing
+                    && !self.visible.is_empty()
+                    && self.selected.is_some_and(|id| !self.visible.contains(&id))
+                {
+                    self.missing = true;
+                    self.selected = None;
+                }
+                if self.missing {
+                    self.position = self.visible.len();
+                }
             }
             Message::Move(delta) => {
-                let next = self.position.saturating_add_signed(delta);
+                let next = if self.missing && delta > 0 {
+                    0
+                } else {
+                    self.position.saturating_add_signed(delta)
+                };
                 if next < self.visible.len() {
                     self.position = next;
                 }
             }
-            Message::Pick(position) => self.position = position,
+            Message::Pick(id) => {
+                let Some(position) = self
+                    .visible
+                    .iter()
+                    .position(|i| self.snapshot.rows[*i].id == id)
+                else {
+                    return Task::none();
+                };
+                self.position = position;
+            }
             Message::Page(y) => {
                 return operation::scroll_by(DETAILS, operation::AbsoluteOffset { x: 0.0, y });
             }
         }
 
         if let Some(&index) = self.visible.get(self.position) {
+            self.missing = false;
             self.selected = Some(index);
         }
         let reveal = reveal::selection();

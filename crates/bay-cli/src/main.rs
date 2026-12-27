@@ -76,6 +76,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay -i [--id ID] --zellij-socket PATH [--mux-bin PATH]
   bay list [--json] [--runtime] [--git]  JSON skips runtime checks unless --runtime or --git
   bay desktop snapshot [--git]           frozen read-only display for registered Rust Bays
+  bay desktop watch                      read-only display feed, no automatic Git probes
   bay terminals | attach UUID            inspect terminals or rejoin an extra shell
   bay capacity ID                        inspect VM capacity
   bay status | plan [ID] [--json] [--git]  inspect; --git probes a Rust workspace locally
@@ -424,7 +425,7 @@ fn run(mut args: Vec<String>) -> Result<()> {
         }
         "enroll" => workspace::enroll(&root, &args).map(|_| ()),
         "list" => dashboard::list(&root, &args[1..]),
-        "desktop" => dashboard::desktop::snapshot(&root, &args[1..]),
+        "desktop" => dashboard::desktop::run(&root, &args[1..]),
         "-i" | "--interactive" => dashboard::browse(&root, &args[1..]),
         "open" | "start" | "stop" | "emergency-stop" | "shell" | "exec" | "watch" | "attach"
         | "terminals" | "capacity" | "resources" | "status" | "plan" | "checkpoint" | "wip"

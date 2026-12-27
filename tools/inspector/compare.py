@@ -70,11 +70,11 @@ def accessibility(pid):
     return sorted({role for _, role in accessible_nodes(pid)})
 
 
-def check_guide(pid, workspace, template, *, all_commands=False):
+def check_guide(pid, workspace, template, *, all_commands=False, ident=None):
     import gi
     gi.require_version('Atspi', '2.0')
     from gi.repository import Atspi
-    ident = str(uuid.uuid5(uuid.NAMESPACE_DNS, workspace + '.example'))
+    ident = ident or str(uuid.uuid5(uuid.NAMESPACE_DNS, workspace + '.example'))
     deadline = time.monotonic() + 4
     while True:
         labels = [Atspi.Text.get_text(node, 0, -1).strip() for node, role in accessible_nodes(pid)
@@ -102,7 +102,7 @@ def wait_for_library(pid):
         time.sleep(.05)
 
 
-def capture(binary, out, scale, data, theme=None, live=False):
+def capture(binary, out, scale, data, theme=None, live=False, watch=False):
     import gi
     gi.require_version('Gdk', '3.0')
     from gi.repository import Gdk
@@ -118,12 +118,25 @@ def capture(binary, out, scale, data, theme=None, live=False):
         env['XDG_CONFIG_HOME'] = str(config)
     def x(*args):
         return subprocess.check_output(['xdotool', *args], text=True, timeout=12).strip()
-    with tempfile.TemporaryFile() as stream:
-        stream.write(data)
-        stream.seek(0)
+    if watch:
+        from datetime import datetime, timezone
+        label += '-watch'
         start = time.monotonic()
-        child = subprocess.Popen([binary], env=env, stdin=stream)
+        child = subprocess.Popen([binary, '--watch'], env=env, stdin=subprocess.PIPE)
+        def publish(rows):
+            frame = dict(schema=1, captured=datetime.now(timezone.utc).isoformat().replace('+00:00', 'Z'), rows=rows)
+            child.stdin.write(json.dumps(frame).encode() + b'\n')
+            child.stdin.flush()
+    else:
+        with tempfile.TemporaryFile() as stream:
+            stream.write(data)
+            stream.seek(0)
+            start = time.monotonic()
+            child = subprocess.Popen([binary], env=env, stdin=stream)
     try:
+        if watch:
+            rows = json.loads(data)['rows']
+            publish(rows)
         while True:
             match = subprocess.run(['xdotool', 'search', '--all', '--onlyvisible', '--pid',
                                     str(child.pid), '--name', '^Bay Inspector$'],
@@ -217,6 +230,37 @@ def capture(binary, out, scale, data, theme=None, live=False):
                 time.sleep(.12)
 
         size = image('start', ['atlas', '768', 'process'] + (['running', 'no flags'] if theme else []))
+        if watch:
+            x('key', 'Down')
+            image('pending', ['birch', 'pending'])
+            rows[1].update(name='cedar', history='Reordered')
+            publish(rows[::-1])
+            image('updated', ['cedar', 'reordered'])
+            x('key', 'ctrl+f')
+            x('type', 'cedar')
+            image('filtered', ['cedar', 'reordered'])
+            rows[1]['name'] = 'pine'
+            rows[0]['name'] = 'cedar'
+            publish(rows)
+            image('reused', ['selection', 'available'])
+            x('key', 'Down')
+            image('explicit', ['cedar', '768'])
+            x('key', 'Escape')
+            if binary.name.endswith('tauri'):
+                x('key', 'ctrl+k')
+                image('guide', ['cedar', 'next open'])
+                # The selected row was renamed; examples must still use the
+                # original atlas UUID rather than the old holder of this name.
+                check_guide(child.pid, 'cedar', 'bay plan {}', all_commands=True, ident=rows[0]['id'])
+            del rows[0]
+            publish(rows)
+            image('removed', ['selection', 'available'])
+            x('key', 'Down')
+            image('reselected', ['pine', 'reordered'])
+            child.stdin.close()
+            image('ended', ['disconnected', 'pine'])
+            print(json.dumps(dict(renderer=label, watch='reorder, removal, reselection, EOF')), flush=True)
+            return
         try:
             pss = tree_kib(child.pid)
         except PermissionError:
@@ -327,6 +371,7 @@ def capture(binary, out, scale, data, theme=None, live=False):
 def arguments(argv):
     parser = argparse.ArgumentParser(description=__doc__)
     drill = parser.add_mutually_exclusive_group()
+    drill.add_argument('--watch', action='store_true', help='replace the selected observation and end the stream')
     drill.add_argument('--orca', action='store_true', help='require spoken selection and search focus via Orca')
     drill.add_argument('--contrast', action='store_true', help='check GTK high contrast and inverse at 1x and 2x')
     drill.add_argument('--live-contrast', action='store_true', help='switch GTK themes with xsettingsd on the private display')
@@ -366,7 +411,9 @@ def exercise(argv):
     for binary in args.binary:
         malformed=subprocess.run([binary.resolve()],input=b'{',capture_output=True,timeout=5)
         assert malformed.returncode != 0
-        if args.live_contrast:
+        if args.watch:
+            capture(binary.resolve(), args.out, 1, data, watch=True)
+        elif args.live_contrast:
             for scale in (1, 2):
                 capture(binary.resolve(), args.out, scale, data, 'HighContrast', live=True)
         elif args.contrast:

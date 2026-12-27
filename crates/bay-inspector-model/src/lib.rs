@@ -1,4 +1,7 @@
 //! Inert desktop observations. No controller handles, paths or runnable actions.
+mod feed;
+pub use feed::{Feed, Status};
+
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeSet,
@@ -12,6 +15,8 @@ pub const MAX_ROWS: usize = 512;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error("expected no arguments or --watch")]
+    Usage,
     #[error("expected a complete Bay desktop snapshot on stdin")]
     Invalid,
     #[error("Bay desktop snapshot exceeds 2 MiB")]
@@ -125,11 +130,6 @@ fn decode(input: impl Read) -> Result<Snapshot> {
     }
     snapshot.validate()?;
     Ok(snapshot)
-}
-
-/// Takes no arguments. The caller closes the pipe before any UI opens.
-pub fn read() -> Result<Snapshot> {
-    decode(io::stdin().lock())
 }
 
 #[cfg(test)]

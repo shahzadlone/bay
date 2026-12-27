@@ -26,6 +26,7 @@ impl Inspector {
     pub fn view(&self) -> View<'_> {
         let content = match self.visible.get(self.position) {
             Some(&index) => details(&self.snapshot.rows[index]),
+            None if self.missing => empty("Selection no longer available. Choose a workspace."),
             None if self.snapshot.rows.is_empty() => empty("No workspaces in this snapshot"),
             None => empty("No matches. Press Esc to clear the search."),
         };
@@ -63,7 +64,16 @@ impl Inspector {
             mark,
             column![
                 text("Bay Inspector").size(21).font(BOLD).color(INK),
-                caption("READ-ONLY SNAPSHOT").color(MINT),
+                caption(self.status.label()).color(
+                    if matches!(
+                        self.status,
+                        bay_inspector_model::Status::Frozen | bay_inspector_model::Status::Watching
+                    ) {
+                        MINT
+                    } else {
+                        AMBER
+                    }
+                ),
             ]
             .spacing(3),
         ]
@@ -100,13 +110,10 @@ impl Inspector {
         ]
         .align_y(Center);
         let header = column![brand, search, summary].padding(18).spacing(20);
-        let entries = self.visible.iter().enumerate().map(|(position, &index)| {
-            entry(
-                &self.snapshot.rows[index],
-                position,
-                position == self.position,
-            )
-        });
+        let entries =
+            self.visible.iter().enumerate().map(|(position, &index)| {
+                entry(&self.snapshot.rows[index], position == self.position)
+            });
         let list = scrollable(column(entries).padding([0, 12]).spacing(5).width(Fill))
             .id(LIST)
             .width(Fill)
@@ -128,7 +135,7 @@ impl Inspector {
     }
 }
 
-fn entry(workspace: &Row, position: usize, selected: bool) -> View<'_> {
+fn entry(workspace: &Row, selected: bool) -> View<'_> {
     let mut name = row![copy(&workspace.name, 16).font(BOLD).width(Fill)].spacing(8);
     if workspace.attention {
         name = name.push(text("!").font(BOLD).color(AMBER));
@@ -145,7 +152,7 @@ fn entry(workspace: &Row, position: usize, selected: bool) -> View<'_> {
     let item = button(column![name, summary].spacing(6))
         .padding([12, 14])
         .width(Fill)
-        .on_press(Message::Pick(position))
+        .on_press_with(|| Message::Pick(workspace.id.clone()))
         .style(move |_, status| {
             let (background, border) = if selected {
                 (color!(0x113b43), MINT)

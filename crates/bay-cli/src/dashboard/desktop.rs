@@ -5,8 +5,9 @@ use crate::{Error, Result, config, resource_view, resources::State, runtime, sto
 use bay_inspector_model::{MAX_ROWS, Row, Snapshot};
 use std::{
     io::{self, Write},
-    os::unix::fs::MetadataExt,
+    os::{fd::AsRawFd, unix::fs::MetadataExt},
     path::{Path, PathBuf},
+    time::{Duration, Instant},
 };
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
@@ -96,7 +97,14 @@ fn usage(ws: &Path, cfg: &config::Config, row: &mut Row) {
     }
 }
 
-fn project(root: &Path, ws: &Path, owner: &str, git: bool) -> Result<Row> {
+#[derive(Clone, Copy)]
+enum Observation {
+    Watch,
+    Snapshot,
+    Git,
+}
+
+fn project(root: &Path, ws: &Path, owner: &str, observation: Observation) -> Result<Row> {
     store::private(ws)?;
     let cfg = config::load(root, ws)?;
     require!(cfg.owner == owner, "registry changed; inspect again");
@@ -147,30 +155,35 @@ fn project(root: &Path, ws: &Path, owner: &str, git: bool) -> Result<Row> {
             row.settings.push_str(warning);
         }
     }
-    match super::Managed::inspect(root, ws, &cfg, &row.phase) {
-        super::Managed::Conflict(_) => {
-            row.attention = true;
-            row.settings.push_str(" · managed file conflict");
-        }
-        super::Managed::Unavailable => {
-            row.attention = true;
-            row.settings.push_str(" · managed files unavailable");
-        }
-        _ => (),
-    }
-    if config::RouteCheck::inspect(ws, &cfg, &row.phase).blocked() {
-        row.attention = true;
-        row.settings.push_str(" · required route unavailable");
-    }
-    if super::exchange_block(ws, &cfg, &row.phase).is_some() {
-        row.attention = true;
-        row.settings.push_str(" · exchange blocked");
-    }
-    history(ws, &mut row);
-    if git {
-        row.git = git_observation(root, &local).0;
-    }
     usage(ws, &cfg, &mut row);
+    if matches!(observation, Observation::Watch) {
+        row.settings.push_str(" · limited checks");
+        row.history = "Not inspected".into();
+    } else {
+        match super::Managed::inspect(root, ws, &cfg, &row.phase) {
+            super::Managed::Conflict(_) => {
+                row.attention = true;
+                row.settings.push_str(" · managed file conflict");
+            }
+            super::Managed::Unavailable => {
+                row.attention = true;
+                row.settings.push_str(" · managed files unavailable");
+            }
+            _ => (),
+        }
+        if config::RouteCheck::inspect(ws, &cfg, &row.phase).blocked() {
+            row.attention = true;
+            row.settings.push_str(" · required route unavailable");
+        }
+        if super::exchange_block(ws, &cfg, &row.phase).is_some() {
+            row.attention = true;
+            row.settings.push_str(" · exchange blocked");
+        }
+        history(ws, &mut row);
+        if matches!(observation, Observation::Git) {
+            row.git = git_observation(root, &local).0;
+        }
+    }
     current(root, &local)?;
     require!(runtime::state(ws) == row.phase, "workspace state changed");
     Ok(row)
@@ -212,24 +225,69 @@ impl Inventory {
     }
 }
 
-pub(crate) fn snapshot(root: &Path, args: &[String]) -> Result<()> {
+pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
+    let watch = args == ["watch"];
     require!(
-        args == ["snapshot"] || args == ["snapshot", "--git"],
-        "desktop snapshot [--git]"
+        watch || args == ["snapshot"] || args == ["snapshot", "--git"],
+        "desktop snapshot [--git] | desktop watch"
     );
+    let observation = if watch {
+        Observation::Watch
+    } else if args.len() == 2 {
+        Observation::Git
+    } else {
+        Observation::Snapshot
+    };
+    let mut out = io::stdout().lock();
+    let mut sink = [libc::pollfd {
+        fd: out.as_raw_fd(),
+        events: 0,
+        revents: 0,
+    }];
+    let mut identity = None;
+    loop {
+        let inventory = Inventory::read(root)?;
+        let (dev, ino, _, _) = inventory.directory;
+        let observed = (inventory.registry, dev, ino, inventory.owner.as_str());
+        if let Some((registry, d, i, owner)) = &identity {
+            require!(
+                (*registry, *d, *i, String::as_str(owner)) == observed,
+                "registry changed; restart the inspector"
+            );
+        } else if watch {
+            identity = Some((inventory.registry, dev, ino, inventory.owner.clone()));
+        }
+        let frame = capture(root, &inventory, observation)?;
+        serde_json::to_writer(&mut out, &frame)?;
+        writeln!(out)?;
+        out.flush()?;
+        if !watch {
+            return Ok(());
+        }
+        // Delay after delivery, never accumulate a backlog of scheduled scans.
+        let next = Instant::now() + Duration::from_secs(5);
+        while let Some(left) = next.checked_duration_since(Instant::now()) {
+            crate::terminal::wait(&mut sink, left.as_millis() as i32 + 1)?;
+            if sink[0].revents != 0 {
+                return Ok(());
+            }
+        }
+    }
+}
+
+fn capture(root: &Path, inventory: &Inventory, observation: Observation) -> Result<Snapshot> {
     let captured = OffsetDateTime::now_utc()
         .format(&Rfc3339)
         .map_err(|_| Error::Refused("cannot timestamp observation".into()))?;
-    let inventory = Inventory::read(root)?;
     let mut rows = inventory
         .paths
         .iter()
         .map(|ws| {
-            project(root, ws, &inventory.owner, args.len() == 2).unwrap_or_else(|_| unavailable(ws))
+            project(root, ws, &inventory.owner, observation).unwrap_or_else(|_| unavailable(ws))
         })
         .collect::<Vec<_>>();
     require!(
-        Inventory::read(root)? == inventory,
+        Inventory::read(root)? == *inventory,
         "registry changed; inspect again"
     );
     rows.sort_unstable_by(|a, b| a.name.cmp(&b.name).then(a.id.cmp(&b.id)));
@@ -242,10 +300,7 @@ pub(crate) fn snapshot(root: &Path, args: &[String]) -> Result<()> {
         snapshot.validate().is_ok(),
         "cannot construct a safe display snapshot"
     );
-    let mut out = io::stdout().lock();
-    serde_json::to_writer(&mut out, &snapshot)?;
-    writeln!(out)?;
-    Ok(out.flush()?)
+    Ok(snapshot)
 }
 
 #[cfg(test)]

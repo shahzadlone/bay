@@ -1644,6 +1644,7 @@ dependencies = [
  "iced_core",
  "log",
  "rustc-hash 2.1.5",
+ "tokio",
  "wasm-bindgen-futures",
  "wasmtimer",
 ]

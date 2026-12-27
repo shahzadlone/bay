@@ -6,4 +6,4 @@ publish = false
 
 [dependencies]
 bay-inspector-model = { path = "../../../crates/bay-inspector-model" }
-iced = { version = "0.14", default-features = false, features = ["advanced", "advanced-shaping", "crisp", "thread-pool", "tiny-skia", "x11"] }
+iced = { version = "0.14", default-features = false, features = ["advanced", "advanced-shaping", "crisp", "tokio", "tiny-skia", "x11"] }

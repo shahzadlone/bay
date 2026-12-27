@@ -6,6 +6,8 @@
 
 ## Development checks outside the frozen kit
 
+**D5 · Desktop watch (Partial).** Linux debug `a07ad50fcb924b449750a39d9d4003afa2fcb4827e88711555fa7ff0d5473d60`. A disposable producer saw concurrent enrollment, refused `watch --git`, exited on pipe closure and stopped before sending any rows from a replacement registry. Two model, one inventory and two desktop Draft tests passed, as did CLI/model Clippy and Dylint and inspector Clippy. `tools/inspector/compare.py --watch` on private Xvfb exercised both renderers through reordering, rename and name reuse under a filter, removal, reselection and disconnect, including WebKit's command UUID via AT-SPI. Not a full-fleet latency result or a command bridge.
+
 **D5 · Desktop capture contention (Partial).** Linux debug `4fcb735f827cbcef7ab8553da248f37afad089730c67be4f5789b8faa6694bc2`. With a 4 KiB pipe blocked on a 6,376-byte desktop snapshot, a second process enrolled an offline Draft. The original capture decoded with 20 rows; the next had 21. One inventory and two desktop Draft tests, CLI Clippy and Dylint passed. Registry membership and storage replacement are checked, not simultaneous row capture.
 
 **D5 · Marked Resolve (Partial).** Linux debug `b10e009e8bccd9e597cf2e9e46c7ee1249bfc215aa30a64934e93df42dde2d13`. 19 transfer and 13 focused Draft cases, `rust-palette.py` marked, narrow and guided exchange cases, `rust-workspaces.py --exchange-only`, CLI and reconcile Clippy and Dylint passed. Both directions combined ordinary changes, independent edits, skipped paths and an explicit deletion in one receipt and reversal. PTYs exercised marks across empty filters, a queued approval, drift, two saved files, an expired source and preview-only Resolve. Sibling and staged merge decisions remain single-file operations.
@@ -583,7 +585,7 @@ After verifying the three Stop points the runner replayed each forwarded JSON pa
 
 ### Desktop inspectors
 
-W4e · **Linux prototypes, read-only**. Both [clients](reference/rust.md#inspect-a-frozen-desktop-view) opened the same six synthetic rows without a network or host registry. x86-64, Rust 1.100 debug builds without debug symbols, isolated D-Bus and Xvfb, software rendering. One sample per scale, not a startup ranking. Time to observe a mapped window includes process startup and polling, **not** time to usable content. PSS includes surviving renderer descendants, not shared desktop services. Binary size excludes system libraries.
+W4e · **Linux prototypes, read-only**. Both [clients](reference/rust.md#inspect-a-desktop-view) opened the same six synthetic rows without a network or host registry. x86-64, Rust 1.100 debug builds without debug symbols, isolated D-Bus and Xvfb, software rendering. One sample per scale, not a startup ranking. Time to observe a mapped window includes process startup and polling, **not** time to usable content. PSS includes surviving renderer descendants, not shared desktop services. Binary size excludes system libraries.
 
 | Client | Binary bytes | Map ms (1× / 2×) | PSS KiB (1× / 2×) | Inspector AT-SPI exposure |
 |---|---:|---:|---:|---|

@@ -24,7 +24,7 @@ function announce(message, id = null) {
   if (!message) return;
   announcement = setTimeout(async () => {
     if (document.activeElement !== query) return;
-    const spoken = await window.__TAURI__.core.invoke("announce", { id }).catch(() => false);
+    const spoken = await window.__TAURI__.core.invoke("announce", { id, captured: byId("captured").dateTime, missing }).catch(() => false);
     if (!spoken && message === lastMessage && id === lastId) selection.data = message;
   }, 250);
 }
@@ -100,10 +100,21 @@ guide.addEventListener("keydown", event => {
 });
 byId("dismiss").addEventListener("click", () => guide.close());
 
+let picked = null;
+let missing = false;
 function inspect({ captured, rows }) {
   byId("captured").dateTime = captured;
   byId("captured").textContent = `Captured ${captured.replace("T", " ").replace(/Z$/, " UTC")}`;
 
+  const restoreFocus = library.contains(document.activeElement);
+  const scroll = main.scrollTop;
+  const prior = picked;
+  if (guide.open && !rows.some(row => row.id === prior &&
+      byId("target").textContent === `${row.name} · ${row.id}`)) guide.close();
+  if (prior && !rows.some(row => row.id === prior)) {
+    missing = true;
+    picked = null;
+  }
   const counts = new Map();
   for (const { name } of rows) counts.set(name, (counts.get(name) || 0) + 1);
   const entries = rows.map(row => {
@@ -140,6 +151,11 @@ function inspect({ captured, rows }) {
         selected.button.tabIndex = -1;
       }
       selected = entry;
+      picked = entry.row.id;
+      missing = false;
+      details.hidden = false;
+      commands.disabled = false;
+      notice.hidden = true;
       entry.button.setAttribute("aria-selected", "true");
       entry.button.setAttribute("aria-label", `Selected: ${entry.label}`);
       entry.button.tabIndex = 0;
@@ -153,7 +169,8 @@ function inspect({ captured, rows }) {
     entry.button.scrollIntoView({ block: "nearest" });
   }
 
-  function filter() {
+  function filter(refresh = false) {
+    if (!refresh) missing = false;
     const value = query.value.trim().toLowerCase();
     visible = entries.filter(({ name, row, button }) => {
       const match = name.includes(value) || row.id.includes(value);
@@ -161,23 +178,28 @@ function inspect({ captured, rows }) {
       return match;
     });
     byId("count").textContent = value ? `${visible.length} / ${entries.length}` : entries.length;
-    notice.hidden = visible.length > 0;
+    if (refresh && picked && visible.length && !visible.some(entry => entry.row.id === picked)) {
+      missing = true;
+      picked = null;
+    }
+    notice.hidden = !missing && visible.length > 0;
     details.hidden = !notice.hidden;
     commands.disabled = details.hidden;
     if (details.hidden) {
-      const message = entries.length ? "No matching workspaces. Press Esc to clear the search." : "No workspaces in this snapshot.";
+      const message = missing ? "Selection no longer available. Choose a workspace." :
+        entries.length ? "No matching workspaces. Press Esc to clear the search." : "No workspaces in this snapshot.";
       if (notice.textContent !== message) notice.textContent = message;
       announce(message);
       main.scrollTop = 0;
     } else {
-      select(visible.includes(selected) ? selected : visible[0], false);
+      select(visible.find(entry => entry.row.id === picked) || visible[0], refresh && restoreFocus);
     }
   }
 
-  commands.addEventListener("click", () => showGuide(selected.row));
+  commands.onclick = () => showGuide(selected.row);
   query.disabled = false;
-  query.addEventListener("input", filter);
-  document.addEventListener("keydown", event => {
+  query.oninput = () => filter();
+  document.onkeydown = event => {
     if (event.isComposing || event.altKey || guide.open) return;
     if (event.ctrlKey || event.metaKey) {
       if (event.key.toLowerCase() === "k" && !commands.disabled) {
@@ -206,12 +228,28 @@ function inspect({ captured, rows }) {
       event.preventDefault();
       main.scrollBy(0, (event.key === "PageUp" ? -1 : 1) * main.clientHeight * 0.8);
     } else if (event.key === "Enter" && event.target === query && visible.length) {
-      select(selected, true);
+      select(selected || visible[0], true);
     }
-  });
-  filter();
+  };
+  filter(true);
+  if (prior && prior === picked && !details.hidden) main.scrollTop = scroll;
+  if (restoreFocus && details.hidden) query.focus();
+  if (guide.open && details.hidden) guide.close();
 }
 
-window.__TAURI__.core.invoke("snapshot").then(inspect, () => {
-  notice.textContent = "Unable to read the supplied snapshot.";
-});
+async function refresh() {
+  const status = byId("feed");
+  try {
+    const previous = byId("captured").dateTime || null;
+    const [label, active, frame] = await window.__TAURI__.core.invoke("snapshot", { previous });
+    if (status.textContent !== label) status.textContent = label;
+    status.classList.toggle("warning", label.includes("last snapshot"));
+    if (frame) inspect(frame);
+    if (active) setTimeout(refresh, 1000);
+  } catch {
+    status.textContent = "Refresh unavailable";
+    status.classList.add("warning");
+    if (!picked) notice.textContent = "Unable to read the supplied snapshot.";
+  }
+}
+refresh();

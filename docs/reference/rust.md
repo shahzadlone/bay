@@ -1542,7 +1542,7 @@ bay policy revoke local
 
 `--model` names the **parent route**, not the model ID. Every process in this Trial can send project data to that service. The broker also checks the local server's `/v1/models` endpoint for Gents readiness, returning only the approved model ID, not the rest of the catalog. Keep the loopback port under your control. Other grants, credentials and direct Internet access stay unavailable. Replacing the parent policy or changing its approved configuration invalidates the selection, even if you later restore the original text. Revoke before shutting down the service. After revocation, create a newly reviewed Trial to run again; you can still inspect and discard the old one. Promotion never carries the route into the new Draft. Trusted adapter clients must negotiate `trial_model` and pass `model: "local"` alongside the reviewed `provision` fields.
 
-## Inspect a frozen desktop view
+## Inspect a desktop view
 
 `bay desktop snapshot` reads the Rust registry once. Add `--git` for a local Git check, not a fetch. Pipe the result directly to **one** inspector. These experimental clients are separate from the CLI and the preview kit. Neither is required for `bay -i`.
 
@@ -1554,9 +1554,16 @@ bay desktop snapshot --git | tools/inspector/target/debug/bay-inspector-iced
 # Alternative: the same snapshot format, rendered with the system webview.
 cargo +1.100.0 build --locked --manifest-path tools/inspector/Cargo.toml -p bay-inspector-tauri
 bay desktop snapshot | tools/inspector/target/debug/bay-inspector-tauri
+
+# Keep the pipe open for read-only updates. Either renderer accepts --watch.
+bay desktop watch | tools/inspector/target/debug/bay-inspector-tauri --watch
 ```
 
 Linux tests use X11 and software rendering. Iced needs the X11 and font libraries; Tauri also needs GTK 3 and WebKitGTK 4.1 with development files and `pkg-config` at build time. Neither needs a web server. **Ctrl+F** searches by name or UUID. Use **↑/↓** or click to select; **Esc** clears the filter. **Page Up/Down** scroll through the selected workspace. Read the capture time before acting. Close and run the pipe again to refresh.
+
+**Watch** sends a newline-delimited observation, then waits five seconds after each delivery. It does not run Git, managed-file comparisons, route checks, exchange checks or checkpoint inventory on a loop. Use a one-shot snapshot for these. **Limited checks** is not a clean bill of health. The inspector samples the newest complete frame once a second. It follows the selected UUID through reordering; if the workspace disappears, select another row. A registry replacement ends the producer instead of switching owners.
+
+**Stale** means at least ten seconds old or a future capture time. **Disconnected** means end of input, including when the producer failed. **Invalid feed** means an incomplete, oversized, invalid or out-of-order update. The last good frame stays visible. Check the producer's terminal and restart the pipe. Never feed a watch stream into a client without `--watch`: the default expects one closed document.
 
 In the Linux WebKit view, **Enter** moves from search to the selected row. Orca can announce selection changes and empty results; the native notification path needs ATK 2.50 or later. Identical labels include the UUID. The inspector follows GTK 3 `HighContrast` and `HighContrastInverse` changes while open. The filled row stays selected while the double outline follows keyboard focus. These accessibility checks do not extend to the Iced prototype.
 

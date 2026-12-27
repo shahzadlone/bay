@@ -1,4 +1,4 @@
-use bay_inspector_model::Snapshot;
+use bay_inspector_model::{Feed, Snapshot};
 use tauri::{State, WebviewUrl, WebviewWindowBuilder, webview::NewWindowResponse};
 
 // Tauri loads the bundled index at the root of its internal origin.
@@ -8,14 +8,33 @@ const INDEX: &str = "http://tauri.localhost/";
 const INDEX: &str = "tauri://localhost/";
 
 #[tauri::command]
-fn snapshot(state: State<'_, Snapshot>) -> &Snapshot {
-    state.inner()
+fn snapshot(
+    state: State<'_, Feed>,
+    previous: Option<String>,
+) -> (&'static str, bool, Option<Snapshot>) {
+    let (status, frame) = state.latest();
+    let changed = previous.as_deref() != Some(frame.captured.as_str());
+    (
+        status.label(),
+        status.active(),
+        changed.then(|| frame.as_ref().clone()),
+    )
 }
 
 // WebKitGTK does not consistently forward DOM live-region changes to Orca.
 // Only announce a supplied row or the empty result, never caller-supplied text.
 #[tauri::command]
-fn announce(window: tauri::WebviewWindow, state: State<'_, Snapshot>, id: Option<String>) -> bool {
+fn announce(
+    window: tauri::WebviewWindow,
+    state: State<'_, Feed>,
+    id: Option<String>,
+    captured: String,
+    missing: bool,
+) -> bool {
+    let (_, state) = state.latest();
+    if state.captured != captured {
+        return false;
+    }
     #[cfg(target_os = "linux")]
     {
         use gtk::{glib::subclass::SignalId, prelude::*};
@@ -49,6 +68,7 @@ fn announce(window: tauri::WebviewWindow, state: State<'_, Snapshot>, id: Option
                 }
                 label
             }
+            None if missing => "Selection no longer available. Choose a workspace.".to_owned(),
             None if state.rows.is_empty() => "No workspaces in this snapshot.".to_owned(),
             None => "No matching workspaces. Press Esc to clear the search.".to_owned(),
         };
@@ -81,7 +101,7 @@ fn contrast_script(settings: &gtk::Settings) -> &'static str {
 }
 
 fn main() -> Result<(), String> {
-    let input = bay_inspector_model::read().map_err(|error| error.to_string())?;
+    let input = Feed::open().map_err(|error| error.to_string())?;
     tauri::Builder::default()
         .manage(input)
         .invoke_handler(tauri::generate_handler![snapshot, announce])
