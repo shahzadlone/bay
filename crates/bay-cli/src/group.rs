@@ -261,15 +261,47 @@ pub(crate) enum Observation {
     Exports(u64),
 }
 
+pub(crate) struct Reader {
+    pub id: Uuid,
+    pub revision: u64,
+    members: Vec<Uuid>,
+}
+
+impl Reader {
+    pub fn bind(root: &Path, id: &str, revision: &str) -> Result<Self> {
+        let id = Uuid::parse_str(id).map_err(|_| Error::Refused("expected group UUID".into()))?;
+        let revision = revision
+            .parse::<u64>()
+            .map_err(|_| Error::Refused("expected group revision".into()))?;
+        let _guard = store::DirectoryLock::Shared.acquire(root)?;
+        let registry = Registry::load(root)?;
+        let selected = registry
+            .groups
+            .into_iter()
+            .find(|g| g.id == id && g.revision == revision)
+            .ok_or_else(|| Error::Refused("unknown or stale group selection".into()))?;
+        Ok(Self {
+            id,
+            revision,
+            members: selected.members,
+        })
+    }
+}
+
 pub(crate) fn observation(
     root: &Path,
     owner: &str,
     group: Uuid,
     revision: u64,
     kind: Observation,
+    bound: Option<&Reader>,
 ) -> Result<Option<Vec<u8>>> {
     let _registry = store::lock(root)?;
-    let registry = Registry::load(root)?;
+    let registry = match Registry::load(root) {
+        Ok(registry) => registry,
+        Err(_) if bound.is_some() => return Ok(None),
+        Err(error) => return Err(error),
+    };
     if owner != registry.owner {
         return Ok(None);
     }
@@ -280,6 +312,11 @@ pub(crate) fn observation(
     else {
         return Ok(None);
     };
+    if bound.is_some_and(|pin| {
+        pin.id != group || pin.revision != revision || pin.members != selected.members
+    }) {
+        return Ok(None);
+    }
     let report = match kind {
         Observation::Check => serde_json::to_vec(&check::inspect(root, selected)?)?,
         Observation::Exports(limit) => serde_json::to_vec(&check::exports(root, selected, limit)?)?,

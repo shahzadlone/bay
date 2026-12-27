@@ -66,6 +66,9 @@ use uuid::Uuid;
 pub const MAX_DATA: usize = 8 << 20;
 pub const MAX_META: usize = 64 << 10;
 pub const MAX_MS: u64 = 300_000;
+/// Required only on a dedicated pipe bound to one membership revision.
+pub const GROUP_READER: &str = "group_reader_v1";
+
 pub const FEATURES: &[&str] = &[
     "process_draft_offline",
     "batch",

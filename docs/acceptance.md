@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**W7 · Restricted group reader (Partial).** Linux debug
+`8527871cd227f2183ccf5fb7707b54ad5446445f36e07f1560208c4aa5d1daee`.
+Seven adapter tests (`group_ open_pipe pinned_resources transfer_pipe
+advancing_a_pinned`) passed. A private two-member selection allowed
+four reports but refused execution, unexpected input and mismatched
+requests. Contention cleared; a damaged third lock blocked writer review
+without blocking inventory. Changing members even with the same revision
+retired the reader. No workload or remote client receives this pipe.
+
 **W7 · Export reminders (Partial).** Linux debug
 `4595da9d87d24500fbcc43d061a114ccd771136db05be392e2de3163f4cc7cf0`.
 Three execution group tests and five CLI adapter/group cases passed;

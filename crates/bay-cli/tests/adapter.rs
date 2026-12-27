@@ -700,6 +700,125 @@ fn group_writers_report_nested_access_without_disclosing_other_projects() {
     };
     let id = select("create", "trial");
     let mut pipe = h.pipe(&[], bay_execution::GROUP_WRITERS);
+    let group_id = id.to_string();
+    let scoped = &["group", &group_id, "--revision", "1"][..];
+    for (args, required) in [
+        (scoped, vec![bay_execution::GROUP_INVENTORY.into()]),
+        (
+            scoped,
+            vec![bay_execution::GROUP_READER.into(), "batch".into()],
+        ),
+        (&[][..], vec![bay_execution::GROUP_READER.into()]),
+    ] {
+        let mut child = h
+            .command()
+            .arg("adapter")
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let client = Client::connect(
+            child.stdout.take().unwrap(),
+            child.stdin.take().unwrap(),
+            required,
+        );
+        assert!(client.is_err());
+        assert!(!child.wait().unwrap().success());
+    }
+    let mut pinned = h.pipe(
+        &["group", &id.to_string(), "--revision", "1"],
+        bay_execution::GROUP_READER,
+    );
+    let target = pipe.inspect(h.id);
+    for request in [
+        Action::Inspect { workspace: h.id },
+        exec(&target, Uuid::new_v4(), "touch forbidden", 3000),
+        Action::GroupInventory {
+            owner: owner.clone(),
+            group: Uuid::new_v4(),
+            revision: 1,
+        },
+        Action::GroupCheck {
+            owner: owner.clone(),
+            group: id,
+            revision: 2,
+        },
+        Action::GroupWriters {
+            owner: "another".into(),
+            group: id,
+            revision: 1,
+        },
+    ] {
+        let (reply, data, err) = pinned.call(request, &[]);
+        assert_eq!(reply.state, State::PolicyDenied);
+        assert!(
+            reply.target.is_none() && reply.receipt.is_none() && data.is_empty() && err.is_empty()
+        );
+    }
+    assert!(!h.workspace().join("project/forbidden").exists());
+    let lock = fs::File::open(h.dir.path().join("state")).unwrap();
+    rustix::fs::flock(&lock, rustix::fs::FlockOperation::NonBlockingLockExclusive).unwrap();
+    assert!(matches!(
+        pinned.client.group_inventory(&owner, id, 1),
+        Err(bay_execution::Error::Group(State::Capacity))
+    ));
+    drop(lock);
+    let req = Action::GroupInventory {
+        owner: owner.clone(),
+        group: id,
+        revision: 1,
+    };
+    assert_eq!(pinned.call(req, b"not empty").0.state, State::PolicyDenied);
+    let original = pinned.client.group_inventory(&owner, id, 1).unwrap();
+    assert!(pinned.client.group_check(&owner, &original).unwrap().ok);
+    assert_eq!(
+        pinned
+            .client
+            .group_exports(&owner, &original, 30)
+            .unwrap()
+            .recent_matching,
+        0
+    );
+    assert_eq!(
+        pinned
+            .client
+            .group_writers(&owner, &original)
+            .unwrap()
+            .writers
+            .len(),
+        1
+    );
+    let outside = h
+        .dir
+        .path()
+        .join("state/workspaces")
+        .join(&second)
+        .join("bay.lock");
+    let contents = fs::read(&outside).unwrap();
+    fs::write(&outside, "invalid").unwrap();
+    assert!(matches!(
+        pinned.client.group_writers(&owner, &original),
+        Err(bay_execution::Error::Group(State::SetupFailed))
+    ));
+    assert_eq!(pinned.client.group_inventory(&owner, id, 1).unwrap().id, id);
+    fs::write(&outside, contents).unwrap();
+    assert_eq!(
+        pinned
+            .client
+            .group_writers(&owner, &original)
+            .unwrap()
+            .writers
+            .len(),
+        1
+    );
+    let registry = h.dir.path().join("state/groups.json");
+    let saved = fs::read(&registry).unwrap();
+    let mut substituted = h.pipe(
+        &["group", &id.to_string(), "--revision", "1"],
+        bay_execution::GROUP_READER,
+    );
     let graph = pipe.client.group_inventory(&owner, id, 1).unwrap();
     let report = pipe.client.group_writers(&owner, &graph).unwrap();
     assert_eq!(report.writer_closure, "outside_selection");
@@ -709,6 +828,24 @@ fn group_writers_report_nested_access_without_disclosing_other_projects() {
     assert!(report.writers[0].shared_with.is_empty());
     assert!(!format!("{report:?}").contains(&second));
     assert_eq!(select("update", "private-neighbor"), id);
+    assert!(matches!(
+        pinned.client.group_inventory(&owner, id, 1),
+        Err(bay_execution::Error::Group(State::Stale))
+    ));
+    let newer = fs::read(&registry).unwrap();
+    let mut changed: serde_json::Value = serde_json::from_slice(&newer).unwrap();
+    changed["groups"][0]["revision"] = 1.into();
+    fs::write(&registry, changed.to_string()).unwrap();
+    assert!(matches!(
+        substituted.client.group_inventory(&owner, id, 1),
+        Err(bay_execution::Error::Group(State::Stale))
+    ));
+    fs::write(&registry, saved).unwrap();
+    assert!(matches!(
+        pinned.client.group_inventory(&owner, id, 1),
+        Err(bay_execution::Error::Group(State::Stale))
+    ));
+    fs::write(&registry, newer).unwrap();
     assert!(pipe.client.group_writers(&owner, &graph).is_err());
     let graph = pipe.client.group_inventory(&owner, id, 2).unwrap();
     let report = pipe.client.group_writers(&owner, &graph).unwrap();

@@ -2964,6 +2964,19 @@ retry when its writer finishes.
 
 Host clients can require `group_inventory_v1` during `bay adapter` negotiation and call `Client::group_inventory` with a trusted registry owner, group UUID and exact membership revision. A stale selection returns no graph. The response is a read-only observation like `group show`, never permission to open a terminal, grant access or copy data.
 
+**Give a host display only group reports.** Launch
+`bay adapter group "$uuid" --revision "$revision"` and require
+`group_reader_v1`. Unlike the general adapter, this pipe accepts only
+inventory, readiness, export reminders and writer overlap for that exact
+selection. It can reveal member names and declared dependencies. Do not
+pass it into a workload. A different request is denied, a busy registry
+returns `capacity`, and a changed selection makes the reader `stale`
+even if the original list later returns. Recheck the selection before
+reconnecting. This binds membership, not each member's current settings.
+A failed report (`setup_failed`) does not retire the reader. For example,
+an unreadable outside workspace can block overlap review without blocking
+the selected group's inventory. Never treat a failed report as zero writers.
+
 For the deeper check negotiate `group_check_v1` as well. Pass the trusted owner and that inventory to `Client::group_check`. The client compares the exact ordered IDs, approved generations and barriers of inspected members. A changed generation requires refreshing the inventory. A blocked member can still be reported without opening it. A report with missing members, inconsistent totals, a claimed runtime probe or a writer transfer is rejected.
 
 For export reminders negotiate `group_exports_v1` and call

@@ -18,6 +18,7 @@ use uuid::Uuid;
 
 pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
     let mut meter = None;
+    let mut group_reader = None;
     let step;
     let read_only;
     let (observer, advance) = match args {
@@ -51,6 +52,10 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
             meter = Some((ws, directory, cfg, [feature]));
             (None, None)
         }
+        [cmd, id, flag, revision] if cmd == "group" && flag == "--revision" => {
+            group_reader = Some(crate::group::Reader::bind(root, id, revision)?);
+            (None, None)
+        }
         [cmd, ..] if cmd == "transfer" => {
             read_only = bay_transfer::TransferObserver::bind(args)?;
             (Some(&read_only), None)
@@ -61,13 +66,21 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
         }
         _ => {
             return Err(crate::Error::Refused(
-                "expected adapter, adapter resources UUID, adapter traffic UUID, adapter terminals UUID, adapter trials UUID, adapter history UUID, adapter status UUID [--git], adapter transfer or adapter advance"
+                "expected adapter, adapter group UUID --revision N, adapter resources UUID, adapter traffic UUID, adapter terminals UUID, adapter trials UUID, adapter history UUID, adapter status UUID [--git], adapter transfer or adapter advance"
                     .into(),
             ));
         }
     };
     let features: &[&str] = if let Some((_, _, _, features)) = &meter {
         features
+    } else if group_reader.is_some() {
+        &[
+            api::GROUP_READER,
+            api::GROUP_INVENTORY,
+            api::GROUP_WRITERS,
+            api::GROUP_CHECK,
+            api::GROUP_EXPORTS,
+        ]
     } else if advance.is_some() {
         &[api::TRANSFER_INSPECT, api::TRANSFER_ADVANCE]
     } else if observer.is_some() {
@@ -94,6 +107,7 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
         hello.major == 1
             && (advance.is_none() || hello.required.iter().any(|s| s == api::TRANSFER_ADVANCE))
             && (meter.is_none() || hello.required.iter().any(|s| s == features[0]))
+            && (group_reader.is_none() || hello.required.iter().any(|s| s == api::GROUP_READER))
             && hello
                 .required
                 .iter()
@@ -276,6 +290,49 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
                 &bytes,
                 &mut response.out,
             );
+        } else if let Some(pin) = &group_reader {
+            response.meta.state = match &req.action {
+                Action::GroupInventory {
+                    owner: who,
+                    group,
+                    revision,
+                }
+                | Action::GroupWriters {
+                    owner: who,
+                    group,
+                    revision,
+                }
+                | Action::GroupCheck {
+                    owner: who,
+                    group,
+                    revision,
+                }
+                | Action::GroupExports {
+                    owner: who,
+                    group,
+                    revision,
+                    ..
+                } if who == &owner
+                    && *group == pin.id
+                    && *revision == pin.revision
+                    && bytes.is_empty() =>
+                {
+                    let state = match group_request(root, req.action, Some(pin), &mut response.out)
+                    {
+                        Ok(state) => state,
+                        Err(crate::Error::Busy(_)) => State::Capacity,
+                        Err(_) => State::SetupFailed,
+                    };
+                    if state == State::Stale || !current().unwrap_or(false) {
+                        stale = true;
+                        response.out.clear();
+                        State::Stale
+                    } else {
+                        state
+                    }
+                }
+                _ => State::PolicyDenied,
+            };
         } else if dispatch(root, req.action, &bytes, &mut response).is_err() {
             response = Response::new(req.request);
         }
@@ -486,8 +543,53 @@ pub(crate) fn trial_exec(root: &Path, id: Uuid, operation: Uuid, task: Task) -> 
         code => Err(crate::Error::Exit(code.unwrap_or(1) as u8)),
     }
 }
-fn dispatch(root: &Path, action: Action, input: &[u8], response: &mut Response) -> Result<()> {
+fn group_request(
+    root: &Path,
+    action: Action,
+    pin: Option<&crate::group::Reader>,
+    out: &mut Vec<u8>,
+) -> Result<State> {
     use crate::group::Observation;
+    let (owner, group, revision, kind) = match action {
+        Action::GroupInventory {
+            owner,
+            group,
+            revision,
+        } => (owner, group, revision, Observation::Inventory),
+        Action::GroupWriters {
+            owner,
+            group,
+            revision,
+        } => (owner, group, revision, Observation::Writers),
+        Action::GroupCheck {
+            owner,
+            group,
+            revision,
+        } => (owner, group, revision, Observation::Check),
+        Action::GroupExports {
+            owner,
+            group,
+            revision,
+            max_age_seconds,
+        } => (
+            owner,
+            group,
+            revision,
+            Observation::Exports(max_age_seconds),
+        ),
+        _ => return Ok(State::PolicyDenied),
+    };
+    let Some(graph) = crate::group::observation(root, &owner, group, revision, kind, pin)? else {
+        return Ok(State::Stale);
+    };
+    if graph.len() > api::MAX_DATA {
+        return Ok(State::Capacity);
+    }
+    *out = graph;
+    Ok(State::Ready)
+}
+
+fn dispatch(root: &Path, action: Action, input: &[u8], response: &mut Response) -> Result<()> {
     let id = match action {
         Action::Resources { .. }
         | Action::Traffic { .. }
@@ -500,49 +602,15 @@ fn dispatch(root: &Path, action: Action, input: &[u8], response: &mut Response) 
             response.meta.state = State::Unsupported;
             return Ok(());
         }
-        Action::GroupWriters {
-            ref owner,
-            group,
-            revision,
-        }
-        | Action::GroupInventory {
-            ref owner,
-            group,
-            revision,
-        }
-        | Action::GroupCheck {
-            ref owner,
-            group,
-            revision,
-        }
-        | Action::GroupExports {
-            ref owner,
-            group,
-            revision,
-            ..
-        } => {
-            let kind = match action {
-                Action::GroupWriters { .. } => Observation::Writers,
-                Action::GroupCheck { .. } => Observation::Check,
-                Action::GroupExports {
-                    max_age_seconds, ..
-                } => Observation::Exports(max_age_seconds),
-                _ => Observation::Inventory,
-            };
-            if !input.is_empty() {
-                response.meta.state = State::PolicyDenied;
-            } else if let Some(graph) =
-                crate::group::observation(root, owner, group, revision, kind)?
-            {
-                if graph.len() > api::MAX_DATA {
-                    response.meta.state = State::Capacity;
-                } else {
-                    response.out = graph;
-                    response.meta.state = State::Ready;
-                }
+        Action::GroupWriters { .. }
+        | Action::GroupInventory { .. }
+        | Action::GroupCheck { .. }
+        | Action::GroupExports { .. } => {
+            response.meta.state = if input.is_empty() {
+                group_request(root, action, None, &mut response.out)?
             } else {
-                response.meta.state = State::Stale;
-            }
+                State::PolicyDenied
+            };
             return Ok(());
         }
         Action::Provision(spec) => {
