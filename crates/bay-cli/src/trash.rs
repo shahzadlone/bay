@@ -328,7 +328,7 @@ fn recovery(ws: &Path, cfg: &config::Config) -> Result<Option<Value>> {
 }
 
 pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
-    let _registry = store::lock(root)?;
+    let registry = store::lock(root)?;
     if matches!(args, [cmd] if cmd == "list") {
         return actions::output(&entries(root, true)?);
     }
@@ -454,6 +454,23 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
     );
     let info = describe(root, ws, &cfg)?;
     let mut details = json!({"action":action,"workspace":info,"permanent":action=="purge","host_tree":"unchanged"});
+    if action != "purge" {
+        details["opening"] = match crate::opening::retirement(
+            root,
+            &cfg,
+            &registry,
+            action != "put",
+        ) {
+            Ok(view) => view,
+            // Return interrupted work by UUID even when the legacy VM
+            // registry or opening preferences cannot be read.
+            Err(_) if action == "recover" => json!({
+                "status":"unavailable",
+                "effect":"Folder selection could not be verified. Recover by explicit UUID only."
+            }),
+            Err(error) => return Err(error),
+        };
+    }
     if let Some(recovery) = recovery {
         details["recovery"] = recovery;
     }

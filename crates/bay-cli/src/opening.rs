@@ -142,28 +142,16 @@ struct Binding {
     mode: String,
 }
 
-/// Review the old folder after a move and the destination before the move.
-/// Both views must come from the same locked registry scan.
-pub(crate) fn shortcuts(
-    root: &Path,
-    current: &Config,
-    target: Option<&Path>,
-    guests: &[bay_core::Project],
-) -> Result<(serde_json::Value, serde_json::Value)> {
-    let old = current.workspace.binding.as_deref();
+fn inventory(root: &Path, folders: [Option<&Path>; 2]) -> Result<Vec<Binding>> {
     let mut bindings = Vec::new();
     for ws in store::workspaces(root)? {
         let cfg = config::load(root, &ws)?;
         if let Some(path) = cfg.workspace.binding {
-            if [old, target]
+            if folders
                 .into_iter()
                 .flatten()
-                .any(|p| p.starts_with(&path))
+                .any(|folder| folder.starts_with(&path))
             {
-                require!(
-                    Some(path.as_path()) != target,
-                    "directory bound to another workspace"
-                );
                 bindings.push(Binding {
                     path,
                     id: cfg.id,
@@ -174,7 +162,67 @@ pub(crate) fn shortcuts(
             }
         }
     }
+    Ok(bindings)
+}
+
+/// Removing a shortcut may expose a parent or leave a stale preference.
+/// Returning the same UUID can reactivate a preference or create ambiguity.
+pub(crate) fn retirement(
+    root: &Path,
+    current: &Config,
+    registry: &File,
+    returning: bool,
+) -> Result<serde_json::Value> {
+    let Some(folder) = current.workspace.binding.as_deref() else {
+        return Ok(serde_json::Value::Null);
+    };
+    let physical = folder.canonicalize();
+    if !physical
+        .as_ref()
+        .is_ok_and(|path| path == folder && path.is_dir())
+    {
+        return Ok(serde_json::json!({
+            "folder":folder,
+            "status": if physical.is_ok_and(|p| p != folder) { "redirected" } else { "unavailable" },
+            "effect":"Cannot predict selection at this path. Check the physical directory and use an explicit UUID."
+        }));
+    }
+    let guests = bay_core::list_locked(registry)?;
+    let mut bindings = inventory(root, [Some(folder), None])?;
+    let before = remaining(root, folder, &bindings, &guests)?;
+    if returning {
+        bindings.push(Binding {
+            path: folder.to_owned(),
+            id: current.id,
+            generation: current.generation,
+            name: current.name.clone(),
+            mode: current.workspace.mode.clone(),
+        });
+    } else {
+        bindings.retain(|b| b.id != current.id);
+    }
+    let after = remaining(root, folder, &bindings, &guests)?;
+    Ok(serde_json::json!({
+        "folder":folder, "before":before, "after":after,
+        "effect":"No saved preference is changed. Check bay default --show in this folder before opening."
+    }))
+}
+
+/// Review the old folder after a move and the destination before the move.
+/// Both views must come from the same locked registry scan.
+pub(crate) fn shortcuts(
+    root: &Path,
+    current: &Config,
+    target: Option<&Path>,
+    guests: &[bay_core::Project],
+) -> Result<(serde_json::Value, serde_json::Value)> {
+    let old = current.workspace.binding.as_deref();
+    let mut bindings = inventory(root, [old, target])?;
     let destination = if let Some(path) = target {
+        require!(
+            !bindings.iter().any(|b| b.path == path),
+            "directory bound to another workspace"
+        );
         require!(
             !guests.iter().any(|p| p.phase != "retired"
                 && !p.binding.is_empty()
@@ -245,8 +293,17 @@ fn remaining(
     } else {
         None
     };
+    let selected = match (default, valid, bindings.split_last()) {
+        (_, _, _) if !legacy.is_empty() => None,
+        (Some(choice), Some(true), _) => Some(choice.id),
+        (None, _, Some((last, rest))) if rest.last().is_none_or(|prev| prev.path != last.path) => {
+            Some(last.id)
+        }
+        _ => None,
+    };
     Ok(serde_json::json!({
         "bindings": bindings,
+        "selected_native": selected,
         "fallback_default_valid": valid,
         "legacy_bindings": legacy,
         "previous_folder_default": previous,

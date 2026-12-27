@@ -1826,6 +1826,120 @@ ttl_seconds = 300
 }
 
 #[test]
+fn redirected_folder_does_not_predict_the_archived_shortcut() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let id = ws.file_name().unwrap().to_str().unwrap();
+    let dest = f._dir.path().join("other");
+    fs::create_dir(&dest).unwrap();
+    let second = f.ok(&[
+        "enroll",
+        "second",
+        "--empty",
+        "--bind",
+        dest.to_str().unwrap(),
+        "--yes",
+    ]);
+    let put = f.json(&["trash", "put", id, "-n"]);
+    f.ok(&[
+        "trash",
+        "put",
+        id,
+        "--confirm",
+        put["plan_id"].as_str().unwrap(),
+    ]);
+    let stale = f.json(&["trash", "restore", id, "-n"]);
+    fs::rename(&f.src, f._dir.path().join("prior")).unwrap();
+    std::os::unix::fs::symlink(&dest, &f.src).unwrap();
+    f.bad(&[
+        "trash",
+        "restore",
+        id,
+        "--confirm",
+        stale["plan_id"].as_str().unwrap(),
+    ]);
+    let plan = f.json(&["trash", "restore", id, "-n"]);
+    let opening = &plan["review"]["opening"];
+    assert_eq!(opening["status"], "redirected");
+    assert!(opening.get("after").is_none());
+    f.ok(&[
+        "trash",
+        "restore",
+        id,
+        "--confirm",
+        plan["plan_id"].as_str().unwrap(),
+    ]);
+    assert_eq!(f.json(&["default", "--show"])["selected"], second);
+}
+
+#[test]
+fn trash_review_tracks_stale_and_reactivated_folder_preferences() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let id = ws.file_name().unwrap().to_str().unwrap();
+    let other = f.ok(&["enroll", "second", "--empty", "--bind", ".", "--yes"]);
+    let review = |action| f.json(&["trash", action, id, "-n"]);
+    let choose = |name| {
+        let view = f.json(&["default", "--id", name, "-n"]);
+        f.ok(&[
+            "default",
+            "--id",
+            name,
+            "--confirm",
+            view["plan_id"].as_str().unwrap(),
+        ]);
+    };
+    let unused = review("put");
+    let opening = &unused["review"]["opening"];
+    assert!(opening["before"]["selected_native"].is_null());
+    assert_eq!(opening["after"]["selected_native"], other);
+    choose(id);
+    f.bad(&[
+        "trash",
+        "put",
+        id,
+        "--confirm",
+        unused["plan_id"].as_str().unwrap(),
+    ]);
+    let active = review("put");
+    let opening = &active["review"]["opening"];
+    assert_eq!(opening["before"]["selected_native"], id);
+    assert_eq!(opening["after"]["fallback_default_valid"], false);
+    assert!(opening["after"]["selected_native"].is_null());
+    f.ok(&[
+        "trash",
+        "put",
+        id,
+        "--confirm",
+        active["plan_id"].as_str().unwrap(),
+    ]);
+    assert_eq!(f.json(&["default", "--show"])["reason"], "unbound_default");
+    let restore = review("restore");
+    assert_eq!(restore["review"]["opening"]["after"]["selected_native"], id);
+    choose(&other);
+    f.bad(&[
+        "trash",
+        "restore",
+        id,
+        "--confirm",
+        restore["plan_id"].as_str().unwrap(),
+    ]);
+    let fresh = review("restore");
+    assert_eq!(
+        fresh["review"]["opening"]["after"]["selected_native"],
+        other
+    );
+    f.ok(&[
+        "trash",
+        "restore",
+        id,
+        "--confirm",
+        fresh["plan_id"].as_str().unwrap(),
+    ]);
+    assert_eq!(f.json(&["default", "--show"])["selected"], other);
+}
+
+#[test]
 fn trash_keeps_private_history_and_never_changes_the_host() {
     let f = Fixture::new();
     let ws = f.enroll();
@@ -2688,8 +2802,12 @@ fn legacy_quarantine_can_return_an_unfinished_capture_without_settling_it() {
     for verb in ["restore", "purge"] {
         f.bad(&["trash", verb, id, "-n"]);
     }
+    let broken = f.root.join("projects/beta.json");
+    fs::write(&broken, "{").unwrap();
+    fs::set_permissions(&broken, fs::Permissions::from_mode(0o600)).unwrap();
     let review = f.json(&["trash", "recover", id, "-n"]);
     assert_eq!(review["review"]["recovery"]["checkpoint_cleanup"], true);
+    assert_eq!(review["review"]["opening"]["status"], "unavailable");
     let confirm = [
         "trash",
         "recover",
