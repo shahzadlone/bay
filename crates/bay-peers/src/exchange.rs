@@ -1,5 +1,7 @@
 use crate::{
-    Action, Error, Result, digest,
+    Action, Error, Result,
+    change::Change,
+    digest,
     policy::{Endpoint, Kind, MAX_TTL, Revision},
     store::{self, Key, Store},
 };
@@ -9,7 +11,7 @@ use std::{borrow::Cow, collections::BTreeMap, path::Path};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-const MAX_SELECTION: usize = crate::policy::MAX_BYTES / 2;
+pub(crate) const MAX_SELECTION: usize = crate::policy::MAX_BYTES / 2;
 
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "type", deny_unknown_fields)]
@@ -24,6 +26,11 @@ enum Payload<'a> {
         #[serde(borrow)]
         text: Cow<'a, str>,
     },
+    #[serde(rename = "change-set.v1")]
+    Change {
+        #[serde(borrow)]
+        change: Change<'a>,
+    },
     #[serde(rename = "checkpoint-ref.v1")]
     Reference {
         file_bytes: usize,
@@ -35,19 +42,46 @@ enum Payload<'a> {
 pub(crate) struct Capacity {
     pub(crate) minimum_encoded_bytes: usize,
     pub(crate) max_content_bytes: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) changes: Option<ChangeLimits>,
+}
+
+#[derive(Clone, Copy, Serialize)]
+pub(crate) struct ChangeLimits {
+    pub(crate) max_create_bytes: Option<usize>,
+    pub(crate) max_replace_bytes: Option<usize>,
+    pub(crate) delete_fits: bool,
 }
 
 // Measure the actual wire format once. Never inspect a message or saved file
 // to estimate a channel's ceiling. None is distinct from an empty file.
 pub(crate) fn capacity(kind: Kind, limit: usize) -> Capacity {
     use std::sync::LazyLock;
-    static MINIMUM: LazyLock<[usize; 3]> = LazyLock::new(|| {
+    static MINIMUM: LazyLock<[usize; 6]> = LazyLock::new(|| {
         [
             Payload::Note { text: "a".into() },
             Payload::File { text: "".into() },
             Payload::Reference {
                 file_bytes: 0,
                 file_sha256: digest(&[]),
+            },
+            Payload::Change {
+                change: Change::Create {
+                    result_sha256: digest(&[]),
+                    hex: "".into(),
+                },
+            },
+            Payload::Change {
+                change: Change::Replace {
+                    expected_sha256: digest(b"a"),
+                    result_sha256: digest(&[]),
+                    hex: "".into(),
+                },
+            },
+            Payload::Change {
+                change: Change::Delete {
+                    expected_sha256: digest(b"a"),
+                },
             },
         ]
         .map(|value| serde_json::to_vec(&value).expect("fixed payload").len())
@@ -56,6 +90,23 @@ pub(crate) fn capacity(kind: Kind, limit: usize) -> Capacity {
         Kind::Note => MINIMUM[0],
         Kind::Files => MINIMUM[1],
         Kind::Reference => MINIMUM[2],
+        Kind::Change => {
+            let bytes = |min| {
+                limit
+                    .checked_sub(min)
+                    .map(|left| (left / 2).min(MAX_SELECTION))
+            };
+            let changes = ChangeLimits {
+                max_create_bytes: bytes(MINIMUM[3]),
+                max_replace_bytes: bytes(MINIMUM[4]),
+                delete_fits: limit >= MINIMUM[5],
+            };
+            return Capacity {
+                minimum_encoded_bytes: MINIMUM[3].min(MINIMUM[5]),
+                max_content_bytes: changes.max_create_bytes,
+                changes: Some(changes),
+            };
+        }
         Kind::Status => unreachable!("device channels are never compared locally"),
     };
     let maximum = limit.checked_sub(minimum).map(|extra| match kind {
@@ -64,11 +115,12 @@ pub(crate) fn capacity(kind: Kind, limit: usize) -> Capacity {
         // The digest is fixed width; the decimal length grows at powers of ten.
         Kind::Reference if extra >= MAX_SELECTION.ilog10() as usize => MAX_SELECTION,
         Kind::Reference => 10usize.pow(extra as u32 + 1) - 1,
-        Kind::Status => unreachable!(),
+        Kind::Change | Kind::Status => unreachable!(),
     });
     Capacity {
         minimum_encoded_bytes: minimum,
         max_content_bytes: maximum,
+        changes: None,
     }
 }
 
@@ -77,6 +129,7 @@ impl Payload<'_> {
         match self {
             Self::Note { .. } => Kind::Note,
             Self::File { .. } => Kind::Files,
+            Self::Change { .. } => Kind::Change,
             Self::Reference { .. } => Kind::Reference,
         }
     }
@@ -165,6 +218,7 @@ impl Record {
         let mut view = self.view(actor);
         match payload {
             Payload::File { text } => view["hex"] = text.as_ref().into(),
+            Payload::Change { change } => view["change"] = json!(change),
             Payload::Note { text } => {
                 view["escaped_text"] = Value::String(text.escape_default().to_string())
             }
@@ -293,7 +347,7 @@ impl Journal {
 enum Review<'a> {
     Release,
     Receive,
-    Import(crate::Acceptance),
+    Import(Kind, crate::Acceptance),
     Compare(&'a str),
 }
 
@@ -427,7 +481,7 @@ impl Store {
             cancellation_requested: false,
         };
         let mut view = record.preview(source.revision.id, &payload, plan);
-        if matches!(kind, Kind::Files | Kind::Reference) {
+        if matches!(kind, Kind::Files | Kind::Reference | Kind::Change) {
             view["path"] = source.file_path(target, channel, kind)?.into();
         }
         self.journal.items.insert(exchange_id, record);
@@ -461,8 +515,13 @@ impl Store {
         if e.expires_at != e.created_at + ttl || self.journal.recorded_at >= e.expires_at {
             return Err(Error::Replay);
         }
-        if matches!(review, Review::Compare(_)) && e.kind != Kind::Reference {
-            return Err(Error::Denied);
+        match &review {
+            Review::Compare(_) if e.kind != Kind::Reference => return Err(Error::Denied),
+            Review::Import(kind, _) if *kind != e.kind => return Err(Error::Denied),
+            Review::Receive if matches!(e.kind, Kind::Files | Kind::Change) => {
+                return Err(Error::Denied);
+            }
+            _ => {}
         }
         let receipt = self.authenticate("staged", e)?;
         if !release && record.staged_receipt.as_ref() != Some(&receipt) {
@@ -480,9 +539,6 @@ impl Store {
         if payload.kind() != e.kind {
             return Err(Error::Custody);
         }
-        if !release && (e.kind == Kind::Files) != matches!(review, Review::Import(_)) {
-            return Err(Error::Denied);
-        }
         if let Review::Compare(checkpoint) = review {
             let Payload::Reference {
                 file_bytes,
@@ -497,17 +553,19 @@ impl Store {
             view["matches"] = (local.len() == file_bytes && digest(&local) == file_sha256).into();
             return Ok(view);
         }
-        if let Review::Import(policy) = review {
-            let Payload::File { text } = &payload else {
-                return Err(Error::Denied);
+        if let Review::Import(kind, policy) = review {
+            let content = match &payload {
+                Payload::File { text } => crate::files::Content::File(text),
+                Payload::Change { change } => crate::files::Content::Change(change),
+                _ => return Err(Error::Denied),
             };
             let offer = crate::files::Offer {
                 root: consent.root,
                 target,
-                path: source.file_path(target, &e.channel, Kind::Files)?,
+                path: source.file_path(target, &e.channel, kind)?,
                 id,
                 receipt: &receipt,
-                text,
+                content,
             };
             let mut view = record.view(actor);
             let check = || consent.recheck(&mut self.journal, expires);
@@ -524,7 +582,7 @@ impl Store {
         let plan = self.authenticate(action, e)?;
         let Some(confirm) = confirm else {
             let mut view = record.preview(actor, &payload, plan);
-            if matches!(e.kind, Kind::Files | Kind::Reference) {
+            if matches!(e.kind, Kind::Files | Kind::Reference | Kind::Change) {
                 view["path"] = source.file_path(target, &e.channel, e.kind)?.into();
             }
             return Ok(view);
@@ -610,11 +668,25 @@ impl Store {
                     },
                 )
             }
+            Action::Change { channel, from, to } => {
+                let path = actor.file_path(peer, channel, Kind::Change)?;
+                let ws = consent.root.join("workspaces").join(a.to_string());
+                let saved = bay_history::saved_change(&ws, from, to, path, MAX_SELECTION)
+                    .map_err(|_| Error::ChangeSelection)?;
+                let next = saved.next.map(Zeroizing::new);
+                let data = next.as_ref().map(|v| v.as_slice());
+                let hex = Zeroizing::new(hex::encode(data.unwrap_or_default()));
+                let change = Change::new(saved.expected, data, &hex)?;
+                self.prepare(actor, peer, channel, Payload::Change { change })
+            }
             Action::Release(id, plan) => self.review(consent, id, Review::Release, plan),
             Action::Receive(id, plan) => self.review(consent, id, Review::Receive, plan),
             Action::Compare(id, point) => self.review(consent, id, Review::Compare(point), None),
             Action::AcceptFile(id, plan, policy) => {
-                self.review(consent, id, Review::Import(policy), plan)
+                self.review(consent, id, Review::Import(Kind::Files, policy), plan)
+            }
+            Action::AcceptChange(id, plan, policy) => {
+                self.review(consent, id, Review::Import(Kind::Change, policy), plan)
             }
             Action::Cancel(id) | Action::Reject(id) => {
                 let record = self.journal.items.get_mut(&id).ok_or(Error::Replay)?;

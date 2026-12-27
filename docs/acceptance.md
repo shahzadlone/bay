@@ -6,6 +6,29 @@
 
 ## Development checks outside the frozen kit
 
+**X1 · Single-file changes (Partial).** Linux debug
+`2e48040346f7179808e9a39d1109b3d18772752f4c0d8269259756d5fdeba02e`.
+With the synthetic `rust-workspaces.py` OCI image and a stopped offline
+Process Draft, put `old` in `share/report` on both sides. Approve the
+[one-way channel](reference/rust.md#review-a-change-between-two-saved-drafts).
+Save twice on the Container side with `printf revised >share/report`
+through `bay exec` between saves. Reverse offer refused. Reviewed both
+hex values, accepted replacement, confirmed Undo, read `old` through
+the Process shell and `revised` in the sender.
+
+- 38 peer cases, the separate real Vera/PINC note case, five history
+  restore cases, five lifecycle cases and two CLI peer cases passed.
+  Repeated consent and root checks were exercised with `inotify_init1`
+  returning ENOSYS. Unauthorized verbs failed before the missing Vera
+  helper. Tested wrong bases, sibling edits, aliases, links, expiry and
+  revocation, empty replacement versus deletion, exact byte limits and
+  dropped decision after Undo for each operation.
+- Queue and channel PTYs, `rust-trials.py`, `rust-peer-crash.py` (15
+  cases), Clippy and Dylint passed. Process interruption covered existing
+  Live/Draft file adds and Draft change creation, not destructive changes.
+  Requires stopped, fenced trees. No atomic multi-file change, automatic
+  publication, Live mutation through change sets or remote transport.
+
 **R2 · Trial remainder sizes (Partial).** Linux debug
 `48e76b2458dadd7c07868a81ae79e0f9daa4f07f451321b4268b864c0499a2b2`.
 Seven targeted adapter and Draft cases, `rust-trials.py`, `rust-resources.py`,

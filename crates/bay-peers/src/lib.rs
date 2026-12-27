@@ -2,9 +2,10 @@
 mod device;
 pub use device::{Status, device};
 mod bridge;
+mod change;
 mod exchange;
 mod files;
-pub use files::{Acceptance, accept_file};
+pub use files::{Acceptance, accept_change, accept_file};
 mod policy;
 mod projection;
 pub use projection::{Projection, projection};
@@ -29,7 +30,7 @@ use zeroize::Zeroizing;
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error(
-        "peer note TARGET_UUID CHANNEL < TEXT | file|reference TARGET_UUID CHANNEL CHECKPOINT | compare SOURCE_UUID EXCHANGE_ID LOCAL_CHECKPOINT | release TARGET_UUID EXCHANGE_ID [-n | --confirm PLAN] | receive|accept-file SOURCE_UUID EXCHANGE_ID [-n | --confirm PLAN] | list OTHER_UUID [--pending | --exchange EXCHANGE_ID] | cancel TARGET_UUID EXCHANGE_ID | reject SOURCE_UUID EXCHANGE_ID"
+        "peer note TARGET_UUID CHANNEL < TEXT | file|reference TARGET_UUID CHANNEL CHECKPOINT | change TARGET_UUID CHANNEL FROM TO | compare SOURCE_UUID EXCHANGE_ID LOCAL_CHECKPOINT | release TARGET_UUID EXCHANGE_ID [-n | --confirm PLAN] | receive|accept-file|accept-change SOURCE_UUID EXCHANGE_ID [-n | --confirm PLAN] | list OTHER_UUID [--pending | --exchange EXCHANGE_ID] | cancel TARGET_UUID EXCHANGE_ID | reject SOURCE_UUID EXCHANGE_ID"
     )]
     Usage,
     #[error(
@@ -44,7 +45,7 @@ pub enum Error {
     #[error("peer requires distinct, canonical local workspace UUIDs")]
     Identity,
     #[error(
-        "invalid peer policy; expected reviewed note.v1, files.v1, checkpoint-ref.v1 or pinned automatic status.v1"
+        "invalid peer policy; expected reviewed note.v1, files.v1, change-set.v1, checkpoint-ref.v1 or pinned automatic status.v1"
     )]
     Policy,
     #[error("workspace approval is missing, stale or belongs to another owner")]
@@ -77,6 +78,12 @@ pub enum Error {
         "select one independent saved file on an approved files.v1 or checkpoint-ref.v1 channel"
     )]
     Selection,
+    #[error("select distinct saved data or explicit absence under share in both checkpoints")]
+    ChangeSelection,
+    #[error(
+        "change requires a matching private Draft file or proven absence; check the base, links and permissions"
+    )]
+    ChangeBase,
     #[error(
         "file acceptance requires a new path under an existing share directory; inspect history and pending operations"
     )]
@@ -129,6 +136,12 @@ enum Action<'a> {
         kind: policy::Kind,
     },
     AcceptFile(Uuid, Option<&'a str>, Acceptance),
+    Change {
+        channel: &'a str,
+        from: &'a str,
+        to: &'a str,
+    },
+    AcceptChange(Uuid, Option<&'a str>, Acceptance),
     Compare(Uuid, &'a str),
     Projected {
         permit: &'a Projection,
@@ -155,6 +168,7 @@ where
     }
     let other = uuid(other)?;
     let action = match (verb.as_str(), rest) {
+        ("change", [channel, from, to]) => Action::Change { channel, from, to },
         ("file" | "reference", [channel, checkpoint]) => Action::File {
             channel,
             checkpoint,
@@ -261,6 +275,9 @@ impl<'a> Host<'a> {
                 Action::File { channel, kind, .. } => {
                     actor.file_path(&peer, channel, *kind)?;
                 }
+                Action::Change { channel, .. } => {
+                    actor.file_path(&peer, channel, policy::Kind::Change)?;
+                }
                 Action::List | Action::Exchange(_) | Action::Pending => {
                     return Ok(Value::Array(Vec::new()));
                 }
@@ -301,6 +318,7 @@ impl<'a> Host<'a> {
                 | Action::Reject(_)
                 | Action::Receive(_, Some(_))
                 | Action::AcceptFile(_, Some(_), _)
+                | Action::AcceptChange(_, Some(_), _)
         );
         let result = store.apply(&consent, action);
         if let Err(err) = store.commit() {
@@ -353,7 +371,9 @@ pub fn run(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
     let host = Host::lock(root, ws, peer)?;
     let actor = host.actor.0;
     let decision = match &action {
-        Action::Note { .. } | Action::File { .. } => Some("private offer, not released"),
+        Action::Note { .. } | Action::File { .. } | Action::Change { .. } => {
+            Some("private offer, not released")
+        }
         Action::Release(_, Some(_)) => Some("staged, not proof of receipt"),
         Action::Receive(_, Some(_)) => Some("received"),
         Action::Reject(_) => Some("rejected"),

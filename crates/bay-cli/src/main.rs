@@ -161,6 +161,8 @@ const HELP: &str = "Bay · Rust Linux preview
   bay peer reference PEER_UUID CHANNEL CHECKPOINT   review only its byte count and SHA-256
   bay peer compare SOURCE_UUID EXCHANGE_ID LOCAL_CHECKPOINT   compare without accepting
   bay peer accept-file PEER_UUID EXCHANGE_ID [-n | --confirm PLAN]
+  bay peer change PEER_UUID CHANNEL FROM TO    offer one change between saved Draft points
+  bay peer accept-change PEER_UUID EXCHANGE_ID [-n | --confirm PLAN]
   bay peer transform PEER_UUID CHANNEL MODULE < TEXT    review a pinned Wasm projection
   bay peer identity | request|answer|accept|receipt PEER_UUID CHANNEL
   bay peer poll|serve-status PEER_UUID CHANNEL  one direct PINC exchange
@@ -605,7 +607,11 @@ fn dispatch(root: &Path, mut args: Vec<String>, bare: bool) -> Result<()> {
                     .channels(root, cfg.id, cfg.generation, &cfg.owner)?,
             )
         }
-        "peer" if rest.first().is_some_and(|v| v == "accept-file") => {
+        "peer"
+            if rest
+                .first()
+                .is_some_and(|v| matches!(v.as_str(), "accept-file" | "accept-change")) =>
+        {
             let policy = bay_peers::Acceptance {
                 generation: cfg.generation,
                 save_before_restore: cfg.checkpoints.before("restore"),
@@ -621,7 +627,11 @@ fn dispatch(root: &Path, mut args: Vec<String>, bare: bool) -> Result<()> {
                     }),
                 retain: cfg.checkpoints.limit(),
             };
-            let result = bay_peers::accept_file(root, &ws, &rest[1..], policy)?;
+            let result = if rest[0] == "accept-change" {
+                bay_peers::accept_change(root, &ws, &rest[1..], policy)?
+            } else {
+                bay_peers::accept_file(root, &ws, &rest[1..], policy)?
+            };
             actions::peer_file_result(&cfg, result)
         }
         "peer" if rest.first().is_some_and(|v| v == "transform") => {

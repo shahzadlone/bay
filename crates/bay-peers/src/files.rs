@@ -1,6 +1,7 @@
-//! One reviewed checkpoint file. The receiver can add a new, non-executable
-//! file in an existing share directory, never replace an existing file.
+//! One reviewed checkpoint file. Only a separate, Draft-only change-set
+//! grant and approval can replace or delete a matching file.
 use super::{Action, Endpoint, Error, Host, Result, Uuid, digest, now, store, uuid};
+use crate::change::Change;
 use serde_json::{Value, json};
 use std::{os::unix::fs::MetadataExt, path::Path};
 use zeroize::Zeroizing;
@@ -39,6 +40,20 @@ pub struct Acceptance {
 }
 
 pub fn accept_file(root: &Path, ws: &Path, args: &[String], policy: Acceptance) -> Result<Value> {
+    accept(root, ws, args, policy, false)
+}
+
+pub fn accept_change(root: &Path, ws: &Path, args: &[String], policy: Acceptance) -> Result<Value> {
+    accept(root, ws, args, policy, true)
+}
+
+fn accept(
+    root: &Path,
+    ws: &Path,
+    args: &[String],
+    policy: Acceptance,
+    change: bool,
+) -> Result<Value> {
     let [peer, id, flags @ ..] = args else {
         return Err(Error::Usage);
     };
@@ -49,11 +64,22 @@ pub fn accept_file(root: &Path, ws: &Path, args: &[String], policy: Acceptance) 
         _ => return Err(Error::Usage),
     };
     let host = Host::lock(root, ws, uuid(peer)?)?;
-    host.execute(Action::AcceptFile(uuid(id)?, plan, policy), now)
+    let action = if change {
+        Action::AcceptChange(uuid(id)?, plan, policy)
+    } else {
+        Action::AcceptFile(uuid(id)?, plan, policy)
+    };
+    host.execute(action, now)
 }
 
 pub(crate) trait Recheck: FnMut() -> Result<()> {}
 impl<F> Recheck for F where F: FnMut() -> Result<()> {}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Content<'a> {
+    File(&'a str),
+    Change(&'a Change<'a>),
+}
 
 pub(crate) struct Offer<'a> {
     pub root: &'a Path,
@@ -61,7 +87,7 @@ pub(crate) struct Offer<'a> {
     pub path: &'a str,
     pub id: Uuid,
     pub receipt: &'a str,
-    pub text: &'a str,
+    pub content: Content<'a>,
 }
 
 impl Offer<'_> {
@@ -123,37 +149,58 @@ impl Offer<'_> {
         if !parent.symlink_metadata().is_ok_and(|meta| meta.is_dir()) {
             return Err(Error::Destination);
         }
-        let mut collision = false;
-        let tree = bay_history::review_seed(project, None, &mut |name| {
-            collision |= name.eq_ignore_ascii_case(path);
-        })?;
-        if collision {
-            return Err(Error::Destination);
-        }
+        let (tree, bytes, domain) = match self.content {
+            Content::File(text) => {
+                let mut collision = false;
+                let tree = bay_history::review_seed(project, None, &mut |name| {
+                    collision |= name.eq_ignore_ascii_case(path);
+                })?;
+                if collision {
+                    return Err(Error::Destination);
+                }
+                let bytes = Zeroizing::new(hex::decode(text).map_err(|_| Error::Custody)?);
+                (tree, bytes, "accept-file-v1")
+            }
+            Content::Change(change) => {
+                if original.is_some() {
+                    return Err(Error::Denied);
+                }
+                let tree = bay_history::review_change(&ws, path, change.expected())
+                    .map_err(|_| Error::ChangeBase)?;
+                (tree, change.decode()?, "accept-change-v1")
+            }
+        };
         bay_history::check_restore_inputs(
             &ws,
             policy.before_save.is_some() || policy.save_before_restore,
         )?;
         let before = &tree.digest;
-        let bytes = Zeroizing::new(hex::decode(self.text).map_err(|_| Error::Custody)?);
         let save = policy
             .before_save
             .map(|_| bay_history::next_save(&ws, policy.retain))
             .transpose()?;
-        let mut review = json!({"path":path, "size":bytes.len(), "sha256":digest(&bytes), "before":before,
-            "before_save":save, "effect":"Create a private Draft file (0600). No Apply, execution or reply."});
+        let mut review = match self.content {
+            Content::File(_) => {
+                json!({"path":path, "size":bytes.len(), "sha256":digest(&bytes), "before":before,
+                "before_save":save, "effect":"Create a private Draft file (0600). No Apply, execution or reply."})
+            }
+            Content::Change(change) => {
+                let mut review = change.review(project, path, &bytes, confirm.is_none(), view)?;
+                review["before"] = before.as_str().into();
+                review["before_save"] = json!(save);
+                review
+            }
+        };
         if let Some(root) = original {
             review["effect"] = "Live Mode — Original Workspace: replace the host directory now to add one file (0600). Stop external writers before confirming; reopen the folder afterwards. No Apply, execution or reply.".into();
             review["host"] = json!({"root":root, "destination":root.join(path), "removed":[], "modified":[], "tree":tree});
         }
-        let plan = digest(&serde_json::to_vec(&(
-            "accept-file-v1",
-            self.receipt,
-            &review,
-        ))?);
+        let plan = digest(&serde_json::to_vec(&(domain, self.receipt, &review))?);
         view["review"] = review;
         let Some(confirm) = confirm else {
-            view["hex"] = self.text.into();
+            if let Content::File(text) = self.content {
+                view["hex"] = text.into();
+            }
             view["plan_id"] = plan.into();
             return Ok(false);
         };
@@ -173,10 +220,20 @@ impl Offer<'_> {
             before: &tree,
             source: &operation,
         };
-        let undo = bay_history::add_file(&ws, addition, || {
+        let check = || {
             validate()?;
             recheck()
-        })?;
+        };
+        let undo = match self.content {
+            Content::File(_) => bay_history::add_file(&ws, addition, check)?,
+            Content::Change(change) => bay_history::change_file(
+                &ws,
+                addition,
+                change.expected(),
+                matches!(change, Change::Delete { .. }),
+                check,
+            )?,
+        };
         view["undo_receipt"] = undo.into();
         Ok(true)
     }

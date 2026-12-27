@@ -24,8 +24,8 @@ pub use budget::{
 pub use disk::{Capacity, capacity};
 pub use object::{Compression, Deduplication, FRAMED_SESSION, session_frames};
 pub use restore::{
-    Addition, BeforeRestore, ParentDiff, Preview, Receipt, add_file, import_file, parent_diff,
-    preview, preview_undo, receipts, reconcile, restore, restore_reviewed, saved_diff,
+    Addition, BeforeRestore, ParentDiff, Preview, Receipt, add_file, change_file, import_file,
+    parent_diff, preview, preview_undo, receipts, reconcile, restore, restore_reviewed, saved_diff,
     selected_restore, undo_restore,
 };
 pub use store::{
@@ -480,6 +480,37 @@ pub fn saved_file(ws: &Path, id: &str, path: &str, limit: usize) -> Result<Vec<u
         .read_file(&store.objects, path, limit)
 }
 
+pub struct SavedChange {
+    pub expected: Option<String>,
+    pub next: Option<Vec<u8>>,
+}
+
+/// Read both ends under one history lease, including a reusable origin alias.
+/// Only `None` denotes verified absence. Missing inputs are errors.
+pub fn saved_change(
+    ws: &Path,
+    from: &str,
+    to: &str,
+    path: &str,
+    limit: usize,
+) -> Result<SavedChange> {
+    let store = Store::read(ws)?;
+    let read = |id: &str| -> Result<Option<Vec<u8>>> {
+        let manifest = store.checked_manifest(id)?;
+        let tree = manifest.workspace_tree()?;
+        tree.change_digest(path)?
+            .map(|_| tree.read_file(&store.objects, path, limit))
+            .transpose()
+    };
+    let expected = read(from)?.map(|bytes| disk::hash(&bytes));
+    let next = read(to)?;
+    check(
+        expected.is_some() || next.is_some(),
+        "no saved file at either point",
+    )?;
+    Ok(SavedChange { expected, next })
+}
+
 /// Inspect immutable checkpoint data without resolving any saved path on disk.
 /// A prior selection binds even the reusable `origin` alias to its manifest.
 pub struct SavedView {
@@ -540,6 +571,26 @@ pub struct SeedReview {
 }
 
 pub type SeedVisitor<'review> = dyn FnMut(&str) + 'review;
+
+/// Inspect a stopped private Draft, never an original host tree.
+pub fn review_change(ws: &Path, path: &str, expected: Option<&str>) -> Result<SeedReview> {
+    let project = original::project(ws)?;
+    check(
+        project == ws.join("project"),
+        "peer changes require a Draft",
+    )?;
+    let seed = Tree::scan(&project, None)?;
+    check(
+        seed.change_digest(path)? == expected,
+        "destination differs from change base",
+    )?;
+    Ok(SeedReview {
+        root: seed.root,
+        digest: seed.digest()?,
+        files: seed.file_count(),
+        bytes: seed.bytes()?,
+    })
+}
 
 pub fn review_seed(
     path: &Path,

@@ -184,6 +184,7 @@ impl fmt::Display for Channels {
                 Kind::Note => "note.v1",
                 Kind::Files => "files.v1",
                 Kind::Reference => "checkpoint-ref.v1",
+                Kind::Change => "change-set.v1",
                 Kind::Status => "status.v1",
             };
             writeln!(f, "\n{} / {kind} / {:?} review", row.channel, row.review)?;
@@ -219,6 +220,28 @@ impl fmt::Display for Channels {
                         f,
                         "Matched: {direction:?} | {matched_bytes} bytes / {matched_ttl_seconds}s"
                     )?;
+                    if let Some(limits) = capacity.changes {
+                        for (op, limit) in [
+                            ("Create", limits.max_create_bytes),
+                            ("Replace", limits.max_replace_bytes),
+                        ] {
+                            if let Some(limit) = limit {
+                                writeln!(f, "{op}: up to {limit} bytes")?;
+                            } else {
+                                writeln!(f, "{op}: does not fit")?;
+                            }
+                        }
+                        writeln!(
+                            f,
+                            "Delete: {}",
+                            if limits.delete_fits {
+                                "fits"
+                            } else {
+                                "does not fit"
+                            }
+                        )?;
+                        continue;
+                    }
                     match capacity.max_content_bytes {
                         None => writeln!(
                             f,
@@ -238,7 +261,7 @@ impl fmt::Display for Channels {
                             Kind::Reference => {
                                 writeln!(f, "Referenced file: up to {size} bytes; fingerprint only")
                             }
-                            Kind::Status => unreachable!(),
+                            Kind::Status | Kind::Change => unreachable!(),
                         },
                     }
                 }

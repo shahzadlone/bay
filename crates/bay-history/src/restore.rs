@@ -260,8 +260,10 @@ pub struct Addition<'a> {
     pub source: &'a str,
 }
 
-pub trait Authorize<E>: FnOnce() -> Result<(), E> {}
-impl<F, E> Authorize<E> for F where F: FnOnce() -> Result<(), E> {}
+/// Repeatable policy and deadline check, never the mutation itself. Drafts
+/// check both before the final inventory pass and immediately before swap.
+pub trait Authorize<E>: FnMut() -> Result<(), E> {}
+impl<F, E> Authorize<E> for F where F: FnMut() -> Result<(), E> {}
 
 pub fn add_file<E>(
     ws: &Path,
@@ -271,7 +273,7 @@ pub fn add_file<E>(
 where
     E: From<Error>,
 {
-    commit_file(ws, addition, None, authorize)
+    commit_file(ws, addition, Edit::Add, authorize)
 }
 
 /// The parent is a stopped private Draft. Only a reviewed Trial result
@@ -290,14 +292,43 @@ where
         original::project(ws)? == ws.join("project"),
         "Trial import requires a Draft",
     )?;
-    commit_file(ws, addition, Some(mode), authorize)
+    commit_file(ws, addition, Edit::Trial(mode), authorize)
+}
+
+enum Edit<'a> {
+    Add,
+    Trial(u32),
+    Change {
+        expected: Option<&'a str>,
+        delete: bool,
+    },
+}
+
+/// Apply exactly one reviewed Draft change. Deletion is distinct from
+/// replacing a file with empty bytes and always requires an old digest.
+pub fn change_file<E>(
+    ws: &Path,
+    addition: Addition<'_>,
+    expected: Option<&str>,
+    delete: bool,
+    authorize: impl Authorize<E>,
+) -> Result<String, E>
+where
+    E: From<Error>,
+{
+    check(
+        original::project(ws)? == ws.join("project")
+            && (!delete || expected.is_some() && addition.bytes.is_empty()),
+        "invalid private Draft change",
+    )?;
+    commit_file(ws, addition, Edit::Change { expected, delete }, authorize)
 }
 
 fn commit_file<E>(
     ws: &Path,
     addition: Addition<'_>,
-    trial_mode: Option<u32>,
-    authorize: impl Authorize<E>,
+    edit: Edit<'_>,
+    mut authorize: impl Authorize<E>,
 ) -> Result<String, E>
 where
     E: From<Error>,
@@ -313,10 +344,17 @@ where
     )?;
     // Keep every on-disk copy under capture recovery, even if the operator
     // process is killed before the directory exchange.
-    if let Some(mode) = trial_mode {
-        tree.accept_file(dest, addition.path, addition.bytes, mode)?;
-    } else {
-        tree.add_private_file(dest, addition.path, addition.bytes)?;
+    match edit {
+        Edit::Add => tree.add_private_file(dest, addition.path, addition.bytes)?,
+        Edit::Trial(mode) => tree.accept_file(dest, addition.path, addition.bytes, mode)?,
+        Edit::Change { expected, delete } => {
+            tree.change_file(
+                dest,
+                addition.path,
+                expected,
+                (!delete).then_some(addition.bytes),
+            )?;
+        }
     }
     check(
         store.prepare(
@@ -334,11 +372,37 @@ where
         "staged tree changed before addition",
     )?;
     let (project, _replacement) = store.exchange_target(&tree)?;
-    if let Err(err) = authorize() {
-        store.recover_pending()?;
-        store.collect()?;
-        store.finish_capture()?;
-        return Err(err);
+    let mut check_authority = || -> Result<(), E> {
+        if let Err(err) = authorize() {
+            store.recover_pending()?;
+            store.collect()?;
+            store.finish_capture()?;
+            return Err(err);
+        }
+        Ok(())
+    };
+    // A full inventory, not watch coverage, fences the potentially slow
+    // revalidation. Then check expiry again before publication.
+    let draft_watch = if project == ws.join("project") {
+        let mut watch = crate::tree::ChangeWatch::new();
+        let (current, inventory) = Tree::watched(&project, None, &mut watch)?;
+        check(
+            current.root == addition.before.root && current.digest()? == addition.before.digest,
+            "Draft changed during file staging; preserve both directories",
+        )?;
+        check_authority()?;
+        inventory.recheck(&project, &current)?;
+        Some(watch)
+    } else {
+        None
+    };
+    check_authority()?;
+    if let Some(watch) = draft_watch {
+        watch.check()?;
+        check(
+            Identity::of(&project.symlink_metadata().map_err(Error::from)?) == addition.before.root,
+            "Draft root changed before publication",
+        )?;
     }
     let id = store
         .state

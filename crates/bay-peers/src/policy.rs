@@ -41,6 +41,8 @@ pub(crate) enum Kind {
     Files,
     #[serde(rename = "checkpoint-ref.v1")]
     Reference,
+    #[serde(rename = "change-set.v1")]
+    Change,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -133,14 +135,15 @@ impl Peers {
                 || !(1..=MAX_BYTES).contains(&row.max_bytes)
                 || !(1..=MAX_TTL).contains(&row.ttl_seconds)
                 || row.bridge.as_ref().is_some_and(|b| !b.valid())
-                || (!matches!(row.kind, Kind::Files | Kind::Reference) && row.path.is_some())
+                || (!matches!(row.kind, Kind::Files | Kind::Reference | Kind::Change)
+                    && row.path.is_some())
                 || row
                     .transform
                     .as_ref()
                     .is_some_and(|t| !t.valid() || row.kind != Kind::Note)
                 || !match (&row.kind, &row.review, &row.peer_key) {
                     (Kind::Note, Review::Each, None) => row.direct.is_none(),
-                    (Kind::Files | Kind::Reference, Review::Each, None) => {
+                    (Kind::Files | Kind::Reference | Kind::Change, Review::Each, None) => {
                         row.direct.is_none()
                             && row.bridge.is_none()
                             && row.path.as_deref().is_some_and(crate::files::valid_path)

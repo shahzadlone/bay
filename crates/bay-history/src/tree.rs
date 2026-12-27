@@ -666,6 +666,72 @@ impl Tree {
         Ok(data)
     }
 
+    // Both endpoints must already have the selected directory. Never infer
+    // absence from an unreadable object, alias, directory or linked entry.
+    pub(crate) fn change_digest(&self, path: &str) -> Result<Option<&str>> {
+        let name = path
+            .strip_prefix("share/")
+            .ok_or(Error::Invalid("expected share file"))?;
+        check(
+            !name.is_empty()
+                && !name.starts_with('.')
+                && !name.contains(['/', '\\'])
+                && !name.chars().any(char::is_control)
+                && matches!(
+                    self.entries.get("share").map(|e| &e.kind),
+                    Some(Kind::Directory)
+                )
+                && !self.entries.keys().any(|key| {
+                    (key != "share" && key.eq_ignore_ascii_case("share"))
+                        || (key != path && key.eq_ignore_ascii_case(path))
+                }),
+            "expected an unambiguous file in an existing share directory",
+        )?;
+        let Some(entry) = self.entries.get(path) else {
+            return Ok(None);
+        };
+        let Kind::File(content) = &entry.kind else {
+            return Err(Error::Invalid("change requires regular data"));
+        };
+        check(
+            entry.mode & 0o111 == 0
+                && !self
+                    .entries
+                    .values()
+                    .any(|e| matches!(&e.kind, Kind::Hardlink(to) if to == path)),
+            "change requires an independent non-executable file",
+        )?;
+        Ok(Some(&content.sha256))
+    }
+
+    pub(crate) fn change_file(
+        &mut self,
+        objects: Destination<'_>,
+        path: &str,
+        expected: Option<&str>,
+        replacement: Option<&[u8]>,
+    ) -> Result<()> {
+        check(
+            self.change_digest(path)? == expected,
+            "change precondition failed",
+        )?;
+        if let Some(bytes) = replacement {
+            if let Some(old) = expected {
+                check(
+                    format!("{:x}", Sha256::digest(bytes)) != old,
+                    "unchanged file",
+                )?;
+            }
+            self.write_result(objects, path, bytes, 0o600)
+        } else {
+            check(
+                self.entries.remove(path).is_some(),
+                "missing deletion target",
+            )?;
+            validate(&self.entries)
+        }
+    }
+
     pub(crate) fn add_private_file(
         &mut self,
         objects: Destination<'_>,

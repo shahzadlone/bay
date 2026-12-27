@@ -1523,6 +1523,15 @@ path = "share/report"
 review = "each"
 max_bytes = 256
 ttl_seconds = 120
+[[peers.channels]]
+peer = "{peer.decode()}"
+direction = "{direction}"
+channel = "update"
+type = "change-set.v1"
+path = "share/report"
+review = "each"
+max_bytes = 512
+ttl_seconds = 120
 ''')
         args = ['config', 'refresh', '--id', actor]
         run(*args, '--confirm', run(*args, '-n').split(b'Review ID: ')[1].split()[0])
@@ -1662,6 +1671,31 @@ ttl_seconds = 120
     device(env, *compare, same, refused=True)
     assert not (root / 'workspaces' / b.decode() / 'project/share').exists()
     assert run('checkpoint', 'list', '--id', b) == before
+
+    local.parent.mkdir()
+    saved.unlink()
+    absent = run('checkpoint', '--id', a)
+    saved.write_bytes(b'')
+    empty = run('checkpoint', '--id', a)
+    for start, end, operation, content in [
+            (absent, point, 'create', secret),
+            (point, empty, 'replace', b''),
+            (empty, absent, 'delete', None)]:
+        proposal = json.loads(run('peer', '--id', a, 'change', b, 'update', start, end))
+        assert proposal['change']['operation'] == operation
+        ticket = proposal['exchange_id']
+        run('peer', '--id', a, 'release', b, ticket, '--confirm', proposal['plan_id'])
+        frame = snapshot(b, ticket.encode(), b'change-set.v1', b'accept-change -n')
+        assert b'share/report' not in frame and sha.encode() not in frame
+        accept = ('peer', '--id', b, 'accept-change', a, ticket)
+        preview = json.loads(run(*accept, '-n'))
+        assert preview['review']['operation'] == operation
+        assert ('new_hex' in preview) == (content is not None)
+        result = json.loads(run(*accept, '--confirm', preview['plan_id']))
+        assert result['state'] == 'received' and result['undo_receipt'] in result['undo_preview']
+        assert operation + 'd' in result['notice']
+        assert (local.read_bytes() if local.exists() else None) == content
+        device(env, *accept, '--confirm', preview['plan_id'], refused=True)
 
     request = device(env, 'peer', 'request', c, 'work', '--id', b)
     answer = device(other, 'peer', 'answer', b, 'work', '--id', c, packet=request)

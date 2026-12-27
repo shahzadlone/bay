@@ -30,6 +30,12 @@ pub(crate) fn peer_file_result(cfg: &Config, mut result: serde_json::Value) -> R
         "Prior file receipt found. No file written this time."
     } else if cfg.workspace.original().is_some() {
         "File accepted into Live. Reopen the replaced host folder."
+    } else if result["type"] == "change-set.v1" {
+        match result["review"]["operation"].as_str() {
+            Some("delete") => "File deleted from the private Draft.",
+            Some("replace") => "File replaced in the private Draft.",
+            _ => "File created in the private Draft.",
+        }
     } else {
         "File accepted into the private Draft."
     };

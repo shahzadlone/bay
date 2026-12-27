@@ -2932,6 +2932,60 @@ installed, no checkpoint is created and `accept-file` is refused.
 A digest can identify known or guessable content. Never use this channel
 for secrets. The comparison does not establish who authored the file.
 
+### Review a change between two saved Drafts
+
+Use `change-set.v1` only when a recipient may need to **replace or
+delete** data. For additions alone use `files.v1`. Configure this
+channel on both stopped Drafts and approve it separately. As above,
+reverse the UUID and use `in` on the receiver. Both sides must name
+the same exact path. Neither side may be Live.
+
+```toml
+[peers]
+direction = "out"
+[[peers.channels]]
+peer = "7fe52cde-0919-45e6-9220-3c1c38a7d122"
+channel = "report"
+direction = "out"
+type = "change-set.v1"
+path = "share/report"
+max_bytes = 65536
+ttl_seconds = 300
+review = "each"
+```
+
+```sh
+bay peer --id "$sender" change "$receiver" report "$from" "$to"
+# Review the action, path, expected digest or absence, and proposed bytes.
+bay peer --id "$sender" release "$receiver" "$exchange" --confirm "$release_plan"
+bay peer --id "$receiver" accept-change "$sender" "$exchange" -n
+# Check the local preimage, proposed result, save impact and any deletion.
+bay peer --id "$receiver" accept-change "$sender" "$exchange" --confirm "$accept_plan"
+```
+
+`from` and `to` are retained workspace checkpoint IDs in the **sender**.
+Each must contain a real `share` directory. A missing file in `from`
+means create; a missing file in `to` means delete. Empty bytes are
+data, not deletion. Identical content, two absences, unreadable files,
+case aliases, links, executable files and directories are refused.
+Each input is at most 32 KiB. Check `peer channels` → `capacity.changes`
+for separate create and replace limits and `delete_fits`. For changes,
+`max_content_bytes` is the creation ceiling; `null` can still permit
+deletion because deletion has no new content. The outgoing
+offer includes the previous digest when present, **not** the old bytes.
+Digests can disclose guessable data.
+
+Review privately. Only the recipient sees its own `old_hex`; `new_hex`
+is absent for deletion. A replacement or deletion needs an exact match
+to the old SHA-256. A create requires absence. New bytes get mode `0600`.
+If the destination diverges, reject the offer and agree on a fresh base;
+there is no forced overwrite. An unrelated Draft edit invalidates approval.
+`receive`, `compare` and `accept-file` cannot authorize this operation.
+
+The pre-accept checkpoint policy and Undo procedure below apply. No
+automatic Apply, reply, script or Git operation. Only one path per offer;
+do not use separate approvals to simulate an atomic rename.
+
 ### Offer a saved file to another Draft
 
 A stopped Process **Live** Bay can also receive a file. In that case the recipient's `share` directory is on the host. Use `direction = "in"` on the receiver's `[peers]` and on **every** channel. Use only `files.v1` with `review = "each"` there. A Live Bay cannot send, receive notes or use device status. Ordinary Draft channels remain separate.

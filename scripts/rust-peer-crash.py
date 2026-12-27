@@ -17,7 +17,8 @@ CUTS = {
 }
 
 
-def exercise(bay, base, live, cut):
+def exercise(bay, base, live, cut, change=False):
+    assert not (live and change)
     state = base / 'registry'
     env = {'BAY_HOME': str(state), 'HOME': str(base), 'PATH': '/usr/bin:/bin', 'LC_ALL': 'C'}
     source = base / 'source'
@@ -58,7 +59,7 @@ direction = "{direction}"
 peer = "{peer}"
 channel = "review"
 direction = "{direction}"
-type = "files.v1"
+type = "{'change-set.v1' if change else 'files.v1'}"
 path = "share/report"
 review = "each"
 max_bytes = 65536
@@ -67,12 +68,17 @@ ttl_seconds = 300
         refresh = ('config', 'refresh', '--id', owner)
         token = run(*refresh, '-n').split('Review ID: ')[1].split()[0]
         run(*refresh, '--confirm', token)
-    offer = read('peer', '--id', sender, 'file', receiver, 'review', 'origin')
+    if change:
+        (state / 'workspaces' / sender / 'project/share/report').unlink()
+        absent = run('checkpoint', '--id', sender)
+        offer = read('peer', '--id', sender, 'change', receiver, 'review', absent, 'origin')
+    else:
+        offer = read('peer', '--id', sender, 'file', receiver, 'review', 'origin')
     ticket = offer['exchange_id']
     run('peer', '--id', sender, 'release', receiver, ticket, '--confirm', offer['plan_id'])
-    accept = ('peer', '--id', receiver, 'accept-file', sender, ticket)
+    accept = ('peer', '--id', receiver, 'accept-change' if change else 'accept-file', sender, ticket)
     review = read(*accept, '-n')
-    assert bytes.fromhex(review['hex']) == payload
+    assert bytes.fromhex(review['new_hex' if change else 'hex']) == payload
     assert 'undo_preview' not in review
     if cut == 'lost-output':
         history = state / 'workspaces' / receiver / 'history'
@@ -187,7 +193,7 @@ if __name__ == '__main__':
     if not __debug__ or os.getuid() == 0 or os.geteuid() == 0:
         parser.error('run unprivileged with Python assertions enabled')
     os.umask(0o077)
-    for mode in (False, True):
+    for mode, change in ((False, False), (True, False), (False, True)):
         for stage in CUTS:
             with tempfile.TemporaryDirectory(prefix='bay-peer-cut-', dir='/tmp') as temp:
-                exercise(args.bay.resolve(strict=True), Path(temp), mode, stage)
+                exercise(args.bay.resolve(strict=True), Path(temp), mode, stage, change)

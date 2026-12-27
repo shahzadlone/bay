@@ -1,4 +1,5 @@
 use super::*;
+mod changes;
 mod consent;
 mod devices;
 use std::{
@@ -420,6 +421,18 @@ fn private_pair_requires_real_vera_and_pinc() -> Result<()> {
     let staged = pair.act(pair.a, release, now)?;
     assert_eq!(staged["state"], "staged");
     fs::rename(dir.join("bay-vera"), dir.join("held"))?;
+    for verb in [Action::AcceptChange, Action::AcceptFile] {
+        let policy = Acceptance {
+            generation: 2,
+            before_save: None,
+            save_before_restore: false,
+            retain: None,
+        };
+        assert!(matches!(
+            pair.act(pair.b, verb(id, None, policy), now),
+            Err(Error::Denied)
+        ));
+    }
     assert!(matches!(
         pair.act(pair.b, Action::Compare(id, "origin"), now),
         Err(Error::Denied)

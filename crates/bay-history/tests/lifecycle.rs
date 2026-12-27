@@ -42,6 +42,70 @@ fn trial_expiring_after_staging_keeps_parent_and_removes_staged_bytes() -> Resul
 }
 
 #[test]
+fn draft_change_preserves_both_roots_if_final_consent_races_a_writer() -> Result<()> {
+    for replace in [false, true] {
+        let (_tmp, ws) = workspace()?;
+        let project = ws.join("project");
+        fs::create_dir(project.join("share"))?;
+        let before = bay_history::review_change(&ws, "share/report", None)?;
+        let addition = bay_history::Addition {
+            path: "share/report",
+            bytes: b"new",
+            before: &before,
+            source: "peer:review",
+        };
+        let changed = bay_history::change_file(&ws, addition, None, false, || -> Result<()> {
+            if replace {
+                fs::rename(&project, ws.join("earlier"))?;
+                fs::create_dir_all(project.join("share"))?;
+                fs::write(project.join("file"), "start")?;
+            } else {
+                fs::write(project.join("file"), "edit")?;
+            }
+            Ok(())
+        });
+        assert!(changed.is_err());
+        assert_eq!(
+            fs::read_to_string(project.join("file"))?,
+            if replace { "start" } else { "edit" }
+        );
+        assert!(!project.join("share/report").exists());
+        assert!(bay_history::reconcile(&ws).is_err());
+        assert_eq!(
+            fs::read(ws.join("history/restore-stage/share/report"))?,
+            b"new"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_deadline_crossed_during_the_draft_inventory_cancels_the_swap() -> Result<()> {
+    let (_tmp, ws) = workspace()?;
+    let project = ws.join("project");
+    fs::create_dir(project.join("share"))?;
+    let before = bay_history::review_change(&ws, "share/report", None)?;
+    let addition = bay_history::Addition {
+        path: "share/report",
+        bytes: b"pending",
+        before: &before,
+        source: "peer:expiry",
+    };
+    let mut checked = false;
+    let result = bay_history::change_file(&ws, addition, None, false, || -> Result<()> {
+        if std::mem::replace(&mut checked, true) {
+            return Err(Error::Invalid("expired"));
+        }
+        Ok(())
+    });
+    assert!(matches!(result, Err(Error::Invalid("expired"))));
+    assert!(!project.join("share/report").exists());
+    assert!(bay_history::receipts(&ws)?.is_empty());
+    assert!(!ws.join("history/restore-stage").exists());
+    Ok(())
+}
+
+#[test]
 fn approved_capture_cannot_follow_an_identical_replacement_directory() -> Result<()> {
     use std::fs::{File, FileTimes};
     let (tmp, ws) = workspace()?;
