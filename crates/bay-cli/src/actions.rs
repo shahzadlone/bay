@@ -16,6 +16,21 @@ where
     Ok(())
 }
 
+/// Do not let a failed receipt write hide an irreversible operation or
+/// print private receipt fields on the diagnostic channel.
+pub(crate) fn committed<T>(value: &T, guidance: &'static str) -> Result<()>
+where
+    T: Serialize,
+{
+    use std::io::Write;
+    let mut stdout = std::io::stdout().lock();
+    serde_json::to_writer_pretty(&mut stdout, value)
+        .map_err(|_| Error::Refused(guidance.into()))?;
+    writeln!(stdout)
+        .and_then(|()| stdout.flush())
+        .map_err(|_| Error::Refused(guidance.into()))
+}
+
 #[derive(Serialize)]
 pub(crate) struct ChannelReview<'cfg> {
     #[serde(flatten)]

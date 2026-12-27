@@ -3123,6 +3123,15 @@ bay sealed list --id api
 
 **Check disclosure history.** `bay sealed audit --id api` reads local decisions, separately from `sealed list` (retained revisions). Preview does not create an event. Bay records a durable intent before reading an approved input or staging an export. `completed` means the local operation finished, `denied` records a stale confirmation, and `unknown` means Bay has no completion record. Inspect the inventory and destination before requesting a fresh preview. Export approval is single-use once an attempt begins, even if someone later removes the output. A failed prerequisite or malformed command may be refused before the decision stage.
 
+**What if the reply is lost?** A failed receipt write does not undo a
+capture, key change or disclosure. Inspect `bay sealed list` and
+`bay sealed audit --inventory` and check the destination before retrying.
+A completed validation with no visible answer still consumed an attempt.
+A published kit can exist with an incomplete disclosure audit; use
+`bay kit verify` with the saved inventory digest. Keep both generations
+of checkpoint keys after a rotation even if the command failed to print
+its receipt.
+
 **Check custody from the library.** Press **K** in `bay -i`, search **Sealed inputs**, or type `sealed` in plain mode. This checks the selected Bay's local ciphertext and capture log on demand. It shows counts, not revision IDs, slot names, paths or data. A pending withdrawal blocks export of that revision. An unknown capture is neither success nor failure, even when its ciphertext is present. This does not decrypt inputs, test your identity or check backup coverage.
 
 **Is a captured input missing?** `bay sealed audit --inventory --id api` compares the local capture log with verified ciphertext receipts without opening an identity. If `completed_missing` lists a revision, `sealed list` and portable coverage reviews refuse to report a complete inventory. Preserve the registry and recover the original sealed directory with its receipt from a trusted host backup. An exported `.age` file alone is not that directory. `unknown_retained` and `unknown_absent` distinguish interrupted captures without changing the original decision. `unattributed` means no corresponding capture decision was found, for example on an older registry. `pending_withdrawals` lists blocked revisions awaiting withdrawal. The check cannot detect loss of both the receipt and audit trail, or prove that a key can decrypt the data.

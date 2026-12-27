@@ -98,12 +98,21 @@ pub(super) fn withdraw(root: &Path, cfg: &config::Config, args: &[String]) -> Re
             retired,
             rustix::fs::RenameFlags::NOREPLACE,
         )?;
-        parent.sync_all()?;
+        sync_withdrawal(&parent)?;
         intent.complete()?;
     } else {
-        parent.sync_all()?;
+        sync_withdrawal(&parent)?;
     }
-    actions::output(&revision)
+    actions::committed(
+        &revision,
+        "Sealed export withdrawal committed but output failed. Check bay sealed list.",
+    )
+}
+
+fn sync_withdrawal(parent: &File) -> Result<()> {
+    parent.sync_all().map_err(|_| Error::Refused(
+        "Sealed export withdrawal visible; durability uncertain. Check bay sealed list and repeat the original confirmation.".into()
+    ))
 }
 
 pub(super) fn destination(root: &Path, registry: &File, out: &Path) -> Result<File> {
@@ -190,7 +199,10 @@ pub(super) fn run(
     );
     temp.persist_noclobber(parent.join(opts.out.file_name().unwrap()))
         .map_err(|e| e.error)?;
-    dir.sync_all()?;
+    dir.sync_all().map_err(|_| Error::Refused("Sealed export published; durability uncertain. Check the destination and bay sealed audit before retrying.".into()))?;
     intent.complete()?;
-    actions::output(&review)
+    actions::committed(
+        &review,
+        "Sealed export published but output failed. Check the destination and bay sealed audit before retrying.",
+    )
 }

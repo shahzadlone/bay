@@ -604,7 +604,7 @@ fn native_age_validation_returns_one_boolean_per_approved_record() {
         "--age-sha256",
         &lab.digest,
     ];
-    let call = |record: &str, options: &[&str]| {
+    let invoke = |record: &str, options: &[&str], stdout: std::process::Stdio| {
         use std::io::{Seek, Write};
         let mut input = tempfile::tempfile().unwrap();
         input.write_all(record.as_bytes()).unwrap();
@@ -616,6 +616,7 @@ fn native_age_validation_returns_one_boolean_per_approved_record() {
             .args(cmd)
             .args(options)
             .stdin(input)
+            .stdout(stdout)
             .output()
             .unwrap();
         for data in [&out.stdout, &out.stderr] {
@@ -626,6 +627,8 @@ fn native_age_validation_returns_one_boolean_per_approved_record() {
         }
         out
     };
+    let call =
+        |record: &str, options: &[&str]| invoke(record, options, std::process::Stdio::piped());
     let budget = || -> Value {
         let raw = lab.ok(&["sealed", "audit", "--budget", revision, "--id", &lab.id]);
         assert!(!raw.contains("secret-field") && !raw.contains(text(&key)));
@@ -681,6 +684,15 @@ fn native_age_validation_returns_one_boolean_per_approved_record() {
             .count(),
         1
     );
+    let lost = preview(valid);
+    let blocked = File::options().write(true).open("/dev/full").unwrap();
+    let result = invoke(valid, &["--confirm", &lost], blocked.into());
+    let diagnostic = String::from_utf8(result.stderr).unwrap();
+    assert!(!result.status.success() && diagnostic.contains("attempt was consumed"));
+    assert!(!diagnostic.contains("true") && !diagnostic.contains("false"));
+    assert_eq!(budget()["remaining"], 6);
+    assert!(!call(valid, &["--confirm", &lost]).status.success());
+    assert_eq!(budget()["remaining"], 6);
     for (data, answer) in [
         (valid, "true"),
         (wrong, "false"),
@@ -689,7 +701,7 @@ fn native_age_validation_returns_one_boolean_per_approved_record() {
     ]
     .into_iter()
     .cycle()
-    .take(7)
+    .take(6)
     {
         let approval = preview(data);
         let out = call(data, &["--confirm", &approval]);
@@ -1112,6 +1124,103 @@ fn native_age_history_kit_requires_the_whole_reviewed_selection() {
     assert_eq!(result["inventory"]["sealed"][0]["revision"], ids[0]);
     assert_eq!(result["verified_checkpoint_inputs"]["extra_revisions"], 0);
     assert!(!lab.run(&check).status.success());
+}
+
+#[test]
+#[ignore = "set BAY_TEST_AGE_DIR to a trusted directory containing age and age-keygen"]
+fn native_age_lost_receipts_do_not_reveal_results_or_repeat_disclosures() {
+    let tools = PathBuf::from(std::env::var_os("BAY_TEST_AGE_DIR").unwrap());
+    let mut lab = Lab::new(tools.join("age"));
+    let base = lab.dir.path();
+    fs::set_permissions(base, Permissions::from_mode(0o700)).unwrap();
+    let key = base.join("identity");
+    lab.key = identity(&tools.join("age-keygen"), &key);
+    lab.portable = true;
+    let blocked = |args: &[&str], message: &str| {
+        let preview: Value = serde_json::from_str(&lab.ok(&[args, &["-n"]].concat())).unwrap();
+        let result = Command::new(env!("CARGO_BIN_EXE_bay"))
+            .env_clear()
+            .env("BAY_HOME", &lab.root)
+            .current_dir(base)
+            .args(args)
+            .args(["--confirm", preview["plan_id"].as_str().unwrap()])
+            .stdout(fs::File::options().write(true).open("/dev/full").unwrap())
+            .output()
+            .unwrap();
+        let diagnostic = String::from_utf8(result.stderr).unwrap();
+        assert!(
+            !result.status.success() && diagnostic.contains(message),
+            "{diagnostic}"
+        );
+        for private in [
+            NAME,
+            "panicked",
+            "disposable-sealed-canary",
+            &lab.key,
+            "verified\":",
+            text(&key),
+        ] {
+            assert!(!diagnostic.contains(private));
+        }
+    };
+    let age = [
+        "--id",
+        &lab.id,
+        "--age",
+        text(&lab.binary),
+        "--age-sha256",
+        &lab.digest,
+    ];
+    blocked(
+        &[
+            &[
+                "sealed",
+                "capture",
+                "schema",
+                "--from",
+                text(&lab.input),
+                "--portable",
+                "--recipient",
+                &lab.key,
+            ][..],
+            &age,
+        ]
+        .concat(),
+        "capture committed",
+    );
+    let rows = lab.list();
+    let id = rows[0]["revision"].as_str().unwrap();
+    blocked(
+        &[
+            &["sealed", "verify", id, "--identity", text(&key)][..],
+            &age,
+        ]
+        .concat(),
+        "attempt was consumed",
+    );
+    let out = base.join("copy.age");
+    blocked(
+        &["sealed", "export", id, "--id", &lab.id, "--out", text(&out)],
+        "export published",
+    );
+    let opened = decrypt(&lab.binary, &key, &out);
+    assert!(opened.status.success());
+    assert!(
+        opened
+            .stdout
+            .splitn(2, |b| *b == b'\n')
+            .nth(1)
+            .unwrap()
+            .starts_with(DATA)
+    );
+    blocked(
+        &["sealed", "withdraw", id, "--id", &lab.id],
+        "withdrawal committed",
+    );
+    assert!(lab.list()[0]["export_withdrawn_unix"].is_number());
+    let records = lab.audit();
+    assert_eq!(records.len(), 4);
+    assert!(records.iter().all(|r| r["outcome"] == "completed"));
 }
 
 #[test]

@@ -250,15 +250,23 @@ pub(super) fn run(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
     if !installed {
         install(&parent, &stage_path, stage, local.as_ref(), &old, &mut next)?;
     }
-    parent.sync_all()?;
-    let verified = Held::new(id, &key, source::Input::managed(&key)?)?;
-    require!(
-        verified.digest == next.digest && store::read(&marker)? == pending,
-        "rotation interrupted; review both backups again"
-    );
-    verified.check()?;
-    next.check()?;
-    old.check()?;
-    store::put(&marker, committed(id, &next.digest).as_bytes())?;
-    actions::output(&review)
+    let finalize = || -> Result<()> {
+        parent.sync_all()?;
+        let verified = Held::new(id, &key, source::Input::managed(&key)?)?;
+        require!(
+            verified.digest == next.digest && store::read(&marker)? == pending,
+            "rotation interrupted; review both backups again"
+        );
+        verified.check()?;
+        next.check()?;
+        old.check()?;
+        store::put(&marker, committed(id, &next.digest).as_bytes())
+    };
+    finalize().map_err(|_| crate::Error::Refused(
+        "Replacement key installed; rotation finalization unconfirmed. Keep both backups. Review bay checkpoint key rotate -n again with the same pair before taking action.".into()
+    ))?;
+    actions::committed(
+        &review,
+        "Checkpoint key rotation committed but output failed. Keep both backups. Do not repeat.",
+    )
 }

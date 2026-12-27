@@ -348,9 +348,8 @@ fn publish(base: &Path, owner: &str, row: &Receipt, mut encrypted: File) -> Resu
     File::open(staged.path())?.sync_all()?;
     let dest = dir.join(config::digest(&(owner, row))?);
     renameat_with(CWD, staged.path(), CWD, dest, RenameFlags::NOREPLACE)?;
-    File::open(dir)?.sync_all()?;
-    File::open(base)?.sync_all()?;
-    Ok(())
+    File::open(dir).and_then(|d| d.sync_all()).and_then(|()| File::open(base)?.sync_all())
+        .map_err(|_| Error::Refused("Sealed capture published; durability uncertain. Check bay sealed audit --inventory before retrying.".into()))
 }
 
 fn capture(root: &Path, registry: &File, cfg: &config::Config, opts: Capture) -> Result<()> {
@@ -412,7 +411,10 @@ fn capture(root: &Path, registry: &File, cfg: &config::Config, opts: Capture) ->
     };
     publish(&base, &cfg.owner, &row, encrypted)?;
     intent.complete()?;
-    actions::output(&row)
+    actions::committed(
+        &row,
+        "Sealed capture committed but output failed. Check bay sealed list and bay sealed audit --inventory before retrying.",
+    )
 }
 
 pub(crate) fn run(root: &Path, ws: &Path, args: &[String]) -> Result<()> {

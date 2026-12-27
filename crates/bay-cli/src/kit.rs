@@ -423,8 +423,13 @@ pub(crate) fn export(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> R
         &payload,
         (&dir, &opts.out),
     )?;
-    pending.complete()?;
-    actions::output(&review)
+    pending.complete().map_err(|_| Error::Refused(
+        "Settings kit published but audit incomplete. Verify the kit and inspect bay sealed audit before retrying.".into()
+    ))?;
+    actions::committed(
+        &review,
+        "Settings kit published but output failed. Check bay kit verify before retrying.",
+    )
 }
 
 struct Opened<'a> {
@@ -514,11 +519,10 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
             };
             require!(confirmation == plan, "settings key rotation review expired");
             data.rekey(root, &new_key, &next, (&dir, &out))?;
-            use std::io::Write;
-            let mut stdout = std::io::stdout().lock();
-            writeln!(stdout,"{}",serde_json::to_string_pretty(&review)?).and_then(|()|stdout.flush()).map_err(|_|Error::Refused(
-                "Settings kit published but output failed. Verify the destination with the new key before retrying.".into()
-            ))
+            actions::committed(
+                &review,
+                "Settings kit published but output failed. Verify the destination with the new key before retrying.",
+            )
         }
         Operation::Verify {
             show_profiles,

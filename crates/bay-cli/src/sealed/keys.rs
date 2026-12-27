@@ -1,7 +1,7 @@
 //! Host custody is separate from workspace data, checkpoints and transfers.
 mod rotate;
 use super::{automatic, exists, export::destination, local_dir, source};
-use crate::{Result, actions, config, fork, runtime, store};
+use crate::{Error, Result, actions, config, fork, runtime, store};
 use clap::Parser;
 use rustix::fs::{RenameFlags, renameat_with};
 use serde_json::json;
@@ -306,8 +306,11 @@ pub(crate) fn run(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
     key.check(&key_path)?;
     temp.persist_noclobber(parent.join(opts.out.file_name().unwrap()))
         .map_err(|e| e.error)?;
-    dir.sync_all()?;
-    actions::output(&review)
+    dir.sync_all().map_err(|_| Error::Refused("Checkpoint key exported; durability uncertain. Check the destination and keep the original.".into()))?;
+    actions::committed(
+        &review,
+        "Checkpoint key exported but output failed. Verify the backup before retrying.",
+    )
 }
 
 #[derive(Parser)]
@@ -440,8 +443,11 @@ fn recover(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
     );
     temp.persist_noclobber(parent.join("key"))
         .map_err(|e| e.error)?;
-    dir.sync_all()?;
-    actions::output(&review)
+    dir.sync_all().map_err(|_| Error::Refused("Checkpoint key installed; durability uncertain. Keep the recovery copy. Verify a matching saved conversation or the next managed save.".into()))?;
+    actions::committed(
+        &review,
+        "Checkpoint key installed but output failed. Keep the recovery copy. Verify a matching saved conversation or the next managed save.",
+    )
 }
 
 #[cfg(test)]
