@@ -4133,6 +4133,12 @@ the **not sampled** subset. A failed probe counts for review but was
 sampled. Missing, expired and future observations appear separately;
 zero recent Git issues doesn't clear those gaps.
 
+**Recent recovery** uses `catalog query --recovery-review` on the same
+recent members. For example, `2 for review (1 not sampled)` means one
+missing recovery sample and one sample without a matching full export
+receipt. No checkpoint IDs or sibling workspace names appear here.
+Check the archive separately even if the review count is zero.
+
 **Which members haven't been observed recently?** Run
 `bay group observations backend --max-age-ms 60000`. This includes
 every UUID in the named group at the reported revision, even missing or

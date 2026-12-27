@@ -63,6 +63,17 @@ struct Report {
     observations: Vec<Row>,
 }
 
+fn needs_recovery_review(sample: Option<&journal::Recovery>) -> bool {
+    !matches!(
+        sample.map(|r| r.export),
+        Some(journal::Export::Recorded {
+            generation_matches_export: true,
+            index_matches_export: Some(true),
+            ..
+        })
+    )
+}
+
 fn needs_git_review(git: Option<journal::Git>) -> bool {
     !matches!(
         git,
@@ -94,16 +105,7 @@ fn report(snapshot: Snapshot, options: &Options, after: u64, now: u64) -> Report
             if options.git_review && !needs_git_review(observation.git) {
                 return None;
             }
-            if options.recovery_review
-                && matches!(
-                    observation.recovery.as_ref().map(|r| r.export),
-                    Some(journal::Export::Recorded {
-                        generation_matches_export: true,
-                        index_matches_export: Some(true),
-                        ..
-                    })
-                )
-            {
+            if options.recovery_review && !needs_recovery_review(observation.recovery.as_ref()) {
                 return None;
             }
             Some(Row {
@@ -185,6 +187,8 @@ pub struct Counts {
     pub recent_unknown: usize,
     pub recent_git_review: usize,
     pub recent_git_unsampled: usize,
+    pub recent_recovery_review: usize,
+    pub recent_recovery_unsampled: usize,
 }
 
 impl Coverage {
@@ -208,6 +212,9 @@ impl Coverage {
                     counts.recent += 1;
                     counts.recent_git_review += usize::from(needs_git_review(member.git));
                     counts.recent_git_unsampled += usize::from(member.git.is_none());
+                    counts.recent_recovery_review +=
+                        usize::from(needs_recovery_review(member.recovery.as_ref()));
+                    counts.recent_recovery_unsampled += usize::from(member.recovery.is_none());
                     if matches!(member.phase, Some(Phase::Unknown))
                         || member.unapplied_paths.is_none()
                     {
@@ -553,12 +560,54 @@ mod tests {
             (1, 0)
         );
         assert_eq!(updated.counts(&ids[1..])?.recent_git_review, 0);
+        assert_eq!(
+            (
+                counts.recent_recovery_review,
+                counts.recent_recovery_unsampled
+            ),
+            (2, 2)
+        );
+        crate::observe_draft(
+            dir.path(),
+            &ids[1].to_string(),
+            None,
+            crate::Samples {
+                recovery: Some(crate::Recovery {
+                    latest: "origin".into(),
+                    protected: "origin".into(),
+                    retained: 1,
+                    export: crate::Export::Recorded {
+                        generation_matches_export: true,
+                        index_matches_export: Some(true),
+                        verified_unix_seconds: 1,
+                    },
+                }),
+                ..Default::default()
+            },
+        )?;
+        let updated = coverage(dir.path(), &ids, u64::MAX, false)?;
+        let counts = updated.counts(&ids)?;
+        assert_eq!(
+            (
+                counts.recent_recovery_review,
+                counts.recent_recovery_unsampled
+            ),
+            (1, 1)
+        );
+        assert_eq!(updated.counts(&ids[1..])?.recent_recovery_review, 0);
         assert!(report.counts(&[ids[0], ids[0]]).is_err());
         assert!(report.counts(&[Uuid::new_v4()]).is_err());
         let mut historical = report;
         historical.members[0].freshness = Freshness::Expired;
         historical.members[1].freshness = Freshness::Future;
         let counts = historical.counts(&ids)?;
+        assert_eq!(
+            (
+                counts.recent_recovery_review,
+                counts.recent_recovery_unsampled
+            ),
+            (0, 0)
+        );
         assert_eq!(
             (counts.recent_git_review, counts.recent_git_unsampled),
             (0, 0)
