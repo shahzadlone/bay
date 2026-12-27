@@ -2,6 +2,7 @@
 //! The controller creates the challenge under the writer lock. Only the
 //! trusted host client sees the prompt. No signature is saved for later use.
 mod change;
+mod inventory;
 use crate::{
     Error, Result,
     config::{self, Config},
@@ -9,6 +10,7 @@ use crate::{
 };
 pub(crate) use change::run;
 use ed25519_dalek::{Signature, VerifyingKey, pkcs8::DecodePublicKey};
+pub(crate) use inventory::inventory;
 use rustix::time::{ClockId, clock_gettime};
 use std::{
     io::{self, IsTerminal, Read, Write},
@@ -25,12 +27,22 @@ const DENIED: &str = "Operator approval required. Use a trusted interactive host
 
 fn key(root: &Path, id: Uuid, file: &str) -> Result<Option<VerifyingKey>> {
     let global = read_key(root, file)?;
+    let local = local_key(root, id, file, global.as_ref())?;
+    Ok(global.or(local))
+}
+
+fn local_key(
+    root: &Path,
+    id: Uuid,
+    file: &str,
+    global: Option<&VerifyingKey>,
+) -> Result<Option<VerifyingKey>> {
     let local = read_key(root, &format!("{id}.{file}"))?;
     require!(
-        global.is_none() || local.is_none() || global == local,
+        global.is_none() || local.is_none() || global == local.as_ref(),
         "Conflicting registry and workspace {file} keys. Resolve on the trusted host."
     );
-    Ok(global.or(local))
+    Ok(local)
 }
 
 fn read_key(root: &Path, file: &str) -> Result<Option<VerifyingKey>> {

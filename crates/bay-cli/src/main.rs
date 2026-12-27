@@ -236,6 +236,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay profile status --files              inspect all approved managed destinations while stopped
   bay profile status --recovery [NUMBER]  count host-only repair copies or check one target
   bay profile repair PATH [-n | --confirm PLAN]  restore one approved managed file
+  bay operator inventory [--expect SHA256]   compare registry and workspace signing pins
   bay operator start|settings {--public-key PEM | --disable} {-n | --confirm PLAN}
   bay rename NEW_NAME [-n | --confirm PLAN]    keep workspace UUID and history
   bay remap DIR|--clear [-n | --confirm PLAN]  change or remove only the Draft shortcut
@@ -490,6 +491,9 @@ fn run(mut args: Vec<String>) -> Result<()> {
             let ws = root.join("workspaces").join(id.to_string());
             store::private(&ws)?;
             runtime::serve(&root, &ws)
+        }
+        "operator" if args.get(1).is_some_and(|verb| verb == "inventory") => {
+            operator::inventory(&root, &owner, &args[2..])
         }
         "trial" => trial::run(&root, &args),
         "tool" => tools::run(&root, &owner, &args[1..]),

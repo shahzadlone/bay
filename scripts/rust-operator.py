@@ -559,7 +559,32 @@ def exercise(bay, base, races):
             finally:
                 ui.abort()
 
+        inventory = ['operator', 'inventory']
+        initial = json.loads(run(*inventory))
+        expect = [*inventory, '--expect', initial['sha256']]
+        assert json.loads(run(*expect)) == initial
+        assert initial['inventory']['workspaces'][sibling]['start'] is None
+        run(*inventory, '--expect', 'invalid', ok=False)
+        parent_key.write_bytes(public)
+        run(*expect, ok=False)
+        report = json.loads(run(*inventory))
+        assert report['inventory']['workspaces'][sibling]['start'] == fingerprint
+        assert child not in report['inventory']['workspaces']
+        assert str(base) not in str(report) and 'PUBLIC KEY' not in str(report)
+        global_start.write_bytes(public)
+        combined = json.loads(run(*inventory))
+        assert combined['inventory']['registry']['start'] == fingerprint
+        assert combined['sha256'] != report['sha256']
+        parent_key.unlink()
+        mismatch = subprocess.run([bay, *inventory, '--expect', combined['sha256']], cwd=base,
+                                  env=env, capture_output=True, timeout=5)
+        assert mismatch.returncode == 1 and not mismatch.stdout and b'inventory changed' in mismatch.stderr
+        parent_key.write_bytes(public)
+        global_start.write_bytes(other)
+        run(*inventory, ok=False)
+        global_start.unlink()
         parent_key.write_bytes(b'incomplete')
+        assert 'incomplete:' in run(*inventory, ok=False)
         inspect_trial('unavailable', 'off', b'parent key unavailable')
         assert 'PolicyDenied' in run('trial', 'exec', child, '--', '/bin/true', ok=False)
         parent_key.write_bytes(public)
@@ -568,6 +593,7 @@ def exercise(bay, base, races):
         task = ['trial', 'exec', child, '--operation', operation, '--', '/bin/sh', '-c', 'touch unauthorized']
         assert 'PolicyDenied' in run(*task, ok=False)
         parent_key.unlink()
+        assert json.loads(run(*expect)) == initial
         child_key = root / f'{child}.operator-start.pem'
         child_key.write_bytes(b'incomplete')
         inspect_trial('off', 'unavailable', b'Trial key unavailable')
@@ -740,7 +766,10 @@ def exercise(bay, base, races):
         interactive(command, 'edit')
         assert json.loads(run('plan', ident))['name'] == 'grants'
         (ws / 'bay.toml').write_bytes(original)
+        snapshot = json.loads(run(*inventory))
+        assert snapshot['inventory']['workspaces'][ident]['settings'] == fingerprint
         interactive(command, 'ok')
+        assert json.loads(run(*inventory, '--expect', snapshot['sha256'])) == snapshot
         run(*command, ok=False)
         run(*rename)
         assert json.loads(run('plan', 'renamed-grants'))['operator']['settings']['sha256'] == fingerprint

@@ -88,6 +88,33 @@ tool pins or other admission checks. In `bay -i`, select the parent and
 press **t** to see which start policy blocks a Trial. A new requirement
 does not terminate a running Trial.
 
+### Compare the operator pins after recovery
+
+On the trusted host, keep the inventory and its `sha256` in separate
+trusted storage. Before reopening the same registry, compare it:
+
+```sh
+bay operator inventory
+bay operator inventory --expect "$saved_inventory_sha256"
+```
+
+The report separates registry pins from per-workspace pins. A `null`
+workspace value means **no local pin**, not that a registry requirement
+is off. Adding or losing even a redundant local pin changes the digest.
+The digest covers the registry owner, non-trashed workspace UUIDs
+(including those awaiting registration backfill) and both sets of
+public key fingerprints. It does not attest that registration markers
+are present. Renaming a Bay doesn't
+change it; a fork, enrollment or move to trash does. Compare intentional
+differences manually before replacing your reference. Malformed or
+conflicting pins fail the command. A mismatch never installs or removes
+a key, and `--expect` prints no inventory on mismatch.
+
+This is not a backup, signature or startup gate. It excludes Trials,
+retired workspaces, legacy guests and unbound key files. It does not
+check the workspace contents, signer availability or launch readiness.
+For an individual workspace use `bay plan --id UUID`.
+
 ### Install, rotate or remove a workspace signing key
 
 Use a trusted host terminal. Stop the Bay. For a settings change,

@@ -6,6 +6,13 @@
 
 ## Development checks outside the frozen kit
 
+**X1/R1 · Registry operator inventory (Partial).** Linux debug
+`07d4e2eaa525aec46f803cfd2e64369dd57b6cc69816ff259082ce39d439c5e5`.
+Five registration/operator regressions and `scripts/rust-operator.py`
+checked two independent signing roles, redundant pin loss, no inventory
+output on mismatch, corrupt and conflicting pins, Trial exclusion and
+rename continuity. One disposable host registry, not external custody.
+
 **W2/R1 · Offline tool receipts (Partial).** Linux debug
 `c26e7cba09f72146748f3b0b09d07ef765d4dbdbbc02c005deeab5aa23344df3`.
 Ten Draft tool controls passed. `/dev/full` interrupted Bundle, Restore
