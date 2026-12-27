@@ -171,12 +171,18 @@ fn review_key(socket: Option<&UnixStream>) -> Result<Option<crossterm::event::Ev
 
 /// Only the attached client issues a decision on its own trusted host socket.
 /// Untrusted terminal output is never interpreted as a handoff or stop request.
+pub(crate) enum Departure {
+    Stay,
+    Detach,
+    Stopped(String),
+}
+
 pub(crate) fn leave(
     ws: &Path,
     lease: Uuid,
     on_detach: bool,
     modes: terminal::InputModes,
-) -> Result<bool> {
+) -> Result<Departure> {
     use crossterm::{
         cursor,
         event::{self, Event, KeyCode, KeyEventKind},
@@ -195,12 +201,12 @@ pub(crate) fn leave(
                 "\r\nBay: detach review refused: {}\r",
                 reason.escape_default()
             );
-            return Ok(false);
+            return Ok(Departure::Stay);
         }
         Err(error) => return Err(error),
     };
     if reply == "detach" {
-        return Ok(true);
+        return Ok(Departure::Detach);
     }
     let stop = reply
         .strip_prefix("last ")
@@ -272,7 +278,7 @@ pub(crate) fn leave(
     }
     execute!(output, LeaveAlternateScreen)?;
     if interrupted.is_some() {
-        return Ok(false);
+        return Ok(Departure::Stay);
     }
     let approve = matches!(key, Some(Event::Key(k)) if k.kind == KeyEventKind::Press
         && k.code == KeyCode::Char('y') && k.modifiers.is_empty())
@@ -282,24 +288,38 @@ pub(crate) fn leave(
         return if approve {
             decide(ws, lease, review, "end")
         } else {
-            Ok(false)
+            Ok(Departure::Stay)
         };
     }
     let verb = if approve { "grant" } else { "decline" };
     decide(ws, lease, &reply, verb)
 }
 
-fn decide(ws: &Path, lease: Uuid, reply: &str, verb: &str) -> Result<bool> {
+fn decide(ws: &Path, lease: Uuid, reply: &str, verb: &str) -> Result<Departure> {
     let mut decision = connect(ws)?;
     decision.set_read_timeout(None)?;
     match request(&mut decision, &format!("{verb} {lease} {reply}")) {
-        Ok(status) => Ok(status != "declined"),
+        Ok(status) => match (verb, status.as_str()) {
+            ("end", reply)
+                if reply
+                    .strip_prefix("stopped · ")
+                    .is_some_and(|id| id == "no new checkpoint" || Uuid::parse_str(id).is_ok()) =>
+            {
+                Ok(Departure::Stopped(status))
+            }
+            ("grant", "transferred") => Ok(Departure::Detach),
+            ("decline", "declined") => Ok(Departure::Stay),
+            _ => Err(Error::Refused(
+                "Unexpected decision reply; check bay status and History".into(),
+            )),
+        },
         Err(Error::Refused(reason)) => {
             // A negative decision reply is not a successful lease transfer.
             // Keep the original PTY; the supervisor still owns its lifetime.
             eprintln!("\r\nBay: decision refused: {}\r", reason.escape_default());
-            Ok(false)
+            Ok(Departure::Stay)
         }
+        Err(_) if verb == "end" => Err(Error::StopUnconfirmed),
         Err(error) => Err(error),
     }
 }

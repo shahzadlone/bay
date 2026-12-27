@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**D2/D4 · Last-writer result (Partial).** Linux debug
+`fbb1fad79d736c6f3d1be32094a82b07f960486d51b853360adf8cd8b125197d`.
+`rust-console.py --stop-review` verified terminal reset before the
+result, no-save Stop and a saved point with a missing selected Pi
+journal. The warning identified the correct point. Only the configured
+shell override ran, not Pi or a model. Eleven terminal tests, managed
+conversation round trip and `rust-entry-exit.py` passed.
+
 **X2 · Staged exchange lookup (Partial).** Linux debug
 `20ee6d808173a5c6fc7e1337a1f0fed789f78a6b17ff195d6d22383377643bb7`.
 Four catalog tests, nine CLI integration cases and both private DefraDB

@@ -845,6 +845,29 @@ pub(crate) fn rejoin(ws: &Path, cfg: &Config, stream: UnixStream) -> Result<()> 
     client_with_stream(ws, cfg, "open", Some(stream))
 }
 
+pub(crate) fn warn_coverage(ws: &Path, reply: &str) {
+    let id = reply.strip_prefix("stopped · ").unwrap_or(reply);
+    if id == "no new checkpoint" {
+        return;
+    }
+    let mut err = std::io::stderr().lock();
+    match bay_history::session_issue(ws, id) {
+        Ok(Some(issue)) => {
+            let _ = writeln!(
+                err,
+                "Warning: checkpoint {id} has no conversation ({issue})"
+            );
+        }
+        Err(_) => {
+            let _ = writeln!(
+                err,
+                "Warning: checkpoint {id} conversation coverage unavailable; check History"
+            );
+        }
+        Ok(None) => (),
+    }
+}
+
 pub(crate) fn client(ws: &Path, cfg: &Config, op: &str) -> Result<()> {
     client_with_stream(ws, cfg, op, None)
 }
@@ -898,25 +921,7 @@ fn client_with_stream(ws: &Path, cfg: &Config, op: &str, stream: Option<UnixStre
     };
     let action = reviewed(op).map_or(op, |(_, action)| action);
     if stopping(op) || action == "checkpoint" || action.starts_with("checkpoint ") {
-        let id = reply.strip_prefix("stopped · ").unwrap_or(&reply);
-        if id != "no new checkpoint" {
-            let mut err = std::io::stderr().lock();
-            match bay_history::session_issue(ws, id) {
-                Ok(Some(issue)) => {
-                    let _ = writeln!(
-                        err,
-                        "Warning: checkpoint {id} has no conversation ({issue})"
-                    );
-                }
-                Err(_) => {
-                    let _ = writeln!(
-                        err,
-                        "Warning: checkpoint {id} conversation coverage unavailable; check History"
-                    );
-                }
-                Ok(None) => (),
-            }
-        }
+        warn_coverage(ws, &reply);
         return crate::actions::history_result(
             cfg,
             &reply,

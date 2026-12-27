@@ -371,8 +371,23 @@ pub(crate) fn attach(
                     continue;
                 }
             }
-            if len != n && (watch || crate::clients::leave(ws, lease, on_detach, title.modes)?) {
-                break;
+            if len != n {
+                use crate::clients::Departure;
+                if watch {
+                    break;
+                }
+                match crate::clients::leave(ws, lease, on_detach, title.modes)? {
+                    Departure::Stay => (),
+                    Departure::Detach => break,
+                    Departure::Stopped(reply) => {
+                        // Restore the operator's screen before reporting durable state.
+                        drop(output);
+                        drop(_raw);
+                        let _ = writeln!(io::stderr().lock(), "Bay: {reply}");
+                        crate::runtime::warn_coverage(ws, &reply);
+                        break;
+                    }
+                }
             }
         }
     }

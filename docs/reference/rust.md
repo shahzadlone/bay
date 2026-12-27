@@ -357,6 +357,10 @@ To inspect or pin a save first, cancel with Esc. A new viewer, shell or
 control request invalidates the prompt even if that client leaves again.
 When Stop saves, a changed retention review or low-space warning also
 requires a fresh **Ctrl-]**. A refused decision leaves the writer attached.
+After approval Bay restores the host terminal, then reports the Stop
+checkpoint ID or `no new checkpoint`. A missing conversation warning
+means the workspace save succeeded without that conversation. Inspect
+History before relying on the save to resume an agent.
 
 While attached, a **Ctrl-]** byte inside a reported bracketed paste
 stays in the pasted text. It cannot open a handoff prompt or leave Watch.

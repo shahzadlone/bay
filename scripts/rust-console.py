@@ -468,16 +468,32 @@ def exercise(bay, base, stop_review):
 
 
 def last_writer(bay, base, env, run, save):
-    ident = run('enroll', 'final-' + str(int(save)), '--empty', '--network', 'off', '--yes')
+    entry = []
+    if save:
+        # Select a synthetic journal, then remove it. Only the shell runs.
+        import shutil
+        tool = base / 'inactive-pi'
+        shutil.copy('/usr/bin/true', tool)
+        entry = ['--entry', 'pi', '--pi-binary', tool]
+    ident = run('enroll', 'final-' + str(int(save)), '--empty', '--network', 'off', *entry, '--yes')
     ws = Path(env['BAY_HOME']) / 'workspaces' / ident
     with (ws / 'bay.toml').open('a') as f:
         f.write(f'\n[lifecycle]\non_detach="stop"\n[checkpoints]\nretain=1\non_stop={str(save).lower()}\n')
     refresh = ['config', 'refresh', '--id', ident]
     run(*refresh, '--confirm', run(*refresh, '-n').split('Review ID: ')[1].splitlines()[0])
+    if save:
+        sessions = ws / 'home/.pi/agent/sessions'
+        sessions.mkdir(parents=True)
+        sid = '00000000-0000-4000-8000-000000000001'
+        journal = sessions / f'2026-01-01T00-00-00-000Z_{sid}.jsonl'
+        journal.write_text(json.dumps(dict(type='session', version=3, cwd='/work/repo',
+                                           id=sid, timestamp='2026-01-01T00:00:00.000Z')) + '\n')
+        run('entry', 'select', sid, '--id', ident)
+        journal.unlink()
     run('checkpoint', '--id', ident)
     master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 25, 90, 0, 0))
-    writer = subprocess.Popen([bay, 'open', ident], cwd=base, env=env,
+    writer = subprocess.Popen([bay, 'open', '--id', ident, '--entry', 'shell'], cwd=base, env=env,
                               stdin=slave, stdout=slave, stderr=slave)
 
     def step(keys, text):
@@ -521,7 +537,8 @@ def last_writer(bay, base, env, run, save):
         step(b'y', b'decision refused')
         step(b'echo RETAINED=$((5+6))\r', b'RETAINED=11')
         assert effect in step(b'\x1d', b'End this run?')
-        os.write(master, b'y')
+        result = step(b'y', b'has no conversation' if save else b'no new checkpoint')
+        assert result.index(b'\x1b[23;2t') < result.index(b'Bay: stopped')
         assert writer.wait(8) == 0
         guard = os.open(ws, os.O_RDONLY | os.O_DIRECTORY)
         try:
@@ -538,6 +555,9 @@ def last_writer(bay, base, env, run, save):
             os.close(guard)
         points = json.loads(run('checkpoint', 'list', '--id', ident))
         assert sum(p['cause'] == 'stop' for p in points) == int(save)
+        if save:
+            head = points[0]
+            assert head['session_issue'] and head['id'].encode() in result
     finally:
         if writer.poll() is None:
             writer.kill()
