@@ -674,6 +674,22 @@ bay trash restore UUID -n
 bay trash restore UUID --confirm RESTORE_PLAN
 ```
 
+**Stop recurring Git uploads separately.** A ready or paused WIP
+policy blocks quarantine. Check `bay wip status --id UUID`, then use
+`bay wip unschedule --id UUID --policy POLICY_UUID`. Remove any external
+timer too. Revoking an agent's broker grant does not cancel that policy.
+
+If an older installation already quarantined a scheduled Bay, `bay trash
+list` directs you to `bay trash unschedule UUID -n`. Check the name, UUID
+and policy state; use `bay trash unschedule UUID --confirm PLAN` to
+disable that exact policy without restoring the Bay or contacting Git.
+Review Restore, Recover or Purge separately. If Bay cannot read the
+policy, resolve the storage problem before continuing.
+
+Git recovery data lives **outside** the quarantine. Purge leaves this
+private data on disk but removes the registration needed for `bay wip`
+and `bay clone --wip`. Restore and preserve any needed saves first.
+
 For a folder shortcut, compare `review.opening.before` and `after` on
 Put, Restore or Recover. `selected_native` is the UUID that would win
 folder selection, not a readiness check. Null means no unique native

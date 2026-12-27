@@ -70,6 +70,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay trash restore | purge UUID         preview recovery or permanent removal; --confirm PLAN
   bay trash recover UUID -n              review legacy quarantine with unfinished work
   bay trash revoke UUID -n               review withdrawal of an orphaned route approval
+  bay trash unschedule UUID -n           review disabling legacy recurring Git uploads
   bay enroll NAME --from DIR --quiesced [--live | --allow-exchange] [-n [--inventory] | --confirm REVIEW | --yes]
   bay enroll NAME --empty --barrier container|gvisor --oci sha256:HEX
   bay enroll NAME --empty [--bind DIR] [--barrier process] [--network off|restricted|balanced]

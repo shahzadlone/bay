@@ -365,8 +365,10 @@ max_ttl_seconds = 600
             os.close(held)
         schedule_path = shelf / 'schedule.json'
         original_schedule = schedule_path.read_bytes()
+        run(bay, 'trash', 'put', wid, '-n', denied=True)
         schedule_path.write_bytes(b'corrupt')
         inventory(None, unavailable=True)
+        run(bay, 'trash', 'put', wid, '-n', denied=True)
         schedule_path.write_bytes(original_schedule)
         foreign = root / 'wip' / off / 'schedule.json'
         foreign.parent.mkdir(exist_ok=True)
@@ -394,6 +396,8 @@ max_ttl_seconds = 600
         wip(*tick, denied=True)
         assert wip('status')['schedule']['state'] == 'paused' and len(server.requests) == before
         inventory('paused')
+        run(bay, 'trash', 'put', wid, '-n', denied=True)
+        paused_schedule = schedule_path.read_bytes()
         slot.write_text(active_slot)
         tick = authorize()
         latest = shelf / 'latest.json'
@@ -514,6 +518,53 @@ max_ttl_seconds = 600
         wip(*publish, 'unavailable', '-n', denied=True)
         assert not (root / 'workspaces' / wid / 'broker.json').exists()
         assert all(marker.encode() not in f.read_bytes() for f in (root / 'wip').rglob('*') if f.is_file())
+        before = len(server.requests)
+        def quarantine(action, *args, denied=False):
+            out = run(bay, 'trash', action, wid, *args, denied=denied)
+            assert url not in out and 'daily-' not in out and tick[-1] not in out
+            return None if denied else json.loads(out)
+        put = quarantine('put', '-n')
+        assert put['review']['workspace']['wip_shelf_retained_outside_trash']
+        quarantine('put', '--confirm', put['plan_id'])
+        # Older Bay versions could quarantine a registration without cancellation.
+        schedule_path.write_bytes(b'corrupt')
+        orphan = root / 'trash' / wid / 'broker.lock'
+        orphan.write_bytes(b'd' * 64)
+        assert json.loads(run(bay, 'trash', 'list'))[0]['next_review'] == 'revoke'
+        quarantine('revoke', '--confirm', quarantine('revoke', '-n')['plan_id'])
+        assert json.loads(run(bay, 'trash', 'list'))[0]['next_review'] is None
+        quarantine('restore', '-n', denied=True)
+        schedule_path.write_bytes(original_schedule)
+        for operation in ('restore', 'purge', 'recover'):
+            quarantine(operation, '-n', denied=True)
+        assert json.loads(run(bay, 'trash', 'list'))[0]['next_review'] == 'unschedule'
+        ui = console(bay, base, dict(env, TERM='xterm', NO_COLOR='1'))
+        try:
+            ui.step(None, b'q quit')
+            frame = ui.step(b'Z', wid.encode(), b'bay trash unschedule UUID -n')
+            assert url.encode() not in frame and b'daily-' not in frame
+        finally:
+            ui.abort()
+        pending = quarantine('unschedule', '-n')
+        assert pending['review']['state'] == 'ready'
+        schedule_path.write_bytes(paused_schedule)
+        quarantine('unschedule', '--confirm', pending['plan_id'], denied=True)
+        assert schedule_path.read_bytes() == paused_schedule
+        plan = quarantine('unschedule', '-n')
+        assert plan['review']['state'] == 'paused'
+        assert quarantine('unschedule', '--confirm', plan['plan_id'])['outcome'] == 'disabled'
+        assert quarantine('purge', '-n')['review']['wip_effect']
+        restore = quarantine('restore', '-n')['plan_id']
+        # Model a cancelled upload visible after rename but before directory sync.
+        staged = shelf / 'disabled'
+        staged.write_bytes(schedule_path.read_bytes())
+        schedule_path.write_bytes(original_schedule)
+        quarantine('restore', '--confirm', restore, denied=True)
+        staged.replace(schedule_path)
+        quarantine('restore', '--confirm', restore)
+        wip('tick', '--policy', json.loads(original_schedule)[1]['id'], denied=True)
+        assert wip('status')['schedule']['state'] == 'disabled'
+        assert len(server.requests) == before
         server.shutdown()
     print(fmt, 'smart HTTP: exact commit, off, stale approvals, occupied ref, disconnect and no replay passed')
 

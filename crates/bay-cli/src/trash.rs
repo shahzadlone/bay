@@ -123,6 +123,13 @@ fn describe(root: &Path, ws: &Path, cfg: &config::Config) -> Result<Value> {
         "protected":points.iter().filter(|p|p.protected).count(),
         "logical_bytes":inv.logical,"allocated_bytes":inv.allocated,
         "inventory":format!("{:x}",inv.stamp.finalize())});
+    let shelf = root.join("wip");
+    if exists(&shelf)? {
+        store::private(&shelf)?;
+        if exists(&shelf.join(cfg.id.to_string()))? {
+            info["wip_shelf_retained_outside_trash"] = true.into();
+        }
+    }
     if exists(&ws.join("profile-recovery"))? {
         info["profile_recovery"] = match bay_profiles::repair_inventory(ws) {
             Ok(copies) => serde_json::to_value(copies)?,
@@ -157,6 +164,7 @@ pub(crate) fn summary(root: &Path) -> Result<String> {
                 Some("restore") => "\nbay trash restore UUID -n",
                 Some("recover") => "\nUnfinished work: bay trash recover UUID -n",
                 Some("revoke") => "\nMissing approval policy: bay trash revoke UUID -n",
+                Some("unschedule") => "\nRecurring Git upload: bay trash unschedule UUID -n",
                 _ => "\nReview unavailable. Check bay trash list.",
             });
         }
@@ -165,11 +173,16 @@ pub(crate) fn summary(root: &Path) -> Result<String> {
 }
 
 // Guidance only. A preview must still check bindings, groups and custody.
-fn next_review(ws: &Path, cfg: &config::Config) -> Option<&'static str> {
-    if bay_broker::check_ungranted(ws).is_err() {
-        return bay_broker::OrphanedApproval::inspect(ws)
-            .ok()
-            .map(|_| "revoke");
+fn next_review(root: &Path, ws: &Path, cfg: &config::Config) -> Option<&'static str> {
+    let granted = bay_broker::check_ungranted(ws).is_err();
+    if granted && bay_broker::OrphanedApproval::inspect(ws).is_ok() {
+        return Some("revoke");
+    }
+    if crate::wip::pending_schedule(root, cfg.id, false).ok()? {
+        return Some("unschedule");
+    }
+    if granted {
+        return None;
     }
     match recovery(ws, cfg) {
         Ok(Some(_)) => Some("recover"),
@@ -213,13 +226,13 @@ fn entries(root: &Path, detailed: bool) -> Result<Vec<Value>> {
                 rows.push(row);
             } else {
                 let cfg = config::load(root, &path)?;
-                let mut next = next_review(&path, &cfg);
+                let mut next = next_review(root, &path, &cfg);
                 let identity = || json!({"id":cfg.id,"name":cfg.name,"mode":cfg.workspace.label()});
                 let mut row = if detailed {
                     match describe(root, &path, &cfg) {
                         Ok(info) => info,
                         Err(_) => {
-                            if next != Some("revoke") {
+                            if !matches!(next, Some("revoke" | "unschedule")) {
                                 next = None;
                             }
                             let mut partial = identity();
@@ -340,13 +353,14 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
     }
     let [action, id, flags @ ..] = args else {
         return Err(Error::Refused(
-            "usage: bay trash put|restore|recover|revoke|purge UUID -n|--confirm ID".into(),
+            "usage: bay trash put|restore|recover|revoke|unschedule|purge UUID -n|--confirm ID"
+                .into(),
         ));
     };
     require!(
         matches!(
             action.as_str(),
-            "put" | "restore" | "recover" | "revoke" | "purge"
+            "put" | "restore" | "recover" | "revoke" | "unschedule" | "purge"
         ),
         "unknown trash operation"
     );
@@ -422,6 +436,20 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
         orphan.withdraw()?;
         return actions::output(&review);
     }
+    if action == "unschedule" {
+        return crate::wip::cancel_quarantined(root, &cfg, confirmed);
+    }
+    if crate::wip::pending_schedule(root, cfg.id, confirmed.is_some())? {
+        let command = if action == "put" {
+            "bay wip unschedule --id"
+        } else {
+            "bay trash unschedule"
+        };
+        return Err(Error::Refused(format!(
+            "Disable recurring Git uploads first: {command} {key}{}",
+            if action == "put" { "" } else { " -n" }
+        )));
+    }
     let original = ws.join("original.json");
     require!(
         if cfg.workspace.original().is_some() {
@@ -460,6 +488,9 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
     );
     let info = describe(root, ws, &cfg)?;
     let mut details = json!({"action":action,"workspace":info,"permanent":action=="purge","host_tree":"unchanged"});
+    if details["workspace"]["wip_shelf_retained_outside_trash"] == true {
+        details["wip_effect"]="Private Git recovery data stays outside trash, even after purge. Purging removes access through bay wip and bay clone. Preserve needed bundles separately.".into();
+    }
     let copies = &details["workspace"]["profile_recovery"];
     if action == "purge" {
         require!(

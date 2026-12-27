@@ -118,22 +118,9 @@ pub(crate) fn account_schedule(
     workspace: Uuid,
     alias: &str,
 ) -> Result<Option<&'static str>> {
-    let shelf = root.join("wip");
-    let dir = shelf.join(workspace.to_string());
-    for path in [&shelf, &dir] {
-        if !workspace::present(path)? {
-            return Ok(None);
-        }
-        store::private(path)?;
-    }
-    let _guard = store::DirectoryLock::Shared.acquire(&dir)?;
-    let Some(policy) = read(&dir)? else {
+    let Some(policy) = lookup(root, workspace, false)? else {
         return Ok(None);
     };
-    require!(
-        policy.workspace == workspace,
-        "WIP schedule belongs to another workspace"
-    );
     if policy.account != alias {
         return Ok(None);
     }
@@ -142,6 +129,61 @@ pub(crate) fn account_schedule(
         State::Paused => Some("paused"),
         State::Disabled => None,
     })
+}
+
+fn lookup(root: &Path, workspace: Uuid, settle: bool) -> Result<Option<Schedule>> {
+    let shelf = root.join("wip");
+    let dir = shelf.join(workspace.to_string());
+    for path in [&shelf, &dir] {
+        if !workspace::present(path)? {
+            return Ok(None);
+        }
+        store::private(path)?;
+    }
+    let guard = store::DirectoryLock::Shared.acquire(&dir)?;
+    // Cancellation may have been interrupted after rename. Make the
+    // observed shelf durable before a registration can move independently.
+    if settle {
+        guard.sync_all()?;
+    }
+    let Some(policy) = read(&dir)? else {
+        return Ok(None);
+    };
+    require!(
+        policy.workspace == workspace,
+        "WIP schedule belongs to another workspace"
+    );
+    Ok(Some(policy))
+}
+
+// Trash holds the registry lock; a WIP tick or policy change needs its
+// own registry read lock before taking the shelf. Don't expose the URL,
+// account, timer handle or credential reference in a trash listing.
+pub(crate) fn pending_schedule(root: &Path, workspace: Uuid, settle: bool) -> Result<bool> {
+    Ok(lookup(root, workspace, settle)?.is_some_and(|p| p.state != State::Disabled))
+}
+
+pub(crate) fn cancel_quarantined(
+    root: &Path,
+    cfg: &Config,
+    approval: Option<&String>,
+) -> Result<()> {
+    let policy = lookup(root, cfg.id, false)?
+        .filter(|p| p.state != State::Disabled)
+        .ok_or_else(|| {
+            Error::Refused("no outstanding WIP schedule for this quarantined Bay".into())
+        })?;
+    let review = json!({"action":"unschedule","id":cfg.id,"name":cfg.name,"owner":cfg.owner,
+        "generation":cfg.generation,"state":policy.state,
+        "effect":"Disable recurring Git uploads and keep this Bay quarantined. No remote change. Remove the external timer separately."});
+    let plan = config::digest(&(&review, &policy))?;
+    let Some(approval) = approval else {
+        return actions::output(&json!({"plan_id":plan,"review":review}));
+    };
+    require!(approval == &plan, "WIP policy changed; preview again");
+    let dir = root.join("wip").join(cfg.id.to_string());
+    let lock = store::lock(&dir)?;
+    disable(&dir, &lock, cfg, Some(&policy.id.to_string()))
 }
 
 pub(super) fn overview(dir: &Path, workspace: Uuid) -> &'static str {
