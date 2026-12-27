@@ -4683,6 +4683,27 @@ fn profile_head_changes_require_review_for_each_follower() {
         serde_json::json!({"count":1,"bytes":10,"latest":plan["preserved"]})
     );
     assert!(!report.to_string().contains("later edit"));
+    let detail = |n: &str| f.json(&[&inventory[..], &[n]].concat());
+    let first = detail("1");
+    assert_eq!(first["copy"]["target"], ".vimrc");
+    assert_eq!(first["copy"]["profile"], plan["profile"]);
+    assert_eq!(first["copy"]["bytes"], 10);
+    assert!(!first.to_string().contains("later edit"));
+    for bad in ["0", "01", "+1", "../bay.lock", "2", "18446744073709551616"] {
+        f.bad(&[&inventory[..], &[bad]].concat());
+    }
+    fs::write(&saved, "other edit").unwrap();
+    f.bad(&[&inventory[..], &["1"]].concat());
+    fs::write(&saved, "later edit").unwrap();
+    let index = ws.join("profile-recovery-index/1");
+    let record = fs::read(&index).unwrap();
+    fs::remove_file(&index).unwrap();
+    assert!(detail("1")["copy"]["target"].is_null());
+    std::os::unix::fs::symlink(&saved, &index).unwrap();
+    f.bad(&[&inventory[..], &["1"]].concat());
+    fs::remove_file(&index).unwrap();
+    fs::write(&index, record).unwrap();
+    fs::set_permissions(&index, fs::Permissions::from_mode(0o600)).unwrap();
     let alias = saved.with_file_name("2");
     fs::hard_link(&saved, &alias).unwrap();
     f.bad(&inventory);
@@ -4727,6 +4748,7 @@ fn profile_head_changes_require_review_for_each_follower() {
     .concat());
     f.ok(&["config", "refresh", "--id", "left", "--confirm", id]);
     assert_eq!(read(&saved), "later edit");
+    assert_eq!(detail("1"), first);
     assert_eq!(read(&left), "set nonumber\n");
     assert_eq!(read(&right), "set number\n");
     assert_eq!(f.json(&["plan", "left"])["settings_review"], "current");
@@ -4879,6 +4901,7 @@ fn profile_repair_does_not_export_excluded_private_edits() {
     let unpacked = base.join("unpacked");
     assert!(unpacked.join("bay.lock").is_file());
     assert!(!unpacked.join(relative).exists());
+    assert!(!unpacked.join("profile-recovery-index").exists());
     assert!(!unpacked.join("home").join(path).exists());
     assert!(!unpacked.join("home").join(relative).exists());
     assert_eq!(read(&ws.join(relative)), "private-canary");

@@ -2008,7 +2008,8 @@ pub(crate) fn stopped_at(
     let saved_only = matches!(args,[cmd,sub,..] if cmd=="checkpoint" && matches!(sub.as_str(),"list"|"receipts"|"extract"));
     let rollback = matches!(args, [cmd, op, ..] if cmd == "migrate" && matches!(op.as_str(), "verify" | "identify"));
     let ancestry = args[0] == "ancestry";
-    let inventory = args == ["profile", "status", "--recovery"];
+    let inventory =
+        matches!(args,[cmd,op,flag,..] if cmd=="profile" && op=="status" && flag=="--recovery");
     let (mut observe_git, mut observe_barrier, mut observe_recovery) = (false, false, false);
     let mut observe_profiles = false;
     let mut profile_revision = None;
@@ -2117,6 +2118,17 @@ pub(crate) fn stopped_at(
         return crate::migration::verify_rollback(ws, &cfg, &args[1..]);
     }
     if inventory {
+        if let [_, _, _, number] = args {
+            return output(&serde_json::json!({
+                "workspace":cfg.id,
+                "copy":bay_profiles::repair_copy(ws,number)?,
+                "storage":"Host-only plaintext. A null target means no record. A saved copy does not prove repair completed."
+            }));
+        }
+        require!(
+            args.len() == 3,
+            "usage: bay profile status --recovery [NUMBER]"
+        );
         return output(&serde_json::json!({
             "workspace": cfg.id,
             "recovery": bay_profiles::repair_inventory(ws)?,

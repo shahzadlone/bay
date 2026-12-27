@@ -1401,7 +1401,17 @@ Check `profile`, `target` and `preserved` before confirming. Bay uses the instal
 
 Only the listed file is restored, with mode `0400`. Seed files, links, unsafe files, unknown targets and mismatched locks are refused. No change to the host source, profile channel, settings or history. Repeat for each conflict. If interrupted, preview again: existing recovery copies are never overwritten, and a fresh review may save another copy. If the target already matches, there is nothing to repair. For interrupted **settings adoption**, use `bay config recover -n` instead.
 
-**Lost the repair output?** With the Bay stopped, run `bay profile status --recovery --id "$id"`. `recovery.count` and `bytes` describe the remaining plaintext copies and their total logical size. `latest` is the highest numbered copy relative to `$BAY_HOME/workspaces/<UUID>/`, or `null` if none remain. The inventory reads metadata, not the preserved text. It cannot identify which target a copy belonged to or prove a repair finished. Check `bay profile status --files` separately. Never put recovery copies in a shared folder or assume a workspace export contains them.
+**Lost the repair output?** With the Bay stopped, run `bay profile status --recovery --id "$id"`. `recovery.count` and `bytes` describe the remaining plaintext copies and their total logical size. `latest` is the highest numbered copy relative to `$BAY_HOME/workspaces/<UUID>/`, or `null` if none remain. The inventory reads metadata only. Numbers may have gaps.
+
+For `profile-recovery/3`, use `bay profile status --recovery 3 --id "$id"`
+in a private terminal. Bay checks the copy's bytes, workspace UUID,
+number, target and pinned profile against the host-only checksum in
+`profile-recovery-index/3`. It shows the original
+managed target, pinned profile and size, not the file contents. A missing
+record (older copy or interrupted repair) gives a null target and profile.
+A malformed record or mismatched copy fails the check. Both directories
+are private plaintext outside exports. This is not a signature or proof
+that repair finished. Check `bay profile status --files` separately.
 
 `bay trash list` and quarantine reviews show `profile_recovery` when that directory exists. Purge warns before permanently losing preserved copies. If `unavailable` is true, purge is blocked. Restore the Bay and inspect the private recovery directory before trying again. Quarantine and restoration move these files with the workspace record; neither copies them into the agent home.
 

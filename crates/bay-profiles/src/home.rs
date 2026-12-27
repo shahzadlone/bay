@@ -482,6 +482,113 @@ fn check_pins(profiles: &[Snapshot], pins: &[String]) -> Result<()> {
 // when the approved snapshot did not. Never publish it in the agent home.
 const RECOVERY: &str = "profile-recovery";
 const REPAIR_REVISION: &str = "profiles.repair";
+const REPAIR_INDEX: &str = "profile-recovery-index";
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CopyOrigin<'a> {
+    version: u8,
+    revision: u64,
+    profile: &'a str,
+    target: &'a str,
+    checksum: &'a str,
+}
+
+// Workspace directories are UUIDs, independent of display name or mount path.
+fn copy_checksum(
+    ws: &Path,
+    revision: u64,
+    profile: &str,
+    target: &str,
+    content: &str,
+) -> Result<String> {
+    let id = ws
+        .file_name()
+        .and_then(|s| s.to_str())
+        .ok_or(Error::Invalid("missing repair workspace identity"))?;
+    Ok(digest(&serde_json::to_vec(&(
+        "bay-profile-copy-v1",
+        id,
+        revision,
+        profile,
+        target,
+        content,
+    ))?))
+}
+
+/// Inspect one private copy under the stopped workspace lock. Never infer a
+/// destination from today's installed profiles, even for byte-identical edits.
+#[derive(Serialize)]
+pub struct RepairCopy {
+    preserved: String,
+    bytes: usize,
+    target: Option<String>,
+    profile: Option<String>,
+}
+
+fn copy_number(name: &str) -> Result<u64> {
+    name.parse::<u64>()
+        .ok()
+        .filter(|_| !name.starts_with(['0', '+']))
+        .ok_or(Error::Invalid(
+            "expected a canonical positive repair copy number",
+        ))
+}
+
+fn copy_member(dir: &Dir, name: &str) -> Result<(std::fs::File, u64)> {
+    let files::Member::File(fd) = dir.member(name)? else {
+        return Err(Error::Invalid(
+            "unexpected entry in private profile recovery",
+        ));
+    };
+    let meta = fd.metadata()?;
+    files::regular(&meta)?;
+    require(
+        meta.mode() & 0o7077 == 0,
+        "unsafe private profile recovery copy",
+    )?;
+    Ok((fd, meta.len()))
+}
+
+pub fn repair_copy(ws: &Path, number: &str) -> Result<RepairCopy> {
+    let revision = copy_number(number)?;
+    let root = Dir::open(ws)?;
+    let dir = root
+        .private_child(RECOVERY, false)?
+        .ok_or(Error::Invalid("no private repair copies"))?;
+    let bytes = files::read(&copy_member(&dir, number)?.0, TEXT)?;
+    let mut copy = RepairCopy {
+        preserved: format!("{RECOVERY}/{number}"),
+        bytes: bytes.len(),
+        target: None,
+        profile: None,
+    };
+    if let Some(index) = root.private_child(REPAIR_INDEX, false)? {
+        if index.inspect(number)?.is_some() {
+            let data = files::read(&copy_member(&index, number)?.0, 1024)?;
+            let origin: CopyOrigin = serde_json::from_slice(&data)
+                .map_err(|_| Error::Invalid("invalid repair copy record"))?;
+            safe_path(origin.target)?;
+            require(
+                origin.version == 1
+                    && origin.revision == revision
+                    && crate::revision(origin.profile, origin.profile).is_some()
+                    && origin.checksum
+                        == copy_checksum(
+                            ws,
+                            revision,
+                            origin.profile,
+                            origin.target,
+                            &digest(&bytes),
+                        )?,
+                "repair copy does not match its record",
+            )?;
+            copy.target = Some(origin.target.into());
+            copy.profile = Some(origin.profile.into());
+        }
+    }
+    Ok(copy)
+}
 
 /// Local plaintext only. A preserved copy is not evidence that repair
 /// finished, and the counter alone does not imply a file was saved.
@@ -507,23 +614,10 @@ pub fn repair_inventory(ws: &Path) -> Result<RepairInventory> {
         let Some(name) = name.to_str() else {
             return Err(invalid);
         };
-        let Ok(n) = name.parse::<u64>() else {
-            return Err(invalid);
-        };
-        if name.starts_with(['0', '+']) {
-            return Err(invalid);
-        }
-        let files::Member::File(fd) = dir.member(name)? else {
-            return Err(invalid);
-        };
-        let meta = fd.metadata()?;
-        files::regular(&meta)?;
-        require(
-            meta.mode() & 0o7077 == 0,
-            "unsafe private profile recovery copy",
-        )?;
+        let n = copy_number(name)?;
+        let (_, size) = copy_member(&dir, name)?;
         inventory.count += 1;
-        inventory.bytes = inventory.bytes.checked_add(meta.len()).ok_or(invalid)?;
+        inventory.bytes = inventory.bytes.checked_add(size).ok_or(invalid)?;
         latest = latest.max(n);
     }
     inventory.latest = (latest != 0).then(|| format!("{RECOVERY}/{latest}"));
@@ -605,6 +699,7 @@ pub struct Repair {
     profile: String,
     preserved: Option<String>,
     revision: u64,
+    checksum: Option<String>,
     #[serde(skip)]
     ws: Dir,
     before: Option<Stamp>,
@@ -654,15 +749,22 @@ impl Repair {
         let revision = next_repair(&dir)?;
         let preserved = before.as_ref().map(|_| format!("{RECOVERY}/{revision}"));
         if preserved.is_some() {
-            if let Some(backup) = dir.private_child(RECOVERY, false)? {
-                require(
-                    backup.inspect(&revision.to_string())?.is_none(),
-                    "repair destination occupied",
-                )?;
+            for location in [RECOVERY, REPAIR_INDEX] {
+                if let Some(backup) = dir.private_child(location, false)? {
+                    require(
+                        backup.inspect(&revision.to_string())?.is_none(),
+                        "repair destination occupied",
+                    )?;
+                }
             }
         }
+        let checksum = before
+            .as_ref()
+            .map(|stamp| copy_checksum(ws, revision, &profile, target, &stamp.digest))
+            .transpose()?;
         Ok(Self {
             revision,
+            checksum,
             target: target.into(),
             profile,
             preserved,
@@ -701,6 +803,21 @@ impl Repair {
                 .private_child(RECOVERY, true)?
                 .ok_or(Error::Invalid("missing profile recovery directory"))?;
             dir.write(&revision, &private, 0o600, false)?;
+            let origin = CopyOrigin {
+                version: 1,
+                revision: self.revision,
+                profile: &self.profile,
+                target: &self.target,
+                checksum: self
+                    .checksum
+                    .as_deref()
+                    .ok_or(Error::Invalid("missing repair copy checksum"))?,
+            };
+            let index = self
+                .ws
+                .private_child(REPAIR_INDEX, true)?
+                .ok_or(Error::Invalid("missing private repair index"))?;
+            index.write(&revision, &serde_json::to_vec(&origin)?, 0o600, false)?;
         }
         let dir = self.home.create(parent)?;
         require(

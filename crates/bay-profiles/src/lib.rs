@@ -18,8 +18,9 @@ use std::io;
 pub use catalog::{SettingsReader, bundle, follower_files, pin, pin_vm, resolve};
 pub use cli::run;
 pub use home::{
-    BeginAdoption, ManagedFile, ProfileKit, Recovery, Repair, RepairInventory, adopt, install,
-    managed_files, profile_kit, recover_home, repair_inventory, review_home, verify, verify_pins,
+    BeginAdoption, ManagedFile, ProfileKit, Recovery, Repair, RepairCopy, RepairInventory, adopt,
+    install, managed_files, profile_kit, recover_home, repair_copy, repair_inventory, review_home,
+    verify, verify_pins,
 };
 pub use model::valid_requirements;
 pub use tracking::source_notices;

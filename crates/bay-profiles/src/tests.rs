@@ -496,6 +496,34 @@ fn conflicts_preflight_all_mappings_including_removed_managed_files() -> Result<
 }
 
 #[test]
+fn repair_copy_rejects_other_workspace_and_modified_origin() -> Result<()> {
+    let root = private();
+    let source = private();
+    publish(root.path(), "daily", &daily(source.path()))?;
+    let pins = [pin(root.path(), "daily")?];
+    let a = workspace();
+    let b = workspace();
+    for ws in [a.path(), b.path()] {
+        install(root.path(), ws, &pins, false)?;
+        let path = ws.join("home/.vimrc");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
+        fs::write(&path, "same private edit")?;
+        Repair::review(ws, &pins, ".vimrc")?.commit()?;
+        repair_copy(ws, "1")?;
+    }
+    let index = a.path().join("profile-recovery-index/1");
+    let other = b.path().join("profile-recovery-index/1");
+    let own = fs::read_to_string(&index)?;
+    fs::write(&index, fs::read(other)?)?;
+    assert!(repair_copy(a.path(), "1").is_err());
+    fs::write(&index, own.replace(".vimrc", ".other"))?;
+    assert!(repair_copy(a.path(), "1").is_err());
+    fs::write(&index, b"{")?;
+    assert!(repair_copy(a.path(), "1").is_err());
+    Ok(())
+}
+
+#[test]
 fn repair_uses_only_approved_files_and_preserves_private_conflicts() -> Result<()> {
     let root = private();
     let source = private();

@@ -6,6 +6,16 @@
 
 ## Development checks outside the frozen kit
 
+**W2 · Repair copy provenance (Partial).** Linux debug
+`0b5e2c6b547c53d5c3fa54f58a560297a45f3b9050c19672e4979ad2f706736a`.
+Two `bay-profiles` repair cases and four CLI Draft cases passed.
+`profile status --recovery NUMBER` kept the original profile after
+refresh, withheld file contents, and rejected altered bytes, damaged
+records and an index swapped between equal-content workspaces. An
+unindexed copy returned unknown provenance. Export/import excluded
+the copy and index. This checks accidental mismatch, not hostile edits
+by the registry owner or the outcome of an interrupted install.
+
 **D3/D4 · Missing terminal program (Partial).** Linux debug
 `c06fecfd17493ff163762cbe031f091b962bdffdbc521f3f28295306bce2085b`.
 Under a delegated scope, `scripts/rust-entry-exit.py --bay target/debug/bay
