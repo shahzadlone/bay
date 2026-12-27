@@ -373,8 +373,16 @@ pub(crate) fn handle(
     // Hold a separate lease for the shared terminal while releasing the
     // workspace lock for stop, status and independent shells.
     let _writer = if command == "open" {
-        Some(store::lock_directory(&ws.join("home")).map_err(|_| {
-            Error::Refused("primary VM terminal busy; detach with F6 or use bay shell".into())
+        Some(store::lock_directory(&ws.join("home")).map_err(|error| match error {
+            Error::Busy(_) if cfg.barrier.kind == "fullvm" => Error::Refused(format!(
+                "primary VM terminal busy; Full VM has one terminal. Press F6 in the attached terminal, then run bay open --id {}",
+                cfg.id
+            )),
+            Error::Busy(_) => Error::Refused(format!(
+                "primary VM terminal busy; press F6 in the attached terminal or use bay shell --id {} for a separate shell",
+                cfg.id
+            )),
+            other => other,
         })?)
     } else {
         None

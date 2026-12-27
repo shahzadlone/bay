@@ -39,7 +39,7 @@ def stopped(lab, dest, project):
     return p
 
 
-def terminal(lab, project, resume=False, agent=None, change_dir=False):
+def terminal(lab, project, resume=False, agent=None, change_dir=False, provider=None):
     master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 30, 115, 0, 0))
     p = subprocess.Popen([lab.bin, 'open', project], cwd=lab.root, env=lab.env,
@@ -70,6 +70,13 @@ def terminal(lab, project, resume=False, agent=None, change_dir=False):
                                     stdin=master, stdout=master, stderr=subprocess.PIPE, timeout=5)
             require(second.returncode and b'primary VM terminal busy' in second.stderr,
                     'second writer was not refused')
+            if provider:
+                require(b'F6' in second.stderr and project.encode() in second.stderr,
+                        'missing primary terminal recovery instructions')
+                require((b'bay shell' in second.stderr) == (provider == 'microvm'),
+                        'separate shell advice does not match provider')
+                if provider == 'fullvm':
+                    require(b'bay open --id' in second.stderr, 'missing single-terminal reattach command')
         if resume:
             os.write(master, b'echo restored=$session_value\r')
             wait_for(b'restored=77')
@@ -283,7 +290,7 @@ def migration(lab, key, image, guest='microvm'):
             require(lab.bay('checkpoint', 'list', '--id', ident, expect=False).returncode,
                     'stale host tree used during guest custody')
             require(lab.bay(*switch, '-n', expect=False).returncode, 'switch allowed while active')
-            terminal(lab, ident)
+            terminal(lab, ident, provider=guest)
             terminal(lab, ident, resume=True)
             lab.bay('emergency-stop', ident)
             lab.admit()
