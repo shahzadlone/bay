@@ -44,8 +44,8 @@ mod server;
 pub use credential::ContentPin;
 pub use policy::decisions::{AuditCapacity, audit_capacity, policy_history, verify_policy_history};
 pub use policy::operator::{
-    AccountFilter, OrphanedApproval, RouteSummary, check_ungranted, require_ungranted, revoke_all,
-    routes, run,
+    AccountFilter, AccountWithdrawal, OrphanedApproval, RouteSummary, check_ungranted,
+    require_ungranted, revoke_all, routes, run,
 };
 pub use policy::publication::Publication;
 pub use policy::{GitFetch, TrialModel};

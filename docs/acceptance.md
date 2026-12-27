@@ -6,6 +6,17 @@
 
 ## Development checks outside the frozen kit
 
+**W3 · Selected account withdrawal (Partial).** Debug
+`5b87b94cf443788ab263e2acc27cfe56410dd698c2a75fbe91c7575ea2f900af`.
+Two selected synthetic grants and a third unselected one. After removing
+the synthetic account definition and header file, kill the host under GDB
+at the second `revoke_record`. Inventory distinguished the two remaining
+matches. Replaying the original approval failed; a fresh single-target
+withdrawal left only the unselected match. The account CLI fixture also
+covered replaced policy inodes, changed selection, busy policy and audit
+locks, and surviving direct routes. An audit failure can leave a withdrawn
+route with an uncertain receipt. This isn't a provider-side revocation.
+
 **W2/W3 · Route withdrawal on executable change (Partial).** Debug
 `a35cb04db97f505d0738b4b4048f296c2af6f4dd3a8cf2d1506ad286a3d510d2`.
 `tool_exchange_and_service_approval_cannot_inherit_each_others_reviews`

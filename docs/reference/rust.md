@@ -1589,6 +1589,26 @@ This does not restore or purge the Bay. Preview restoration separately.
 
 Repeat the arguments with `--confirm PLAN_ID` instead of `-n`. Lifetime starts at approval, not preview. If the workspace revision, prior policy, reference or route changes, review again. Without either flag the grant is immediate. Inspect `bay policy list` before repeating a command after a lost response. `bay policy revoke --all` remains immediate, including during a running session.
 
+**Withdraw an account from selected Bays.** Copy 1–128 distinct full
+workspace UUIDs from inventory. Never use a folder default for this action.
+
+```sh
+bay policy inventory --account work
+bay policy withdraw --account work "$a" "$b" -n
+read -r plan
+bay policy withdraw --account work "$a" "$b" --confirm "$plan"
+bay policy inventory --account work
+```
+
+Review each ID, operation and expiry. Every selected Bay must have a
+matching saved grant. A busy, missing or changed policy at confirmation
+blocks the whole selection before writes. This does not touch other Bays,
+remove the account definition or revoke anything at the provider. Other
+grants remain saved, but a policy edit interrupts current routes. Reopen
+to use the remaining grants. Publication is **not atomic across Bays**:
+after interruption, an `uncertain` result or a lost reply, inspect inventory
+again. Never regrant automatically. Review any remaining matches separately.
+
 **Inspect broker decisions.** `bay policy audit --id UUID` groups local records by correlation ID in start order. `slot` is the route name, not an account or credential. `approved` records a policy change. `accepted` means the broker accepted an upstream response for processing, not that the client finished reading it or a remote operation succeeded. `denied`, `rejected` and `revoked` are separate decisions. A Trial using delegated access records use on its parent.
 
 `bay policy audit --unknown --id UUID` shows intents with no matching completion, including requests still in flight. Check current grants and the provider before retrying: an interruption may have happened after delivery. An absent log gives an empty list, not proof there was no activity. A damaged, foreign or changing log fails inspection rather than returning a partial report. This local journal is not an independently authenticated record.

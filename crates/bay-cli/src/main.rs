@@ -144,6 +144,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay entry --preset KIND [--cwd DIR] [--resume-id UUID] VM_ID [-- args...]
   bay policy list | revoke NAME|--account SLOT|--all
   bay policy inventory --account SLOT        saved grants across registered Bays
+  bay policy withdraw --account SLOT UUID... {-n | --confirm PLAN}
   bay policy audit [--unknown | --capacity]  broker decisions or journal space
   bay policy grant-package NAME --url URL --sha256 HEX --ttl TTL {-n | --confirm PLAN}
   bay policy grant-model NAME --model ID (--url URL | --account SLOT) --ttl TTL [-n | --confirm PLAN]
@@ -351,6 +352,9 @@ fn run(mut args: Vec<String>) -> Result<()> {
                 "usage: bay emergency-stop --all [--revoke]"
             );
             runtime::emergency_all(&root, &owner, flags.len() == 2)
+        }
+        "policy" if args.get(1).is_some_and(|verb| verb == "withdraw") => {
+            runtime::withdraw_account(&root, &owner, &args[2..])
         }
         "policy" if args.get(1).is_some_and(|verb| verb == "inventory") => {
             let [flag, alias] = &args[2..] else {

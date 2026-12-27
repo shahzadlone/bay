@@ -2369,6 +2369,80 @@ fn account_grants_bind_each_workspace_to_one_private_operation_and_revision() {
         .collect();
     assert_eq!(withdrawn, vec!["chat", "alternate"]);
     assert!(!audit.contains("fixture-secret") && !audit.contains("host-only"));
+    publish(model);
+    let restore = f.json(&preview);
+    f.ok(&[
+        &grant[..],
+        &["--confirm", restore["plan_id"].as_str().unwrap()],
+    ]
+    .concat());
+    fs::remove_file(&slot).unwrap();
+    let id = ws.file_name().unwrap().to_str().unwrap();
+    for name in ["broker.lock", "broker.json"] {
+        let filter = bay_broker::AccountFilter::new("work").unwrap();
+        let guard = filter.withdrawal(&ws).unwrap();
+        let path = ws.join(name);
+        let temp = ws.join("replacement");
+        fs::copy(&path, &temp).unwrap();
+        fs::rename(temp, path).unwrap();
+        assert!(guard.withdraw().is_err());
+        assert_eq!(filter.inventory(&ws).unwrap().len(), 1);
+        assert_eq!(f.json(&["policy", "list"]).as_array().unwrap().len(), 2);
+    }
+    let batch = ["policy", "withdraw", "--account", "work", id, &other];
+    let review = || f.json(&[&batch[..], &["-n"]].concat());
+    let plan = review();
+    assert_eq!(plan["targets"].as_array().unwrap().len(), 2);
+    for private in [
+        "host-only",
+        "example.org",
+        "fixture-secret",
+        "Authorization",
+        "\"chat\"",
+    ] {
+        assert!(!plan.to_string().contains(private));
+    }
+    let token = ["--confirm", plan["plan_id"].as_str().unwrap()];
+    f.bad(&batch);
+    f.bad(&[&batch[..5], &token].concat());
+    f.bad(&[&batch[..5], &[id, "-n"]].concat());
+    let head = fs::File::open(other_policy.with_file_name("broker.lock")).unwrap();
+    rustix::fs::flock(&head, rustix::fs::FlockOperation::NonBlockingLockExclusive).unwrap();
+    f.bad(&[&batch[..], &token].concat());
+    drop(head);
+    assert_eq!(f.json(&inventory)["matches"].as_array().unwrap().len(), 2);
+    f.ok(&[
+        "policy",
+        "grant-model",
+        "extra",
+        "--model",
+        "demo",
+        "--url",
+        "https://api.example.org/v1/chat/completions",
+        "--ttl",
+        "5m",
+    ]);
+    f.bad(&[&batch[..], &token].concat());
+    let fresh = review();
+    let apply = [
+        &batch[..],
+        &["--confirm", fresh["plan_id"].as_str().unwrap()],
+    ]
+    .concat();
+    let log = fs::File::open(ws.join("broker-audit.jsonl")).unwrap();
+    rustix::fs::flock(&log, rustix::fs::FlockOperation::NonBlockingLockExclusive).unwrap();
+    let result = f.run(&apply);
+    drop(log);
+    assert!(!result.status.success());
+    let receipt: Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(receipt["withdrawn"], serde_json::json!([other]));
+    assert_eq!(receipt["uncertain"], serde_json::json!([id]));
+    f.bad(&apply);
+    let kept = f.json(&["policy", "list"]);
+    assert_eq!(kept.as_array().unwrap().len(), 2);
+    assert_eq!(kept[0]["name"], "work");
+    assert_eq!(kept[1]["name"], "extra");
+    assert_eq!(f.json(&inventory)["matches"], serde_json::json!([]));
     publish("operation='git.fetch'\nurl='https://example.org/team/project.git'");
     f.bad(&preview);
     let mut fetch = [

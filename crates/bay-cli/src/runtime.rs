@@ -483,6 +483,74 @@ fn launch(ws: &Path, cfg: &Config, pin: &str) -> Result<UnixStream> {
     connect(ws)
 }
 
+pub(crate) fn withdraw_account(root: &Path, owner: &str, args: &[String]) -> Result<()> {
+    use serde_json::json;
+    let usage = || {
+        Error::Refused(
+            "usage: bay policy withdraw --account SLOT UUID... {-n | --confirm PLAN}".into(),
+        )
+    };
+    let [flag, alias, rest @ ..] = args else {
+        return Err(usage());
+    };
+    let (targets, approval) = match rest {
+        [ids @ .., end] if matches!(end.as_str(), "-n" | "--dry-run") => (ids, None),
+        [ids @ .., end, plan] if end == "--confirm" => (ids, Some(plan)),
+        _ => return Err(usage()),
+    };
+    require!(
+        flag == "--account" && (1..=128).contains(&targets.len()),
+        "expected --account SLOT and 1 to 128 workspace UUIDs"
+    );
+    let filter = bay_broker::AccountFilter::new(alias)?;
+    let mut ids = std::collections::BTreeSet::new();
+    for id in targets {
+        require!(
+            uuid::Uuid::try_parse(id).is_ok_and(|uuid| uuid.to_string() == *id) && ids.insert(id),
+            "expected distinct canonical workspace UUIDs"
+        );
+    }
+    let base = root.join("workspaces");
+    store::private(&base)?;
+    let mut reviews = Vec::new();
+    let mut guards = Vec::new();
+    for id in ids {
+        let ws = base.join(id);
+        store::private(&ws)?;
+        let cfg = config::load(root, &ws)?;
+        let guard = filter.withdrawal(&ws).map_err(|_| Error::Refused(format!(
+            "Cannot review {id}: check saved account grants and policy availability. No withdrawals made."
+        )))?;
+        reviews.push(json!({"id":id, "generation":cfg.generation, "saved":guard.saved, "revision":guard.revision}));
+        guards.push((id, guard));
+    }
+    let plan = config::digest(&("withdraw-account-v1", owner, alias, &reviews))?;
+    let Some(approval) = approval else {
+        drop(guards);
+        return crate::actions::output(&json!({"plan_id":plan, "account":alias, "targets":reviews,
+            "effect":"Remove matching saved grants, interrupt all live routes in selected Bays. Not atomic across Bays. No provider revocation."}));
+    };
+    require!(
+        *approval == plan && guards.iter().all(|(_, guard)| guard.current()),
+        "account withdrawal changed; preview again"
+    );
+    let mut withdrawn = Vec::new();
+    let mut uncertain = Vec::new();
+    for (id, guard) in guards {
+        if guard.withdraw().is_ok() {
+            withdrawn.push(id);
+        } else {
+            uncertain.push(id);
+        }
+    }
+    crate::actions::output(&json!({"withdrawn":withdrawn, "uncertain":uncertain}))?;
+    require!(
+        uncertain.is_empty(),
+        "withdrawal incomplete; check bay policy inventory before retrying"
+    );
+    Ok(())
+}
+
 pub(crate) fn account_inventory(root: &Path, alias: &str) -> Result<()> {
     let filter = bay_broker::AccountFilter::new(alias)?;
     let paths = store::workspaces(root)?;

@@ -111,13 +111,17 @@ fn lock(ws: &Path) -> Result<File> {
 }
 
 fn acquire(ws: &Path, first: bool) -> Result<File> {
+    acquire_policy(ws, true, first)
+}
+
+fn acquire_policy(ws: &Path, create: bool, first: bool) -> Result<File> {
     workspace(ws)?;
     // Independent of the run's exclusive workspace lock: a live lease must
     // always be revocable without waiting for the whole workspace to stop.
     let guard = File::options()
         .read(true)
         .write(true)
-        .create(true)
+        .create(create)
         .create_new(first)
         .truncate(false)
         .mode(0o600)
@@ -316,9 +320,17 @@ impl<'a> AccountFilter<'a> {
         let Some(record) = Config::read(ws)? else {
             return Ok(Vec::new());
         };
-        record.config.validate()?;
-        let rows = record
-            .config
+        let rows = self.saved(&record.config)?;
+        verify(
+            record.source.unchanged() && record.head.as_ref().is_none_or(Approval::unchanged),
+            "policy changed during inventory",
+        )?;
+        Ok(rows)
+    }
+
+    fn saved(&self, config: &Config) -> Result<Vec<Value>> {
+        config.validate()?;
+        Ok(config
             .grants
             .iter()
             .filter(|g| g.uses_account(self.0))
@@ -326,12 +338,64 @@ impl<'a> AccountFilter<'a> {
                 let (_, operation, expires) = g.scope();
                 json!({"operation":operation,"expires":expires})
             })
-            .collect();
+            .collect())
+    }
+
+    /// Lock only an existing managed policy. No slot resolution, credential
+    /// access, lock creation or broad fallback to all-route revocation.
+    pub fn withdrawal(&self, ws: &Path) -> Result<AccountWithdrawal<'a>> {
+        let guard = acquire_policy(ws, false, false)?;
+        let record = Config::read(ws)?.ok_or(Error::Denied)?;
+        let head = record.head.as_ref().ok_or(Error::Denied)?;
+        let binding = record.config.binding.as_ref().ok_or(Error::Denied)?;
         verify(
-            record.source.unchanged() && record.head.as_ref().is_none_or(Approval::unchanged),
-            "policy changed during inventory",
+            ws.file_name()
+                .is_some_and(|name| name == binding.id.to_string().as_str())
+                && Stamp::from(&head.metadata) == Stamp::from(&guard.metadata()?),
+            "unexpected policy identity",
         )?;
-        Ok(rows)
+        let saved = self.saved(&record.config)?;
+        verify(!saved.is_empty(), "no matching account grants")?;
+        let pin = serde_json::to_vec(&(
+            &record.config.revision,
+            Stamp::from(&head.metadata),
+            Stamp::from(&record.source.metadata),
+        ))
+        .map_err(|_| Error::Invalid("invalid approval revision"))?;
+        Ok(AccountWithdrawal {
+            alias: self.0,
+            guard,
+            record,
+            ws: ws.to_owned(),
+            saved,
+            revision: format!("{:x}", Sha256::digest(pin)),
+        })
+    }
+}
+
+/// Holds a nonblocking per-policy guard until the host approves or cancels.
+pub struct AccountWithdrawal<'a> {
+    alias: &'a str,
+    guard: File,
+    record: Record,
+    ws: PathBuf,
+    pub saved: Vec<Value>,
+    pub revision: String,
+}
+
+impl AccountWithdrawal<'_> {
+    pub fn current(&self) -> bool {
+        self.record.source.unchanged() && self.record.head.as_ref().is_some_and(Approval::unchanged)
+    }
+
+    pub fn withdraw(self) -> Result<()> {
+        verify(self.current(), "account withdrawal changed")?;
+        revoke_record(
+            &self.ws,
+            Withdrawal::Account(self.alias),
+            &self.guard,
+            self.record,
+        )
     }
 }
 
@@ -445,9 +509,7 @@ enum Withdrawal<'a> {
 }
 
 fn revoke(ws: &Path, target: Withdrawal<'_>, guard: &File) -> Result<()> {
-    let Record {
-        mut config, source, ..
-    } = match Config::read(ws) {
+    let record = match Config::read(ws) {
         Ok(Some(record)) => record,
         Ok(None) if matches!(target, Withdrawal::All) => return fence(guard, None),
         Ok(None) => return Err(Error::Denied),
@@ -468,6 +530,15 @@ fn revoke(ws: &Path, target: Withdrawal<'_>, guard: &File) -> Result<()> {
         }
         Err(error) => return Err(error),
     };
+    revoke_record(ws, target, guard, record)
+}
+
+fn revoke_record(ws: &Path, target: Withdrawal<'_>, guard: &File, record: Record) -> Result<()> {
+    let Record {
+        mut config,
+        source,
+        head,
+    } = record;
     let audit = config.audit(ws, false);
     let removed = if matches!(target, Withdrawal::All) {
         config.grants.clear();
@@ -490,6 +561,10 @@ fn revoke(ws: &Path, target: Withdrawal<'_>, guard: &File) -> Result<()> {
     if config.version == 2 {
         config.revision = Some(config.digest()?);
     }
+    verify(
+        source.unchanged() && head.as_ref().is_none_or(Approval::unchanged),
+        "policy changed before withdrawal",
+    )?;
     publish(ws, &config, Some(&source), guard)?;
     if let Some(log) = audit {
         if removed.is_empty() {
