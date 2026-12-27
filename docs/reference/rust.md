@@ -1361,6 +1361,8 @@ the project before retrying.
 `bay trial cleanup --staged` lists inactive private staging attempts.
 Preview `bay trial cleanup --staged ATTEMPT -n`, check the destination UUID,
 then replace `-n` with `--confirm PLAN` to remove that temporary copy only.
+This also removes the abandoned clone's private listener socket. It never
+removes the installed project or another attempt's listener.
 Revoke the fetch grant even on failure. Ordinary runs retain
 access until withdrawal or expiry. Git's `origin` uses the local broker
 address, not an upstream credential.

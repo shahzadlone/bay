@@ -552,9 +552,14 @@ impl GitFetch {
     }
 
     /// Call only after host confirmation of the serialized proposal.
-    pub fn start(self) -> Result<crate::Broker> {
+    /// Use a private scratch directory outside the mounted project and home.
+    pub fn start(self, stage: &Path) -> Result<crate::Broker> {
         self.policy.route(&self.name)?;
-        let broker = crate::launch(self.policy)?;
+        verify(
+            workspace(stage)?.mode() & 0o077 == 0 && stage.canonicalize()? == stage,
+            "clone listener requires private staging",
+        )?;
+        let broker = crate::launch_in(self.policy, stage)?;
         verify(
             broker.admits(&self.name, "git.fetch"),
             "Git fetch route unavailable",

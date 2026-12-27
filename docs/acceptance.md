@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**W1 · Private clone listener recovery (Partial).** Debug host
+`3f59c0af5fd7b3f16aa9b45dfe860afa35b56b6d9361c2c3624dcc8551b5e3f8`
+passed `scripts/rust-clone.py --interrupt` under a delegated scope.
+Both repository formats left an inactive socket inside the killed
+attempt. Confirming cleanup removed that socket and staged copy, and
+the next checkout succeeded. Focused broker tests refused public staging
+and accepted a private path longer than the Unix socket address limit.
+This covers the clone listener only, not ordinary interactive listeners.
+
 **W1 · Interrupted checkout (Partial).** Debug host
 `897ce129626d800f3f0804ebe4c86235d45ad8b40d7c1ae748f66f0621ec03e6`
 passed the same clone rehearsal with a blocked smart-HTTP response.

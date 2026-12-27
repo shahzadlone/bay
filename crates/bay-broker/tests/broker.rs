@@ -624,7 +624,7 @@ fn clone_review_cannot_survive_header_rotation_or_replaced_workspace_settings() 
     let text = serde_json::to_string(&pending).unwrap();
     assert!(!text.contains("fixture") && !text.contains(reference.to_str().unwrap()));
     fs::write(&reference, "Bearer rotated").unwrap();
-    assert!(pending.start().is_err());
+    assert!(pending.start(&ws).is_err());
     assert!(bay_broker::GitFetch::review(&ws, 1, "origin").is_err());
     command(&ws, &["revoke", "--all"]).unwrap();
     grant();
@@ -633,7 +633,7 @@ fn clone_review_cannot_survive_header_rotation_or_replaced_workspace_settings() 
     let original = fs::read_to_string(&lock).unwrap();
     fs::rename(&lock, ws.join("old")).unwrap();
     put(&lock, &original);
-    assert!(next.start().is_err());
+    assert!(next.start(&ws).is_err());
     assert!(bay_broker::GitFetch::review(&ws, 1, "origin").is_err());
 }
 
@@ -669,20 +669,33 @@ fn clone_listener_is_exactly_one_fetch_and_never_follows_a_replaced_approval() {
         first.local_url().unwrap(),
         "http://127.0.0.1:48891/origin/team/repo.git"
     );
-    let broker = first.start().unwrap();
+    let stage = ws.join("private".repeat(16));
+    fs::create_dir(&stage).unwrap();
+    fs::set_permissions(&stage, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(fetch().start(&stage).is_err());
+    fs::set_permissions(&stage, fs::Permissions::from_mode(0o700)).unwrap();
+    let broker = first.start(&stage).unwrap();
+    assert!(broker.socket().starts_with(&stage));
     assert!(broker.admits("origin", "git.fetch"));
     assert!(!broker.admits("send", "git.push"));
     assert!(!broker.admits("other", "git.fetch"));
     let pending = fetch();
     command(&ws, &["revoke", "other"]).unwrap();
-    assert!(pending.start().is_err());
+    assert!(pending.start(&ws).is_err());
     assert!(!broker.admits("origin", "git.fetch"));
     let replacement = fetch();
     assert_ne!(
         serde_json::to_value(&replacement).unwrap()["revision"],
         saved["revision"]
     );
-    assert!(replacement.start().unwrap().admits("origin", "git.fetch"));
+    assert!(
+        replacement
+            .start(&stage)
+            .unwrap()
+            .admits("origin", "git.fetch")
+    );
+    drop(broker);
+    assert!(fs::read_dir(stage).unwrap().next().is_none());
 }
 
 #[test]

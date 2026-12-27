@@ -52,6 +52,7 @@ pub use policy::{GitFetch, TrialModel};
 
 use policy::Policy;
 use std::fs::{self, Permissions};
+use std::os::fd::AsRawFd;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
@@ -179,14 +180,23 @@ pub fn start_trial(parent: &Path, approved: &TrialModel) -> Result<Broker> {
 }
 
 fn launch(policy: Policy) -> Result<Broker> {
-    // The workspace path can exceed sockaddr_un.sun_path. Never rely on an
-    // ambient TMPDIR or reuse an address from another run.
+    launch_in(policy, Path::new("/tmp"))
+}
+
+fn launch_in(policy: Policy, parent: &Path) -> Result<Broker> {
     let directory = tempfile::Builder::new()
         .prefix("bay-")
         .permissions(Permissions::from_mode(0o700))
-        .tempdir_in("/tmp")?;
+        .tempdir_in(parent)?;
     let path = directory.path().join("broker.sock");
-    let listener = UnixListener::bind(&path)?;
+    // A staged path may exceed sockaddr_un.sun_path. Bind through the
+    // short pinned directory; the sandbox receives the socket by FD.
+    let listener = if parent == Path::new("/tmp") {
+        UnixListener::bind(&path)?
+    } else {
+        let dir = fs::File::open(directory.path())?;
+        UnixListener::bind(format!("/proc/self/fd/{}/broker.sock", dir.as_raw_fd()))?
+    };
     fs::set_permissions(&path, Permissions::from_mode(0o600))?;
     listener.set_nonblocking(true)?;
     let runtime = Builder::new_current_thread()

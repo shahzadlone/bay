@@ -74,7 +74,7 @@ fn checkout(
         fetch.local_url()?,
         options.commit.clone(),
     ];
-    let broker = fetch.start()?;
+    let broker = fetch.start(stage)?;
     let scope = Scope::create(ws)?;
     let mut cmd = bay_sandbox::command(stage, &argv, "/work/repo", Some(broker.socket()))?;
     cmd.stdin(Stdio::null())

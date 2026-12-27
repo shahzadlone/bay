@@ -7,7 +7,6 @@ import os
 from pathlib import Path
 import secrets
 import shlex
-import stat
 import subprocess
 import sys
 import tempfile
@@ -23,36 +22,6 @@ class Endpoint(GitEndpoint):
         if self.server.intervene and self.server.intervene():
             return
         super().do_GET()
-
-
-def controller_socket(child):
-    # SIGKILL skips the listener's destructor. Identify only this test
-    # controller's open socket and pin its parent before killing it.
-    proc = Path('/proc') / str(child.pid)
-    sockets = set()
-    for fd in (proc / 'fd').iterdir():
-        try:
-            sockets.add(os.readlink(fd))
-        except FileNotFoundError:
-            continue
-    table = (proc / 'net/unix').read_text(errors='surrogateescape')
-    entries = [line.split(maxsplit=7) for line in table.splitlines()]
-    path, = {Path(row[7]) for row in entries if len(row) == 8 and
-             f'socket:[{row[6]}]' in sockets and row[7].endswith('/broker.sock')}
-    assert path.parent.parent == Path('/tmp') and path.parent.name.startswith('bay-')
-    directory = os.open(path.parent, os.O_DIRECTORY | os.O_NOFOLLOW)
-    info = os.stat(path.name, dir_fd=directory, follow_symlinks=False)
-    assert stat.S_ISSOCK(info.st_mode) and info.st_uid == os.getuid()
-
-    def release():
-        try:
-            assert os.path.samestat(info, os.stat(path.name, dir_fd=directory, follow_symlinks=False))
-            os.unlink(path.name, dir_fd=directory)
-            assert os.path.samestat(os.fstat(directory), path.parent.lstat())
-            path.parent.rmdir()
-        finally:
-            os.close(directory)
-    return release
 
 
 def exercise(bay, base, private, fmt, interrupt):
@@ -159,10 +128,8 @@ def exercise(bay, base, private, fmt, interrupt):
                     assert active.wait(6)
                     assert json.loads(run(*listing)) == []
                     if crash:
-                        release = controller_socket(controller)
                         controller.kill()
                         controller.wait(timeout=4)
-                        release()
                     report = run(bay, 'emergency-stop', wid)
                     expected = 'retired abandoned scope' if crash else 'stopped'
                     assert report == expected + ' without checkpoint'
@@ -178,9 +145,13 @@ def exercise(bay, base, private, fmt, interrupt):
             assert not list(project.iterdir()) and (ws / 'history/index').read_bytes() == history
             if crash:
                 attempt, = json.loads(run(*listing))
+                scratch = root / 'trial-staging' / attempt / wid
+                listener, = scratch.glob('bay-*/broker.sock')
+                assert listener.is_socket()
                 cleanup = [*listing, attempt]
                 receipt = json.loads(run(*cleanup, '-n'))
                 assert run(*cleanup, '--confirm', receipt['plan_id']) == attempt
+                assert not listener.exists() and not scratch.exists()
             assert json.loads(run(*listing)) == []
 
         def late_change():
