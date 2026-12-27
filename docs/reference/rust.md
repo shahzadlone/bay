@@ -631,6 +631,15 @@ For `bay checkpoint` and `bay checkpoint --label TEXT`, below 256 MiB free or 25
 
 The answer applies to the reviewed settings and retention queue. If another client saves a point or changes the budget while you decide, inspect History and try again. This is a save of the current files, not a freeze at prompt time. For a stopped, content-bound review use `bay checkpoint create --scope workspace -n`.
 
+**Which write should I undo?** In History on a stopped Bay, press **U**
+to inspect the latest 20 restore receipts, newest first. These include
+selected restores, Trial and peer imports, and Undo itself. Peer entries
+show the exchange UUID, not a filename or payload. Run a displayed
+`bay restore --undo … -n` preview on the host to check the exact effect
+and whether it still applies. The viewer never executes it. Use
+`bay checkpoint receipts` for older records, or **e** in the library
+for Apply and Absorb receipts instead.
+
 Press **r** to preview restoring the selected point, or **u** to review reversing the latest restore receipt, independent of the selected row. Both require a stopped workspace. Read the target: Live replaces the original host folder; Draft replaces only its private project. Stop external writers before a Live restore and reopen the folder afterward. For a paired point, Restore uses the workspace component. Space advances through changed paths. A `|` in the left margin continues a long name from the previous line or page. Only uppercase **Y** on the final page confirms. Resize or another key cancels. Use the CLI for older receipts. Changes after review can invalidate the operation.
 
 **Recover a file or directory.** Run `bay restore POINT --path src/parser.rs -n`, review `added`, `removed` and `modified`, then repeat with `--confirm PLAN_ID` instead of `-n`. Use a project-relative path, not a glob. The selected subtree becomes an exact copy: later additions inside it disappear, including a selected file absent from the checkpoint. A missing parent, a hard link crossing the selection or included Git administration data blocks the operation. Select a wider safe parent or extract elsewhere. Other entries, including the current Git index, retain their contents. Bay still stages and exchanges the entire directory, so allow space for a full copy, stop external writers and reopen Live folders afterward. Changes anywhere in the project invalidate review. Undo uses the same restore receipt as whole-project recovery.

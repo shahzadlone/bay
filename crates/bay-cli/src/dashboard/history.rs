@@ -350,7 +350,7 @@ fn help(root: &Path, row: &Value, ws: &Path, point: &Point) -> Result<()> {
         if point.tree_sha256.is_some() {
             keys.push_str("r   Review Restore.\nt   Review restoring one path.\n");
         }
-        keys.push_str("u   Review Undo of the latest restore, if any.");
+        keys.push_str("u   Review Undo of the latest restore, if any.\nU   Inspect recent restore and import receipts. No Undo execution.");
     } else {
         if matches!(row["phase"].as_str(), Some("running" | "detached")) {
             keys.push_str("\nL   Raise an existing finite retention budget. No expiry or retry.\n");
@@ -360,9 +360,8 @@ fn help(root: &Path, row: &Value, ws: &Path, point: &Point) -> Result<()> {
     pager("History / Keys", &keys)
 }
 
-fn summary(p: &Point, live: bool, message: &str) -> String {
-    let mut out = String::new();
-    match i64::try_from(p.created_at)
+fn write_time(out: &mut String, seconds: u64) {
+    match i64::try_from(seconds)
         .ok()
         .and_then(|seconds| OffsetDateTime::from_unix_timestamp(seconds).ok())
     {
@@ -377,6 +376,62 @@ fn summary(p: &Point, live: bool, message: &str) -> String {
         .unwrap(),
         None => out.push_str(" UTC time unavailable"),
     }
+}
+
+fn receipts(root: &Path, row: &Value, ws: &Path) -> Result<String> {
+    const LIMIT: usize = 20;
+    let _guard = crate::runtime::inspect_stopped(ws)?;
+    let cfg = current(root, row)?;
+    let receipts = bay_history::receipts(ws)?;
+    let id = cfg.id;
+    let mut out = format!("Bay: {id}\n");
+    if receipts.is_empty() {
+        out.push_str("No restore receipts.");
+        return Ok(out);
+    }
+    if cfg.workspace.original().is_some() {
+        out.push_str("LIVE: Undo replaces the host folder. Stop external writers first.\n");
+    } else {
+        out.push_str("DRAFT: Undo affects the private project.\n");
+    }
+    writeln!(out, "Newest first. Preview checks whether Undo still applies.\nAll {} receipts:\nbay checkpoint receipts --id \\\n{id}", receipts.len()).unwrap();
+    for receipt in receipts.iter().take(LIMIT) {
+        let source = receipt.source.split_once(':');
+        let kind = match source {
+            Some(("undo", _)) => "Undo",
+            Some(("trial", _)) => "Trial import",
+            Some(("peer", _)) => "Peer import",
+            Some(("selected", _)) => "Selected restore",
+            _ => "Restore",
+        };
+        write!(out, "\n{kind} /").unwrap();
+        write_time(&mut out, receipt.created_at);
+        if let Some(("peer", rest)) = source {
+            if let Some((exchange, _)) = rest.split_once(':') {
+                if let Ok(exchange) = uuid::Uuid::parse_str(exchange) {
+                    write!(out, "\nExchange:\n{exchange}").unwrap();
+                }
+            }
+        }
+        let undo = uuid::Uuid::parse_str(&receipt.id)
+            .ok()
+            .filter(|uuid| uuid.to_string() == receipt.id)
+            .ok_or_else(|| crate::Error::Refused("Invalid restore receipt ID".into()))?;
+        writeln!(
+            out,
+            "\nPreview:\nbay restore --undo \\\n{undo}\\\n  -n --id \\\n{id}"
+        )
+        .unwrap();
+    }
+    if receipts.len() > LIMIT {
+        out.push_str("\nShowing the latest 20. Use the full list for older receipts.");
+    }
+    Ok(out)
+}
+
+fn summary(p: &Point, live: bool, message: &str) -> String {
+    let mut out = String::new();
+    write_time(&mut out, p.created_at);
     writeln!(
         out,
         "   {} bytes\n ID: {}",
@@ -854,6 +909,14 @@ pub(super) fn show(root: &Path, row: &Value) -> Result<()> {
             key.code
         };
         match code {
+            KeyCode::Char('U') if (key.modifiers - KeyModifiers::SHIFT).is_empty() => {
+                match receipts(root, row, &ws) {
+                    Ok(view) => pager("History / Receipts", &view)?,
+                    Err(_) => message =
+                        " Receipts unavailable. Stop, refresh and check bay checkpoint receipts."
+                            .into(),
+                }
+            }
             KeyCode::Char('Z') if (key.modifiers - KeyModifiers::SHIFT).is_empty() => {
                 message = match reset::review(root, row, &ws) {
                     Ok(reset::Outcome::Unchanged(status)) => status.into(),
