@@ -329,6 +329,10 @@ fn private_defra_scoped_projection() -> Result<()> {
         let changed = journal::read(root, true, Some(id))?;
         let selected = &changed.latest[&id].verified_receipt.as_ref().unwrap().id;
         assert!(matches!(
+            crate::query::projected_page(root, id, None),
+            Err(Error::Stale)
+        ));
+        assert!(matches!(
             crate::query::receipt(root, &id.to_string(), selected, true),
             Err(Error::Stale)
         ));
@@ -371,6 +375,24 @@ fn private_defra_scoped_projection() -> Result<()> {
     let id = projected.documents[0].workspace;
     verify(root, &journal::read(root, true, Some(id))?, Some(id))?;
     crate::query::compare_unapplied(root, id, (PAGE + 2) as u64)?;
+    let mut delivered = Vec::new();
+    let mut since = None;
+    loop {
+        let (events, token, more) = crate::query::projected_page(root, id, since)?;
+        assert!(!events.is_empty() && events.len() <= 12);
+        delivered.extend(events);
+        assert!(delivered.len() <= PAGE + 1);
+        if !more {
+            break;
+        }
+        since = Some(token);
+    }
+    assert_eq!(
+        delivered,
+        (1..=PAGE as u64)
+            .chain([(PAGE + 2) as u64])
+            .collect::<Vec<_>>()
+    );
     let mut ids = [id, Uuid::new_v4()];
     ids.sort();
     let report = serde_json::to_value(crate::coverage(root, &ids, u64::MAX, true)?)?;

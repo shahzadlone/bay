@@ -722,6 +722,34 @@ fn barrier_observation_is_explicit_and_does_not_repeat_an_old_sample() {
     assert!(historic["continuation"].is_null());
     assert_eq!(historic["observations"][0]["barrier"], "process");
     assert!(historic["observations"][0].get("git").is_none());
+    let id = sample["id"].as_str().unwrap();
+    let timeline = ["catalog", "query", "--timeline", "--id", id, "--limit", "2"];
+    let page = f.json(&[&timeline[..], &["--json"]].concat());
+    assert_eq!(page["more"], true);
+    assert_eq!(page["observations"][1]["sequence"], 2);
+    let token = page["continuation"].as_str().unwrap();
+    let second = f.ok(&[&timeline[..], &["--since", token]].concat());
+    assert!(second.contains("more: false") && second.contains("#3 ") && second.contains("#4 "));
+    assert!(
+        second
+            .lines()
+            .last()
+            .unwrap()
+            .starts_with("Continue: --since ")
+    );
+    f.bad(&["catalog", "query", "--timeline"]);
+    f.bad(&["catalog", "query", "--limit", "1"]);
+    for limit in ["0", "101"] {
+        f.bad(&[&timeline[..6], &[limit]].concat());
+    }
+    for extra in [
+        &["--at", "1"][..],
+        &["--after", "1"],
+        &["--git-review"],
+        &["--max-age-ms", "1"],
+    ] {
+        f.bad(&[&timeline[..], extra].concat());
+    }
     assert!(
         f.ok(&["catalog", "query", "--at", "4"])
             .contains("historical through sequence 4")

@@ -4431,6 +4431,25 @@ prefix fails; never replace a trusted copy just because comparison failed.
 An anchor cannot establish what was never recorded, detect rollback
 after its own sequence, or protect against losing both copies.
 
+**What happened between two observations?** Use the timeline to see
+every signed sample for one Draft, oldest first. The ordinary query
+shows only the latest one.
+
+```sh
+bay catalog query --timeline --id "$id" --limit 20 --json
+bay catalog query --timeline --id "$id" --since "$continuation" --json
+```
+
+When `more` is true, resume with `continuation`, **not** `cursor`.
+The cursor is the verified end of the journal, including other Bays.
+A page returns 1–100 events (default 20), or none when caught up.
+Save the final token to see later events. Keep the same UUID and
+`--defra` choice. You can change the page size. Projection verification
+covers the whole selected history, even events beyond this page.
+Do not combine with review filters, age limits, `--after` or cutoffs.
+Gaps between sequence numbers can be other Bays. A sample records what
+was observed then, not everything that happened or what is true now.
+
 **Reconnect without skipping a replaced journal.** Save `continuation`
 from a successful JSON response, including one with no matching rows.
 Keep the same `--id`, `--defra` selection and optional filter

@@ -253,6 +253,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay observe --policy   record the approved generation and exact lock SHA-256 (v9)
   bay catalog query [--git-review | --recovery-review | --profile-review | --unapplied] [--defra] [--json]   last observations, not live status
   bay catalog query (--at SEQUENCE | --at-ms UNIX_MS) [--id UUID]   historical observations through this point
+  bay catalog query --timeline --id UUID [--limit 1..100] [--since TOKEN] [--defra] [--json]
   bay catalog anchor [--at SEQUENCE | --check] [--defra]   save a signed head or compare one from stdin
   bay catalog receipt UUID --id WORKSPACE_UUID [--defra]   last verified Restore observation
   bay catalog rebuild --defra [-n | --confirm PLAN]   preview or submit missing observations

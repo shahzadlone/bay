@@ -11,6 +11,12 @@ pub(crate) struct Options {
     /// Exact canonical Draft UUID.
     #[arg(long)]
     id: Option<String>,
+    /// Page every signed observation for one workspace in journal order.
+    #[arg(long, requires = "id", conflicts_with_all = ["after", "at", "at_ms", "max_age_ms", "unapplied", "git_review", "recovery_review", "profile_review"])]
+    timeline: bool,
+    /// Number of events per timeline page (1..100, default 20).
+    #[arg(long, requires = "timeline", value_parser = clap::value_parser!(u8).range(1..=100))]
+    limit: Option<u8>,
     /// Include only Drafts with known changes from their reconciliation base.
     #[arg(long)]
     unapplied: bool,
@@ -79,9 +85,11 @@ struct Report {
     as_of_sequence: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     as_of_ms: Option<u64>,
-    continuation: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    more: Option<bool>,
     unknown: usize,
     observations: Vec<Row>,
+    continuation: Option<String>,
 }
 
 fn needs_profile_review(sample: Option<&journal::Profiles>) -> bool {
@@ -120,6 +128,7 @@ fn report(snapshot: Snapshot, options: &Options, after: u64, now: u64) -> Report
     let observations = snapshot
         .latest
         .into_values()
+        .chain(snapshot.timeline)
         .filter(|observation| observation.sequence > after)
         .filter_map(|observation| {
             let unapplied = observation.dirty.map(|n| n != 0);
@@ -161,6 +170,7 @@ fn report(snapshot: Snapshot, options: &Options, after: u64, now: u64) -> Report
         as_of_sequence: snapshot.as_of_sequence,
         as_of_ms: options.at_ms,
         continuation: snapshot.continuation,
+        more: options.timeline.then_some(snapshot.more),
         unknown,
         observations,
     }
@@ -398,6 +408,9 @@ fn query(root: &Path, options: &Options) -> Result<Report> {
             since,
             anchor: false,
             receipt: None,
+            timeline_limit: options
+                .timeline
+                .then(|| usize::from(options.limit.unwrap_or(20))),
         }),
     )?;
     if options.after > snapshot.cursor {
@@ -428,7 +441,12 @@ pub(crate) fn run(root: &Path, options: Options) -> Result<()> {
         if let Some(ms) = result.as_of_ms {
             println!("Time cutoff: {ms} Unix ms (inclusive)");
         }
-        if let Some(at) = result.as_of_sequence {
+        if let Some(more) = result.more {
+            println!(
+                "{} | timeline · verified through {} | more: {more} | not live",
+                result.source, result.cursor
+            );
+        } else if let Some(at) = result.as_of_sequence {
             println!(
                 "{} | historical through sequence {at} | verified cursor {} | unknown {} | not live",
                 result.source, result.cursor, result.unknown
@@ -440,6 +458,9 @@ pub(crate) fn run(root: &Path, options: Options) -> Result<()> {
             );
         }
         for row in result.observations {
+            if options.timeline {
+                print!("#{} ", row.sequence);
+            }
             let dirty = row
                 .dirty
                 .map_or_else(|| "unknown".to_owned(), |n| n.to_string());
@@ -572,6 +593,11 @@ pub(crate) fn run(root: &Path, options: Options) -> Result<()> {
                 println!("  Git not sampled");
             }
         }
+        if options.timeline {
+            if let Some(token) = result.continuation {
+                println!("Continue: --since {token}");
+            }
+        }
     }
     Ok(())
 }
@@ -670,6 +696,30 @@ pub(crate) fn compare_unapplied(root: &Path, changed: Uuid, cursor: u64) -> Resu
 }
 
 #[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
+pub(crate) fn projected_page(
+    root: &Path,
+    id: Uuid,
+    since: Option<String>,
+) -> Result<(Vec<u64>, String, bool)> {
+    let page = query(
+        root,
+        &Options {
+            id: Some(id.to_string()),
+            timeline: true,
+            limit: Some(12),
+            since,
+            defra: true,
+            ..Default::default()
+        },
+    )?;
+    Ok((
+        page.observations.iter().map(|r| r.sequence).collect(),
+        page.continuation.unwrap(),
+        page.more.unwrap(),
+    ))
+}
+
+#[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
 pub(crate) fn projected_since(
     root: &Path,
     id: Uuid,
@@ -730,6 +780,58 @@ mod tests {
             receipt(root, &id, &receipt_id, false),
             Err(Error::ReceiptConflict)
         ));
+        Ok(())
+    }
+
+    #[test]
+    fn timeline_resumes_after_the_last_delivered_event_not_the_verified_tail() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        let id = Uuid::new_v4().to_string();
+        let other = Uuid::new_v4().to_string();
+        let mut opts = Options {
+            timeline: true,
+            limit: Some(1),
+            id: Some(id.clone()),
+            ..Default::default()
+        };
+        assert!(query(root, &opts)?.continuation.is_none());
+        for name in [&other, &id, &other, &id, &id, &other] {
+            observe(root, name, "stopped", Some(1))?;
+        }
+        let first = query(root, &opts)?;
+        assert_eq!((first.cursor, first.more), (6, Some(true)));
+        assert!(matches!(&first.observations[..], [r] if r.sequence == 2));
+        opts.since = first.continuation;
+        opts.id = Some(other);
+        assert!(matches!(query(root, &opts), Err(Error::Continuation)));
+        opts.id = Some(id.clone());
+        opts.defra = true;
+        assert!(matches!(query(root, &opts), Err(Error::Continuation)));
+        opts.defra = false;
+        opts.timeline = false;
+        assert!(matches!(query(root, &opts), Err(Error::Continuation)));
+        opts.timeline = true;
+        opts.limit = Some(2);
+        let page = query(root, &opts)?;
+        assert!(matches!(&page.observations[..], [a,b] if (a.sequence,b.sequence)==(4,5)));
+        assert_eq!(page.more, Some(false));
+        opts.since = page.continuation;
+        assert!(query(root, &opts)?.observations.is_empty());
+        observe(root, &id, "running", None)?;
+        let last = query(root, &opts)?;
+        assert!(matches!(&last.observations[..], [r] if r.sequence == 7));
+        let replacement = tempfile::tempdir()?;
+        for _ in 0..7 {
+            observe(replacement.path(), &id, "running", None)?;
+        }
+        assert!(matches!(
+            query(replacement.path(), &opts),
+            Err(Error::Continuation)
+        ));
+        opts.since = None;
+        std::fs::write(root.join("catalog/00000000000000000007"), b"damaged")?;
+        assert!(matches!(query(root, &opts), Err(Error::Integrity)));
         Ok(())
     }
 

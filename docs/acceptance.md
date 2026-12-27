@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**X2 · Signed observation timeline (Partial).** Linux debug
+`2d3db9eb2af6dd64927c8c1f9cd5c06bf4434eea7e007bd2f5b13e91a1f0620f`.
+24 catalog cases, 13 Draft/group cases and `private_defra_scoped_projection`
+passed. Paging covered interleaved UUIDs, a changed limit, a replaced
+journal, a corrupt suffix, stale projection beyond the first page and
+replay into a second private DefraDB store. Text prints the continuation
+after the events. Evidence covers the local operator audience only.
+
 **X4 · Decision reader restart (Partial).** Linux placement v2 debug
 `72e867b4e3e7ef6bbec379f4ccfd26cf553bd793879522989cf31436c724154f`.
 Twelve tests, Clippy, Dylint and `rust-pair.py --placement` passed.

@@ -380,6 +380,8 @@ pub(crate) struct Snapshot {
     pub as_of_sequence: Option<u64>,
     pub anchor: Option<crate::anchor::Anchor>,
     pub latest: BTreeMap<Uuid, Observation>,
+    pub timeline: Vec<Observation>,
+    pub more: bool,
     pub documents: Vec<Document>,
 }
 
@@ -632,6 +634,7 @@ pub(crate) struct Selection<'a> {
     pub at_ms: Option<u64>,
     pub anchor: bool,
     pub receipt: Option<&'a str>,
+    pub timeline_limit: Option<usize>,
 }
 
 pub(crate) fn replay(
@@ -646,6 +649,7 @@ pub(crate) fn replay(
     let historical = at.is_some() || at_ms.is_some();
     let anchoring = selection.as_ref().is_some_and(|s| s.anchor);
     let receipt = selection.as_ref().and_then(|s| s.receipt);
+    let timeline = selection.as_ref().and_then(|s| s.timeline_limit);
     let path = root.join(JOURNAL);
     let lock = match directory(&path, false) {
         Ok(dir) => dir,
@@ -712,12 +716,23 @@ pub(crate) fn replay(
             .filter(|_| !historical && !anchoring && receipt.is_none())
         {
             let previous = since.filter(|(position, _)| *position == sequence);
-            if sequence == cursor || previous.is_some() {
+            let selected = timeline.is_some()
+                && id == Some(record.observation.id)
+                && since.is_none_or(|(position, _)| position < sequence);
+            // Pin the last returned event if another matching event exists.
+            // Still authenticate every later record and projection document.
+            let page_end = selected && timeline == Some(snapshot.timeline.len() + 1);
+            if selected && timeline == Some(snapshot.timeline.len()) {
+                snapshot.more = true;
+            }
+            if page_end || (sequence == cursor && !snapshot.more) || previous.is_some() {
                 let mut hash = Sha256::new();
                 hash.update(b"bay:operator:catalog-continuation:v1\0");
                 hash.update(key.as_bytes());
                 // Existing filter tags are part of the continuation format.
-                let filter = if scope.profile_review {
+                let filter = if timeline.is_some() {
+                    5
+                } else if scope.profile_review {
                     4
                 } else if scope.recovery_review {
                     3
@@ -733,7 +748,7 @@ pub(crate) fn replay(
                 if previous.is_some_and(|(_, expected)| token != expected) {
                     return Err(Error::Continuation);
                 }
-                if sequence == cursor {
+                if sequence == cursor || page_end {
                     snapshot.continuation = Some(token);
                 }
             }
@@ -753,6 +768,12 @@ pub(crate) fn replay(
             });
         }
         // History bounds the result only, never signature or projection verification.
+        if timeline.is_some() {
+            if !snapshot.more && since.is_none_or(|(position, _)| position < sequence) {
+                snapshot.timeline.push(record.observation);
+            }
+            continue;
+        }
         if let Some(wanted) = receipt {
             let Some(found) = record
                 .observation
