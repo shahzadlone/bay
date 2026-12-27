@@ -11667,6 +11667,55 @@ fn malformed_registration_is_not_an_older_registry() {
 }
 
 #[test]
+fn backfill_refuses_unsettled_or_replaced_history_and_reports_lost_confirmation() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let marker = f.root.join("registrations").join(ws.file_name().unwrap());
+    fs::remove_dir(&marker).unwrap();
+    let preview = ["registry", "backfill", "-n"];
+    let review = || f.json(&preview)["plan_id"].as_str().unwrap().to_owned();
+    let original = review();
+    for name in ["scope", "machine.json", "history/capture", "transfer.hold"] {
+        let pending = ws.join(name);
+        fs::write(&pending, "keep").unwrap();
+        f.bad(&preview);
+        assert_eq!(read(&pending), "keep");
+        fs::remove_file(pending).unwrap();
+    }
+    assert_eq!(original, review());
+    f.ok(&["checkpoint"]);
+    f.bad(&["registry", "backfill", "--confirm", &original]);
+    let next = review();
+    let held = f.root.join("held");
+    fs::rename(&ws, &held).unwrap();
+    fs::create_dir(&ws).unwrap();
+    fs::set_permissions(&ws, fs::Permissions::from_mode(0o700)).unwrap();
+    for entry in fs::read_dir(&held).unwrap() {
+        let entry = entry.unwrap();
+        fs::rename(entry.path(), ws.join(entry.file_name())).unwrap();
+    }
+    f.bad(&["registry", "backfill", "--confirm", &next]);
+    assert!(!marker.exists());
+    let plan = review();
+    let confirm = ["registry", "backfill", "--confirm", &plan];
+    let result = Command::new(env!("CARGO_BIN_EXE_bay"))
+        .env_clear()
+        .env("BAY_HOME", &f.root)
+        .args(confirm)
+        .stdout(fs::File::options().write(true).open("/dev/full").unwrap())
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&result.stderr)
+            .contains("Registration completed but output failed")
+    );
+    assert!(marker.is_dir());
+    f.bad(&confirm);
+    assert_eq!(f.json(&preview)["missing"], serde_json::json!([]));
+}
+
+#[test]
 fn older_workspace_markers_need_explicit_inventory_bound_approval() {
     let f = Fixture::new();
     let ws = f.enroll();

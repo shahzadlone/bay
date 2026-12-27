@@ -281,6 +281,13 @@ New registrations keep a UUID marker in `$BAY_HOME/registrations` separate from 
 
 For a registry created before tracking, stop any unmarked workspaces and run `bay registry backfill -n`. Compare the listed UUIDs, names and generations with your independent inventory. `bay registry backfill --confirm PLAN_ID` adds missing markers for intact workspaces only. Discovery never backfills them. A marker cannot identify a workspace that was already missing at the time of review.
 
+Finish pending transfers and checkpoint recovery first. Moving an unmarked
+workspace to replacement storage, changing its approved settings or making
+a new checkpoint invalidates the review. Backfill records identities, not
+working files. After interruption some markers may already exist. Check
+storage, run `bay registry backfill -n` again and review the remaining IDs.
+An empty `missing` list needs no confirmation.
+
 Enrollment flags known project inputs such as `.envrc`, `.mcp.json`, Git hooks and a repository `bay.toml`. These are project files, not host policy. Review them before starting tools that load them. The list is not exhaustive.
 
 `bay -i` shows the workspace list while Git checks run one at a time. Press **?** for keys. Use **/** to search by name, ID or entry type, **Enter** to keep the filter, then **Enter** again to review opening the selected workspace. **Esc** during typing restores the previous filter and selection if still available. Outside search it clears the filter. **Home/End** jump to the first/last match. The selected workspace shows retained and expired Trial counts when present. Press **R** to refresh after outside edits or Trial cleanup. The console keeps your filter and selected workspace when possible across refreshes and actions, discards stale observations and refuses confirmation if the workspace configuration generation changed. No dashboard database or background service is needed.

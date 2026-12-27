@@ -436,34 +436,63 @@ pub(crate) fn backfill(root: &Path, owner: &str, args: &[String]) -> Result<()> 
     let _registry = lock(root)?;
     private(&root.join("workspaces"))?;
     let mut missing = Vec::new();
+    let mut revisions = Vec::new();
     let mut guards = Vec::new();
     for ws in workspaces(root)? {
         let record = root.join("registrations").join(ws.file_name().unwrap());
         if record.try_exists()? {
             continue;
         }
-        guards.push(lock(&ws)?);
-        let cfg = crate::config::load(root, &ws)?;
+        let guard = crate::runtime::history_reader(&ws)?;
+        crate::runtime::require_custody(&ws)?;
+        let directory = guard.metadata()?;
+        let (cfg, source) = crate::config::load_source(root, &ws)?;
+        crate::runtime::check_binding(&ws, &cfg)?;
+        let index = bay_history::index_summary(&ws)?;
+        require!(
+            !index.interrupted,
+            "finish checkpoint recovery before registration"
+        );
         bay_history::verify_protected(&ws)?;
+        revisions.push((
+            directory.dev(),
+            directory.ino(),
+            crate::config::digest_source(&source),
+            index.index_sha256,
+        ));
+        guards.push(guard);
         missing.push((cfg.id, cfg.name, cfg.generation));
     }
-    let plan = crate::config::digest(&("registry-backfill", owner, &missing))?;
+    let plan = crate::config::digest(&("registry-backfill.v2", owner, &missing, &revisions))?;
     match args {
-        [flag] if flag == "-n" || flag == "--dry-run" => crate::actions::output(
-            &serde_json::json!({"plan_id":plan, "missing":missing, "effect":"Record existing UUIDs only. Cannot recover already missing workspaces."}),
-        ),
+        [flag] if flag == "-n" || flag == "--dry-run" => {
+            serde_json::to_writer_pretty(
+                std::io::stdout().lock(),
+                &serde_json::json!({"plan_id":plan, "missing":missing, "effect":"Record existing UUIDs only. Cannot recover already missing workspaces."}),
+            )?;
+            writeln!(std::io::stdout().lock())?;
+            Ok(())
+        }
         [flag, approval] if flag == "--confirm" => {
             require!(
                 !missing.is_empty() && approval == &plan,
                 "inventory changed or already marked; review again"
             );
-            for (id, _, _) in &missing {
-                remember(root, *id)?;
-            }
-            File::open(root.join("registrations"))?.sync_all()?;
-            File::open(root)?.sync_all()?;
-            println!("Recorded {} workspace identities", missing.len());
-            Ok(())
+            let publish = || -> Result<()> {
+                for (id, _, _) in &missing {
+                    remember(root, *id)?;
+                }
+                File::open(root.join("registrations"))?.sync_all()?;
+                File::open(root)?.sync_all()?;
+                Ok(())
+            };
+            publish().map_err(|err|Error::Refused(format!(
+                "Registration may be partial: {err}. Check storage and run bay registry backfill -n before approving any remaining UUIDs."
+            )))?;
+            let mut out = std::io::stdout().lock();
+            writeln!(out,"Recorded {} workspace identities", missing.len()).and_then(|()|out.flush()).map_err(|_|Error::Refused(
+                "Registration completed but output failed. Check bay registry backfill -n; do not repeat confirmation.".into()
+            ))
         }
         _ => Err(Error::Refused(
             "registry backfill -n | --confirm PLAN_ID".into(),

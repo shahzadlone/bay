@@ -6,6 +6,16 @@
 
 ## Development checks outside the frozen kit
 
+**D0/D2 · Interrupted registration (Partial).** Linux debug
+`29745a55569a7f7708e8bce3ade9a81b4018fe2c63bbda69029edac5876f8c08`.
+Six Draft tests and `rust-settings-crash.py` workspace kit and published
+fork cuts passed. Remove both UUID markers in a disposable two-Draft
+registry. Kill Backfill at the first `fsync` with GDB: one marker remained,
+the old plan failed, and a fresh review recorded only the other UUID.
+A shared workspace lock allowed confirmation, an exclusive lock blocked
+it without creating a marker. `/dev/full` after success reported completion.
+These drills cover an intact registry, not loss of both identity copies.
+
 **D0 · Registry bootstrap (Partial).** Linux debug
 `ad3e041999119e35694bec0cc0f77e442e98742924b7be8d40d8e863ae3213ee`.
 Four registry, three group-fork and 18 initialization caller tests passed,
