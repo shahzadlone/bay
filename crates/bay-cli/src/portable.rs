@@ -19,6 +19,8 @@ pub(crate) fn combine(root: &Path, args: &[String]) -> Result<()> {
         #[arg(long)]
         delta: PathBuf,
         #[arg(long)]
+        sha256: Option<String>,
+        #[arg(long)]
         out: PathBuf,
     }
     let opts = Combine::try_parse_from(args)?;
@@ -28,6 +30,7 @@ pub(crate) fn combine(root: &Path, args: &[String]) -> Result<()> {
         &opts.base,
         &opts.delta,
         &opts.out,
+        opts.sha256.as_deref(),
     )?)
 }
 

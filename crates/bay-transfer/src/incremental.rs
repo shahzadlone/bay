@@ -200,10 +200,20 @@ pub fn materialize_incremental(
     base: &Path,
     delta: &Path,
     dest: &Path,
+    delta_sha256: Option<&str>,
 ) -> Result<()> {
     let key = storage::key(key)?;
-    let mut input = storage::archive(delta)?;
-    let mut delta = Reader::new(&mut input, &key)?;
+    let mut pinned = delta_sha256
+        .map(|pin| crate::pinned_wire(delta, pin))
+        .transpose()?;
+    let mut plain;
+    let input: &mut dyn Read = if let Some(wire) = &mut pinned {
+        wire
+    } else {
+        plain = storage::archive(delta)?;
+        &mut plain
+    };
+    let mut delta = Reader::new(input, &key)?;
     if delta.version != Version::Incremental {
         return Err(Error::Unsupported);
     }
@@ -232,6 +242,9 @@ pub fn materialize_incremental(
         return Err(Error::Inventory);
     }
     delta.finish()?;
+    if let (Some(wire), Some(pin)) = (pinned, delta_sha256) {
+        wire.check_digest(pin)?;
+    }
     full.finish()?;
     file.rewind()?;
     let reader = Reader::new(&mut file, &key)?;

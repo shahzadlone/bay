@@ -51,9 +51,19 @@ fn incremental_reuses_unchanged_blocks_and_recovers_edits_without_registry() -> 
     assert!(export_incremental(&f.ws, &f.key, &f.archive, &changed).is_err());
     fs::remove_dir_all(&f.root)?;
     let full = dir.join("full");
-    materialize_incremental(&f.root, &f.key, &f.archive, &unchanged, &full)?;
+    let pin = format!("{:x}", Sha256::digest(fs::read(&changed)?));
+    for wrong in [&pin[..], "bad"] {
+        assert!(matches!(
+            materialize_incremental(&f.root, &f.key, &f.archive, &unchanged, &full, Some(wrong)),
+            Err(Error::WrongDigest)
+        ));
+        assert!(!full.exists());
+    }
+    materialize_incremental(&f.root, &f.key, &f.archive, &unchanged, &full, None)?;
     assert_eq!(verify(&f.key, &full)?.projects, [ID]);
-    assert!(materialize_incremental(&f.root, &f.key, &f.archive, &changed, &full).is_err());
+    assert!(
+        materialize_incremental(&f.root, &f.key, &f.archive, &changed, &full, Some(&pin)).is_err()
+    );
     let before = dir.join("before");
     import(&f.root, &f.key, &full, &before)?;
     assert!(before.join("project/delete").is_file());
@@ -62,7 +72,7 @@ fn incremental_reuses_unchanged_blocks_and_recovers_edits_without_registry() -> 
         original_digest
     );
     let after = dir.join("after");
-    materialize_incremental(&f.root, &f.key, &f.archive, &changed, &after)?;
+    materialize_incremental(&f.root, &f.key, &f.archive, &changed, &after, Some(&pin))?;
     assert_eq!(after.metadata()?.mode() & 0o777, 0o600);
     fs::remove_file(f.archive)?;
     fs::remove_file(changed)?;
@@ -97,7 +107,7 @@ fn incremental_requires_exact_full_base_key_and_draft() -> Result<()> {
     export(&f.ws, &f.key, &other)?;
     export_incremental(&f.ws, &f.key, &f.archive, &delta)?;
     let restore = |key: &Path, base: &Path, patch: &Path| {
-        materialize_incremental(&f.root, key, base, patch, &f.dest)
+        materialize_incremental(&f.root, key, base, patch, &f.dest, None)
     };
     assert!(matches!(restore(&f.key, &other, &delta), Err(Error::Base)));
     assert!(restore(&f.key, &absent, &delta).is_err());
@@ -152,7 +162,10 @@ fn incremental_rejects_corrupt_reordered_and_incomplete_frames_in_both_inputs() 
             &trailing,
         ] {
             fs::write(path, bytes)?;
-            assert!(materialize_incremental(&f.root, &f.key, &f.archive, &delta, &f.dest).is_err());
+            assert!(
+                materialize_incremental(&f.root, &f.key, &f.archive, &delta, &f.dest, None)
+                    .is_err()
+            );
             if path == &f.archive {
                 assert!(export_incremental(&f.ws, &f.key, &f.archive, &f.dest).is_err());
             }
@@ -160,7 +173,7 @@ fn incremental_rejects_corrupt_reordered_and_incomplete_frames_in_both_inputs() 
         }
         fs::write(path, original)?;
     }
-    materialize_incremental(&f.root, &f.key, &f.archive, &delta, &f.dest)?;
+    materialize_incremental(&f.root, &f.key, &f.archive, &delta, &f.dest, None)?;
     assert_eq!(verify(&f.key, &f.dest)?.projects, [ID]);
     Ok(())
 }

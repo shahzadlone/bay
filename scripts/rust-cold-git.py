@@ -58,6 +58,13 @@ def drill(bay, base, live):
     git(project, 'add', 'tracked')
     (project / 'tracked').write_text('at checkpoint')
     point = cli('checkpoint', '--id', old)
+    key, archive = target / 'recovery.key', disk / 'backup.bay'
+    cli('keygen', key)
+    if not live:
+        baseline = disk / 'base.bay'
+        delta = disk / 'current.delta'
+        cli('export', '--id', old, '--key', key, '--out', baseline, '--verify')
+        cli('export', '--id', old, '--key', key, '--base', baseline, '--out', disk / 'prior.delta')
     (project / 'tracked').write_text('in index')
     git(project, 'add', 'tracked')
     index = (project / '.git/index').read_bytes()
@@ -75,13 +82,22 @@ def drill(bay, base, live):
     review = preview(*export_tools)
     manifest = review['review']['manifest_sha256']
     confirm(export_tools, review)
-    key, archive = target / 'recovery.key', disk / 'backup.bay'
-    cli('keygen', key)
-    receipt = json.loads(cli('export', '--id', old, '--key', key, '--out', archive, '--verify'))
-    digest = receipt['backup_sha256']
-    assert digest == hashlib.sha256(archive.read_bytes()).hexdigest()
+    if live:
+        receipt = json.loads(cli('export', '--id', old, '--key', key, '--out', archive, '--verify'))
+        digest = receipt['backup_sha256']
+    else:
+        cli('export', '--id', old, '--key', key, '--base', baseline, '--out', delta)
+        delta_pin = hashlib.sha256(delta.read_bytes()).hexdigest()
     host = target
     shutil.rmtree(source)
+    if not live:
+        combine = ('combine', '--key', key, '--base', baseline, '--out', archive,
+                   '--sha256', delta_pin, '--delta')
+        cli(*combine, disk / 'prior.delta', refuse='SHA-256')
+        assert not archive.exists()
+        cli(*combine, delta)
+        digest = json.loads(cli('verify', '--receipt', '--key', key, archive))['backup_sha256']
+    assert digest == hashlib.sha256(archive.read_bytes()).hexdigest()
     check = ('tool', 'verify', '--bundle', bundle, '--sha256', manifest)
     assert json.loads(cli(*check))['verified_artifacts'] == 2
     assert not (host / 'registry').exists()

@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**R1 · Pinned incremental recovery (Partial).** Debug
+`416922eebe15f784b778423ee19fe8efe18d99d808fe1f222001f029ff1def11`.
+The cold Git drill now reconstructs the Draft from an exact base and
+delta after deleting the source. A different valid delta for the same
+base failed without publishing. The selected delta recovered the current
+index and unstaged edits before a replacement registry existed. Live
+still uses a full backup. Transfer tests also covered malformed pins,
+wrong keys, fresh encryption of the same base and incomplete frames.
+
 **W2/R1 · Offline input diagnostics (Partial).** Debug
 `c202ffb0c5dca0c94f4ba4aad4c553567a7d8f43fc1fc12292fc844d2c655c92`.
 The cold Git drill now checks the affected slot and expected digest

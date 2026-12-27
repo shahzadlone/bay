@@ -1290,11 +1290,21 @@ For a stopped UUID Draft with a verified full backup, transfer only the changes 
 
 ```sh
 bay export --id demo --key "$lab/key" --base "$lab/demo.bay" --out "$lab/changes.delta"
-bay combine --key "$lab/key" --base "$lab/demo.bay" --delta "$lab/changes.delta" --out "$lab/new.bay"
+# Record on the trusted source; carry the digest independently of the media.
+sha256sum "$lab/changes.delta"
+# On the destination, use that recorded digest, not one read from the copy.
+bay combine --key "$lab/key" --base "$lab/demo.bay" --delta "$lab/changes.delta" \
+  --sha256 "$delta_pin" --out "$lab/new.bay"
 bay verify --key "$lab/key" "$lab/new.bay"
 ```
 
 `combine` produces a new encrypted archive, not another writer. Never discard the base until the new archive has passed recovery. A migration still requires its own full rollback backup.
+
+`--sha256` identifies the exact encrypted **delta**, not the base or the
+newly encrypted result. Without it, another valid delta for the same base
+could restore an older state. The delta always requires its own exact base.
+A mismatched pin publishes nothing. A correct pin identifies a version;
+it does not tell you whether a newer version exists.
 
 To continue work from a workspace backup, choose a fresh name. Preview and confirmation decrypt into private scratch space inside the registry. With a mounted encrypted registry this keeps staging on the encrypted volume. An interrupted fork can leave private scratch files there; do not mistake them for a published workspace. Keep enough free space for the restored tree and history.
 
