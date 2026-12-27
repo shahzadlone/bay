@@ -6,6 +6,18 @@
 
 ## Development checks outside the frozen kit
 
+**W4/R3 · Manual startup through Full VM (Partial).** Linux debug
+`efd3eee119b523a16a1355592117fca7b23c3a96d7662e25d7f81ff3cfb46876`.
+A guarded Process → Q35 → Process exercise rejected a nested manual
+entry, preserved root `none`, and showed `[]` → `["/bin/sh"]` → `[]`.
+The second PTY was refused with instructions for a single terminal.
+After F6 the next client observed the same shell variable. The edit
+survived Stop, signed settings verification and the return migration.
+The downgrade required separate startup approval. Guard and cleanup
+passed. `rust-restricted.py` checked both root and inherited nested
+migration guidance. This does not qualify arbitrary Full VM agents
+or transfer a running shell between providers.
+
 **R1/R3 · Settings-kit recovery checks (Partial).** Linux debug
 `af6aceb3bcb341880f2df9f94e3971f9e71c9ffc908a2d77c0d6ca02d3dc6f6d`.
 `kit verify --check-image` reported no image required for Process.

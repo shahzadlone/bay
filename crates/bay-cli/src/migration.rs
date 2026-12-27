@@ -424,11 +424,8 @@ pub(crate) fn overview(ws: &Path, cfg: &Config) -> Result<String> {
 
 fn keeps_entry(entry: &config::Entry, target: &str) -> bool {
     entry.argv.is_empty()
-        && match entry.kind.as_str() {
-            "shell" => target != "fullvm" || entry.cwd == "project:/",
-            "none" => target != "fullvm",
-            _ => false,
-        }
+        && matches!(entry.kind.as_str(), "shell" | "none")
+        && (target != "fullvm" || entry.cwd == "project:/")
 }
 
 pub(crate) fn guidance(active: &Config, candidate: &Config) -> serde_json::Value {
@@ -458,7 +455,7 @@ fn prepare_entry(updated: &mut Config, prefs: &mut toml::Table, opt: &Options) -
     }
     require!(
         keeps_entry(&updated.entry, &opt.barrier),
-        "use --entry shell to switch to a project-root terminal; Full VM requires the default shell at project root"
+        "use --entry shell to switch to a project-root terminal; Full VM requires the default shell or manual entry at project root"
     );
     Ok(())
 }

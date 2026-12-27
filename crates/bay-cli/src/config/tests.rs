@@ -247,6 +247,18 @@ fn entry_and_barrier_previews_follow_the_proposed_provider_without_loading_image
         let entry = explain(&provider, "entry")?;
         assert_eq!(entry["candidate"]["command"], shell);
         assert_eq!(entry["without_override"]["value"]["command"], shell);
+        if kind == "fullvm" {
+            let manual = local.replace("kind='shell'", "kind='none'");
+            store::put(&ws.join("bay.toml"), manual.as_bytes())?;
+            assert_eq!(explain(&provider, "entry")?["candidate"]["command"], shell);
+            let mut cfg = preferences(&root, &manual, 2)?;
+            cfg.validate()?;
+            cfg.entry.cwd = "project:/nested".into();
+            assert!(cfg.validate().is_err());
+            cfg.entry.cwd = "project:/".into();
+            cfg.entry.argv = vec!["unexpected".into()];
+            assert!(cfg.validate().is_err());
+        }
         if kind == "microvm" {
             for replacement in ["kind='shell'\ncwd='project:/src'", "kind='none'"] {
                 store::put(

@@ -406,7 +406,7 @@ impl Config {
                     "process" => self.barrier.valid_host_toolchain(),
                     "microvm" | "fullvm" =>
                         (self.barrier.kind != "fullvm"
-                            || (self.entry.kind == "shell"
+                            || (matches!(self.entry.kind.as_str(), "shell" | "none")
                                 && self.entry.argv.is_empty()
                                 && self.entry.cwd == "project:/"))
                             && self.network.mode == "off"
@@ -969,7 +969,10 @@ fn section_sources<'a>(
 impl Entry {
     pub(crate) fn projected_command(&self, barrier: &Barrier) -> Result<Vec<String>> {
         let manual = barrier.kind == "microvm" && self.kind == "none";
-        if (manual || (barrier.private_kernel() && self.kind == "shell")) && self.argv.is_empty() {
+        if barrier.private_kernel()
+            && matches!(self.kind.as_str(), "shell" | "none")
+            && self.argv.is_empty()
+        {
             let mut argv = vec!["/bin/sh".into()];
             if manual || self.cwd != "project:/" {
                 argv.push("-i".into());

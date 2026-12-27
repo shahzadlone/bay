@@ -237,6 +237,10 @@ max_ttl_seconds=300
     source = run(bay, 'enroll', 'custom', '--empty', '--entry', 'exec', '--yes',
                  '--', '/usr/bin/echo', 'private-arg')
     manual = run(bay, 'enroll', 'manual', '--empty', '--entry', 'none', '--yes')
+    nested_source = base / 'nested-source'
+    (nested_source / 'src').mkdir(parents=True)
+    (state / 'defaults.toml').write_text('[entry]\nkind="none"\ncwd="project:/src"\n')
+    nested = run(bay, 'enroll', 'nested', '--from', nested_source, '--quiesced', '--yes')
     (state / 'defaults.toml').write_text('[network]\nrequired = ["chat:model.chat"]\n')
     layout = base / 'oci'
     digest = runpy.run_path(str(Path(__file__).with_name('rust-workspaces.py')))['image'](layout)
@@ -260,6 +264,7 @@ max_ttl_seconds=300
         (live, f'kind="container"\nimage="{digest}"', ['--barrier', 'container', '--oci', digest]),
         (container, 'kind="process"', ['--barrier', 'process']),
         (manual, 'kind="fullvm"\nimage="' + 'f'*64 + '"', ['--barrier', 'fullvm', '--image', 'f'*64]),
+        (nested, 'kind="fullvm"\nimage="' + 'f'*64 + '"', ['--barrier', 'fullvm', '--image', 'f'*64]),
     ]:
         prefs = state / 'workspaces' / member / 'bay.toml'
         approved = prefs.read_bytes()
@@ -269,7 +274,7 @@ max_ttl_seconds=300
             prefs.write_text(head + '\n[barrier]\n' + proposal + '\n' + boundary + tail)
             hint = json.loads(run(bay, 'config', 'explain', 'barrier', '--id', member))['migration']
             assert hint == dict(target_args=expected, needs_draft=member == live,
-                                local_edits=True, needs_shell_override=member == manual)
+                                local_edits=True, needs_shell_override=member == nested)
         finally:
             prefs.write_bytes(approved)
     archive = base / 'custom.bay'

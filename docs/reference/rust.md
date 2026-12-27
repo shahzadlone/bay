@@ -2691,9 +2691,21 @@ Files you put in the project or private home remain ordinary mutable data. Bay n
 
 `history.policy` shows effective triggers and retention. `history.retention` includes the byte budget and a fingerprint of the actual rolling order. A budget change or a pin and release that changes eviction order invalidates an earlier migration preview even when the project bytes and displayed timeline are unchanged.
 
-**Keep manual startup.** A Draft with `entry.kind = "none"` can move between Process, Container, gVisor and microVM without selecting an agent. Check `transition.entry` for the working directory, `transition.previous_access` for permissions being turned off and `transition.open_command` for the configured commands before and after the move. An empty array means `bay open` starts the runtime without a terminal; use `bay shell` when ready. In a microVM, manual Open instead enters `/bin/sh -i` or reattaches. No live shell crosses the boundary.
+**Keep manual startup.** A Draft with `entry.kind = "none"` at
+`project:/` can move between all five barriers without selecting an
+agent. Check `transition.entry` for the working directory,
+`transition.previous_access` for permissions being turned off and
+`transition.open_command` for the commands before and after the move.
 
-Migration needs an existing project working directory without symlinks. A returning microVM can remember a different directory from its last terminal. If `transition.guest_resume_directory` is set, check that path too. A missing remembered directory blocks the move: restore it or review a different entry directory first. Keep the private home’s `.bay` directory owner-writable and inaccessible to other writers, even before the first manual guest terminal. Full VM requires the default shell at project root. Switch custom commands and harnesses to the default shell before migration and verify the destination toolchain before re-enabling them.
+- Process, Container and gVisor: `[]` means Open starts the runtime
+  without a terminal. Use `bay shell` when ready.
+- MicroVM: Open enters `/bin/sh -i` or reattaches.
+- Full VM: Open attaches to the single `/bin/sh` terminal. Use `bay start`
+  to start without attaching. Moving back to Process preserves `none`.
+
+No running shell crosses the boundary.
+
+Migration needs an existing project working directory without symlinks. A returning microVM can remember a different directory from its last terminal. If `transition.guest_resume_directory` is set, check that path too. A missing remembered directory blocks the move: restore it or review a different entry directory first. Keep the private home’s `.bay` directory owner-writable and inaccessible to other writers, even before the first manual guest terminal. Full VM requires manual entry or the default shell at project root. Switch custom commands and harnesses to the default shell before migration and verify the destination toolchain before re-enabling them.
 
 A previously selected guest OMP or Pi conversation can still affect a switch to manual entry: the guest reads its old selection before changing it. Resolve ambiguous copies or a damaged header first. The check does not require a launchable transcript, replay messages or select a new conversation.
 
