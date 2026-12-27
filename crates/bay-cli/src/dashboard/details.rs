@@ -40,6 +40,7 @@ t   List retained Trials for this parent, including expired and promoted attempt
 o   Inspect peer channels and matching local limits without opening messages.
 O   Review checking the peer queue. Can retire expired or revoked offers.
 G   Show groups containing this UUID. Membership is not a verified backup.
+g   Count recent and missing observations in these groups. Local journal only.
 Enter   Review opening or rejoining the selected workspace.
 s   Start without entering. w requests an output-only view.
 S   Review Stop. Durable files remain. Unsaved process memory is lost.
@@ -607,6 +608,57 @@ fn groups(root: &Path, row: &Value) -> Result<String> {
     Ok(summary)
 }
 
+fn coverage(root: &Path, row: &Value) -> Result<String> {
+    use std::fmt::Write as _;
+    let unavailable = |_| {
+        crate::Error::Refused(
+            "Group observations unavailable. Refresh and check bay group observations.".into(),
+        )
+    };
+    let selected = || -> Result<_> {
+        let _registry = crate::store::DirectoryLock::Shared.acquire(root)?;
+        crate::group::selections(root, current(root, row)?.id)
+    };
+    let groups = selected().map_err(unavailable)?;
+    if groups.is_empty() {
+        return Ok("No local group memberships.".into());
+    }
+    let mut ids: Vec<_> = groups
+        .iter()
+        .flat_map(|g| g.members.iter().copied())
+        .collect();
+    ids.sort_unstable();
+    ids.dedup();
+    let report = bay_catalog::coverage(root, &ids, 60_000, false)
+        .map_err(crate::Error::from)
+        .map_err(unavailable)?;
+    require!(
+        selected().map_err(unavailable)? == groups,
+        "Group selection changed. Refresh and retry."
+    );
+    let mut summary = format!(
+        "Workspace: {}\nLocal journal · last 60s, not live.\nUnknown: recent but phase or path count unavailable.",
+        text(row, "id")
+    );
+    for group in groups {
+        let counts = report.counts(&group.members)?;
+        write!(
+            summary,
+            "\n{} · revision {}\nRecent {}/{} · unknown {}\nMissing {} · expired {} · future {}",
+            group.name.escape_debug(),
+            group.revision,
+            counts.recent,
+            group.members.len(),
+            counts.recent_unknown,
+            counts.missing,
+            counts.expired,
+            counts.future
+        )
+        .unwrap();
+    }
+    Ok(summary)
+}
+
 fn channels(root: &Path, row: &Value) -> Result<String> {
     let cfg = current(root, row)
         .map_err(|_| crate::Error::Refused("Workspace changed; refresh and reselect".into()))?;
@@ -652,6 +704,10 @@ pub(super) fn show(root: &Path, selected: Option<&Value>, action: &str) -> Resul
         ("settings", Some(row)) => {
             summary = settings(root, row)?;
             ("Settings", summary.as_str())
+        }
+        ("coverage", Some(row)) => {
+            summary = coverage(root, row)?;
+            ("Group observations", summary.as_str())
         }
         ("groups", Some(row)) => {
             summary = groups(root, row)?;

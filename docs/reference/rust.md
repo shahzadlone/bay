@@ -2576,6 +2576,13 @@ The native trial does not put Vera in front of every database protocol message. 
 
 `bay observe` and `bay catalog query --json` use the local observation journal. Do not grant administrative privileges to get a remote projection working.
 
+Press **g** in `bay -i`, search `:coverage` or type `coverage` in
+plain mode for a read-only summary of the selected Bay's groups. Each
+group uses the same local journal snapshot and a 60-second window.
+`unknown` is a subset of recent samples with an unknown phase or missing
+unapplied-path count. No sibling names or IDs, network query or implicit
+refresh. Reopen to check again. **G** lists the memberships themselves.
+
 **Which members haven't been observed recently?** Run
 `bay group observations backend --max-age-ms 60000`. This includes
 every UUID in the named group at the reported revision, even missing or

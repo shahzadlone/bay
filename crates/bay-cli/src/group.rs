@@ -216,6 +216,30 @@ pub(crate) fn memberships(root: &Path, id: Uuid) -> Result<Vec<Membership>> {
     Ok(Registry::load(root)?.memberships(id))
 }
 
+/// Capture just the selected memberships. The caller holds the registry
+/// lock for each read, not during catalog replay.
+#[derive(PartialEq)]
+pub(crate) struct Selection {
+    pub name: String,
+    pub revision: u64,
+    pub members: Vec<Uuid>,
+    id: Uuid,
+}
+
+pub(crate) fn selections(root: &Path, id: Uuid) -> Result<Vec<Selection>> {
+    Ok(Registry::load(root)?
+        .groups
+        .into_iter()
+        .filter(|group| group.members.binary_search(&id).is_ok())
+        .map(|group| Selection {
+            name: group.name,
+            revision: group.revision,
+            members: group.members,
+            id: group.id,
+        })
+        .collect())
+}
+
 pub(crate) enum Observation {
     Inventory,
     Check,

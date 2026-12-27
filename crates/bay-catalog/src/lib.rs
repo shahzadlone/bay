@@ -162,7 +162,7 @@ fn now_ms() -> Result<u64> {
     Ok(SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis() as u64)
 }
 
-pub use query::{Coverage, coverage};
+pub use query::{Counts, Coverage, coverage};
 
 /// Explicitly record a host observation. `dirty` counts paths changed from the
 /// reconciliation base (not Git status); pass `None` for unavailable evidence.

@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**W4 · Group coverage console (Partial).** Debug host
+`27b996e10c27e3ccaeeb96791c25172cf36e18fea0276f3ab046cdd33bb16851`:
+`group_review` in `rust-palette.py`, focused catalog and group cases
+and CLI/catalog Clippy and Dylint passed. The palette, 60×12 shortcut and
+plain command omitted sibling IDs from the detail pane. A private PTY
+under GDB refused stale counts after a membership change during replay.
+The journal cursor did not advance from viewing. No remote calls required.
+
 **X2 · Group observation coverage (Partial).** Debug host
 `3fc72ec5d2bb15fd53389bb4a00069bae20417ab06288fad549bf3acf4b92b23`:
 four query cases, group CLI integration, isolated scoped DefraDB fixture

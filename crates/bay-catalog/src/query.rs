@@ -123,6 +123,47 @@ pub struct Coverage {
     members: Vec<Member>,
 }
 
+/// Subset counts for redacted displays. No workspace identifiers or paths.
+#[derive(Default)]
+pub struct Counts {
+    pub recent: usize,
+    pub expired: usize,
+    pub future: usize,
+    pub missing: usize,
+    pub recent_unknown: usize,
+}
+
+impl Coverage {
+    /// Each requested ID must appear once in the original sorted selection.
+    pub fn counts(&self, ids: &[Uuid]) -> Result<Counts> {
+        if ids.is_empty() || ids.windows(2).any(|pair| pair[0] >= pair[1]) {
+            return Err(Error::Observation);
+        }
+        let mut counts = Counts::default();
+        for id in ids {
+            let index = self
+                .members
+                .binary_search_by_key(id, |row| row.id)
+                .map_err(|_| Error::Observation)?;
+            let member = &self.members[index];
+            match member.freshness {
+                Freshness::Missing => counts.missing += 1,
+                Freshness::Future => counts.future += 1,
+                Freshness::Expired => counts.expired += 1,
+                Freshness::Recent => {
+                    counts.recent += 1;
+                    if matches!(member.phase, Some(Phase::Unknown))
+                        || member.unapplied_paths.is_none()
+                    {
+                        counts.recent_unknown += 1;
+                    }
+                }
+            }
+        }
+        Ok(counts)
+    }
+}
+
 /// Read one operator prefix. With DefraDB selected, compare the whole
 /// operator projection before returning any subset. Never refresh a member.
 pub fn coverage(root: &Path, ids: &[Uuid], max_age_ms: u64, defra: bool) -> Result<Coverage> {
@@ -308,6 +349,26 @@ mod tests {
         assert!(matches!(report.members[0].phase, Some(Phase::Unknown)));
         assert!(report.members[1].freshness == Freshness::Missing);
         assert!(report.members[1].phase.is_none());
+        let counts = report.counts(&ids)?;
+        assert_eq!(
+            (counts.recent, counts.recent_unknown, counts.missing),
+            (1, 1, 1)
+        );
+        assert!(report.counts(&[ids[0], ids[0]]).is_err());
+        assert!(report.counts(&[Uuid::new_v4()]).is_err());
+        let mut historical = report;
+        historical.members[0].freshness = Freshness::Expired;
+        historical.members[1].freshness = Freshness::Future;
+        let counts = historical.counts(&ids)?;
+        assert_eq!(
+            (
+                counts.expired,
+                counts.future,
+                counts.recent,
+                counts.recent_unknown
+            ),
+            (1, 1, 0, 0)
+        );
         Ok(())
     }
 

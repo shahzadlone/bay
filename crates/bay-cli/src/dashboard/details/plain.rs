@@ -60,7 +60,7 @@ pub(in crate::dashboard) fn browse(
     let mut stdin = io::stdin().lock();
     loop {
         print!(
-            "list | /text | plan | history | git | wip | resources | storage | traffic | recovery | settings | transitions | trials | groups | channels | routes | audit | sealed | trash | r | q > "
+            "list | /text | plan | history | git | wip | resources | storage | traffic | recovery | settings | transitions | trials | groups | coverage | channels | routes | audit | sealed | trash | r | q > "
         );
         io::stdout().flush()?;
         input.clear();
@@ -92,7 +92,7 @@ pub(in crate::dashboard) fn browse(
             }
             "plan" | "settings" | "routes" | "audit" | "sealed" | "git" | "wip" | "resources"
             | "storage" | "traffic" | "recovery" | "channels" | "transitions" | "trials"
-            | "groups" | "history" | "history sessions" | "history issues"
+            | "groups" | "coverage" | "history" | "history sessions" | "history issues"
             | "history protected" | "history pinned" | "history beginning" | "history manual"
             | "history automatic" => {
                 let Some(row) = selection.index.map(|i| &inventory.items[i]) else {
@@ -137,6 +137,7 @@ pub(in crate::dashboard) fn browse(
                     "transitions" => super::transitions(root, row),
                     "trials" => super::trials(root, row),
                     "groups" => super::groups(root, row),
+                    "coverage" => super::coverage(root, row),
                     "channels" => super::channels(root, row),
                     _ => observe(root, row).map(|(git, when)| {
                         format!("{git} · {}", when.as_deref().unwrap_or("time unavailable"))
