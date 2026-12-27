@@ -2522,7 +2522,24 @@ fn account_grants_bind_each_workspace_to_one_private_operation_and_revision() {
         partial
     );
     fs::rename(&held, &other_policy).unwrap();
+    let other_head = other_policy.with_file_name("broker.lock");
+    let head = fs::read(&other_head).unwrap();
+    fs::copy(ws.join("broker.json"), &other_policy).unwrap();
+    fs::copy(ws.join("broker.lock"), &other_head).unwrap();
+    for alias in ["work", "unrelated"] {
+        let result = f.run(&["policy", "inventory", "--account", alias]);
+        assert!(!result.status.success());
+        let report: Value = serde_json::from_slice(&result.stdout).unwrap();
+        assert_eq!(report["unavailable"], serde_json::json!([other]));
+        assert_eq!(
+            report["matches"].as_array().unwrap().len(),
+            usize::from(alias == "work")
+        );
+    }
+    f.bad(&["policy", "withdraw", "--account", "work", &other, "-n"]);
+    fs::write(&other_head, head).unwrap();
     fs::write(&other_policy, copy).unwrap();
+    assert_eq!(f.json(&inventory), saved);
     let revoke = ["policy", "revoke", "--account", "work"];
     let before = f.json(&["policy", "list"]);
     f.bad(&["policy", "revoke", "--account", "unknown"]);

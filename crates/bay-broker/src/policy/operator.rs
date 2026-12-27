@@ -320,7 +320,7 @@ impl<'a> AccountFilter<'a> {
         let Some(record) = Config::read(ws)? else {
             return Ok(Vec::new());
         };
-        let rows = self.saved(&record.config)?;
+        let rows = self.saved(ws, &record.config)?;
         verify(
             record.source.unchanged() && record.head.as_ref().is_none_or(Approval::unchanged),
             "policy changed during inventory",
@@ -328,7 +328,16 @@ impl<'a> AccountFilter<'a> {
         Ok(rows)
     }
 
-    fn saved(&self, config: &Config) -> Result<Vec<Value>> {
+    fn saved(&self, ws: &Path, config: &Config) -> Result<Vec<Value>> {
+        // A superseded generation can still need withdrawal. A different
+        // workspace's policy must never count as a match (or an all-clear).
+        if let Some(binding) = &config.binding {
+            verify(
+                ws.file_name()
+                    .is_some_and(|name| name == binding.id.to_string().as_str()),
+                "unexpected policy identity",
+            )?;
+        }
         config.validate()?;
         Ok(config
             .grants
@@ -347,14 +356,11 @@ impl<'a> AccountFilter<'a> {
         let guard = acquire_policy(ws, false, false)?;
         let record = Config::read(ws)?.ok_or(Error::Denied)?;
         let head = record.head.as_ref().ok_or(Error::Denied)?;
-        let binding = record.config.binding.as_ref().ok_or(Error::Denied)?;
         verify(
-            ws.file_name()
-                .is_some_and(|name| name == binding.id.to_string().as_str())
-                && Stamp::from(&head.metadata) == Stamp::from(&guard.metadata()?),
+            Stamp::from(&head.metadata) == Stamp::from(&guard.metadata()?),
             "unexpected policy identity",
         )?;
-        let saved = self.saved(&record.config)?;
+        let saved = self.saved(ws, &record.config)?;
         verify(!saved.is_empty(), "no matching account grants")?;
         let pin = serde_json::to_vec(&(
             &record.config.revision,

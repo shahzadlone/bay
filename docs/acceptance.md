@@ -6,6 +6,16 @@
 
 ## Development checks outside the frozen kit
 
+**W3 · Account scope identity (Partial).** Linux debug
+`3b8787d4023a2b59ed106b0939c461efdbd627d2552e0aecabe9bc2321dc9b41`.
+Broker `account`, CLI Draft `account_grants`, Clippy and Dylint passed.
+An intact policy and head copied from a different UUID yielded partial
+inventory for matching and unrelated aliases. Correcting them restored
+the complete report. With a synthetic model slot removed after approval,
+renaming the same workspace changed its withdrawal plan but not the
+inventory. Fresh approval withdrew the old generation's saved grant.
+No provider call or provider-side revocation.
+
 **W2/W5 · Private copies at purge (Partial).** Linux debug
 `8edbbb90f7c0e5c78c6eed020f0d24540744e049ef4ddc4a6260e0b762b6bc0e`.
 Draft and group filters `trash_ quarantin profile_repair` passed 13
