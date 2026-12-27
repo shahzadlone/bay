@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**X1/W6 · Signed transitions (Partial).** Linux debug
+`fbe86c4d1c5ca141be1ae7071826a888ef5396c399084801d54b14b8efeb824d`.
+`scripts/rust-operator.py` enabled exchange with a signature and
+disabled it without one. A replaced shortcut invalidated a signed
+remap. Draft → Live → Draft and Process → Container
+→ Process passed with separate backups. A valid signature alone did
+not satisfy startup review. Four related integration cases and the
+operator regression checks passed. No guest-kernel transition tested.
+
 **X1 · Signed preference adoption and recovery (Partial).** Linux debug
 `75428e913f26e0599f524a635d346dbb77d2ccf63c0c845acbf36a0c7c761f81`.
 `scripts/rust-operator.py` signed real refresh and recovery challenges.

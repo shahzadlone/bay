@@ -197,7 +197,11 @@ pub(crate) fn settings(
         return Ok(false);
     };
     require!(
-        bay_core::valid_digest(review) && matches!(action, "adopt" | "recover"),
+        bay_core::valid_digest(review)
+            && matches!(
+                action,
+                "adopt" | "recover" | "mode" | "migrate" | "remap" | "exchange-enable"
+            ),
         "Invalid settings approval target"
     );
     let issued = now();
@@ -211,6 +215,21 @@ pub(crate) fn settings(
         "Approval policy or workspace changed. Review again."
     );
     Ok(true)
+}
+
+// Ask before taking registry-wide or provider locks. The normal confirmation
+// path still rebuilds the plan from the current source and destination.
+pub(crate) fn transition(ws: &Path, cfg: &Config, action: &str, plan: Option<&str>) -> Result<()> {
+    if let Some(plan) = plan {
+        let root = ws.parent().unwrap().parent().unwrap();
+        if settings(root, ws, cfg, action, plan)? {
+            crate::runtime::require_custody(ws)?;
+            if cfg.workspace.exchange {
+                bay_reconcile::ensure_ready(ws)?;
+            }
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn vm(root: &Path) -> Result<()> {

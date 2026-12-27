@@ -64,9 +64,18 @@ line as above. A start signature cannot approve a settings change.
 This covers preferences and profile revisions adopted by refresh, including
 interactive adoption on Open and each individual follower. An earlier
 follower can already be updated when a later approval fails. Recheck
-the remaining review set. New enrollment, migration, grants, pairing,
-emergency controls and editing the host key files are **not** covered
-by this settings check. The same trusted-account boundary applies.
+the remaining review set. A peer public key adopted through `config
+refresh` is part of the signed settings. Creating the identity is separate.
+
+The same settings key covers `mode`, `migrate`, `remap` and `exchange
+enable`. Compare the challenge to the plan ID from your own preview
+before signing. The normal file and destination checks still run after
+signing. A changed target needs a new preview and signature. Live still
+requires `--approve-live`; a signature does not replace that choice.
+
+`exchange disable`, Stop and peer pause remain available without signing.
+Initial enrollment, rename, standalone grants and editing the host key
+files are **not** covered. The same trusted-account boundary applies.
 
 ### Which executable do I need?
 

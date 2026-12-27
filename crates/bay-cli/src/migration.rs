@@ -517,6 +517,7 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
             && matches!(opt.out.symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound),
         "use absolute --key and a new absolute --out path for the cold backup"
     );
+    crate::operator::transition(ws, cfg, "migrate", opt.confirm.as_deref())?;
     let _policy = bay_broker::require_ungranted(ws)?;
     let _wip = crate::wip::transition_guard(root, cfg.id, opt.confirm.is_some())?;
     let prior = store::read(&ws.join("bay.toml"))?;
@@ -723,6 +724,11 @@ pub(crate) fn exchange(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
         .as_deref()
         .ok_or_else(|| Error::Refused("no original exchange enrollment".into()))?;
     let pair = if enable {
+        if let [flag, plan] = options {
+            if flag == "--confirm" {
+                crate::operator::transition(ws, cfg, "exchange-enable", Some(plan))?;
+            }
+        }
         Some(bay_reconcile::check_pair(ws, host)?)
     } else {
         bay_reconcile::ensure_ready(ws)?;

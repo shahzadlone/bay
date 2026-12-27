@@ -222,6 +222,7 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
     if !live {
         workspace::check_copy_tool()?;
     }
+    crate::operator::transition(ws, cfg, "mode", opt.confirm.as_deref())?;
     let _registry = store::lock(root)?;
     let _wip = crate::wip::transition_guard(root, cfg.id, opt.confirm.is_some())?;
     require!(

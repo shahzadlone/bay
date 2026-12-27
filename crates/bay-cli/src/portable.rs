@@ -336,6 +336,11 @@ pub(crate) fn remap(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Re
         cfg.workspace.original().is_none(),
         "remap requires a stopped Draft"
     );
+    if let [flag, plan] = options {
+        if flag == "--confirm" {
+            crate::operator::transition(ws, cfg, "remap", Some(plan))?;
+        }
+    }
     let registry = crate::store::lock(root)?;
     if folder == "--clear" {
         let mut next = cfg.workspace.clone();

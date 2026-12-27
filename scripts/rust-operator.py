@@ -6,6 +6,7 @@ import hashlib
 import os
 from pathlib import Path
 import pty
+import runpy
 import select
 import subprocess
 import tempfile
@@ -67,13 +68,15 @@ def exercise(bay, base):
         try:
             if case != 'warm':
                 wait(b'Signature (hex)')
-                settings = args[0] == 'config'
+                settings = args[0] in ('config', 'exchange', 'remap', 'mode', 'migrate')
                 prefix = b'bay-settings-v1:' if settings else b'bay-start-v1:'
                 text = next(line for line in data.splitlines() if line.startswith(prefix))
                 assert ident.encode() in text
                 if settings:
-                    verb = b':recover:' if args[1] == 'recover' else b':adopt:'
-                    assert verb + args[-1].encode() + b':' in text
+                    verb = {'config': 'recover' if args[1] == 'recover' else 'adopt',
+                            'exchange': 'exchange-enable'}.get(args[0], args[0])
+                    plan = args[args.index('--confirm') + 1]
+                    assert f':{verb}:{plan}:'.encode() in text
                 else:
                     assert (b':exec:' if args == batch else b':supervisor:') in text
                 (base / 'message').write_bytes(text)
@@ -86,6 +89,9 @@ def exercise(bay, base):
                         prefs.write('# changed during approval\n')
                 if case == 'exchange':
                     journal.write_text(pending)
+                if case == 'move':
+                    shortcut.rename(base / 'previous')
+                    shortcut.mkdir()
                 if case == 'held':
                     (ws / 'transfer.hold').write_text('held')
                 if case == 'replay':
@@ -101,7 +107,10 @@ def exercise(bay, base):
                 os.write(master, b'echo PROOF=$((5+6))\r')
                 wait(b'PROOF=11')
                 os.write(master, b'\x1d')
-            assert proc.wait(10) == (0 if case in ('ok', 'attach', 'warm') else 1), (case, data[-500:])
+            status = proc.wait(10)
+            while select.select([master], [], [], 0)[0]:
+                data.extend(os.read(master, 8192))
+            assert status == (0 if case in ('ok', 'attach', 'warm') else 1), (case, data[-500:])
         finally:
             if proc.poll() is None:
                 proc.kill()
@@ -148,6 +157,41 @@ def exercise(bay, base):
         interactive(adopt, 'ok')
         changed = approved.read_bytes()
         assert changed != initial
+        def transition(args, extra=None):
+            proposal = json.loads(run(*args, '-n'))
+            command = [*args, '--confirm', proposal['plan_id']]
+            if extra:
+                command.extend(['--approve-live', proposal['transition']['approve_live']])
+            return command
+
+        # Removing authority must not require the settings key.
+        run(*transition(['exchange', 'disable', '--id', ident]))
+        enable = transition(['exchange', 'enable', '--id', ident])
+        run(*enable, ok=False)
+        interactive(enable, 'ok')
+        shortcut = base / 'shortcut'
+        shortcut.mkdir()
+        remap = ['remap', shortcut, '--id', ident]
+        interactive(transition(remap), 'move')
+        assert 'previous' not in approved.read_text() and str(shortcut) not in approved.read_text()
+        interactive(transition(remap), 'ok')
+        interactive(transition(['remap', source, '--id', ident]), 'ok')
+        print('Signed transitions: disable without signer, enable, replaced shortcut and fresh remap passed')
+        (ws / 'project/marker').unlink()
+        key = base / 'backup-key'
+        run('keygen', key)
+        for mode in ['live', 'draft']:
+            backup = base / f'before-{mode}.bay'
+            args = ['mode', mode, '--id', ident, '--quiesced', '--key', key, '--out', backup]
+            if mode == 'draft':
+                args.append('--allow-exchange')
+            command = transition(args, mode == 'live')
+            run(*command, ok=False)
+            assert not backup.exists()
+            interactive(command, 'ok')
+            assert backup.is_file()
+        print('Signed modes: offline Live and Draft with backup passed')
+        changed = approved.read_bytes()
         (ws / 'project/hello').write_text('private')
         exchange = json.loads(run('apply', '--id', ident, '--path', 'hello', '-n', '--json'))['plan_id']
         journal = ws / 'reconcile/state.json'
@@ -171,6 +215,28 @@ def exercise(bay, base):
         assert journal.read_text() == pending and (source / 'hello').read_text() == 'original'
         assert approved.read_bytes() == changed and not marker.exists()
         print('Settings signature: unattended, cross-action replay, held custody, changed preferences, adoption and recovery passed')
+        ident = run('enroll', 'convert', '--empty', '--network', 'off', '--yes')
+        ws = root / 'workspaces' / ident
+        layout = base / 'oci'
+        digest = runpy.run_path(str(Path(__file__).with_name('rust-workspaces.py')))['image'](layout)
+        run('image', 'add', '--oci', layout, '--digest', digest)
+        for barrier in ['container', 'process']:
+            archive = base / f'before-{barrier}.bay'
+            args = ['migrate', '--id', ident, '--barrier', barrier, '--key', key, '--out', archive]
+            if barrier == 'container':
+                args.extend(['--oci', digest])
+            review = json.loads(run(*args, '-n'))
+            command = [*args, '--confirm', review['plan_id']]
+            startup = review['transition']['startup_review']
+            if startup:
+                interactive(command, 'missing-startup')
+                command.extend(['--approve-startup', startup['review_id']])
+            run(*command, ok=False)
+            interactive(command, 'replay')
+            assert not archive.exists()
+            interactive(command, 'ok')
+            assert archive.is_file()
+        print('Signed migration: Process to Container and back, no unauthenticated backup passed')
     finally:
         if (ws / 'control.sock').exists():
             run('emergency-stop', ident)
