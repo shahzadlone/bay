@@ -355,12 +355,19 @@ max_ttl_seconds = 600
 
         def inventory(expected, alias='backup', unavailable=False):
             report = json.loads(run(bay, 'policy', 'inventory', '--account', alias, denied=unavailable))
+            pin = report['wip_schedules'][0].pop('cancel_sha256') if expected else None
+            if expected:
+                assert len(pin) == 64 and bytes.fromhex(pin) and tick[-1] not in pin
             assert report == dict(examined=2, matches=[], unavailable=[],
                                   wip_schedules=[dict(id=wid, state=expected)] if expected else [],
                                   wip_unavailable=[wid] if unavailable else [])
+            return pin
 
         tick = authorize()
-        inventory('ready')
+        original_pin = inventory('ready')
+        wip('tick', '--policy', original_pin, denied=True)
+        wip('unschedule', '--if-match', tick[-1], denied=True)
+        wip('unschedule', '--if-match', original_pin, '--policy', tick[-1], denied=True)
         inventory(None, 'Backup')
         held = os.open(shelf, os.O_RDONLY | os.O_DIRECTORY)
         try:
@@ -434,7 +441,7 @@ max_ttl_seconds = 600
             file.write(b'broken')
         partial = json.loads(run(bay, 'policy', 'inventory', '--account', 'backup', denied=True))
         assert partial['unavailable'] == [wid] and partial['wip_unavailable'] == []
-        assert partial['wip_schedules'] == [dict(id=wid, state='ready')]
+        assert partial['wip_schedules'] == [dict(id=wid, state='ready', cancel_sha256=original_pin)]
         broker.unlink()
         active_slot = slot.read_text()
         slot.unlink()
@@ -443,7 +450,7 @@ max_ttl_seconds = 600
         (project / 'data').write_text('expired account')
         wip(*tick, denied=True)
         assert wip('status')['schedule']['state'] == 'paused' and len(server.requests) == before
-        inventory('paused')
+        assert inventory('paused') == original_pin
         run(bay, 'trash', 'put', wid, '-n', denied=True)
         paused_schedule = schedule_path.read_bytes()
         transitions_blocked()
@@ -551,7 +558,15 @@ max_ttl_seconds = 600
         tick = authorize()
         wip('unschedule', '--policy', previous, denied=True)
         wip('unschedule', '--policy', 'invalid', denied=True)
-        inventory('ready')
+        wip('unschedule', '--if-match', original_pin, denied=True)
+        current_pin = inventory('ready')
+        assert current_pin != original_pin
+        assert wip('unschedule', '--if-match', current_pin)['outcome'] == 'disabled'
+        stamp = policy_file.stat()
+        assert wip('unschedule', '--if-match', current_pin)['outcome'] == 'disabled'
+        assert os.path.samestat(stamp, policy_file.stat())
+        tick = authorize()
+        wip('unschedule', '--if-match', current_pin, denied=True)
         cancel = ['unschedule', '--policy', tick[-1]]
         for fence in fences:
             fence.touch()

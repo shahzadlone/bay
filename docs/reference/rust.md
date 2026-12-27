@@ -2195,8 +2195,13 @@ emergency stop cancels host schedules. Stop the external timer, run
 `bay wip unschedule --id UUID` for each affected Bay, then check inventory
 again. Plain Unschedule disables the current policy. For a specific
 timer use `bay wip unschedule --id UUID --policy POLICY_UUID` with
-`schedule.id` from `bay wip status`. A missing or replaced policy is
-refused. Retrying against the same disabled policy is safe.
+`schedule.id` from `bay wip status`. Or copy `id` and `cancel_sha256`
+from the same `wip_schedules` row and run
+`bay wip unschedule --id UUID --if-match SHA256`. This lets you cancel
+from inventory without printing the remote URL or timer UUID. The digest
+cannot start an upload. It stays valid across ticks and pauses but not
+replacement. Both forms refuse a missing or replaced policy. Retrying
+against the same disabled policy is safe.
 
 **Withdraw an account from selected Bays.** Copy 1–128 distinct full
 workspace UUIDs from inventory. Never use a folder default for this action.

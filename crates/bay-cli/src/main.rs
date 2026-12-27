@@ -129,7 +129,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay wip compare [NUMBER]                compare saved Git parent and tree with current work offline
   bay wip publish --account SLOT --label LABEL (-n | --confirm PLAN)   create a private WIP ref
   bay wip schedule --account SLOT --prefix daily- --interval-seconds 300 (-n | --confirm PLAN)
-  bay wip tick --policy UUID | unschedule [--policy UUID]   no timer installed
+  bay wip tick --policy UUID | unschedule [--policy UUID | --if-match SHA256]   no timer installed
   bay checkpoint [--save-anyway] [--label TEXT]   save a recovery point
   bay checkpoint create --scope workspace|host|paired [--quiesced] [--files-only] [--name TEXT] [-n | --confirm PLAN]
   bay checkpoint create --include-session --key KEY [--scope workspace|paired] [--quiesced] [--sealed REVISION] [-n | --confirm PLAN]

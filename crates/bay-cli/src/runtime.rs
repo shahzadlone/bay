@@ -580,7 +580,7 @@ pub(crate) fn account_inventory(root: &Path, alias: &str) -> Result<()> {
         let workspace =
             Uuid::parse_str(id).map_err(|_| Error::Refused("invalid workspace ID".into()))?;
         match crate::wip::account_schedule(root, workspace, alias) {
-            Ok(Some(state)) => wip_schedules.push(serde_json::json!({"id":id,"state":state})),
+            Ok(Some(schedule)) => wip_schedules.push(schedule),
             Ok(None) => (),
             Err(_) => wip_unavailable.push(id),
         }

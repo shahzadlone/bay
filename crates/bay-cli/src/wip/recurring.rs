@@ -77,6 +77,11 @@ fn read(dir: &Path) -> Result<Option<Schedule>> {
 }
 
 impl Schedule {
+    // Stable across ticks and cancellation, never usable as a timer handle.
+    fn cancellation_pin(&self) -> Result<String> {
+        config::digest(&("wip.unschedule.v1", self.workspace, &self.account, self.id))
+    }
+
     fn preserve_confirmation(&mut self) {
         if self.last_confirmed.is_none() && self.next_allowed > 0 && self.state == State::Ready {
             self.last_confirmed.clone_from(&self.last_label);
@@ -115,22 +120,16 @@ pub(super) fn confirmation(dir: &Path, workspace: Uuid) -> Result<Option<String>
 
 /// Inventory is not an authorization check. Never return the timer handle,
 /// destination or credential pin, or contact the provider.
-pub(crate) fn account_schedule(
-    root: &Path,
-    workspace: Uuid,
-    alias: &str,
-) -> Result<Option<&'static str>> {
+pub(crate) fn account_schedule(root: &Path, workspace: Uuid, alias: &str) -> Result<Option<Value>> {
     let (_, Some(policy)) = lookup(root, workspace, false)? else {
         return Ok(None);
     };
-    if policy.account != alias {
+    if policy.account != alias || policy.state == State::Disabled {
         return Ok(None);
     }
-    Ok(match policy.state {
-        State::Ready => Some("ready"),
-        State::Paused => Some("paused"),
-        State::Disabled => None,
-    })
+    Ok(Some(
+        json!({"id":workspace,"state":policy.state,"cancel_sha256":policy.cancellation_pin()?}),
+    ))
 }
 
 fn lookup(
@@ -210,7 +209,12 @@ pub(crate) fn cancel_quarantined(
     require!(approval == &plan, "WIP policy changed; preview again");
     let dir = root.join("wip").join(cfg.id.to_string());
     let lock = store::lock(&dir)?;
-    disable(&dir, &lock, cfg, Some(&policy.id.to_string()))
+    disable(
+        &dir,
+        &lock,
+        cfg,
+        Some(Cancellation::Policy(&policy.id.to_string())),
+    )
 }
 
 pub(super) fn overview(dir: &Path, workspace: Uuid) -> &'static str {
@@ -234,18 +238,26 @@ pub(super) fn status(dir: &Path) -> Value {
     }
 }
 
+pub(super) enum Cancellation<'a> {
+    Policy(&'a str),
+    Pin(&'a str),
+}
+
 pub(super) fn disable(
     dir: &Path,
     lock: &std::fs::File,
     cfg: &Config,
-    expected: Option<&str>,
+    expected: Option<Cancellation<'_>>,
 ) -> Result<()> {
     let policy = read(dir)?;
     if let Some(expected) = expected {
+        let matches = match (&policy, expected) {
+            (Some(p), Cancellation::Policy(id)) => p.id.to_string() == id,
+            (Some(p), Cancellation::Pin(pin)) => p.cancellation_pin()? == pin,
+            (None, _) => false,
+        };
         require!(
-            policy
-                .as_ref()
-                .is_some_and(|p| p.id.to_string() == expected),
+            matches,
             "WIP schedule missing or replaced; inspect bay wip status before cancelling"
         );
     }

@@ -560,7 +560,9 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
         [s, f, _] if s == "list" && f == "--before" => (true, false),
         [s, ..] if matches!(s.as_str(), "publish" | "schedule") => (true, false),
         [s] if s == "unschedule" => (true, false),
-        [s, flag, _] if s == "unschedule" && flag == "--policy" => (true, false),
+        [s, flag, _] if s == "unschedule" && matches!(flag.as_str(), "--policy" | "--if-match") => {
+            (true, false)
+        }
         [s, f, _] if s == "tick" && f == "--policy" => (false, true),
         [s] if s == "status" => (true, false),
         [s, _] if s == "inspect" => (true, false),
@@ -614,7 +616,14 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
         store::lock(&dir)?
     };
     if args[0] == "unschedule" {
-        return recurring::disable(&dir, &lock, cfg, args.get(2).map(String::as_str));
+        let expected = args.get(2).map(|value| {
+            if args[1] == "--policy" {
+                recurring::Cancellation::Policy(value)
+            } else {
+                recurring::Cancellation::Pin(value)
+            }
+        });
+        return recurring::disable(&dir, &lock, cfg, expected);
     }
     let prior = match args {
         [_, sequence] if comparing => {
