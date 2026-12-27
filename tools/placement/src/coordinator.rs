@@ -121,7 +121,10 @@ pub(super) async fn run(wire: &mut Wire<impl Hosted>, job: Job) -> Result<()> {
     {
         return Err(Error::Protocol);
     }
-    let retirement = wire.ask(Request::Retire(first)).await?;
+    if wire.ask(Request::Retire(first)).await? != Reply::Interrupted(first) {
+        return Err(Error::Protocol);
+    }
+    let retirement = wire.ask(Request::Reconcile(first)).await?;
     assignment.reissue(retirement, Instant::now())?;
     if assignment.accept(late, Instant::now()) != Decision::Fenced
         || wire.ask(Request::Assign(first)).await? != Reply::Denied
@@ -146,7 +149,10 @@ pub(super) async fn run(wire: &mut Wire<impl Hosted>, job: Job) -> Result<()> {
         return Err(Error::Protocol);
     };
     if assignment.accept(replay, Instant::now()) != Decision::Duplicate
-        || wire.ask(Request::Revoke).await? != Reply::Revoked
+        || wire.ask(Request::Revoke(next)).await? != Reply::Interrupted(next)
+        || wire.ask(Request::Reconcile(next)).await? != Reply::Revoked
+        || wire.ask(Request::Inspect(next)).await? != Reply::Denied
+        || wire.ask(Request::Retire(next)).await? != Reply::Denied
         || wire.ask(Request::Reserve(next)).await? != Reply::Denied
         || wire.ask(dispatch).await? != Reply::Denied
     {

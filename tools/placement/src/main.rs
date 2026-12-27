@@ -58,7 +58,8 @@ enum Request {
     Assign(Lease),
     Inspect(Lease),
     Retire(Lease),
-    Revoke,
+    Revoke(Lease),
+    Reconcile(Lease),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]

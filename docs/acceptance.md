@@ -6,6 +6,16 @@
 
 ## Development checks outside the frozen kit
 
+**X4 · Lost retirement and revocation acknowledgments (Partial).**
+Linux placement lab `f1753c6785e7685fbe2407081d8e5466ac5f2a6a82fc82a54974b1bc6c7ab105`.
+Twelve local tests, Clippy, Dylint and guarded `rust-pair.py --placement`
+passed. The two Q35 guests verified one PINC projection, two executions,
+two cache hits, two reservations, two heartbeats and two read-only
+reconciliations after slot-process SIGKILL. Only the second epoch's 3/4
+grade counted. Revocation survived restart and blocked cached reads,
+retirement and execution. Both guests stopped. Controllers survived;
+neither host reboot nor physical separation was exercised.
+
 **W7 · Restricted group reader (Partial).** Linux debug
 `8527871cd227f2183ccf5fb7707b54ad5446445f36e07f1560208c4aa5d1daee`.
 Seven adapter tests (`group_ open_pipe pinned_resources transfer_pipe

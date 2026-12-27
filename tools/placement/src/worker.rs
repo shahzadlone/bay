@@ -31,7 +31,8 @@ pub(super) async fn run(wire: &mut Wire<impl Hosted>, job: Job) -> Result<()> {
     let mut heartbeats = 0;
     let mut cached = 0;
     let mut revoked = false;
-    for _ in 0..16 {
+    let mut recovered = 0;
+    for _ in 0..20 {
         let request = wire.receive().await?;
         let mut reply = tokio::time::timeout(crate::LEASE, exchange(&child, request)).await??;
         match reply {
@@ -48,13 +49,32 @@ pub(super) async fn run(wire: &mut Wire<impl Hosted>, job: Job) -> Result<()> {
                 heartbeats += 1;
             }
             Reply::Cached(_) => cached += 1,
-            Reply::Revoked => revoked = true,
+            Reply::Retired(id) if matches!(request, Request::Retire(lease) if id == lease) => {
+                child.interrupt()?;
+                child = slot(job, "resume").await?;
+                reply = Reply::Interrupted(id);
+            }
+            Reply::Revoked => match request {
+                Request::Revoke(id) => {
+                    child.interrupt()?;
+                    child = slot(job, "resume").await?;
+                    reply = Reply::Interrupted(id);
+                }
+                Request::Reconcile(_) => {
+                    revoked = true;
+                    recovered += 1;
+                }
+                _ => return Err(Error::Protocol),
+            },
+            Reply::Retired(_) if matches!(request, Request::Reconcile(_)) => recovered += 1,
             _ => {}
         }
         wire.send(&reply).await?;
         if revoked && matches!(request, Request::Assign(_)) && reply == Reply::Denied {
             child.finish().await?;
-            println!("\nPLACEMENT worker {executions} {cached} {reservations} {heartbeats}");
+            println!(
+                "\nPLACEMENT worker {executions} {cached} {reservations} {heartbeats} {recovered}"
+            );
             return Ok(());
         }
     }

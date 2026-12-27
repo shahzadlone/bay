@@ -4146,6 +4146,14 @@ timeout still applies during orderly child shutdown and while waiting
 for the operator's public pin or link-state reply. Each reply needs a
 newline and at most 64 printable ASCII characters without spaces.
 
+**Lost retirement or revocation acknowledgment.** The supervisor kills
+the slot process after it saves each decision but before replying to the
+coordinator. A separate read-only query must confirm the saved retirement
+before the second offer. After revocation the restarted worker refuses
+to reveal the cached result, retire the slot, reserve it or execute again.
+The lab checks these decisions independently of the surviving connection.
+It does not infer success from a disconnect.
+
 The worker records the reservation before acknowledging it. A restart
 loses the local deadline, not the claim on the slot. Repeating Reserve or
 Assign cannot reopen that epoch. The coordinator must retire it explicitly.

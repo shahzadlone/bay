@@ -17,7 +17,7 @@ enum State {
     Reserved(Lease),
     Running(Lease),
     Ready(Grade),
-    Revoked,
+    Revoked(Lease),
 }
 
 impl State {
@@ -27,12 +27,11 @@ impl State {
             // Free(1) exists only in memory. A stored free slot always
             // follows retirement, and Free(3) is permanently exhausted.
             Self::Free(next) => (2..=3).contains(&next),
-            Self::Reserved(lease) | Self::Running(lease) => issued(lease),
+            Self::Reserved(lease) | Self::Running(lease) | Self::Revoked(lease) => issued(lease),
             Self::Ready(grade) => {
                 issued(grade.lease)
                     && grade.passed == CASES.map(|(number, estimate)| number.isqrt() == estimate)
             }
-            Self::Revoked => true,
         }
     }
 }
@@ -161,8 +160,12 @@ impl<'a> Slot<'a> {
         use Request::*;
         use State::*;
         match (self.state, request) {
-            (_, Revoke) => {
-                self.store(Revoked)?;
+            (Revoked(lease), Reconcile(id) | Revoke(id)) if id == lease => Ok(Reply::Revoked),
+            (Reserved(lease) | Running(lease) | Ready(Grade { lease, .. }), Revoke(id))
+                if id == lease =>
+            {
+                self.store(Revoked(lease))?;
+                self.reserved_until = None;
                 Ok(Reply::Revoked)
             }
             (Free(next) | Reserved(Lease { epoch: next, .. }), Reserve(lease) | Assign(lease))
@@ -211,7 +214,9 @@ impl<'a> Slot<'a> {
                 self.store(Free(lease.epoch + 1))?;
                 Ok(Reply::Retired(lease))
             }
-            (Free(next), Retire(id)) if id.job == self.job && next > 1 && id.epoch == next - 1 => {
+            (Free(next), Retire(id) | Reconcile(id))
+                if id.job == self.job && next > 1 && id.epoch == next - 1 =>
+            {
                 Ok(Reply::Retired(id))
             }
             _ => Ok(Reply::Denied),
@@ -355,8 +360,78 @@ mod tests {
         drop(slot);
         let mut slot = Slot::open(dir.path(), lease.job, true).unwrap();
         assert_eq!(slot.handle(inspect).unwrap(), Reply::Interrupted(lease));
-        slot.handle(Request::Revoke).unwrap();
+        slot.handle(Request::Revoke(lease)).unwrap();
         assert_eq!(slot.handle(inspect).unwrap(), Reply::Denied);
+    }
+
+    #[test]
+    fn reconciliation_is_read_only_and_never_releases_a_live_epoch() {
+        let dir = tempfile::tempdir().unwrap();
+        let job = [9; 32];
+        let first = Lease { job, epoch: 1 };
+        let next = Lease { job, epoch: 2 };
+        let mut slot = Slot::open(dir.path(), job, false).unwrap();
+        assert_eq!(
+            slot.handle(Request::Reconcile(first)).unwrap(),
+            Reply::Denied
+        );
+        assert!(!dir.path().join("slot").exists());
+        slot.store(State::Running(first)).unwrap();
+        assert_eq!(
+            slot.handle(Request::Reconcile(first)).unwrap(),
+            Reply::Denied
+        );
+        assert_eq!(
+            slot.handle(Request::Retire(first)).unwrap(),
+            Reply::Retired(first)
+        );
+        drop(slot);
+        let mut slot = Slot::open(dir.path(), job, true).unwrap();
+        assert_eq!(
+            slot.handle(Request::Reconcile(first)).unwrap(),
+            Reply::Retired(first)
+        );
+        assert_eq!(
+            slot.handle(Request::Reconcile(next)).unwrap(),
+            Reply::Denied
+        );
+        slot.store(State::Running(next)).unwrap();
+        assert_eq!(slot.handle(Request::Revoke(first)).unwrap(), Reply::Denied);
+        assert_eq!(
+            slot.handle(Request::Inspect(next)).unwrap(),
+            Reply::Interrupted(next)
+        );
+        assert_eq!(slot.handle(Request::Revoke(next)).unwrap(), Reply::Revoked);
+        drop(slot);
+        let mut slot = Slot::open(dir.path(), job, true).unwrap();
+        let record = dir.path().join("slot");
+        let bytes = std::fs::read(&record).unwrap();
+        for other in [
+            first,
+            Lease {
+                job: [8; 32],
+                ..next
+            },
+            Lease { epoch: 0, ..next },
+        ] {
+            assert_eq!(
+                slot.handle(Request::Reconcile(other)).unwrap(),
+                Reply::Denied
+            );
+        }
+        assert_eq!(
+            slot.handle(Request::Reconcile(next)).unwrap(),
+            Reply::Revoked
+        );
+        for request in [
+            Request::Inspect(next),
+            Request::Reserve(next),
+            Request::Assign(next),
+            Request::Retire(next),
+        ] {
+            assert_eq!(slot.handle(request).unwrap(), Reply::Denied);
+        }
+        assert_eq!(std::fs::read(record).unwrap(), bytes);
     }
 
     #[test]
@@ -462,7 +537,7 @@ mod tests {
             slot.handle(Request::Assign(second)).unwrap(),
             Reply::Cached(grade)
         );
-        slot.handle(Request::Revoke).unwrap();
+        slot.handle(Request::Revoke(second)).unwrap();
         drop(slot);
         let mut slot = Slot::open(dir.path(), first.job, true).unwrap();
         assert_eq!(
