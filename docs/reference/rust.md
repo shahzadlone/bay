@@ -1299,6 +1299,11 @@ refuses the stale review even if its digest was visible. Run the diff again.
 
 **Follow several files as one update.** After publishing the curated directory, list only the managed files you want Bay to check. Repeat `--to PREFIX` if the import used a destination prefix. Each `--file` is relative to the curated directory, not to your home.
 
+A busy catalog can temporarily report `unavailable` in `plan` and `watch`.
+The continuous watcher keeps watching. A slow `update -n` preview does not
+block publication. If the source, binding or published revision changes
+while you read, confirmation checks them again before writing.
+
 ```sh
 bay profile track-tree --channel daily --file editor/init.vim --file skills/review.md "$lab/curated" -n
 bay profile track-tree --channel daily --file editor/init.vim --file skills/review.md "$lab/curated" --confirm "$tracking_review"

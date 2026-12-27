@@ -4264,12 +4264,34 @@ fn observation_requires_a_unique_approved_profile_digest() {
             let json = f.json(&["status", "--compact", "--json"]);
             f.ok(&["observe", "--profiles"]);
             let sampled = f.json(&["catalog", "query", "--profile-review", "--json"]);
-            tx.send((text, json, sampled)).ok();
+            let plan = f.json(&["plan"]);
+            let watch = f.run(&[
+                "profile",
+                "watch",
+                "--channel",
+                "first",
+                "--once",
+                "--files",
+            ]);
+            tx.send((text, json, sampled, plan, watch)).ok();
         });
         let result = rx.recv_timeout(std::time::Duration::from_secs(3));
         drop(catalog);
-        let (text, json, sampled) =
+        let (text, json, sampled, plan, watch) =
             result.expect("status and observations must not wait for the publisher");
+        assert_eq!(plan["settings_review"], "unavailable");
+        assert_eq!(
+            plan["source_notices"],
+            serde_json::json!([
+                "@first source or catalog unavailable · keeping approved files",
+                "@second source or catalog unavailable · keeping approved files"
+            ])
+        );
+        assert!(!watch.status.success());
+        assert_eq!(
+            String::from_utf8(watch.stdout).unwrap(),
+            "@first unavailable · keeping approved files\n"
+        );
         assert_eq!(
             sampled["observations"][0]["profiles"],
             serde_json::json!({

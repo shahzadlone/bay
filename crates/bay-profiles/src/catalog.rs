@@ -112,9 +112,7 @@ pub struct SettingsReader(Catalog);
 
 impl SettingsReader {
     pub fn try_open(root: &Path) -> Result<Self> {
-        let dir = Catalog::directory_root(root, false)?;
-        dir.try_read_lock()?;
-        Ok(Self(Catalog(dir)))
+        Catalog::try_read(root).map(Self)
     }
 
     pub fn resolve(&self, name: &str) -> Result<(String, toml::Table)> {
@@ -140,6 +138,12 @@ impl Snapshot {
 pub(crate) struct Catalog(Dir);
 
 impl Catalog {
+    pub(crate) fn try_read(root: &Path) -> Result<Self> {
+        let dir = Self::directory_root(root, false)?;
+        dir.try_read_lock()?;
+        Ok(Self(dir))
+    }
+
     pub fn open(root: &Path, write: bool) -> Result<Self> {
         Self::locked(root, write, write)
     }

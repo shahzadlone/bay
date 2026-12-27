@@ -170,6 +170,9 @@ pub(super) fn change(
         &next,
     ))?);
     let Some(approval) = review.confirm else {
+        // Preview is advisory. Confirmation recaptures under writer custody
+        // and checks the exact old head, binding and candidate.
+        drop(catalog);
         if binding.version == 2 {
             writeln!(
                 out,
@@ -223,6 +226,7 @@ pub(super) fn change(
     } else {
         channel.dir.remove(RECORD)?;
     }
+    drop(catalog);
     writeln!(out, "{verb} @{name} confirmed")?;
     Ok(())
 }
@@ -257,7 +261,7 @@ enum State {
 }
 
 fn observe(root: &Path, name: &str, details: Option<&mut Vec<u8>>) -> Result<State> {
-    let catalog = Catalog::open(root, false)?;
+    let catalog = Catalog::try_read(root)?;
     let dir = catalog.directory(name, false)?;
     let Some(binding) = Binding::read(&dir)? else {
         return Ok(State::Untracked);
