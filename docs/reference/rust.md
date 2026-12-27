@@ -2260,6 +2260,20 @@ In the `bay -i` library, press **A** or search **Broker audit** (`audit` in plai
 
 Press **r** in `bay -i` to review the selected workspace's saved service routes. Check the operation and expiry before opening. This read-only snapshot hides upstream addresses, model identifiers and credential references. A saved grant does not prove the current run can use it. Press **Esc**, then **r** again to refresh.
 
+**Why is a saved route withheld?** `bay policy list` reports the first
+failed check as `withheld_reason`. The **Service routes** panel and plain
+`routes` view give the corresponding next step without revealing paths:
+
+- `workspace_policy`: check for a pending transfer, settings or barrier
+  change, or an approval from a different revision.
+- `account_binding`: check the host account template and its expiry.
+- `credential_reference`: check the temporary file, its owner, directory
+  and permissions. A replacement needs new approval.
+
+These checks do not read the header value. Expired grants instead say
+`expired`. Fixing one issue can reveal another. Never paste a key into
+the workspace to clear a warning.
+
 **What can this run use?** Press **r** in a running or detached
 host-managed Bay, or run `bay policy runtime --id demo`. The current
 listener and saved grants can differ: after revocation and reapproval,

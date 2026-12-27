@@ -519,8 +519,13 @@ fn observing_routes_does_not_latch_a_transient_fence_or_contact_the_provider() {
     let fence = ws.join("migrating");
     put(&fence, "moving");
     assert!(!visible());
+    assert_eq!(
+        bay_broker::routes(&ws).unwrap()[0].withheld_reason,
+        Some("workspace_policy")
+    );
     fs::remove_file(&fence).unwrap();
     assert!(visible());
+    assert_eq!(bay_broker::routes(&ws).unwrap()[0].withheld_reason, None);
     put(&fence, "moving");
     assert!(!broker.admits("local", "model.chat"));
     fs::remove_file(fence).unwrap();

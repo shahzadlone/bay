@@ -115,10 +115,16 @@ max_ttl_seconds = 3600
         frame(b'\x1b[F', 'Package pins verify bytes', 'Esc back')
         library(b'\x1b', ident)
         slot.write_text(slot.read_text().replace('3600', '1200'))
+        changed = json.loads(run('policy', 'list', '--id', ident))
+        assert changed[1]['withheld_reason'] == 'account_binding'
+        assert 'withheld_reason' not in changed[0]
         frame(b'r', 'git.fetch · withheld', 'model.chat · eligible', 'git.push · eligible',
-              'package.download · eligible', 'Esc back')
+              'Check account binding and expiry.', 'package.download · eligible', 'Esc back')
         library(b'q', ident)
         header.unlink()
+        changed = json.loads(run('policy', 'list', '--id', ident))
+        assert changed[0]['withheld_reason'] == 'credential_reference'
+        assert changed[1]['withheld_reason'] == 'account_binding'
         report = json.loads(run('plan', '--id', ident))
         assert report['decision'] == 'inspect_routes_before_open' and report['required_routes'] == 'blocked'
         assert 'Cold open blocked' in run('status', '--id', ident)
@@ -126,7 +132,8 @@ max_ttl_seconds = 3600
         library(b'\x1b', ident)
         unavailable = ('Pi staged', 'no eligible model route', 'Provider not verified.') if pi else ()
         frame(b'r', 'model.chat · withheld', 'git.fetch · withheld', 'git.push · eligible',
-              'package.download · eligible', 'Esc back', *unavailable)
+              'Check credential file and permissions.', 'Esc back', *unavailable)
+        frame(b'\x1b[F', 'package.download · eligible', 'Esc back')
         library(b'q', ident)
         frame(b'k', '> offline', other)
         frame(b'r', 'Network off', 'No saved service routes', 'Esc back')
@@ -154,7 +161,8 @@ max_ttl_seconds = 3600
                   prompt, fd=reader)
             frame(f'/{ident}\n'.encode(), prompt, fd=reader)
             frame(b'plan\n', 'Type routes to review', prompt, fd=reader)
-            frame(b'routes\n', 'model.chat', 'withheld', prompt, fd=reader)
+            frame(b'routes\n', 'model.chat', 'withheld', 'Check credential file and permissions.',
+                  'Check account binding and expiry.', prompt, fd=reader)
             os.write(reader, b'q\n')
             assert plain.wait(5) == 0
         finally:

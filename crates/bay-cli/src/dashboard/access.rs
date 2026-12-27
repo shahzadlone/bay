@@ -215,6 +215,13 @@ pub(super) fn review(root: &Path, row: &Value) -> Result<String> {
             )
             .unwrap();
         }
+        if let Some(reason) = route.withheld_reason {
+            out.push_str(match reason {
+                "account_binding" => "\n  Check account binding and expiry.",
+                "credential_reference" => "\n  Check credential file and permissions.",
+                _ => "\n  Check workspace policy and pending changes.",
+            });
+        }
     }
     out.push_str(
         "\n\nModels can receive project data. Git fetch does not allow push.\n\

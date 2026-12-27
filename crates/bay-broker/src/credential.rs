@@ -212,8 +212,17 @@ impl Credential {
     }
 
     pub fn current(&self) -> bool {
-        self.slot.as_ref().is_none_or(Slot::current)
-            && inspect(&self.path).is_ok_and(|(_, stamp)| stamp == self.stamp)
+        self.withheld_reason().is_none()
+    }
+
+    pub(super) fn withheld_reason(&self) -> Option<&'static str> {
+        if self.slot.as_ref().is_some_and(|slot| !slot.current()) {
+            Some("account_binding")
+        } else if inspect(&self.path).is_ok_and(|(_, stamp)| stamp == self.stamp) {
+            None
+        } else {
+            Some("credential_reference")
+        }
     }
 
     /// Return only a matcher for literal echoes. The complete value is attached

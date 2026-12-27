@@ -251,22 +251,27 @@ impl Grant {
             .is_some_and(|slot| slot.name == alias)
     }
 
-    fn status(&self, approved: bool) -> &'static str {
+    fn status(&self, approved: bool) -> (&'static str, Option<&'static str>) {
         let (_, _, expires, credential) = self.fields();
         if unix_time() >= expires {
-            "expired"
-        } else if approved && credential.is_none_or(Credential::current) {
-            "eligible"
+            ("expired", None)
+        } else if !approved {
+            ("withheld", Some("workspace_policy"))
+        } else if let Some(reason) = credential.and_then(Credential::withheld_reason) {
+            ("withheld", Some(reason))
         } else {
-            "withheld"
+            ("eligible", None)
         }
     }
 
     fn summary(&self, approved: bool) -> Value {
         let (name, url, expires, credential) = self.fields();
-        let status = self.status(approved);
+        let (status, reason) = self.status(approved);
         let mut value = json!({"name":name, "url":url, "expires":expires, "status":status,
             "header":credential.map(|c| c.header)});
+        if let Some(reason) = reason {
+            value["withheld_reason"] = json!(reason);
+        }
         if let Some(slot) = credential.and_then(|c| c.slot.as_ref()) {
             value["account"] = json!(slot.name);
         }
@@ -413,6 +418,7 @@ pub struct RouteSummary {
     pub operation: &'static str,
     pub expires: u64,
     pub status: &'static str,
+    pub withheld_reason: Option<&'static str>,
 }
 
 /// Inspect saved routes, not the policy admitted by any particular running broker.
@@ -424,7 +430,7 @@ pub fn routes(ws: &Path) -> Result<Vec<RouteSummary>> {
             .into_iter()
             .map(|grant| {
                 let (_, operation, expires) = grant.scope();
-                let status = grant.status(approved);
+                let (status, withheld_reason) = grant.status(approved);
                 let (Grant::Model { name, .. }
                 | Grant::Git { name, .. }
                 | Grant::Package { name, .. }) = grant;
@@ -433,6 +439,7 @@ pub fn routes(ws: &Path) -> Result<Vec<RouteSummary>> {
                     operation,
                     expires,
                     status,
+                    withheld_reason,
                 }
             })
             .collect(),
@@ -624,6 +631,7 @@ fn review_grant(
     let mut route = proposed.summary(false);
     let fields = route.as_object_mut().ok_or(Error::Denied)?;
     fields.remove("status");
+    fields.remove("withheld_reason");
     fields.remove("expires");
     fields.insert("header".into(), json!(input.map(|value| value.header)));
     if let Some(slot) = account {
