@@ -1358,7 +1358,12 @@ a trust decision about project code.
 
 The project must still be empty when Bay installs the staged checkout.
 A moved branch, expired route or competing file prevents installation.
-After a lost reply, check `bay status project --git` before retrying.
+After a lost reply, check `bay clone --id project --verify --commit "$commit"`
+before retrying. This compares the stopped Draft's local HEAD offline, even
+after withdrawal. A match can still report dirty files. It does not verify
+the remote, prove which operation installed the commit, or compare every
+file. An empty project, mismatch or unavailable Git observation fails the
+check. Inspect `bay status project --git` before taking further action.
 During a fetch, use `bay emergency-stop project` from the host to cancel
 without a checkpoint. After an abrupt controller exit, use the same command
 to reconcile the abandoned scope. `retired abandoned scope without

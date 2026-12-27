@@ -9,15 +9,17 @@ use std::os::unix::fs::MetadataExt;
 #[derive(Parser)]
 #[command(name = "bay clone", no_binary_name = true)]
 struct Options {
-    #[arg(long)]
-    route: String,
+    #[arg(long, required_unless_present = "verify")]
+    route: Option<String>,
+    #[arg(long, conflicts_with_all = ["route", "dry_run", "confirm"])]
+    verify: bool,
     #[arg(long)]
     commit: String,
     #[arg(
         short = 'n',
         long,
         conflicts_with = "confirm",
-        required_unless_present = "confirm"
+        required_unless_present_any = ["confirm", "verify"]
     )]
     dry_run: bool,
     #[arg(long)]
@@ -64,7 +66,8 @@ fn checkout(
     cfg: &Config,
     stage: &Path,
     fetch: GitFetch,
-    options: &Options,
+    route: &str,
+    commit: &str,
 ) -> Result<bay_broker::Broker> {
     let argv = [
         "/bin/sh".into(),
@@ -72,7 +75,7 @@ fn checkout(
         CHECKOUT.into(),
         "bay-clone".into(),
         fetch.local_url()?,
-        options.commit.clone(),
+        commit.into(),
     ];
     let broker = fetch.start(stage)?;
     super::require_routes(cfg, Some(&broker))?;
@@ -93,7 +96,7 @@ fn checkout(
         "clone failed; check Git fetch access and the exact default-branch commit. Project unchanged."
     );
     require!(
-        broker.admits(&options.route, "git.fetch"),
+        broker.admits(route, "git.fetch"),
         "fetch approval changed before checkout finished"
     );
     Ok(broker)
@@ -117,11 +120,24 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
         "clone requires a stopped Process Draft enrolled with --empty"
     );
     let _lock = super::exchange(ws)?;
+    let Some(route) = options.route.as_deref() else {
+        require!(
+            &config::load(root, ws)? == cfg,
+            "workspace changed; review again"
+        );
+        let report = crate::git::observe(ws, None)?;
+        require!(
+            report.matches_head(&options.commit) == Some(true),
+            "local HEAD differs or is unavailable; inspect bay status --git before retrying"
+        );
+        return actions::output(&json!({"workspace":cfg.id,"commit":options.commit,
+            "phase":"local_head_matches","git":report.label(),"remote_checked":false}));
+    };
     let target = empty(root, ws, cfg)?;
-    let fetch = GitFetch::review(ws, cfg.generation, &options.route)?;
+    let fetch = GitFetch::review(ws, cfg.generation, route)?;
     for spec in cfg.network.required.iter().flatten() {
         require!(
-            spec.split_once(':') == Some((options.route.as_str(), "git.fetch")),
+            spec.split_once(':') == Some((route, "git.fetch")),
             "clone admits only the selected Git fetch; required route {spec} cannot be provided. Review workspace network settings before cloning."
         );
     }
@@ -138,7 +154,7 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
     let stage = scratch.payload();
     store::dir(&stage.join("project"))?;
     store::dir(&stage.join("home"))?;
-    let broker = checkout(ws, cfg, &stage, fetch, &options)?;
+    let broker = checkout(ws, cfg, &stage, fetch, route, &options.commit)?;
     super::retired(ws)?;
     let staged = stage.join("project");
     let tree = bay_history::fingerprint(&staged)?;
@@ -151,7 +167,7 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
     // Linux directory rename cannot replace a nonempty destination. Do not
     // remove it first: a competing writer must win over this installation.
     require!(
-        broker.admits(&options.route, "git.fetch"),
+        broker.admits(route, "git.fetch"),
         "fetch approval changed before installation; project unchanged"
     );
     fs::rename(&staged, ws.join("project"))?;

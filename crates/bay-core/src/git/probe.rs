@@ -87,6 +87,13 @@ pub fn parse(bytes: &[u8]) -> Option<Report> {
     if head.is_empty() || oid.is_empty() {
         return None;
     }
+    if matches!(oid.len(), 40 | 64)
+        && oid
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        report.head = Some(oid.to_owned());
+    }
     let remote_key = format!("branch.{head}.remote");
     let mut remote = false;
     let mut shallow = None;
@@ -124,6 +131,28 @@ pub fn parse(bytes: &[u8]) -> Option<Report> {
     }
     .into();
     Some(report)
+}
+
+#[test]
+fn only_fresh_full_object_ids_can_establish_a_local_match() {
+    for oid in ["a".repeat(40), "9".repeat(64)] {
+        let bytes = format!("# branch.oid {oid}\0# branch.head main\0\0false\n\0");
+        let report = parse(bytes.as_bytes()).unwrap();
+        assert_eq!(report.matches_head(&oid), Some(true));
+        assert_eq!(report.matches_head(&"0".repeat(40)), Some(false));
+        let cached = serde_json::to_string(&report).unwrap();
+        assert!(!cached.contains(&oid));
+        assert_eq!(
+            serde_json::from_str::<Report>(&cached)
+                .unwrap()
+                .matches_head(&oid),
+            None
+        );
+    }
+    for oid in ["(initial)", "abc", &"x".repeat(40)] {
+        let bytes = format!("# branch.oid {oid}\0# branch.head main\0\0false\n\0");
+        assert_eq!(parse(bytes.as_bytes()).unwrap().matches_head(oid), None);
+    }
 }
 
 #[test]

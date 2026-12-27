@@ -97,6 +97,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay emergency-stop ID|--all --revoke   also withdraw saved Process routes, even if inactive
   bay exec ID -- COMMAND ...             batch command on stopped workspace
   bay clone --id ID --route NAME --commit FULL_OID -n | --confirm PLAN
+  bay clone --id ID --verify --commit FULL_OID   compare local HEAD offline
   bay adapter                            private framed host stdio (v1)
   bay adapter resources UUID             read-only metrics for one pinned workspace
   bay adapter traffic UUID               broker socket totals only, no route access

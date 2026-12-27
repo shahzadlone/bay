@@ -26,9 +26,18 @@ pub struct Report {
     source: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     observed_at: String,
+    // Never persist or publish the observed object ID in status receipts.
+    #[serde(skip)]
+    head: Option<String>,
 }
 
 impl Report {
+    /// Compare a fresh local observation only. A cached report, an unborn
+    /// branch or an incomplete observation cannot establish a match.
+    pub fn matches_head(&self, expected: &str) -> Option<bool> {
+        self.head.as_deref().map(|oid| oid == expected)
+    }
+
     /// Local worktree changes only. No repository or no observation is not clean.
     pub fn worktree_dirty(&self) -> Option<bool> {
         matches!(self.kind.as_str(), "git" | "github").then_some(self.dirty != 0)

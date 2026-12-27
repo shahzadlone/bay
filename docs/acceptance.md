@@ -6,6 +6,16 @@
 
 ## Development checks outside the frozen kit
 
+**W1/W5 · Offline clone verification (Partial).** Debug host
+`8916f36b41bf892f81d9a1f696f35790d207031b7aefe4fdbed875fa093b72db`
+with `scripts/rust-clone.py --interrupt` in a delegated scope. Discard
+the SHA-256 install response, compare HEAD without another request.
+For both Git formats, revoke the grant, pin the clone, distinguish a
+wrong commit and a dirty matching checkout, Restore empty Beginning,
+then Restore the pinned checkout and verify all retained points. No
+additional upstream requests. This compares the local commit, not the
+remote state or the integrity of every file.
+
 **W3 · Required routes during clone (Partial).** Debug host
 `d6a1ab95bc59967fb4d0c6c93f861fab76e1ee12d02be56e6b0bbcaa426194f2`
 passed `scripts/rust-clone.py --interrupt` in a delegated scope. A second

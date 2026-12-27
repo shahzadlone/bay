@@ -102,6 +102,10 @@ def exercise(bay, base, private, fmt, interrupt):
             assert data['review']['fetch']['url'] == url and data['review']['commit'] == pin
             return data['plan_id']
 
+        verify = [bay, 'clone', '--id', wid, '--verify', '--commit']
+        run(*verify, oid, denied=True)
+        run(*verify, oid, '-n', denied=True)
+        run(*verify, oid, '--route', 'readgit', denied=True)
         run(*command, oid, '-n', denied=True)
         authorize(grant)
         other = grant.copy()
@@ -199,9 +203,19 @@ def exercise(bay, base, private, fmt, interrupt):
             assert not list(project.iterdir())
             authorize(grant)
         plan = preview(oid)
-        result = json.loads(run(*command, oid, '--confirm', plan))
-        assert result['phase'] == 'installed' and result['commit'] == oid
-        assert result['checkpoint_created'] is False and (ws / 'history/index').read_bytes() == history
+        if restricted:
+            # Lose the response, then establish the local result without
+            # replaying the reviewed write or contacting the Git service.
+            subprocess.run([*command, oid, '--confirm', plan], env=env, cwd=base,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, check=True, timeout=20)
+            requests = len(server.requests)
+            assert json.loads(run(*verify, oid))['phase'] == 'local_head_matches'
+            assert len(server.requests) == requests
+        else:
+            result = json.loads(run(*command, oid, '--confirm', plan))
+            assert result['phase'] == 'installed' and result['commit'] == oid
+            assert result['checkpoint_created'] is False
+        assert (ws / 'history/index').read_bytes() == history
         assert (project / 'file').read_text() == 'private clone'
         assert git('rev-parse', 'HEAD', cwd=project) == oid
         assert git('symbolic-ref', 'HEAD', cwd=project) == 'refs/heads/main'
@@ -218,8 +232,22 @@ def exercise(bay, base, private, fmt, interrupt):
         assert json.loads(run(bay, 'plan', wid))['required_routes'] == 'blocked'
         assert (home / '.gitconfig').read_text() == 'invalid fixture settings'
         assert not list((root / 'trial-staging').iterdir())
-        run(bay, 'checkpoint', '--id', wid, '--label', 'cloned')
+        saved = run(bay, 'checkpoint', '--id', wid, '--label', 'cloned')
+        authorize([bay, 'checkpoint', 'pin', saved, '--id', wid])
+        run(*verify, mismatch, denied=True)
+        verified = json.loads(run(*verify, oid))
+        assert verified['phase'] == 'local_head_matches' and not verified['remote_checked']
+        assert 'clean' in verified['git']
+        (project / 'file').write_text('unsaved edit')
+        assert '1 dirty' in json.loads(run(*verify, oid))['git']
+        authorize([bay, 'restore', 'origin', '--id', wid])
+        run(*verify, oid, denied=True)
+        assert not list(project.iterdir())
+        authorize([bay, 'restore', saved, '--id', wid])
+        assert 'clean' in json.loads(run(*verify, oid))['git']
+        assert (project / 'file').read_text() == 'private clone'
         run(bay, 'checkpoint', 'verify', '--all', '--id', wid)
+        assert len(server.requests) == before
         server.shutdown()
     print(fmt, 'review, stale grant, wrong commit, custody hold, emergency stop, controller loss, late file, atomic installation and history passed')
 
