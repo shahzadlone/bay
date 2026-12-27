@@ -112,8 +112,19 @@ fn member(root: &Path, base: &Path, id: Uuid, inspect: Inspect) -> Value {
         if bay_sandbox::check_draft_cwd(&ws, &cwd).is_err() {
             return blocked("cwd_unavailable");
         }
+        if cfg.entry.kind == "exec"
+            && bay_entry::one_shot(&ws, &cfg.entry.argv, &cwd)
+                .and_then(|claim| claim.require_available(cfg.entry.cold_exec()))
+                .is_err()
+        {
+            return blocked("command_unavailable");
+        }
         if bay_entry::check_launch(&ws, &cfg.entry.kind, &cwd).is_err() {
-            return blocked("conversation_unavailable");
+            return blocked(if cfg.entry.kind == "exec" {
+                "command_unavailable"
+            } else {
+                "conversation_unavailable"
+            });
         }
     }
     let settings = matches!(config::pending(root, &ws, &cfg), Ok(false));

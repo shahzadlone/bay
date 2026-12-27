@@ -963,6 +963,66 @@ fn group_writers_report_nested_access_without_disclosing_other_projects() {
 }
 
 #[test]
+fn group_client_reports_blocked_command_without_rearming_it() {
+    use std::os::unix::{fs::PermissionsExt, process::ExitStatusExt};
+    let h = Host::new();
+    let defaults = h.dir.path().join("state/defaults.toml");
+    fs::write(
+        &defaults,
+        "[entry]\nkind='exec'\nwhen='cold-open'\nargv=['/bin/true']\n",
+    )
+    .unwrap();
+    fs::set_permissions(&defaults, fs::Permissions::from_mode(0o600)).unwrap();
+    let id = h.cli(&["enroll", "runner", "--empty", "--yes"]);
+    let ws = h.dir.path().join("state/workspaces").join(&id);
+    let owner = h.cli(&["owner"]);
+    let create = ["group", "create", "commands", &id];
+    let plan: serde_json::Value =
+        serde_json::from_str(&h.cli(&[&create[..], &["-n"]].concat())).unwrap();
+    let graph: serde_json::Value = serde_json::from_str(
+        &h.cli(
+            &[
+                &create[..],
+                &["--confirm", plan["plan_id"].as_str().unwrap()],
+            ]
+            .concat(),
+        ),
+    )
+    .unwrap();
+    let mut pipe = h.connect();
+    let inventory = pipe
+        .client
+        .group_inventory(&owner, graph["id"].as_str().unwrap().parse().unwrap(), 1)
+        .unwrap();
+    let mut check = || pipe.client.group_check(&owner, &inventory).unwrap();
+    let argv = ["/bin/true".to_string()];
+    let cwd = "/work/repo";
+    bay_entry::prepare(&ws, "exec", &argv, cwd).unwrap();
+    assert!(
+        matches!(&check().members[0], bay_execution::MemberCheck::Blocked{blocked,..} if blocked=="command_unavailable")
+    );
+    bay_entry::record_exit(&ws, &argv, cwd, std::process::ExitStatus::from_raw(0)).unwrap();
+    assert!(check().ok);
+    let witness = fs::read_dir(&ws)
+        .unwrap()
+        .flatten()
+        .find(|entry| {
+            entry
+                .file_name()
+                .as_encoded_bytes()
+                .starts_with(b"claimed-entry-exec-")
+        })
+        .unwrap()
+        .path();
+    fs::write(&witness, b"damaged").unwrap();
+    assert!(
+        matches!(&check().members[0], bay_execution::MemberCheck::Blocked{blocked,..} if blocked=="command_unavailable")
+    );
+    assert_eq!(fs::read(&witness).unwrap(), b"damaged");
+    assert!(!ws.join("control.sock").exists());
+}
+
+#[test]
 fn cold_group_and_adapter_require_the_same_named_operation_without_starting() {
     use std::os::unix::fs::PermissionsExt;
     let h = Host::new();

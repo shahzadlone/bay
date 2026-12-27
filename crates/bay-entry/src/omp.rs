@@ -317,6 +317,8 @@ pub(super) fn retire_terminal(ws: &File, commit: bool) -> Result<()> {
             selection.resolve(ws)?;
             if commit {
                 selection.save(ws)?;
+            } else {
+                history::writable_dir(ws)?;
             }
         }
     }

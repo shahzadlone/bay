@@ -468,6 +468,88 @@ fn cold_check_does_not_follow_replaced_working_directory() {
 }
 
 #[test]
+fn group_check_respects_native_retirement_without_saving_switches() {
+    if rustix::process::geteuid().is_root() {
+        return;
+    }
+    for kind in ["omp", "pi"] {
+        let h = Host::new();
+        let id = h.enroll("manual");
+        h.create(&id);
+        let ws = h.root.join("workspaces").join(id);
+        let cwd = "/work/repo";
+        let launch = bay_entry::prepare(&ws, kind, &[], cwd).unwrap();
+        if kind == "omp" {
+            let dir = ws.join("home/.omp/agent/sessions/--work-repo--");
+            fs::create_dir_all(&dir).unwrap();
+            let id = &launch[2];
+            let header = serde_json::json!({"type":"session","version":3,"id":id,"cwd":cwd});
+            fs::write(
+                dir.join(format!("2026-12-16T00-06-52-683Z_{id}.jsonl")),
+                format!("{header}\n"),
+            )
+            .unwrap();
+            bay_entry::register_terminal(&ws, 10).unwrap();
+        }
+        let path = ws.join(format!("entry-{kind}.json"));
+        let record = fs::read(&path).unwrap();
+        let check = || h.group(&["check", "space"]);
+        assert_eq!(check()["ok"], true);
+        fs::set_permissions(&ws, fs::Permissions::from_mode(0o500)).unwrap();
+        let blocked = check();
+        fs::set_permissions(&ws, fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(blocked["members"][0]["blocked"], "conversation_unavailable");
+        assert_eq!(fs::read(path).unwrap(), record);
+        assert_eq!(check()["ok"], true);
+    }
+}
+
+#[test]
+fn group_check_distinguishes_cold_success_from_an_unfinished_command() {
+    use std::os::unix::process::ExitStatusExt;
+    let cwd = "/work/repo";
+    let command = ["/bin/true".to_string(), "private-argument".to_string()];
+    for (when, status, ready) in [
+        ("", 0, false),
+        ("when='cold-open'", 0, true),
+        ("when='cold-open'", 9, false),
+    ] {
+        let h = Host::new();
+        fs::write(
+            h.root.join("defaults.toml"),
+            format!("[entry]\nkind='exec'\n{when}\nargv=['/bin/true','private-argument']\n"),
+        )
+        .unwrap();
+        fs::set_permissions(
+            h.root.join("defaults.toml"),
+            fs::Permissions::from_mode(0o600),
+        )
+        .unwrap();
+        let id = h.enroll("job");
+        h.create(&id);
+        let ws = h.root.join("workspaces").join(id);
+        let check = || h.group(&["check", "space"]);
+        assert_eq!(check()["ok"], true);
+        bay_entry::prepare(&ws, "exec", &command, cwd).unwrap();
+        let claimed = check();
+        assert_eq!(claimed["members"][0]["blocked"], "command_unavailable");
+        assert!(!claimed.to_string().contains("private-argument"));
+        bay_entry::record_exit(
+            &ws,
+            &command,
+            cwd,
+            std::process::ExitStatus::from_raw(status << 8),
+        )
+        .unwrap();
+        assert_eq!(check()["ok"], ready);
+        assert_eq!(
+            bay_entry::one_shot(&ws, &command, cwd).unwrap(),
+            bay_entry::OneShot::Exited { code: status as u8 }
+        );
+    }
+}
+
+#[test]
 fn group_check_requires_writable_omp_state_before_the_first_turn() {
     let h = Host::new();
     let id = h.ok(&[

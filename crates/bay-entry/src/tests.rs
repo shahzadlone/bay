@@ -13,14 +13,14 @@ const BUCKET: &str = "home/.omp/agent/sessions/--work-repo-sub--";
 const POINTER: &str = "home/.omp/agent/terminal-sessions/pts-10";
 
 #[test]
-fn native_preview_requires_writable_launch_record_directory() -> Result<()> {
+fn preview_requires_writable_launch_record_directory() -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
     if rustix::process::geteuid().is_root() {
         return Ok(());
     }
     let tmp = tempdir()?;
     let ws = tmp.path();
-    for kind in ["omp", "pi"] {
+    for kind in ["omp", "pi", "exec"] {
         fs::set_permissions(ws, fs::Permissions::from_mode(0o700))?;
         check_launch(ws, kind, CWD)?;
         fs::set_permissions(ws, fs::Permissions::from_mode(0o500))?;
@@ -28,6 +28,38 @@ fn native_preview_requires_writable_launch_record_directory() -> Result<()> {
         fs::set_permissions(ws, fs::Permissions::from_mode(0o700))?;
         assert!(denied.is_err());
         assert!(fs::read_dir(ws)?.next().is_none());
+    }
+    Ok(())
+}
+
+#[test]
+fn shell_needs_record_access_only_when_retiring_observed_native_state() -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    if rustix::process::geteuid().is_root() {
+        return Ok(());
+    }
+    for kind in ["omp", "pi"] {
+        let tmp = tempdir()?;
+        let ws = tmp.path();
+        let launch = prepare(ws, kind, &[], CWD)?;
+        if kind == "omp" {
+            transcript(ws, &launch[2])?;
+            register_terminal(ws, 10)?;
+        }
+        let record = ws.join(format!("entry-{kind}.json"));
+        let before = fs::read(&record)?;
+        fs::set_permissions(ws, fs::Permissions::from_mode(0o500))?;
+        assert!(check_launch(ws, "shell", CWD).is_err());
+        assert!(prepare(ws, "shell", &[], CWD).is_err());
+        assert_eq!(fs::read(&record)?, before);
+        fs::set_permissions(ws, fs::Permissions::from_mode(0o700))?;
+        check_launch(ws, "shell", CWD)?;
+        assert_eq!(fs::read(&record)?, before);
+        prepare(ws, "shell", &[], CWD)?;
+        assert_ne!(fs::read(&record)?, before);
+        fs::set_permissions(ws, fs::Permissions::from_mode(0o500))?;
+        check_launch(ws, "shell", CWD)?;
+        fs::set_permissions(ws, fs::Permissions::from_mode(0o700))?;
     }
     Ok(())
 }
@@ -461,7 +493,20 @@ fn cold_exec_rearms_only_after_verified_success_and_preserves_once_fences() -> R
     let reset_cmd = || reset(ws, "exec", &cmd, CWD);
     prepare(ws, "exec", &cmd, CWD)?;
     exit(0)?;
+    let witness = ws.join(format!("claimed-{}", receipt(&cmd, CWD)));
+    for data in ["bad", "oversized"] {
+        fs::write(&witness, data)?;
+        assert!(one_shot(ws, &cmd, CWD).is_err());
+        assert!(launch().is_err());
+        assert_eq!(fs::read_to_string(&witness)?, data);
+    }
+    fs::remove_file(&witness)?;
+    symlink("missing", &witness)?;
+    assert!(one_shot(ws, &cmd, CWD).is_err());
+    assert!(launch().is_err());
+    fs::remove_file(&witness)?;
     launch()?;
+    assert_eq!(fs::read(&witness)?, b"true");
     assert!(launch().is_err());
     assert_eq!(one_shot(ws, &cmd, CWD)?, OneShot::Claimed);
     exit(0)?;

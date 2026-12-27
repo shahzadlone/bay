@@ -3130,6 +3130,13 @@ retry when its writer finishes.
 
 `conversation_unavailable` means Bay could not verify native launch metadata, including a pending OMP or Pi switch that must be saved before opening a different entry. Inspect `bay entry status --id ID` before selecting another conversation or recovering a checkpoint. A new entry needs no prior selection, but its discovery and marker directories must be usable if present. The group report omits conversation IDs, paths and text. It never starts a harness, selects a replacement, repairs a torn record or authenticates encrypted checkpoint contents.
 
+Even a switch to a shell needs write access to the workspace's entry
+records while a native selection is pending. For a configured command,
+`command_unavailable` means Bay cannot prepare its entry records or
+the previous claim prevents a cold launch. Inspect `bay entry status
+--id ID` and the effects of the last attempt. Group Check does not run
+the command, clear a claim or authorize a retry.
+
 `writers` checks registered Live and exchange-enabled original folders. It detects identical or nested paths and matching directory identities. An overlapping Bay outside the selection contributes a count, not its name or path. A private Draft without exchange is not a writer of its seed directory.
 
 `root_observed` means the folder matched its recorded identity during inspection. Moving the original aside and creating another folder at the same path does not count. Missing or unverifiable bindings make `roots_complete` false even for writers outside the selection. Bay still reports possible path overlaps. This check takes no writer lock and cannot rule out changes, aliases or external programs. A zero outside count is **not** clearance to move; the report never stops a writer or expands the group.

@@ -120,6 +120,8 @@ pub(super) fn retire(ws: &File, commit: bool) -> Result<()> {
     if let Some(selection) = pending_retirement(ws)? {
         if commit {
             history::save(ws, RECORD, &selection)?;
+        } else {
+            history::writable_dir(ws)?;
         }
     }
     Ok(())

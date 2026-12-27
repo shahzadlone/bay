@@ -145,11 +145,11 @@ impl OneShot {
 fn claim(ws: &File, argv: &[String], cwd: &str, cold: bool) -> Result<()> {
     let name = receipt(argv, cwd);
     let witness = format!("claimed-{name}");
-    let prior = read_claim(ws, &name)?;
+    let (prior, witnessed) = read_claim(ws, &name, &witness)?;
     prior.require_available(cold)?;
     if !matches!(prior, OneShot::Unclaimed) {
         // Never remove the previous result before the replacement is durable.
-        if history::small(ws, &witness, 4)?.is_none() {
+        if !witnessed {
             history::save(ws, &witness, &true)?;
         }
         return history::save(ws, &name, &OneShot::Claimed);
@@ -177,30 +177,38 @@ pub enum OneShot {
     Signaled { signal: u8 },
 }
 
-fn read_claim(root: &File, name: &str) -> Result<OneShot> {
+fn read_claim(root: &File, name: &str, witness: &str) -> Result<(OneShot, bool)> {
+    // Legacy receipts can lack a witness. An unreadable or malformed
+    // existing one must block both the cold preview and actual rearm.
+    let witnessed = match history::small(root, witness, 4)?.as_deref() {
+        None => false,
+        Some(b"true") => true,
+        Some(_) => return Err(Error::Receipt),
+    };
     let Some(data) = history::small(root, name, 128)? else {
-        if history::small(root, &format!("claimed-{name}"), 4)?.is_some() {
+        if witnessed {
             return Err(Error::Receipt);
         }
-        return Ok(OneShot::Unclaimed);
+        return Ok((OneShot::Unclaimed, false));
     };
     // Empty files are also the on-disk format from before exit reporting.
     if data.is_empty() {
-        return Ok(OneShot::Claimed);
+        return Ok((OneShot::Claimed, witnessed));
     }
     match serde_json::from_slice(&data) {
         Ok(
             status @ (OneShot::Claimed
             | OneShot::Exited { .. }
             | OneShot::Signaled { signal: 1..=64 }),
-        ) => Ok(status),
+        ) => Ok((status, witnessed)),
         _ => Err(Error::Receipt),
     }
 }
 
 pub fn one_shot(ws: &Path, argv: &[String], cwd: &str) -> Result<OneShot> {
     validate("exec", argv, cwd)?;
-    read_claim(&history::workspace(ws)?, &receipt(argv, cwd))
+    let name = receipt(argv, cwd);
+    Ok(read_claim(&history::workspace(ws)?, &name, &format!("claimed-{name}"))?.0)
 }
 
 /// Under the supervisor's exclusive lock, replace the empty claim atomically.
@@ -215,7 +223,7 @@ pub fn record_exit(
     validate("exec", argv, cwd)?;
     let root = history::workspace(ws)?;
     let name = receipt(argv, cwd);
-    if read_claim(&root, &name)? != OneShot::Claimed {
+    if read_claim(&root, &name, &format!("claimed-{name}"))?.0 != OneShot::Claimed {
         return Err(Error::Receipt);
     }
     let result = match (exit.code(), exit.signal()) {
@@ -275,7 +283,7 @@ fn prepare_entry(
 pub fn check_launch(ws: &Path, kind: &str, cwd: &str) -> Result<()> {
     check_cwd(cwd)?;
     let root = history::workspace(ws)?;
-    if matches!(kind, "omp" | "pi") {
+    if matches!(kind, "omp" | "pi" | "exec") {
         history::writable_dir(&root)?;
     }
     if kind != "pi" {
