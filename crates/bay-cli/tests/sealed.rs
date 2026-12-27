@@ -949,8 +949,83 @@ fn native_age_history_kit_requires_the_whole_reviewed_selection() {
     );
     assert_eq!(report["distinct_revisions"], 2);
     assert_eq!(report["extra_revisions"], 0);
+    assert_eq!(report["ancestry"], false);
     assert_eq!(lab.audit(), audit);
     fs::rename(offline, store).unwrap();
+    let archive = base.join("workspace.bay");
+    lab.ok(&[
+        "export",
+        "--id",
+        &lab.id,
+        "--key",
+        text(&key),
+        "--out",
+        text(&archive),
+    ]);
+    let source = base.join("source-offline");
+    fs::rename(&lab.root, &source).unwrap();
+    lab.ok(&["init"]);
+    let fork = ["fork", "recovered", "--key", text(&key), text(&archive)];
+    let recovered = lab.ok(&[
+        &fork[..],
+        &["--confirm", preview(&fork)["plan_id"].as_str().unwrap()],
+    ]
+    .concat());
+    let mut local = check;
+    local[8] = &recovered;
+    let inherited = [&local[..], &["--ancestry"]].concat();
+    let other = base.join("fork-settings");
+    let mut export = args[..10].to_vec();
+    export[3] = &recovered;
+    export[9] = text(&other);
+    let review = preview(&export);
+    lab.ok(&[
+        &export[..],
+        &["--confirm", review["plan_id"].as_str().unwrap()],
+    ]
+    .concat());
+    let mut unrelated = inherited.clone();
+    unrelated[2] = text(&other);
+    lab.ok(&unrelated[..7]);
+    let refused = lab.run(&unrelated);
+    assert!(!refused.status.success() && refused.stdout.is_empty());
+    assert!(
+        String::from_utf8_lossy(&refused.stderr)
+            .contains("settings kit belongs to another workspace")
+    );
+    let history = lab
+        .root
+        .join("workspaces")
+        .join(&recovered)
+        .join("ancestry")
+        .join(&lab.id)
+        .join("history");
+    let guard = File::open(history).unwrap();
+    rustix::fs::flock(&guard, rustix::fs::FlockOperation::NonBlockingLockExclusive).unwrap();
+    let busy = lab.run(&inherited);
+    assert!(!busy.status.success() && busy.stdout.is_empty());
+    drop(guard);
+    let observed: Value = serde_json::from_str(&lab.ok(&inherited)).unwrap();
+    let old = &observed["verified_checkpoint_inputs"];
+    assert_eq!(old["workspace"], recovered);
+    assert_eq!(old["source"], lab.id);
+    assert_eq!(old["ancestry"], true);
+    assert_eq!(old["history_sha256"], report["history_sha256"]);
+    assert_eq!(old["distinct_revisions"], 2);
+    let mut wrong = inherited.clone();
+    wrong[2] = text(&conflict);
+    for invalid in [
+        local.to_vec(),
+        check.to_vec(),
+        [&local[..7], &["--ancestry"]].concat(),
+        wrong,
+    ] {
+        let result = lab.run(&invalid);
+        assert!(!result.status.success() && result.stdout.is_empty());
+    }
+    assert!(!lab.root.join("sealed").exists());
+    fs::rename(&lab.root, base.join("destination")).unwrap();
+    fs::rename(&source, &lab.root).unwrap();
     save(&ids[2]);
     let gap = lab.run(&check);
     assert!(!gap.status.success() && gap.stdout.is_empty());

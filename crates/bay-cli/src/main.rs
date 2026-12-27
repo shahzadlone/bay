@@ -211,7 +211,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay config refresh [-n | --confirm PLAN] review or adopt settings
   bay config recover [-n | --confirm PLAN] settle interrupted settings adoption
   bay kit export --key KEY --sign-key PEM --out FILE [--sealed UUID | --sealed-history] [--include-entries] [-n | --confirm PLAN]
-  bay kit verify FILE --key KEY --signer HEX [--check-image] [--bundle DIR] [--records UUID] [--sealed-history SOURCE_UUID] [--show-profiles] [--show-entries]
+  bay kit verify FILE --key KEY --signer HEX [--check-image] [--bundle DIR] [--records UUID] [--sealed-history UUID [--ancestry]] [--show-profiles] [--show-entries]
   bay kit verify FILE --key KEY --signer HEX --entries-toml   private launch settings only
   bay kit restore NAME FILE --key KEY --signer HEX [--artifacts DIR] [-n | --confirm PLAN]
   bay profile list|diff|publish|resolve|status|refresh

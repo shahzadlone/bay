@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**R1/W3 · Offline fork input coverage (Partial).** Linux debug
+`887e97f6ad4b08af476ea69e532fe1e4484fa1b52e4624d140f6c813dd3cd1e5`.
+With native `age` and `age-keygen`, both configuration/history kit tests
+and three Draft kit/fork tests passed. Withhold the entire source registry,
+fork an archive, then check two inherited revisions against the signed kit.
+A valid kit for the fork itself, swapped labels and a busy ancestor history
+all refused without output. Releasing the lock restored verification.
+No ciphertext was installed. This does not prove identity recovery.
+
 **X2 · Signed observation timeline (Partial).** Linux debug
 `2d3db9eb2af6dd64927c8c1f9cd5c06bf4434eea7e007bd2f5b13e91a1f0620f`.
 24 catalog cases, 13 Draft/group cases and `private_defra_scoped_projection`

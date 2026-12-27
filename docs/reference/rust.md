@@ -3102,6 +3102,21 @@ offline. It does not test decryption, grant access, restore anything or
 require an unchanged project. Use `--records` for the separate comparison
 against copies restored into a new, empty Bay.
 
+**Only the fork survived?** After recovering the workspace archive into a
+new registry, stop the fork and use its **new UUID** with `--ancestry`:
+
+```sh
+bay kit verify "$disk/demo.kit" --key "$keys/settings.key" --signer "$public" \
+  --sealed-history "$fork_uuid" --ancestry
+```
+
+Check `verified_checkpoint_inputs.workspace` (fork) and `source` (kit
+issuer's workspace). Bay compares the signed members with the inherited
+checkpoint references, not the new Beginning or the source's current
+files. A missing ancestor or a kit for a different source fails. No
+original registry, local ciphertext inventory or input identity is
+needed. This verifies coverage only; it does not install any input.
+
 **Keep a private record of your launch commands.** Add `--include-entries`
 to **both** export commands. `review.entry_archive` gives the main kind
 and number of named shortcuts. The encrypted kit includes the approved

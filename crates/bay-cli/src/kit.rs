@@ -81,6 +81,8 @@ enum Operation {
         records: Option<Uuid>,
         #[arg(long, conflicts_with = "entries_toml")]
         sealed_history: Option<Uuid>,
+        #[arg(long, requires = "sealed_history", conflicts_with = "entries_toml")]
+        ancestry: bool,
         #[arg(long)]
         check_image: bool,
     },
@@ -421,6 +423,7 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
             bundle,
             records,
             sealed_history,
+            ancestry,
             check_image,
             ..
         } => {
@@ -447,10 +450,6 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
             }
             if let Some(id) = sealed_history {
                 let manifest = &opened.kit.inventory;
-                require!(
-                    id == manifest.source,
-                    "settings kit belongs to another workspace"
-                );
                 let base = root.join("workspaces");
                 store::private(&base)?;
                 let ws = base.join(id.to_string());
@@ -460,9 +459,20 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
                     config::load(root, &ws)?.id == id,
                     "workspace identity changed"
                 );
-                let history = bay_history::portable_history(&ws, false)?;
+                let history_root = if ancestry {
+                    crate::fork::ancestor(&ws)?
+                } else {
+                    ws
+                };
+                require!(
+                    history_root.file_name().and_then(|s| s.to_str())
+                        == Some(&manifest.source.to_string()),
+                    "settings kit belongs to another workspace"
+                );
+                let history = bay_history::portable_history(&history_root, false)?;
                 custody::verify_dependencies(&history, &manifest.sealed)?;
                 opened.review["verified_checkpoint_inputs"] = json!({
+                    "workspace":id, "source":manifest.source, "ancestry":ancestry,
                     "history_sha256":history.digest,"points":history.points,"distinct_revisions":history.sealed.len(),
                     "extra_revisions":manifest.sealed.len()-history.sealed.len(),
                     "scope":"Signed ciphertext matches retained references only. No project data, decryption, local custody or permission checks."});
