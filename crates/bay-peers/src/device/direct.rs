@@ -69,7 +69,13 @@ pub(super) struct Route {
 }
 
 impl Route {
-    fn load(root: &Path, ws: &Path, peer: Uuid, channel: &str, outbound: bool) -> Result<Self> {
+    pub(super) fn load(
+        root: &Path,
+        ws: &Path,
+        peer: Uuid,
+        channel: &str,
+        outbound: bool,
+    ) -> Result<Self> {
         let id = uuid(
             ws.file_name()
                 .and_then(|s| s.to_str())

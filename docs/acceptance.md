@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**X3 · Local PINC poll receipts (Partial).** Two disposable Linux
+guests on one host, stripped Bay
+`37d1c89af136b245fbc00ca05fa99a1bc2982660b18a21b722fc883b0bb56ff4`.
+All five direct polls returned the expected statuses, including an
+accepted dirty reply redirected to `/dev/full` and recovered by request
+ID. Repeated local retrieval matched the receipt and did not increase
+UDP sends. Unknown requests and revoked approvals returned no status.
+This tests local delivery loss, not independent device recovery.
+
 **X2 · Stopped Draft recovery observations (Partial).** Linux debug
 `0c58ad2535d79899a42de7101cce117473e4615f7ff639f1f84cffd4f14fc918`.
 Private DefraDB replay and reconstruction preserved a combined v4

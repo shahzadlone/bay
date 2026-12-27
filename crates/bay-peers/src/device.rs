@@ -44,6 +44,8 @@ struct Slot {
     revision: Revision,
     question: Challenge,
     answer: Option<Response>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    accepted_packet: Option<String>,
     retired: bool,
     recorded: u64,
 }
@@ -63,6 +65,7 @@ impl Devices {
             if Some(&slot.revision) != revision {
                 slot.retired = true;
                 slot.answer = None;
+                slot.accepted_packet = None;
             }
         }
     }
@@ -89,6 +92,7 @@ impl Devices {
                 revision: grant.local.clone(),
                 question,
                 answer,
+                accepted_packet: None,
                 retired: false,
                 recorded: grant.now,
             },
@@ -129,7 +133,13 @@ impl Devices {
         Ok(packet)
     }
 
-    fn receive(&mut self, grant: &Grant<'_>, bytes: &[u8], lookup: bool) -> Result<Value> {
+    fn receive(
+        &mut self,
+        grant: &Grant<'_>,
+        bytes: &[u8],
+        lookup: bool,
+        direct: bool,
+    ) -> Result<Value> {
         let answer: Response = grant.open(bytes)?;
         let slot = self.requests.get_mut(&answer.nonce).ok_or(Error::Replay)?;
         if slot.retired || &slot.revision != grant.local {
@@ -142,9 +152,15 @@ impl Devices {
             None if lookup => return Err(Error::Replay),
             _ => {}
         }
-        let receipt = json!({"source":grant.remote, "channel": grant.channel, "status":answer.status,
-            "request":answer.nonce, "observed_at":answer.observed, "expires_at":answer.until});
+        let receipt = receipt(grant, &answer);
         if !lookup {
+            if direct {
+                slot.accepted_packet = Some(
+                    std::str::from_utf8(bytes)
+                        .map_err(|_| Error::Denied)?
+                        .to_owned(),
+                );
+            }
             slot.answer = Some(answer);
         }
         Ok(receipt)
@@ -195,10 +211,23 @@ impl Devices {
                 Ok(packet)
             }
             "answer" => self.answer(&grant, bytes, probe),
-            "accept" | "receipt" => self.receive(&grant, bytes, verb == "receipt"),
+            "accept" | "receipt" => self.receive(
+                &grant,
+                bytes,
+                verb == "receipt",
+                endpoint
+                    .status_grant(grant.remote, channel, false)?
+                    .direct
+                    .is_some(),
+            ),
             _ => Err(Error::DeviceUsage),
         }
     }
+}
+
+fn receipt(grant: &Grant<'_>, answer: &Response) -> Value {
+    json!({"source":grant.remote, "channel":grant.channel, "status":answer.status,
+        "request":answer.nonce, "observed_at":answer.observed, "expires_at":answer.until})
 }
 
 pub(super) trait Probe: FnOnce() -> Status {}
@@ -252,6 +281,49 @@ fn process(
     state.journal.advance(start)?;
     let result = state.journal.observe(id, &endpoint).and_then(|()| {
         let endpoint = endpoint?;
+        if let [verb, other, channel, request] = args {
+            if verb != "poll-receipt" {
+                return Err(Error::DeviceUsage);
+            }
+            let route = connection.ok_or(Error::Denied)?;
+            let peer = uuid(other)?;
+            if !route.matches(&endpoint, peer, channel) {
+                return Err(Error::Denied);
+            }
+            let devices = &mut state.journal.devices;
+            let grant = Grant::new(
+                &endpoint,
+                devices.identity(id, false)?,
+                peer,
+                channel,
+                false,
+                start,
+            )?;
+            let nonce = uuid(request)?;
+            let packet = devices
+                .requests
+                .get(&nonce)
+                .filter(|slot| {
+                    !slot.retired
+                        && slot.revision == endpoint.revision
+                        && slot.question.source == peer
+                        && slot.question.channel == *channel
+                })
+                .and_then(|slot| slot.accepted_packet.as_deref())
+                .ok_or(Error::Replay)?;
+            let answer: Response = grant.open(packet.as_bytes())?;
+            if answer.nonce != nonce {
+                return Err(Error::Replay);
+            }
+            let slot = &devices.requests[&nonce];
+            grant.check(&slot.question, &answer)?;
+            if slot.answer.as_ref() != Some(&answer) {
+                return Err(Error::Conflict);
+            }
+            route.authorize(root, id, packet.as_bytes())?;
+            state.journal.recheck(ws, &endpoint, &owner)?;
+            return Ok((receipt(&grant, &answer), endpoint));
+        }
         if let [verb, other, channel] = args {
             let peer = uuid(other)?;
             let outbound = verb == "answer";
@@ -306,13 +378,22 @@ pub fn device(root: &Path, ws: &Path, args: &[String], probe: WorktreeProbe) -> 
         }
     }
     let packet = match args {
+        [verb, other, channel, request] if verb == "poll-receipt" => {
+            uuid(request)?;
+            let route = direct::Route::load(root, ws, uuid(other)?, channel, false)?;
+            process(root, ws, args, &[], now, || unreachable!(), Some(&route))?
+        }
         [verb, other, channel] if matches!(verb.as_str(), "poll" | "serve-status") => {
             direct::exchange(root, ws, verb, uuid(other)?, channel, probe)?
         }
         _ => transact(root, ws, args, &bytes, now, || probe(ws))?,
     };
     let mut output = io::stdout().lock();
-    serde_json::to_writer(&mut output, &packet)?;
-    writeln!(output)?;
-    Ok(())
+    let result = writeln!(output, "{packet}").and_then(|()| output.flush());
+    if result.is_err() && args[0] == "poll" {
+        return Err(Error::PollOutput(uuid(
+            packet["request"].as_str().ok_or(Error::Replay)?,
+        )?));
+    }
+    Ok(result?)
 }

@@ -181,6 +181,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay peer transform PEER_UUID CHANNEL MODULE < TEXT    review a pinned Wasm projection
   bay peer identity | request|answer|accept|receipt PEER_UUID CHANNEL
   bay peer poll|serve-status PEER_UUID CHANNEL  one direct PINC exchange
+  bay peer poll-receipt PEER_UUID CHANNEL REQUEST_UUID   recover a local accepted poll before expiry
   bay image add --oci LAYOUT --digest sha256:HEX
   bay mode draft|live --quiesced --key KEY --out BACKUP -n   review where edits land
   bay migrate receipts [GENERATION]       list transitions or recover a committed receipt
@@ -681,6 +682,7 @@ fn dispatch(root: &Path, mut args: Vec<String>, bare: bool) -> Result<()> {
                         | "accept"
                         | "receipt"
                         | "poll"
+                        | "poll-receipt"
                         | "serve-status"
                 )
             ) =>

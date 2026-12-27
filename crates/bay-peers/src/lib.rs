@@ -53,9 +53,13 @@ pub enum Error {
     #[error("workspace approval is missing, stale or belongs to another owner")]
     Approval,
     #[error(
-        "peer identity | request|answer|accept|receipt OTHER_UUID CHANNEL (answer, accept and receipt read signed JSON from stdin)"
+        "peer identity | request|answer|accept|receipt OTHER_UUID CHANNEL | poll-receipt OTHER_UUID CHANNEL REQUEST_UUID (answer, accept and receipt read signed JSON from stdin)"
     )]
     DeviceUsage,
+    #[error(
+        "poll accepted but output failed; before expiry use bay peer poll-receipt PEER_UUID CHANNEL {0} on this Bay"
+    )]
+    PollOutput(uuid::Uuid),
     #[error("conflicting signed responses for the same request; no replacement accepted")]
     Conflict,
     #[error("peer channel not permitted at both endpoints")]

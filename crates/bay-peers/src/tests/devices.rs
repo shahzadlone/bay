@@ -179,6 +179,21 @@ fn lost_answer_is_identical_and_can_be_consumed_only_once() {
 }
 
 #[test]
+fn receipt_expires_at_the_shorter_answer_deadline() -> Result<()> {
+    let link = Link::new();
+    let request = link.ask();
+    let answer = link.call("answer", &request, 12, || Status::Dirty)?;
+    let accepted = link.accept(&answer, 13)?;
+    assert_eq!(request["body"]["until"], 70);
+    assert_eq!(accepted["expires_at"], 40);
+    let recover = |at| link.call("receipt", &answer, at, || unreachable!());
+    assert_eq!(recover(39)?, accepted);
+    assert!(matches!(recover(40), Err(Error::Replay)));
+    assert!(matches!(recover(39), Err(Error::Rollback)));
+    Ok(())
+}
+
+#[test]
 fn successful_device_reply_persists_the_publication_second() -> Result<()> {
     let link = Link::new();
     let request = link.ask();

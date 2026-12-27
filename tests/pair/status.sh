@@ -58,6 +58,7 @@ approve() {
     bay config refresh --id "$id" --confirm "$approval" >/dev/null
 }
 exchange() { bay peer "$verb" "$remote" work --id "$id"; }
+recover() { bay peer poll-receipt "$remote" work "$request" --id "$id"; }
 refused() {
     if exchange >../output 2>../error; then exit 1; fi
     test ! -s ../output
@@ -106,7 +107,21 @@ for observation in unknown clean dirty restored unsafe; do
         echo STATUS ready
         read -r signal
         test "$signal" = listening
-        receipt=$(exchange)
+        if test "$observation" = dirty; then
+            if exchange >/dev/full 2>../lost; then exit 1; fi
+            request=$(sed -n 's/.*poll-receipt PEER_UUID CHANNEL \([0-9a-f-]*\) on this Bay.*/\1/p' ../lost)
+            test -n "$request" || { cat ../lost >&2; exit 1; }
+            receipt=$(recover)
+        else
+            receipt=$(exchange)
+            request=$(printf '%s' "$receipt" | sed -n 's/.*"request":"\([^"]*\)".*/\1/p')
+        fi
+        test -n "$request"
+        offline=$(sent)
+        test "$(recover)" = "$receipt"
+        if bay peer poll-receipt "$remote" work "$id" --id "$id" >../output 2>../error; then exit 1; fi
+        test ! -s ../output
+        test "$(sent)" = "$offline"
         printf 'STATUS receipt %s\n' "$(printf '%s' "$receipt" | tr -d '\n')"
     fi
 done
@@ -116,4 +131,9 @@ before=$(sent)
 cp ../unpaired "$config"
 approve
 refused 'not permitted'
+if test "$1" = receiver; then
+    if recover >../output 2>../error; then exit 1; fi
+    test ! -s ../output
+    test "$(sent)" = "$before"
+fi
 echo STATUS revoked
