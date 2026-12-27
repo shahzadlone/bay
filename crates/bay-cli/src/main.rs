@@ -126,6 +126,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay wip save [--if-changed] | status   verified local Git bundle, separate from checkpoints
   bay wip list [--before NUMBER]          find earlier Git save numbers
   bay wip inspect NUMBER                  verify one retained local Git save
+  bay wip compare [NUMBER]                compare saved Git parent and tree with current work offline
   bay wip publish --account SLOT --label LABEL (-n | --confirm PLAN)   create a private WIP ref
   bay wip schedule --account SLOT --prefix daily- --interval-seconds 300 (-n | --confirm PLAN)
   bay wip tick --policy UUID | unschedule [--policy UUID]   no timer installed

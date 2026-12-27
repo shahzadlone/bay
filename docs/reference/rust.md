@@ -1931,6 +1931,17 @@ bay wip list --id project
 bay wip inspect 1 --id project
 ```
 
+**Does this save still match?** Pause writers and run `bay wip compare`
+for the latest save, or `bay wip compare 1` for an earlier one. This
+verifies the local bundle and samples the Process checkout without
+creating a save or contacting a remote. A successful comparison can
+report differences. Read both `parent_matches` (same HEAD) and
+`tree_matches` (same Git working tree under the capture rules below).
+A commit can change HEAD without changing the files. Neither flag
+compares private home, ignored extras, staging boundaries or remote
+state. An unsuccessful sample fails rather than reporting a mismatch.
+This does not run `git fsck` on the checkout or verify all older objects.
+
 `save` captures current working files, deletions, executable bits, symlink targets and nonignored untracked files into a synthetic child of HEAD. The current index determines **membership** (including force-added files), not bytes. It leaves the branch, real index, checkpoint list and remote alone. An ignored file may still be tracked or present in earlier commits. Do not share a bundle on the assumption that `.gitignore` removes history.
 
 The offline observer has read-only project access and a private scratch index. It reimports the bundle without the source objects and runs strict Git verification. Capture compares the parent and tree again and rejects a changed run. This is a sampled view, not a freeze of external editors. Stop first for otherwise busy projects. The command also works stopped without starting a run. Unsupported repositories (including shallow clones, linked worktrees, configured filters, hidden index entries and submodules) or bundles over 512 MiB can fail; keep normal checkpoints for complete recovery.

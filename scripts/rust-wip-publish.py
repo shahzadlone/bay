@@ -160,7 +160,8 @@ max_ttl_seconds = 600
         for plain in (True, False):
             inspect(b'Git WIP unavailable', b'bay wip list --id ' + wid.encode(), plain=plain)
         (shelf / 'latest.json').write_bytes(old_baseline)
-        inspect(b'Local save #1 verified', b'No recorded attempt', b'Recurring policy: none')
+        inspect(b'Local save #1 verified', b'No recorded attempt', b'Recurring policy: none',
+                b'bay wip compare 1 --id ' + wid.encode())
         fd = os.open(shelf, os.O_DIRECTORY)
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -395,6 +396,11 @@ max_ttl_seconds = 600
                 assert private_text not in str(review) and private_text not in str(manifest)
             return review['plan_id']
         ready_plan = coverage('ready')
+        evidence = {p: p.read_bytes() for p in shelf.glob('*.json')}
+        requests = len(server.requests)
+        sample = wip('compare')
+        assert sample['tree_matches'] and sample['parent_matches'] and not sample['remote_checked']
+        assert len(server.requests) == requests and evidence == {p: p.read_bytes() for p in shelf.glob('*.json')}
         for fence in fences:
             fence.touch()
             wip(*tick, denied=True)

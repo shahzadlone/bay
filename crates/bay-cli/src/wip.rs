@@ -537,7 +537,19 @@ pub(crate) fn overview(root: &Path, cfg: &Config) -> Result<String> {
             writeln!(report, "Last acknowledged save: #{number}").unwrap();
         }
     }
-    report.push_str("Not a checkpoint or a check of current edits.\nNo remote query. No timer check.\nPrivate details: bay wip status --id ");
+    report.push_str(
+        "Not a checkpoint or a check of current edits.\nNo remote query. No timer check.\n",
+    );
+    if cfg.barrier.kind == "process" {
+        use std::fmt::Write;
+        writeln!(
+            report,
+            "Compare edits: bay wip compare {} --id {}",
+            save.sequence, cfg.id
+        )
+        .unwrap();
+    }
+    report.push_str("Private details: bay wip status --id ");
     report.push_str(&cfg.id.to_string());
     Ok(report)
 }
@@ -552,11 +564,12 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
         [s, f, _] if s == "tick" && f == "--policy" => (false, true),
         [s] if s == "status" => (true, false),
         [s, _] if s == "inspect" => (true, false),
+        [s] | [s, _] if s == "compare" => (true, false),
         [s] if s == "save" => (false, false),
         [s, f] if s == "save" && f == "--if-changed" => (false, true),
         _ => {
             return Err(Error::Refused(
-                "use bay wip status, list [--before NUMBER], inspect NUMBER, save, publish, schedule, tick or unschedule".into(),
+                "use bay wip status, list [--before NUMBER], inspect NUMBER, compare [NUMBER], save, publish, schedule, tick or unschedule".into(),
             ));
         }
     };
@@ -594,11 +607,23 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
     if args[0] == "inspect" {
         return inspect(&dir, cfg, number(&args[1])?);
     }
-    let lock = store::lock(&dir)?;
+    let comparing = args[0] == "compare";
+    let lock = if comparing {
+        store::DirectoryLock::Shared.acquire(&dir)?
+    } else {
+        store::lock(&dir)?
+    };
     if args[0] == "unschedule" {
         return recurring::disable(&dir, &lock, cfg, args.get(2).map(String::as_str));
     }
-    let prior = previous(&dir, cfg)?;
+    let prior = match args {
+        [_, sequence] if comparing => {
+            let save = selected(&dir, number(sequence)?)?;
+            save.verify(&dir, cfg)?;
+            Some(save)
+        }
+        _ => previous(&dir, cfg)?,
+    };
     if missing_baseline(&dir, prior.as_ref())? {
         require!(
             args[0] == "status",
@@ -618,7 +643,7 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
         }
         return publish::run(ws, &dir, cfg, save, args);
     }
-    if status {
+    if status && !comparing {
         return report(
             &dir,
             prior.as_ref(),
@@ -663,6 +688,16 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
     };
     if cfg.workspace.exchange {
         bay_reconcile::ensure_ready(ws)?;
+    }
+    if comparing {
+        let save = prior
+            .as_ref()
+            .ok_or_else(|| Error::Refused("no recorded Git save to compare".into()))?;
+        let (parent, tree) = sample(ws, cfg)?;
+        revalidate()?;
+        return actions::output(&json!({"workspace":cfg.id,"sequence":save.sequence,
+            "parent_matches":save.parent==parent,"tree_matches":save.tree==tree,
+            "remote_checked":false,"active":active}));
     }
     let state = sample(ws, cfg)?;
     if changed

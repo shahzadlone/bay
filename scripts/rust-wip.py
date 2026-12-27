@@ -43,6 +43,7 @@ def exercise(base, bay, live, fmt, cuts):
         return json.loads(run(bay, 'wip', *args, '--id', ident))
 
     assert wip('list')['latest_receipt'] == 'absent'
+    run(bay, 'wip', 'compare', '--id', ident, denied=True)
     assert not (root/'wip'/ident).exists()
     for bad in ('0','01','-1','18446744073709551616'):
         run(bay,'wip','list','--before',bad,'--id',ident,denied=True)
@@ -88,7 +89,19 @@ def exercise(base, bay, live, fmt, cuts):
     assert (recovered / 'forced').read_text() == 'current bytes'
     record = bundle.parent / 'latest.json'
     assert wip('inspect', '1') == {'save': receipt, 'bundle': str(bundle)}
+    expected = dict(workspace=ident, sequence=1, parent_matches=True, tree_matches=True,
+                    remote_checked=False, active=False)
+    unchanged = record.read_bytes()
+    assert wip('compare') == wip('compare', '1') == expected
+    # A different commit can have the same recoverable working tree.
+    other = git('commit-tree', 'HEAD^{tree}', '-p', head, '-m', 'new parent', cwd=tree)
+    git('update-ref', 'HEAD', other, cwd=tree)
+    assert wip('compare') == dict(expected, parent_matches=False)
+    git('update-ref', 'HEAD', head, cwd=tree)
+    assert wip('compare') == expected
+    assert record.read_bytes() == unchanged and (tree / '.git/index').read_bytes() == index
     for bad in ('0', '01', '+1', '-1', '2', '../1', '18446744073709551616'):
+        run(bay, 'wip', 'compare', bad, '--id', ident, denied=True)
         run(bay, 'wip', 'inspect', bad, '--id', ident, denied=True)
     fresh = run(bay, 'enroll', 'recovered', '--empty', '--network', 'off', '--yes')
     destination = root / 'workspaces' / fresh / 'project'
@@ -125,7 +138,7 @@ def exercise(base, bay, live, fmt, cuts):
     run(bay, 'wip', 'save', '--id', ident, denied=True)
     git('update-index', '--no-assume-unchanged', 'tracked', cwd=tree)
     assert wip('status')['latest'] == receipt
-    def cut(symbol, commands, expected, *extra, skip=0):
+    def cut(symbol, commands, expected, *extra, skip=0, action='save'):
         before = set(bundle.parent.iterdir())
         script = base / 'cut.gdb'
         script.write_text(f'''set pagination off
@@ -142,7 +155,7 @@ run
 ''')
         cutenv = dict(env, BAY_TEST_BINARY=str(bay), BAY_TEST_ID=ident)
         result = subprocess.run(['gdb', '-nx', '-batch', '-iex', 'set auto-load off', '-x', script,
-                                 '--args', bay, 'wip', 'save', '--id', ident, *extra],
+                                 '--args', bay, 'wip', action, '--id', ident, *extra],
                                 env=cutenv, cwd=base, capture_output=True, text=True, timeout=30)
         assert result.returncode == 0 and expected in result.stderr, (result.stdout[-700:], result.stderr[-900:])
         assert wip('status')['latest'] == receipt
@@ -173,6 +186,7 @@ for op in ('stop', 'start'):
     subprocess.run([os.environ['BAY_TEST_BINARY'], op, os.environ['BAY_TEST_ID']], check=True, timeout=9)
 end'''
             cut('bay::wip::sample', restart, 'workspace changed during Git recovery', '--if-changed')
+            cut('bay::wip::sample', restart, 'workspace changed during Git recovery', action='compare')
             (tree / 'tracked').write_text('must not persist on a stale run')
             cut('bay::wip::capture', restart, 'workspace changed during Git recovery')
             # Constrain only the inferior's statvfs observation; never fill a host volume.
@@ -183,6 +197,7 @@ end'''
             cut('bay_history::disk::Capacity::check_write',
                 'set variable self.available_bytes = 1048576', '1 MiB reserve', skip=2)
         (tree / 'tracked').write_text('new bytes\n')
+        assert wip('compare') == dict(expected, active=True, tree_matches=False)
         archive = bundle.parent / 'history'
         first = archive / '1.json'
         assert not archive.exists()
@@ -231,6 +246,8 @@ end'''
     damaged = Path(wip('status')['bundle'])
     assert damaged != bundle and bundle.exists()
     damaged.write_bytes(b'broken')
+    run(bay, 'wip', 'compare', '--id', ident, denied=True)
+    assert wip('compare', '1') == dict(expected, tree_matches=False)
     for args in [('status',), ('save', '--if-changed')]:
         run(bay, 'wip', *args, '--id', ident, denied=True)
     assert hashlib.sha256(bundle.read_bytes()).hexdigest() == receipt['bundle_sha256']
