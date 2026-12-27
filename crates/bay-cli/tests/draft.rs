@@ -331,6 +331,33 @@ fn unresolved_guest_record_keeps_host_files_out_of_service() {
 }
 
 #[test]
+fn git_observation_never_labels_a_held_or_recovering_tree_as_current() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let status = ["status", "--json", "--git"];
+    let compact = ["status", "--json", "--compact", "--git"];
+    assert_eq!(f.json(&status)["git"], "Not Git");
+    for marker in [
+        "transfer.hold",
+        "updating",
+        "migrating",
+        "history/restore-stage",
+        "history/capture",
+    ] {
+        let path = ws.join(marker);
+        std::os::unix::fs::symlink(ws.join("missing"), &path).unwrap();
+        let row = f.json(&status);
+        assert_eq!(row["git"], "unknown", "{marker}");
+        assert!(row["git_observed_at"].is_null());
+        assert_eq!(f.json(&compact)["git_state"], "unavailable");
+        assert_eq!(f.json(&["list", "--json", "--git"])[0]["git"], "unknown");
+        assert!(path.is_symlink());
+        fs::remove_file(path).unwrap();
+    }
+    assert_eq!(f.json(&compact)["git"]["kind"], "none");
+}
+
+#[test]
 fn desktop_snapshot_quarantines_contradictory_custody_by_id() {
     let f = Fixture::new();
     let ws = f.enroll();

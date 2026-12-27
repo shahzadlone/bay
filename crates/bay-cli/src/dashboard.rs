@@ -453,15 +453,65 @@ fn observe(root: &Path, row: &Value) -> Result<Observation> {
     })
 }
 
+// Don't hold a writer lease over a slow Git command. Sample the checkout
+// and supervisor on both sides; never label an earlier tree as the new one.
+fn checkout_identity(
+    ws: &Path,
+    cfg: &Config,
+    phase: &str,
+) -> Result<(u64, u64, Option<uuid::Uuid>)> {
+    use std::os::unix::fs::MetadataExt;
+    runtime::require_custody(ws)?;
+    let epoch = match phase {
+        "running" | "detached" => {
+            let epoch = crate::scope::Scope::recorded_epoch(ws)?;
+            require!(
+                matches!(runtime::state(ws).as_str(), "running" | "detached"),
+                "workspace no longer active"
+            );
+            Some(epoch)
+        }
+        "stopped" => {
+            require!(runtime::state(ws) == "stopped", "workspace busy");
+            None
+        }
+        _ => {
+            return Err(crate::Error::Refused(
+                "workspace custody unavailable".into(),
+            ));
+        }
+    };
+    for marker in ["migrating", "history/restore-stage", "history/capture"] {
+        require!(
+            !crate::workspace::present(&ws.join(marker))?,
+            "workspace recovery pending"
+        );
+    }
+    let project = ws.join("project");
+    let meta = cfg
+        .workspace
+        .original()
+        .unwrap_or(&project)
+        .symlink_metadata()?;
+    require!(meta.is_dir(), "checkout unavailable");
+    Ok((meta.dev(), meta.ino(), epoch))
+}
+
 fn git_report(root: &Path, row: &Value) -> Result<Option<bay_core::git::Report>> {
     let cfg = current(root, row)?;
     let ws = root.join("workspaces").join(text(row, "id"));
     if crate::machine::present(&ws)? {
         return Ok(None);
     }
+    let phase = text(row, "phase");
+    let before = checkout_identity(&ws, &cfg, phase)?;
     let report = crate::git::observe(&ws, cfg.workspace.original())?;
-    current(root, row)?;
-    require!(!crate::machine::present(&ws)?, "guest started");
+    require!(
+        !crate::machine::present(&ws)?
+            && current(root, row)? == cfg
+            && checkout_identity(&ws, &cfg, phase)? == before,
+        "Git checkout changed; refresh first"
+    );
     Ok(Some(report))
 }
 

@@ -164,6 +164,12 @@ The selected row in `bay -i` and `bay status --git` show **Git observed**. JSON 
 
 A partial inspection is not a clean result. Bay reports `unknown` for submodules, tracked paths marked `assume-unchanged` or `skip-worktree` (including sparse checkouts), and warnings during `git status`, such as an unreadable subtree. Inspect those cases separately. Bay never clears index flags or changes permissions to obtain a result.
 
+Bay also withholds a fresh Git reading when it cannot establish workspace
+custody, during a pending transfer, or when it detects a checkout replacement
+or supervisor change during the probe. Finish recovery and refresh. Checking
+Git does not settle a pending operation. A running editor can still change
+individual files during a scan; this is not a snapshot.
+
 In the new terminal, write `echo edited > hello`. Press **Ctrl-]**. The shell stays alive. From the host, use `bay` again to reattach, or `bay -i` to browse. Git observations don't fetch and can't establish that a remote tracking ref is fresh.
 
 Reattaching to a Process terminal redraws the supervisor's current visible cells, not an arbitrary suffix of terminal output. The process owns unsent input. This isn't a transcript, scrollback archive or terminal-memory checkpoint: Stop ends the process. Workspace labels in supported terminal titles distinguish a **Draft** from **LIVE**. The title is a convenience, not a trusted identity check; review the host UUID and target before a write.

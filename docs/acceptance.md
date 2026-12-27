@@ -6,6 +6,16 @@
 
 ## Development checks outside the frozen kit
 
+**W4 · Git observation custody (Partial).** Linux debug
+`3d08b04ed11907eb655a8f530ac3937ff0dbb91711ef7c9dc47ae5149aede43b`.
+`git_observation_never_labels_a_held_or_recovering_tree_as_current`
+tested transfer, settings, migration and history markers. In a delegated
+disposable Process Draft, pause `status work --git --json` under GDB at
+`bay_core::git::probe::parse`. Replace the stopped checkout directory,
+or Stop and Start a running Bay while paused. Both formerly clean samples
+returned `unknown` without a timestamp. This does not freeze a live tree
+or detect arbitrary edits to files within the same checkout.
+
 **W2/W4 · Tool inspector (Partial).** Linux debug
 `a53e34f9f535eda96778709925f030f37231376ca96c85415d64b2cefb95d99e`.
 `tool_review` in `scripts/rust-palette.py` opened a disposable stopped
