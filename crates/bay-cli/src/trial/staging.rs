@@ -174,7 +174,12 @@ pub(super) fn cleanup(root: &Path, id: Option<Uuid>, request: &Approval) -> Resu
         let details = json!({"action":"trial_staging_cleanup","attempt":attempt,"destination":lease.receipt.destination,"binding":lease.binding()?,"effect":"Remove private staging for this interrupted Trial, promotion or clone. No registered Trial, Draft or parent will be removed."});
         if review(request, details)?.is_some() {
             lease.remove()?;
-            println!("{attempt}");
+            super::committed(
+                attempt,
+                "Staging cleanup",
+                attempt,
+                "Check `bay trial cleanup --staged`.",
+            )?;
         }
         return Ok(());
     }

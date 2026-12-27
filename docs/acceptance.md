@@ -6,6 +6,16 @@
 
 ## Development checks outside the frozen kit
 
+**R2 · Committed Trial results (Partial).** Linux debug
+`2f2d7f8669718a8daf7deb0c0e6884d5da14ccfdc4504a8c364f97241bf79fa9`.
+`scripts/rust-trials.py` under delegation lost stdout to `/dev/full`
+after creation, import, promotion, discard and both staging and retirement
+cleanup. Checked the reported ID and durable effect for each. Expiry
+refused a new promotion preview. Separately, promote a one-second Trial,
+let its two-second sibling reach expiry, then replay the original
+confirmation. Same UUID and project bytes; both Trials discarded.
+This requires a working diagnostic stream.
+
 **R2 · Trial source identity (Partial).** Linux debug
 `8e6df75daeda73a5fa9ec5ade8896fdbedaf103237bf28c76defd413284b826e`.
 `scripts/rust-trials.py` under delegation withheld each of two manifests.

@@ -1827,6 +1827,15 @@ Promotion preserves the whole current project in a new offline Draft, not the Tr
 
 **Interrupted while creating or promoting?** First check `bay trial list` and `bay list --json` for a published result. Then use `bay trial cleanup --staged` to list inactive staging attempts. The staging UUID is **not** the destination UUID. Review `bay trial cleanup --staged UUID -n` and confirm with `bay trial cleanup --staged UUID --confirm PLAN` to remove that attempt’s remaining private copy, not a published result. If interrupted again, preview again. Active copies are locked. Unmarked, replaced or otherwise unverified directories are preserved; this command never sweeps old `.attempt-*` paths. Staging is temporary storage, not a checkpoint or a resume mechanism.
 
+**If output fails after a Trial operation**, the error gives the committed
+UUID. Inspect a newly created Trial with `bay trial inspect UUID`; repeating
+Create makes another attempt. For an import, the UUID identifies the parent:
+use `bay checkpoint receipts --id UUID` before doing anything else. For
+promotion it identifies the new Draft. Check `bay status UUID` or repeat
+the same promotion confirmation to recover its ID. An expired Trial cannot
+start a new promotion. An already committed promotion can still return its
+original ID. Discard remains available after expiry.
+
 ### Give one Trial a local model
 
 Use a balanced Process parent with a trusted Chat Completions server on `127.0.0.1` and no credentials. Approve a short-lived route in the parent, then review the exact model, URL, discovery scope and expiry with the selected inputs and tools:

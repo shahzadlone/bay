@@ -173,6 +173,36 @@ fn review(request: &Approval, details: Value) -> Result<Option<String>> {
     actions::output(&json!({"plan_id":hash,"review":details}))?;
     Ok(None)
 }
+fn committed(id: Uuid, action: &str, line: impl std::fmt::Display, recovery: &str) -> Result<()> {
+    use std::io::Write;
+    let mut out = std::io::stdout().lock();
+    writeln!(out, "{line}")
+        .and_then(|()| out.flush())
+        .map_err(|_| {
+            Error::Refused(format!(
+                "{action} committed ({id}) but output failed. {recovery}"
+            ))
+        })
+}
+
+fn promoted(id: Uuid) -> Result<()> {
+    committed(
+        id,
+        "Trial promotion",
+        id,
+        "Inspect the existing Draft with `bay status UUID`.",
+    )
+}
+
+fn discarded(id: Uuid) -> Result<()> {
+    committed(
+        id,
+        "Trial discard",
+        id,
+        "Check `bay trial cleanup` for any remaining data.",
+    )
+}
+
 fn publish(stage: &Path, base: &Path, id: Uuid) -> Result<()> {
     use rustix::fs::{CWD, RenameFlags, renameat_with};
     File::open(stage)?.sync_all()?;
@@ -462,7 +492,12 @@ fn create(root: &Path, seed: Seed, request: Approval, operation: Option<Uuid>) -
     }
     publish(&stage, &trials, id)?;
     if operation.is_none() {
-        println!("{id}");
+        committed(
+            id,
+            "Trial creation",
+            id,
+            "Use `bay trial inspect UUID`; repeating creation makes another Trial.",
+        )?;
     }
     Ok(())
 }
@@ -654,7 +689,12 @@ fn import(root: &Path, ws: &Path, trial: &Trial, path: String, request: Approval
         require!(now()? < trial.expires, "expired Trial");
         Ok(())
     })?;
-    actions::output(&bundle)
+    committed(
+        cfg.id,
+        "Trial import",
+        serde_json::to_string_pretty(&bundle)?,
+        "Inspect `bay checkpoint receipts --id UUID` in the parent before retrying.",
+    )
 }
 fn promote(root: &Path, ws: &Path, trial: &Trial, name: String, request: Approval) -> Result<()> {
     let _registry = store::lock(root)?;
@@ -669,9 +709,9 @@ fn promote(root: &Path, ws: &Path, trial: &Trial, name: String, request: Approva
         );
         store::remember(root, id)?;
         store::put(&ws.join("promoted"), id.to_string().as_bytes())?;
-        println!("{id}");
-        return Ok(());
+        return promoted(id);
     }
+    require!(now()? < trial.expires, "expired Trial");
     workspace::unique(root, &name, None)?;
     let project = ws.join("project");
     let digest = bay_history::fingerprint(&project)?;
@@ -707,8 +747,7 @@ fn promote(root: &Path, ws: &Path, trial: &Trial, name: String, request: Approva
     publish(&stage, &dest, id)?;
     store::remember(root, id)?;
     store::put(&ws.join("promoted"), id.to_string().as_bytes())?;
-    println!("{id}");
-    Ok(())
+    promoted(id)
 }
 fn discard(root: &Path, ws: &Path, trial: &Trial, request: Approval) -> Result<()> {
     // A refused capture (for example, a FIFO) must not make a Trial immortal.
@@ -727,8 +766,7 @@ fn discard(root: &Path, ws: &Path, trial: &Trial, request: Approval) -> Result<(
         return Ok(());
     };
     retire(root, ws, trial, &hash)?;
-    println!("{}", trial.id);
-    Ok(())
+    discarded(trial.id)
 }
 fn retire(root: &Path, ws: &Path, trial: &Trial, hash: &str) -> Result<()> {
     let registry = store::lock(root)?;
@@ -791,8 +829,7 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
     if let Command::Discard { ref review, .. } = cmd {
         if !workspace::present(&ws)? {
             retry_discard(root, id, review)?;
-            println!("{id}");
-            return Ok(());
+            return discarded(id);
         }
     }
     store::private(&ws)?;
@@ -896,7 +933,7 @@ fn cleanup(root: &Path, id: Option<Uuid>, request: &Approval) -> Result<()> {
         "effect":"Finish the approved discard. Permanently remove all remaining private files under this retired Trial root. No active Trial or promoted Draft is removed."});
     if review(request, details)?.is_some() {
         store::discard(&path)?;
-        println!("{id}");
+        committed(id, "Trial cleanup", id, "Check `bay trial cleanup`.")?;
     }
     Ok(())
 }

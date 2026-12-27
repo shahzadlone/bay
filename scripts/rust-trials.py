@@ -13,7 +13,7 @@ import time
 import uuid
 
 
-def staged_recovery(run, state, destination):
+def staged_recovery(run, state, destination, lost_output):
     def identity(path):
         meta = path.stat()
         return [meta.st_dev, meta.st_ino]
@@ -52,7 +52,10 @@ def staged_recovery(run, state, destination):
             payload.rmdir()
             hidden.rename(payload)
             plan = json.loads(run(*args, '-n'))['plan_id']
-        assert run(*args, '--confirm', plan) == attempt
+        if published:
+            assert lost_output('Staging cleanup', *args[1:], confirmation=plan) == attempt
+        else:
+            assert run(*args, '--confirm', plan) == attempt
         assert not wrapper.exists() and (state / 'trials' / destination).is_dir()
 
 
@@ -74,6 +77,14 @@ def exercise(bay, base):
 
     def approved(*args):
         return run('trial', *args, '--confirm', preview(*args))
+
+    def lost_output(action, *args, confirmation=None):
+        plan = confirmation or preview(*args)
+        with open('/dev/full', 'wb') as blocked:
+            result = subprocess.run([bay, 'trial', *args, '--confirm', plan], cwd=source, env=env,
+                                    stdout=blocked, stderr=subprocess.PIPE, timeout=12, text=True)
+        assert result.returncode == 1 and f'{action} committed (' in result.stderr, result.stderr
+        return str(uuid.UUID(result.stderr.split(' committed (')[1].split(')')[0]))
 
     def execute(ident, script, ok=True):
         return run('trial', 'exec', ident, '--', 'bash', '-ec', script, ok=ok)
@@ -146,7 +157,8 @@ def exercise(bay, base):
         readonly.chmod(0o700)
     (readonly / 'private').unlink()
     readonly.rmdir()
-    left = approved(*create)
+    left = lost_output('Trial creation', *create)
+    assert json.loads(run('trial', 'inspect', left))['trial']['id'] == left
     right = approved(*create)
     assert len({parent, left, right}) == 3
     assert len(json.loads(run('trial', 'list'))) == 2
@@ -172,7 +184,7 @@ def exercise(bay, base):
         hold.unlink()
         assert not json.loads(run('checkpoint', 'receipts'))
     started = time.time_ns()
-    approved(*result)
+    assert lost_output('Trial import', *result) == parent
     assert started <= (ws / 'project/work').stat().st_mtime_ns <= time.time_ns()
     assert (ws / 'project/work').read_text() == 'changed'
     assert (ws / 'project/private').read_text() == 'omit'
@@ -201,7 +213,7 @@ def exercise(bay, base):
     confirm = preview(*promote)
     def commit():
         return run('trial', *promote, '--confirm', confirm)
-    alternative = commit()
+    alternative = lost_output('Trial promotion', *promote, confirmation=confirm)
     assert alternative == commit() and alternative not in {parent, left, right}
     execute(right, 'true', ok=False)
     run('trial', 'compare', right, '--path', 'work', ok=False)
@@ -209,7 +221,7 @@ def exercise(bay, base):
     outside = base / 'untouched'
     outside.write_bytes(b'keep')
     outside.chmod(0o400)
-    staged_recovery(run, state, left)
+    staged_recovery(run, state, left, lost_output)
     unmarked = state / 'trial-staging' / left
     unmarked.mkdir()
     (unmarked / 'keep').write_text('not a Bay lease')
@@ -225,7 +237,7 @@ def exercise(bay, base):
         tree.chmod(0o555)
         discard = ('discard', ident)
         confirm = preview(*discard)
-        assert run('trial', *discard, '--confirm', confirm) == ident
+        assert lost_output('Trial discard', *discard, confirmation=confirm) == ident
         assert not retired.exists()
         # Reconstruct the durable receipt + remaining private tree left by
         # an interruption after registry retirement but before cleanup.
@@ -264,7 +276,7 @@ def exercise(bay, base):
             if ident == left:
                 assert run('trial', *discard, '--confirm', confirm) == ident
             else:
-                assert approved(*pending) == ident
+                assert lost_output('Trial cleanup', *pending) == ident
         finally:
             resource.setrlimit(resource.RLIMIT_NOFILE, (soft, hard))
         assert not retired.exists()
@@ -295,6 +307,7 @@ def exercise(bay, base):
     execute(expiring, 'sleep 10', ok=False)
     assert json.loads(run('trial', 'inspect', expiring))['expired']
     run('trial', 'compare', expiring, '--path', 'work', ok=False)
+    run('trial', 'promote', expiring, '--name', 'too-late', '-n', ok=False)
     execute(expiring, 'true', ok=False)
     approved('discard', expiring)
     failed = approved(*create)
