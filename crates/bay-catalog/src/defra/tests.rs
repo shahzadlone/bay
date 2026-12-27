@@ -98,6 +98,38 @@ fn serve(root: &Path, steps: Vec<Step>, replay: bool) -> Result<JoinHandle<Resul
 }
 
 #[test]
+fn local_replay_contention_still_allows_observation_and_review() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let id = Uuid::new_v4().to_string();
+    observe(root, &id, "running", None)?;
+    let writer = journal::replay_writer(root)?;
+    observe(root, &id, "stopped", Some(1))?;
+    let current = journal::read(root, true, None)?;
+    assert!(matches!(
+        rebuild(root, &current, None),
+        Err(Error::Rebuilding)
+    ));
+    let empty = json!({"data":{"BayObservation":[]}});
+    let server = serve(root, vec![Step::DenyRead, Step::Query(empty)], false)?;
+    assert_eq!(preview(root, &current)?.missing, 2);
+    server.join().unwrap()?;
+    drop(writer);
+    fs::remove_file(root.join("defra.sock"))?;
+    let server = serve(
+        root,
+        vec![
+            Step::DenyRead,
+            Step::DenyCreate,
+            Step::Query(json!({"data":{"BayObservation":current.documents}})),
+        ],
+        true,
+    )?;
+    assert_eq!(rebuild(root, &current, None)?, 0);
+    server.join().unwrap()
+}
+
+#[test]
 fn replay_fills_gaps_verifies_membership_and_deduplicates_after_a_retry() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let root = dir.path();

@@ -4141,6 +4141,11 @@ replay interrupts the operation; check the approved service and preview
 again. This checks local socket continuity, not the identity of a node
 behind a relay.
 
+Only one local rebuild can submit from the same journal at a time.
+Observations and previews remain available during replay; a newer event
+will need another replay. This does not coordinate separate copies of
+the journal or other writers to the service.
+
 **Before replaying private observations**, run
 `bay catalog rebuild --defra --dry-run --json` (or `-n`). The query
 identity reads the operator's projection without a write probe or rebuild

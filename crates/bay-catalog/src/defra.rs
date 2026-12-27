@@ -191,6 +191,7 @@ pub(crate) fn verify(root: &Path, snapshot: &Snapshot, id: Option<Uuid>) -> Resu
 }
 
 pub(crate) fn rebuild(root: &Path, snapshot: &Snapshot, confirm: Option<&str>) -> Result<usize> {
+    let _writer = crate::journal::replay_writer(root)?;
     let client = Client::open(root, Access::Rebuild)?;
     require_denied(&client, READ_PROBE)?;
     require_denied(&client, WRITE_PROBE)?;

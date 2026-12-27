@@ -127,6 +127,8 @@ pub enum Error {
         "catalog replay review no longer matches; preview again with catalog rebuild --defra -n"
     )]
     Changed,
+    #[error("another local catalog rebuild is active; preview again after it finishes")]
+    Rebuilding,
     #[error("DefraDB projection is stale; preview with catalog rebuild --defra --dry-run")]
     Stale,
     #[error(

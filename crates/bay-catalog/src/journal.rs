@@ -151,6 +151,17 @@ pub(crate) fn private_file(path: &Path) -> Result<File> {
     Ok(file)
 }
 
+// Serialize the local read-missing/add sequence, not the journal itself.
+// Observations and previews never acquire this advisory service lock.
+pub(crate) fn replay_writer(root: &Path) -> Result<File> {
+    let file = private_file(&root.join(KEY))?;
+    match flock(&file, FlockOperation::NonBlockingLockExclusive) {
+        Ok(()) => Ok(file),
+        Err(rustix::io::Errno::WOULDBLOCK) => Err(Error::Rebuilding),
+        Err(error) => Err(std::io::Error::from(error).into()),
+    }
+}
+
 fn directory(path: &Path, write: bool) -> Result<File> {
     let dir = OpenOptions::new()
         .read(true)
