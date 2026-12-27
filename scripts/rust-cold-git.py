@@ -63,7 +63,7 @@ def drill(bay, base, live):
     if not live:
         baseline = disk / 'base.bay'
         delta = disk / 'current.delta'
-        cli('export', '--id', old, '--key', key, '--out', baseline, '--verify')
+        full = json.loads(cli('export', '--id', old, '--key', key, '--out', baseline, '--verify'))
         cli('export', '--id', old, '--key', key, '--base', baseline, '--out', disk / 'prior.delta')
     (project / 'tracked').write_text('in index')
     git(project, 'add', 'tracked')
@@ -86,8 +86,16 @@ def drill(bay, base, live):
         receipt = json.loads(cli('export', '--id', old, '--key', key, '--out', archive, '--verify'))
         digest = receipt['backup_sha256']
     else:
-        cli('export', '--id', old, '--key', key, '--base', baseline, '--out', delta)
-        delta_pin = hashlib.sha256(delta.read_bytes()).hexdigest()
+        changes = ('export', '--id', old, '--key', key, '--base', baseline, '--out', delta, '--base-sha256')
+        cli(*changes, '0' * 64, refuse='SHA-256')
+        assert not delta.exists()
+        receipt = json.loads(cli(*changes, full['backup_sha256']))
+        assert receipt['workspace_id'] == old and receipt['base_sha256'] == full['backup_sha256']
+        delta_pin = receipt['delta_sha256']
+        assert receipt['delta_bytes'] == delta.stat().st_size
+        assert delta_pin == hashlib.sha256(delta.read_bytes()).hexdigest()
+        recovery = json.loads(cli('resources', old, '--recovery', '--json'))
+        assert recovery['last_verified_export']['backup_sha256'] == full['backup_sha256']
     host = target
     shutil.rmtree(source)
     if not live:

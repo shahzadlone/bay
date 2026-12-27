@@ -1678,6 +1678,8 @@ pub(crate) fn stopped_at(
                 out: std::path::PathBuf,
                 #[arg(long)]
                 base: Option<std::path::PathBuf>,
+                #[arg(long, requires = "base")]
+                base_sha256: Option<String>,
                 #[arg(long, conflicts_with = "base")]
                 verify: bool,
             }
@@ -1685,6 +1687,7 @@ pub(crate) fn stopped_at(
                 key: path,
                 out: dest,
                 base,
+                base_sha256,
                 verify,
             } = <Export as clap::Parser>::try_parse_from(args)?;
             require!(
@@ -1713,8 +1716,13 @@ pub(crate) fn stopped_at(
                     bay_history::original_directory(ws, original)?,
                 )?
             } else if let Some(base) = base {
-                bay_transfer::export_incremental(ws, &path, &base, &dest)?;
-                return Ok(());
+                return output(&bay_transfer::export_incremental(
+                    ws,
+                    &path,
+                    &base,
+                    &dest,
+                    base_sha256.as_deref(),
+                )?);
             } else {
                 bay_transfer::export(ws, &path, &dest)?
             };

@@ -136,6 +136,11 @@ impl Output {
         &self.path
     }
 
+    // Only directory imports accept a trailing slash or final `/.`.
+    pub(crate) fn directory(root: &Path, dest: &Path) -> Result<Self> {
+        Self::new(root, dest.components().as_path(), false)
+    }
+
     pub(crate) fn new(root: &Path, dest: &Path, private: bool) -> Result<Self> {
         let output = Self::resolve(root, dest, private)?;
         output.require_new()?;
@@ -157,6 +162,12 @@ impl Output {
 
     fn resolve(root: &Path, dest: &Path, private: bool) -> Result<Self> {
         let name = dest.file_name().ok_or(Error::Output)?;
+        // Path::file_name silently discards trailing directory components.
+        // Never publish a file that the supplied spelling cannot reopen.
+        let raw = dest.as_os_str().as_encoded_bytes();
+        if raw.ends_with(b"/") || raw.ends_with(b"/.") {
+            return Err(Error::Output);
+        }
         let parent = dest
             .parent()
             .filter(|p| !p.as_os_str().is_empty())

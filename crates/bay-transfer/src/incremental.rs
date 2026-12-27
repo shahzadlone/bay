@@ -5,7 +5,7 @@
 //! or zero (end). References are strictly increasing, so recovery needs one
 //! sequential pass over the base, no random reads or plaintext staging.
 use std::fs::File;
-use std::io::{Read, Seek};
+use std::io::{self, Read, Seek, Write};
 use std::path::Path;
 
 use sha2::{Digest, Sha256};
@@ -129,9 +129,46 @@ impl workspace::Sink for Capture<'_> {
     }
 }
 
+/// Identifies the exact encrypted output, not an independently restored backup.
+#[derive(serde::Serialize)]
+pub struct DeltaReceipt {
+    pub workspace_id: String,
+    pub base_sha256: String,
+    pub delta_sha256: String,
+    pub delta_bytes: u64,
+}
+
+struct DeltaWriter<'a> {
+    file: &'a mut File,
+    hash: Sha256,
+    bytes: u64,
+}
+
+impl Write for DeltaWriter<'_> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let count = self.file.write(buf)?;
+        self.hash.update(&buf[..count]);
+        self.bytes += count as u64;
+        Ok(count)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.file.flush()
+    }
+}
+
 /// Export a stopped Draft against an exact ordinary v2 backup. The caller
 /// must hold the same exclusive lifecycle lock and approvals as for `export`.
-pub fn export_incremental(ws: &Path, key: &Path, base: &Path, dest: &Path) -> Result<()> {
+pub fn export_incremental(
+    ws: &Path,
+    key: &Path,
+    base: &Path,
+    dest: &Path,
+    expected_base: Option<&str>,
+) -> Result<DeltaReceipt> {
+    if expected_base.is_some_and(|pin| !bay_core::valid_digest(pin)) {
+        return Err(Error::WrongDigest);
+    }
     let root = export_root(ws, key)?;
     let key = storage::key(key)?;
     let output = storage::Output::new(root, dest, false)?;
@@ -143,9 +180,18 @@ pub fn export_incremental(ws: &Path, key: &Path, base: &Path, dest: &Path) -> Re
     if ws.file_name().and_then(|name| name.to_str()) != Some(inventory.projects[0].as_str()) {
         return Err(Error::Base);
     }
+    let base_sha256 = format!("{:x}", sha2::digest::Output::<Sha256>::from(identity));
+    if expected_base.is_some_and(|pin| pin != base_sha256) {
+        return Err(Error::WrongDigest);
+    }
     index.sort_unstable();
     let mut file = output.temporary()?;
-    let mut writer = Sealer::new(&mut file, &key, Version::Incremental)?;
+    let mut sealed = DeltaWriter {
+        file: file.as_file_mut(),
+        hash: Sha256::new(),
+        bytes: 0,
+    };
+    let mut writer = Sealer::new(&mut sealed, &key, Version::Incremental)?;
     writer.write(&identity)?;
     let mut capture = Capture {
         recipe: Recipe {
@@ -164,7 +210,19 @@ pub fn export_incremental(ws: &Path, key: &Path, base: &Path, dest: &Path) -> Re
     writer.write(&0u32.to_be_bytes())?;
     writer.write(&target.finalize())?;
     writer.finish()?;
-    output.publish(file)
+    let receipt = DeltaReceipt {
+        workspace_id: inventory.projects.into_iter().next().ok_or(Error::Base)?,
+        base_sha256,
+        delta_bytes: sealed.bytes,
+        delta_sha256: format!("{:x}", sealed.hash.finalize()),
+    };
+    let file = output.publish_open(file)?;
+    let revision = file.metadata()?;
+    if revision.len() != receipt.delta_bytes {
+        return Err(Error::BackupChanged);
+    }
+    crate::PublishedBackup { file, revision }.check_path(dest)?;
+    Ok(receipt)
 }
 
 // Drain literal runs directly from authenticated frames. An untrusted length

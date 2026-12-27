@@ -16,7 +16,7 @@ mod storage;
 mod stream;
 mod workspace;
 
-pub use incremental::{export_incremental, materialize_incremental};
+pub use incremental::{DeltaReceipt, export_incremental, materialize_incremental};
 pub use legacy::{
     VmBackup, VmCapture, VmExport, VmLibrary, stage_handoff, stage_library, stage_vm,
 };
@@ -342,7 +342,7 @@ fn stage_archive(
         Version::Transfer | Version::Settings => return Err(Error::Unsupported),
         Version::Workspace | Version::Group => {}
     }
-    let output = storage::Output::new(root, dest, false)?;
+    let output = storage::Output::directory(root, dest)?;
     let mut stage = output.stage()?;
     let inventory = receive_archive(reader, &mut stage, None)?;
     Ok((output, stage, inventory))
@@ -586,7 +586,7 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
                 if reader.version != Version::Legacy {
                     return Err(Error::Unsupported);
                 }
-                let output = storage::Output::new(root, &out, false)?;
+                let output = storage::Output::directory(root, &out)?;
                 let stage = output.stage()?;
                 legacy::extract(reader, stage.dir.path())?;
                 (output, stage)

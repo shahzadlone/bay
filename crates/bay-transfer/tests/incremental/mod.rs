@@ -24,7 +24,22 @@ fn incremental_reuses_unchanged_blocks_and_recovers_edits_without_registry() -> 
     let original_digest = Sha256::digest(&payload);
     f.backup()?;
     let unchanged = dir.join("unchanged");
-    export_incremental(&f.ws, &f.key, &f.archive, &unchanged)?;
+    for name in ["unchanged/", "unchanged/.", "unchanged//./"] {
+        assert!(matches!(
+            export_incremental(&f.ws, &f.key, &f.archive, &dir.join(name), None),
+            Err(Error::Output)
+        ));
+        assert!(!unchanged.exists());
+    }
+    let base_pin = format!("{:x}", Sha256::digest(fs::read(&f.archive)?));
+    let receipt = export_incremental(&f.ws, &f.key, &f.archive, &unchanged, Some(&base_pin))?;
+    assert_eq!(receipt.workspace_id, ID);
+    assert_eq!(receipt.base_sha256, base_pin);
+    assert_eq!(receipt.delta_bytes, unchanged.metadata()?.len());
+    assert_eq!(
+        receipt.delta_sha256,
+        format!("{:x}", Sha256::digest(fs::read(&unchanged)?))
+    );
     assert!(unchanged.metadata()?.len() < 4096);
     assert_eq!(unchanged.metadata()?.mode() & 0o777, 0o600);
     assert!(matches!(
@@ -41,14 +56,14 @@ fn incremental_reuses_unchanged_blocks_and_recovers_edits_without_registry() -> 
     put(&work.join("added"), b"additional data before large")?;
     fs::hard_link(work.join("large"), work.join("second"))?;
     symlink("large", work.join("ref"))?;
-    export_incremental(&f.ws, &f.key, &f.archive, &changed)?;
+    export_incremental(&f.ws, &f.key, &f.archive, &changed, None)?;
     assert!(changed.metadata()?.len() < 150 << 10);
     assert!(
         !fs::read(&changed)?
             .windows(16)
             .any(|w| w == b"private appended")
     );
-    assert!(export_incremental(&f.ws, &f.key, &f.archive, &changed).is_err());
+    assert!(export_incremental(&f.ws, &f.key, &f.archive, &changed, None).is_err());
     fs::remove_dir_all(&f.root)?;
     let full = dir.join("full");
     let pin = format!("{:x}", Sha256::digest(fs::read(&changed)?));
@@ -65,7 +80,7 @@ fn incremental_reuses_unchanged_blocks_and_recovers_edits_without_registry() -> 
         materialize_incremental(&f.root, &f.key, &f.archive, &changed, &full, Some(&pin)).is_err()
     );
     let before = dir.join("before");
-    import(&f.root, &f.key, &full, &before)?;
+    import(&f.root, &f.key, &full, &dir.join("before/"))?;
     assert!(before.join("project/delete").is_file());
     assert_eq!(
         Sha256::digest(fs::read(before.join("project/large"))?),
@@ -105,7 +120,15 @@ fn incremental_requires_exact_full_base_key_and_draft() -> Result<()> {
     keygen(&f.root, &wrong_key)?;
     f.backup()?;
     export(&f.ws, &f.key, &other)?;
-    export_incremental(&f.ws, &f.key, &f.archive, &delta)?;
+    let pin = format!("{:x}", Sha256::digest(fs::read(&f.archive)?));
+    for wrong in [pin.as_str(), "bad"] {
+        assert!(matches!(
+            export_incremental(&f.ws, &f.key, &other, &delta, Some(wrong)),
+            Err(Error::WrongDigest)
+        ));
+        assert!(!delta.exists());
+    }
+    export_incremental(&f.ws, &f.key, &f.archive, &delta, None)?;
     let restore = |key: &Path, base: &Path, patch: &Path| {
         materialize_incremental(&f.root, key, base, patch, &f.dest, None)
     };
@@ -114,13 +137,13 @@ fn incremental_requires_exact_full_base_key_and_draft() -> Result<()> {
     assert!(restore(&f.key, &delta, &f.archive).is_err());
     assert!(restore(&wrong_key, &f.archive, &delta).is_err());
     assert!(restore(&f.key, &delta, &delta).is_err());
-    assert!(export_incremental(&f.ws, &f.key, &absent, &f.dest).is_err());
-    assert!(export_incremental(&f.ws, &f.key, &delta, &f.dest).is_err());
-    assert!(export_incremental(&f.ws, &wrong_key, &f.archive, &f.dest).is_err());
+    assert!(export_incremental(&f.ws, &f.key, &absent, &f.dest, None).is_err());
+    assert!(export_incremental(&f.ws, &f.key, &delta, &f.dest, None).is_err());
+    assert!(export_incremental(&f.ws, &wrong_key, &f.archive, &f.dest, None).is_err());
     let other_ws = f.ws.with_file_name("ec3c899b-3306-462d-aa6d-637c04a4f595");
     fs::rename(&f.ws, &other_ws)?;
     assert!(matches!(
-        export_incremental(&other_ws, &f.key, &f.archive, &f.dest),
+        export_incremental(&other_ws, &f.key, &f.archive, &f.dest, None),
         Err(Error::Base)
     ));
     fs::rename(&other_ws, &f.ws)?;
@@ -128,7 +151,7 @@ fn incremental_requires_exact_full_base_key_and_draft() -> Result<()> {
     let live = fs::read_to_string(&config)?.replace("mode = 'copy'", "mode = 'original'");
     put(&config, live.as_bytes())?;
     assert!(matches!(
-        export_incremental(&f.ws, &f.key, &f.archive, &f.dest),
+        export_incremental(&f.ws, &f.key, &f.archive, &f.dest, None),
         Err(Error::Workspace)
     ));
     assert!(!f.dest.exists());
@@ -145,7 +168,7 @@ fn incremental_rejects_corrupt_reordered_and_incomplete_frames_in_both_inputs() 
     f.backup()?;
     data.fill(29);
     put(&file, &data)?;
-    export_incremental(&f.ws, &f.key, &f.archive, &delta)?;
+    export_incremental(&f.ws, &f.key, &f.archive, &delta, None)?;
     for path in [&f.archive, &delta] {
         let original = fs::read(path)?;
         let mut reordered = original.clone();
@@ -167,7 +190,7 @@ fn incremental_rejects_corrupt_reordered_and_incomplete_frames_in_both_inputs() 
                     .is_err()
             );
             if path == &f.archive {
-                assert!(export_incremental(&f.ws, &f.key, &f.archive, &f.dest).is_err());
+                assert!(export_incremental(&f.ws, &f.key, &f.archive, &f.dest, None).is_err());
             }
             assert!(!f.dest.exists());
         }

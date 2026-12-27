@@ -1289,9 +1289,10 @@ Stop OMP before export. Its leftover Unix sockets `~/.omp/run/daemon/{daemon,tou
 For a stopped UUID Draft with a verified full backup, transfer only the changes to a destination that already has that base. Keep the original base and the same private key. A delta is not a standalone recovery archive.
 
 ```sh
-bay export --id demo --key "$lab/key" --base "$lab/demo.bay" --out "$lab/changes.delta"
-# Record on the trusted source; carry the digest independently of the media.
-sha256sum "$lab/changes.delta"
+# Use backup_sha256 from the original full export --verify receipt.
+bay export --id demo --key "$lab/key" --base "$lab/demo.bay" \
+  --base-sha256 "$backup_sha256" --out "$lab/changes.delta"
+# Keep delta_sha256 from the JSON receipt independently of the media.
 # On the destination, use that recorded digest, not one read from the copy.
 bay combine --key "$lab/key" --base "$lab/demo.bay" --delta "$lab/changes.delta" \
   --sha256 "$delta_pin" --out "$lab/new.bay"
@@ -1299,6 +1300,12 @@ bay verify --key "$lab/key" "$lab/new.bay"
 ```
 
 `combine` produces a new encrypted archive, not another writer. Never discard the base until the new archive has passed recovery. A migration still requires its own full rollback backup.
+
+`--base-sha256` refuses a different base at export, even a fresh encryption
+of the same workspace. Incremental export reports `workspace_id`,
+`base_sha256`, `delta_sha256` and `delta_bytes`. These identify the input
+and bytes written, not a successful restore. The last verified **full**
+export shown in Resources does not advance.
 
 `--sha256` identifies the exact encrypted **delta**, not the base or the
 newly encrypted result. Without it, another valid delta for the same base

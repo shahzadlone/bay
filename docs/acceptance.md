@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**R1 · Exact incremental export (Partial).** Debug
+`d00a15e7b5df71d1599d6c6e19ec4c6ff7c53dac89cf0f9f438d0d6d84d53c6c`.
+The cold Git drill compared ciphertext length and SHA-256 against the
+export receipt, used that pin on the replacement side, and checked that
+Resources still identified the previous verified full archive. A wrong
+base pin refused without output. `bay-transfer` also rejected another
+encryption of the same base and file destinations ending in `/`, `/.`
+and `//./`, while directory import still accepted a trailing slash.
+
 **R1 · Pinned incremental recovery (Partial).** Debug
 `416922eebe15f784b778423ee19fe8efe18d99d808fe1f222001f029ff1def11`.
 The cold Git drill now reconstructs the Draft from an exact base and
