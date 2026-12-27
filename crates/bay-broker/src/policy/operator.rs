@@ -624,6 +624,9 @@ fn review_grant(
     fields.insert("header".into(), json!(input.map(|value| value.header)));
     if let Some(slot) = account {
         fields.insert("account".into(), json!(slot.name));
+        if let Some(until) = slot.expires_unix_seconds {
+            fields.insert("account_expires_unix_seconds".into(), json!(until));
+        }
     }
     let review = json!({
         "workspace": binding.id, "generation": binding.generation,
@@ -705,18 +708,17 @@ fn grant(ws: &Path, command: Command) -> Result<()> {
             "Restricted requires reviewed credential-free model, Git fetch or pinned package endpoints",
         )?;
     }
-    let account = if let Some(alias) = &options.account {
+    let (account, expires) = if let Some(alias) = &options.account {
         verify(!direct, "account grants require --dry-run or --confirm")?;
         let resolved = super::account::resolve(ws, alias, &service, seconds)?;
         options.url = Some(resolved.url);
         options.header = Some(resolved.header);
         options.credential_ref = Some(resolved.credential_ref);
-        Some(resolved.slot)
+        (Some(resolved.slot), resolved.expires)
     } else {
-        None
+        (None, unix_time().checked_add(seconds).ok_or(Error::Denied)?)
     };
     let guard = direct.then(|| lock(ws)).transpose()?;
-    let expires = unix_time() + seconds;
     let name = std::mem::take(&mut options.name);
     let url = options
         .url

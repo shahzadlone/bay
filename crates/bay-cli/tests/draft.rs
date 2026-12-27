@@ -2680,7 +2680,28 @@ fn account_grants_bind_each_workspace_to_one_private_operation_and_revision() {
     f.bad(&preview);
     let model =
         "operation='model.chat'\nmodel='demo'\nurl='https://api.example.org/v1/chat/completions'";
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    for until in [0, now - 1, now + 299] {
+        publish(&format!("{model}\nexpires_unix_seconds={until}"));
+        f.bad(&preview);
+    }
+    publish(&format!("{model}\nexpires_unix_seconds={}", now + 600));
+    let bounded = f.json(&preview);
+    assert_eq!(
+        bounded["review"]["route"]["account_expires_unix_seconds"],
+        now + 600
+    );
     publish(model);
+    f.bad(
+        &[
+            &grant[..],
+            &["--confirm", bounded["plan_id"].as_str().unwrap()],
+        ]
+        .concat(),
+    );
     f.bad(&grant);
     f.bad(
         &[
@@ -2718,6 +2739,7 @@ fn account_grants_bind_each_workspace_to_one_private_operation_and_revision() {
     publish(model);
     f.bad(&confirm);
     assert!(!ws.join("broker.json").exists());
+    publish(&format!("{model}\nexpires_unix_seconds={}", now + 600));
     for id in ["demo", other.as_str()] {
         let plan = f.json(&[&preview[..], &["--id", id]].concat());
         f.ok(&[
@@ -2728,6 +2750,7 @@ fn account_grants_bind_each_workspace_to_one_private_operation_and_revision() {
         let routes = f.json(&["policy", "list", "--id", id]);
         assert_eq!(routes[0]["status"], "eligible");
         assert_eq!(routes[0]["account"], "work");
+        assert!(routes[0]["expires"].as_u64().unwrap() <= now + 600);
     }
     assert!(
         !fs::read_to_string(ws.join("broker.json"))

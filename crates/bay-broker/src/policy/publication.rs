@@ -1,5 +1,5 @@
 //! Host-only WIP publication is distinct from a general run-wide push grant.
-use super::{Active, Grant, Operation, Service, account, available, unix_time};
+use super::{Active, Grant, Operation, Service, account, available};
 use crate::{
     Error, Result,
     credential::{Credential, Reference},
@@ -8,6 +8,29 @@ use crate::{
 };
 use sha2::{Digest, Sha256};
 use std::path::Path;
+
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+const WINDOW: Duration = Duration::from_secs(120);
+
+fn require_window(until: Option<u64>, now: SystemTime) -> Result<()> {
+    let Some(seconds) = until else { return Ok(()) };
+    let start = now.duration_since(UNIX_EPOCH).map_err(|_| Error::Denied)?;
+    verify(
+        start
+            .checked_add(WINDOW)
+            .is_some_and(|end| end <= Duration::from_secs(seconds)),
+        "account expires before the publication window ends",
+    )
+}
+
+#[test]
+fn account_must_cover_the_complete_publication_window() {
+    let boundary = UNIX_EPOCH + Duration::from_secs(80);
+    assert!(require_window(Some(200), boundary).is_ok());
+    assert!(require_window(Some(200), boundary + Duration::from_nanos(1)).is_err());
+    assert!(require_window(Some(200), UNIX_EPOCH - Duration::from_secs(1)).is_err());
+}
 
 /// A pinned destination, not a route exposed to workspace processes.
 pub struct Publication {
@@ -43,12 +66,13 @@ impl Publication {
             active.mode == super::Mode::Balanced && generation == active.binding.generation,
             "publication requires the selected Balanced Process workspace",
         )?;
-        let account = account::resolve(ws, name, &Service::Git(Operation::Push), 120)?;
+        let account = account::resolve(ws, name, &Service::Git(Operation::Push), WINDOW.as_secs())?;
+        require_window(account.slot.expires_unix_seconds, SystemTime::now())?;
         let endpoint = Grant::Git {
             name: "wip".into(),
             url: account.url.clone(),
             operation: Operation::Push,
-            expires: unix_time() + 120,
+            expires: account.expires,
             credential: None,
         }
         .validate()?;
@@ -64,6 +88,10 @@ impl Publication {
             endpoint,
             url: account.url,
         })
+    }
+
+    pub fn account_expiry(&self) -> Option<u64> {
+        self.slot.expires_unix_seconds
     }
 
     pub fn url(&self) -> &str {
@@ -102,6 +130,9 @@ impl Publication {
             "invalid WIP label",
         )?;
         let target = format!("refs/heads/bay-wip/{}/{slug}", self.active.binding.id);
+        // Bundle verification and durable intent can outlast the review window.
+        let until = self.account_expiry();
+        require_window(until, SystemTime::now())?;
         let credential = self.reference.authorize(Some(self.slot), pin)?;
         let lease = Approved {
             active: self.active,
@@ -111,7 +142,9 @@ impl Publication {
             .enable_all()
             .build()?;
         runtime.block_on(async {
-            tokio::time::timeout(std::time::Duration::from_secs(120), async {
+            let deadline=tokio::time::Instant::now()+WINDOW;
+            require_window(until,SystemTime::now())?;
+            tokio::time::timeout_at(deadline, async {
                 let withdrawn = async {
                     while lease.current() {
                         tokio::time::sleep(std::time::Duration::from_millis(100)).await;

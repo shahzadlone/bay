@@ -20,6 +20,7 @@ struct Account {
     header: Header,
     credential_ref: PathBuf,
     max_ttl_seconds: u64,
+    expires_unix_seconds: Option<u64>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -30,6 +31,8 @@ pub(crate) struct Slot {
     stamp: Stamp,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     digest: Option<[u8; 32]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) expires_unix_seconds: Option<u64>,
 }
 
 fn private_parent(path: &Path) -> bool {
@@ -42,13 +45,26 @@ fn private_parent(path: &Path) -> bool {
 }
 
 impl Slot {
+    pub(super) fn expiry(&self, now: u64, ttl: u64) -> Result<u64> {
+        let end = now.checked_add(ttl).ok_or(Error::Denied)?;
+        verify(
+            now > 0 && self.expires_unix_seconds.is_none_or(|until| end <= until),
+            "account expires before the requested lifetime ends",
+        )?;
+        Ok(end)
+    }
+
     pub(crate) fn current(&self) -> bool {
         // An in-place edit can preserve length and land in the same timestamp
         // tick. Bind the nonsecret template bytes too, never the header value.
         let Some(expected) = &self.digest else {
             return false;
         };
-        if !private_parent(&self.path) {
+        if self.expires_unix_seconds.is_some_and(|until| {
+            let now = super::unix_time();
+            now == 0 || now >= until
+        }) || !private_parent(&self.path)
+        {
             return false;
         }
         let Ok(file) = super::open(&self.path) else {
@@ -76,6 +92,7 @@ impl Slot {
 
 pub(super) struct Resolved {
     pub slot: Slot,
+    pub expires: u64,
     pub url: String,
     pub header: Header,
     pub credential_ref: PathBuf,
@@ -126,9 +143,12 @@ pub(super) fn resolve(ws: &Path, name: &str, service: &Service, ttl: u64) -> Res
         path,
         stamp: Stamp::from(&source.metadata),
         digest: Some(Sha256::digest(&bytes).into()),
+        expires_unix_seconds: account.expires_unix_seconds,
     };
-    verify(slot.current(), "account changed during review")?;
+    let expires = slot.expiry(super::unix_time(), ttl)?;
+    verify(slot.current(), "account changed or expired during review")?;
     Ok(Resolved {
+        expires,
         slot,
         url: account.url,
         header: account.header,
@@ -156,10 +176,22 @@ mod tests {
             stamp: Stamp::from(&path.metadata().unwrap()),
             path,
             digest: Some(Sha256::digest(b"operation='git.read'").into()),
+            expires_unix_seconds: None,
         };
         assert!(!slot.current());
         slot.digest = Some(Sha256::digest(contents).into());
         assert!(slot.current());
+        let legacy = serde_json::to_string(&slot).unwrap();
+        assert!(!legacy.contains("expires_unix_seconds"));
+        let mut slot: Slot = serde_json::from_str(&legacy).unwrap();
+        assert!(slot.current());
+        slot.expires_unix_seconds = Some(200);
+        assert_eq!(slot.expiry(80, 120).unwrap(), 200);
+        assert!(slot.expiry(81, 120).is_err());
+        assert!(slot.expiry(0, 10).is_err());
+        assert!(slot.expiry(u64::MAX, 1).is_err());
+        assert!(!slot.current());
+        slot.expires_unix_seconds = None;
         slot.digest = None;
         assert!(!slot.current());
     }

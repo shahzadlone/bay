@@ -172,6 +172,7 @@ pub(super) fn schedule(
     let revision = destination.revision()?;
     let review = json!({"workspace":cfg.id,"name":cfg.name,"generation":cfg.generation,"account":opts.account,
         "url":destination.url(),"ref_prefix":format!("refs/heads/bay-wip/{}/{}",cfg.id,opts.prefix),
+        "account_expires_unix_seconds":destination.account_expiry(),
         "interval_seconds":opts.interval_seconds,"baseline":save,"replaces":status(dir),"previous_publication":publish::status(dir,Some(save))?,
         "disclosure":"Authorize future changed Git trees including untracked nonignored files and reachable history. Verify private ACLs and reconcile prior attempts first. Only explicit host ticks, no upload queue. Replaces the previous timer authorization."});
     let plan_id = config::digest(&("bay-recurring-v1", &revision, &old, &review))?;

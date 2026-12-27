@@ -268,6 +268,7 @@ pub(super) fn run(ws: &Path, dir: &Path, cfg: &Config, save: &Save, args: &[Stri
     let route = Publication::review(ws, cfg.generation, &opts.account)?;
     let review = json!({"workspace":cfg.id,"name":cfg.name,"generation":cfg.generation,"account":opts.account,
         "url":route.url(),"reference":reference,"save":save,
+        "account_expires_unix_seconds":route.account_expiry(),
         "disclosure":"Create a new remote ref with the saved working tree and all reachable history. Verify the repository is private. This does not authorize pushes by the workspace."});
     let plan_id = config::digest(&("publish-v2", route.revision()?, &record, &review))?;
     if opts.dry_run {

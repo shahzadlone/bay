@@ -147,6 +147,14 @@ max_ttl_seconds = 600
         wip(*publish, 'test', '-n', denied=True)
         wip('save')
         shelf = root / 'wip' / wid
+        template = slot.read_text()
+        slot.write_text(template + f'expires_unix_seconds={int(time.time()) + 119}\n')
+        wip(*publish, 'short', '-n', denied=True)
+        wip('schedule', '--account', 'backup', '--prefix', 'auto-', '--interval-seconds', '300', '-n', denied=True)
+        assert not server.requests
+        deadline = int(time.time()) + 3600
+        slot.write_text(template + f'expires_unix_seconds={deadline}\n')
+        assert wip(*publish, 'bounded', '-n')['review']['account_expires_unix_seconds'] == deadline
         old_baseline = (shelf / 'latest.json').read_bytes()
         (shelf / 'latest.json').write_text('private-damage')
         for plain in (True, False):
@@ -340,6 +348,13 @@ max_ttl_seconds = 600
             wip(*schedule, '300', '--confirm', plan, denied=True)
             return ['tick', '--policy', policy]
 
+        tick = authorize()
+        active_slot = slot.read_text()
+        slot.write_text(template + 'expires_unix_seconds=1\n')
+        (project / 'data').write_text('expired account')
+        wip(*tick, denied=True)
+        assert wip('status')['schedule']['state'] == 'paused' and len(server.requests) == before
+        slot.write_text(active_slot)
         tick = authorize()
         latest = shelf / 'latest.json'
         latest.rename(shelf / 'previous')

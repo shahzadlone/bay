@@ -6,6 +6,8 @@
 
 ## Development checks outside the frozen kit
 
+**D3/W3 · Absolute account cutoff (Partial).** Linux debug `ca17fbfd46a9b94488779937065996ac69aaf09a0b690cc42f5fb5516a615e0e`. A disposable running Process lost route eligibility as time elapsed without a binding edit. A second preview could not be confirmed after expiry; withdrawal remained possible. A changed-tree WIP tick paused without a send reservation once the unchanged account could no longer cover 120 seconds. Broker tests checked equality and one nanosecond short; `rust-wip-publish.py` exercised both Git object formats against private loopback. No provider subscription or automatic renewal tested.
+
 **W1/W4b · Choose a startup preset (Partial).** Linux debug `57df95aa5a49efef6d5697a348eff0bfb185e59ce2ae95c74c5d8d3ea09920bd`. `rust-entry-exit.py` exercised the Process picker with 32 entries, custom shell descriptions, pointer review, cancellation, queued confirmation, stale same-generation locks, competing Start, headless startup and one-shot replay refusal. `rust-palette.py` pointer navigation and entry lifecycle checks for Process, Container and gVisor passed. No VM preset activation.
 
 **D5 · Group export history (Partial).** Linux debug `4d53b002d3d71f1c0ecf696d86c405fffa999df7b052e3032e591bc79de73870`. `groups` and `draft` tests distinguish old, absent, future and legacy receipts, rename versus checkpoint drift, busy, Live, missing and interrupted members. A matching receipt survives archive deletion and uncheckpointed edits: no claim of actual restore readiness.

@@ -2040,6 +2040,17 @@ bay policy grant-model chat --account work --model demo --ttl 10m --confirm "$pl
 
 Repeat the review in each Balanced Process Bay. A slot fixes the URL, header, operation, model and maximum lifetime, not who may use it inside an approved run. Every process in that run can use the route. For Git use `operation = "git.fetch"` or `"git.push"` with an exact `.git` URL, omit `model`, and request `grant-git NAME --operation fetch` or `push` with the corresponding `--account`, lifetime and review. The global 24-hour maximum still applies. Do not combine an account with direct URL or credential flags.
 
+**Short-lived credentials.** Optionally add `expires_unix_seconds` to the
+account file, an absolute UTC Unix timestamp in seconds. Use the issuer's
+actual deadline or an earlier cutoff. `max_ttl_seconds` still limits each
+grant. Both preview and confirmation refuse a lifetime that would cross
+the cutoff; shorten `--ttl` and review again. Check
+`review.route.account_expires_unix_seconds` when present. A running
+lease cannot outlive that deadline. Detaching does not renew it.
+WIP publication also needs its full 120-second window at review and
+before sending. A schedule cannot extend the account's lifetime.
+Omitting this field does not ask Bay to discover provider expiry.
+
 Changing or removing the binding or header file withholds existing routes; revoke them and review new grants. Bay checks the account file contents as well as its metadata. Older account approvals without a content pin are withheld until revoked and reviewed again. No automatic subscription discovery, login, token renewal or permission transfer. Revoke account-backed routes before reverting to an older controller.
 
 **Missing managed policy body.** A saved approval without its matching
