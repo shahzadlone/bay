@@ -203,7 +203,7 @@ fn change_diff_stays_private_and_escapes_untrusted_text() -> Result<()> {
         ),
         (
             b"binary\0hidden".as_slice(),
-            "Binary or non-UTF-8 file: text diff omitted.",
+            "Byte offset 0 (zero-based), replacement span:\n- 12 bytes\n+ 13 bytes",
         ),
         (b"".as_slice(), "-first\n-prior\n"),
     ] {
@@ -239,6 +239,7 @@ fn change_diff_stays_private_and_escapes_untrusted_text() -> Result<()> {
         assert!(preview.get("local_diff").is_none());
         let diff = preview["diff"].as_str().unwrap();
         assert!(diff.contains(expected), "{diff:?}");
+        assert!(!diff.contains("hidden"));
         assert!(!diff.contains(['\u{1b}', '\r', '\0']));
         let done = p.act(p.b, accept(id, preview["plan_id"].as_str()), 100)?;
         for row in [

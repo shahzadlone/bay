@@ -572,8 +572,9 @@ def marked_exchange(bay, base, env, run):
     for key, destination in ((b'a', b'HOST'), (b'b', b'DRAFT')):
         source = base / ('marked-' + key.decode())
         source.mkdir()
-        for name in ('replace', 'remove', 'keep', 'take'):
+        for name in ('replace', 'keep', 'take'):
             (source / name).write_text('initial\n')
+        (source / 'remove').write_bytes(b'\0private\xff')
         ident = run('enroll', source.name, '--from', source, '--allow-exchange', '--quiesced', '--yes')
         ws = base / 'state/workspaces' / ident.decode()
         incoming, target = (ws / 'project', source) if key == b'a' else (source, ws / 'project')
@@ -616,6 +617,9 @@ def marked_exchange(bay, base, env, run):
                 ui.step(b'!', b'No matching changed paths', b'4 marked')
                 ui.step(ENTER, b'File 1 of 4', b'Conflict: keep', b'p Keep destination')
                 ui.step(b'p', b'File 2 of 4', b'D Accept deletion', b'Delete: remove')
+                diff = ui.step(b'd', b'Byte offset 0', b'- 9 bytes', b'+ 0 bytes')
+                assert b'private' not in diff
+                ui.step(ENTER, b'D Accept deletion')
 
             def decide():
                 mark()

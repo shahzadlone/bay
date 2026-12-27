@@ -89,12 +89,8 @@ pub fn content_diff(before: Option<&[u8]>, after: Option<&[u8]>) -> String {
 }
 
 fn compare(old_file: Option<&[u8]>, new_file: Option<&[u8]>, writes: bool) -> String {
-    let (Some(before), Some(after)) = (
-        text(old_file.unwrap_or_default()),
-        text(new_file.unwrap_or_default()),
-    ) else {
-        return "Binary or non-UTF-8 file: text diff omitted.".into();
-    };
+    let before = old_file.unwrap_or_default();
+    let after = new_file.unwrap_or_default();
     if before == after {
         return match (old_file, new_file) {
             (None, Some(_)) => "Add empty file.",
@@ -107,6 +103,25 @@ fn compare(old_file: Option<&[u8]>, new_file: Option<&[u8]>, writes: bool) -> St
     if !writes {
         out.push_str("Comparison only. No write for this path.\n");
     }
+    let (Some(before), Some(after)) = (text(before), text(after)) else {
+        // Never display binary payloads. Don't let the matching suffix
+        // overlap the prefix on an insertion into repeated bytes.
+        let start = before.iter().zip(after).take_while(|(a, b)| a == b).count();
+        let suffix = before[start..]
+            .iter()
+            .rev()
+            .zip(after[start..].iter().rev())
+            .take_while(|(a, b)| a == b)
+            .count();
+        writeln!(out, "Binary or non-UTF-8: contents withheld.").unwrap();
+        writeln!(out, "Byte offset {start} (zero-based), replacement span:").unwrap();
+        for (sign, len) in [('-', before.len()), ('+', after.len())] {
+            let count = len - start - suffix;
+            let unit = if count == 1 { "byte" } else { "bytes" };
+            writeln!(out, "{sign} {count} {unit}").unwrap();
+        }
+        return out;
+    };
     // A single replacement span keeps work linear even for repetitive text.
     // Retain LF in comparisons so CRLF and missing final newlines are changes.
     let mut old = before.split_inclusive('\n');

@@ -176,6 +176,35 @@ fn diff_labels_binary_oversize_and_partial_output_without_leaking_tail() -> Resu
 }
 
 #[test]
+fn binary_review_excludes_common_edges_without_showing_bytes() -> Result<()> {
+    use bay_reconcile::content_diff;
+    for (before, after, start, removed, added) in [
+        (
+            Some(b"\0aa".as_slice()),
+            Some(b"\0aaaa".as_slice()),
+            3,
+            0,
+            2,
+        ),
+        (Some(b"private\xffsame"), Some(b"private\0\0same"), 7, 1, 2),
+        (Some(b"\0abcd\0"), Some(b"\0axcy\0"), 2, 3, 3),
+        (None, Some(b"\0"), 0, 0, 1),
+        (Some(b"\xff"), None, 0, 1, 0),
+    ] {
+        let diff = content_diff(before, after);
+        assert!(
+            diff.contains(&format!("Byte offset {start} "))
+                && diff.contains(&format!("- {removed} byte"))
+                && diff.contains(&format!("+ {added} byte")),
+            "{diff}"
+        );
+        assert!(!diff.contains("private"));
+    }
+    assert!(content_diff(Some(b"\0"), Some(b"\0")).contains("No content change"));
+    Ok(())
+}
+
+#[test]
 fn keep_both_diff_previews_a_new_file_not_replacement() -> Result<()> {
     let p = Project::new()?;
     fs::write(p.host.join("src/a"), "retained")?;

@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**BAY-12 · Binary transfer review (Partial).** Linux debug `0b05f891ff8b724acdcd198e93cc744edd491bb4df8ac3c01c6629397f70d89f`.
+In a 140×40 terminal, `marked_exchange` reviewed a nine-byte binary deletion
+in both directions, refused stale confirmation, committed the reviewed
+batch and restored the exact bytes with Undo. Focused `bay-reconcile`
+and `bay-peers` checks covered repeated bytes, insertions, disjoint
+changes, missing sides and peer receipts. A replacement span is not a
+byte-for-byte inspection. Recipient hex previews remain private.
+
 **W6 · Offline Git recovery (Partial).** Linux debug `28760ba7286ff11aa0aa1a1713406969e23ed1d4f1d86da8004ea47cbecb15f3`.
 `scripts/rust-wip.py --cuts` recovered archived save 1 after damage to
 save 3 from SHA-1 Draft and SHA-256 Live into separate network-off Drafts.
