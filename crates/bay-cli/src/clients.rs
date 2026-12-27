@@ -150,25 +150,33 @@ pub(crate) fn occupied(ws: &Path, cfg: &Config, lease: &str) -> Result<()> {
 fn review_key(socket: Option<&UnixStream>) -> Result<Option<crossterm::event::Event>> {
     use crossterm::event;
     use std::os::fd::AsRawFd;
-    let Some(socket) = socket else {
-        return Ok(Some(event::read()?));
-    };
     // Wake for withdrawal even if the writer never types. Don't release a
     // pending approval keystroke into the attached application.
     loop {
-        let input = event::poll(Duration::from_millis(100))?;
-        if terminal::ready(socket.as_raw_fd(), -1, 0)?.0 {
-            return Ok(None);
+        if let Some(socket) = socket {
+            let input = event::poll(Duration::from_millis(100))?;
+            if terminal::ready(socket.as_raw_fd(), -1, 0)?.0 {
+                return Ok(None);
+            }
+            if !input {
+                continue;
+            }
         }
-        if input {
-            return Ok(Some(event::read()?));
+        match event::read()? {
+            event::Event::FocusGained => continue,
+            other => return Ok(Some(other)),
         }
     }
 }
 
 /// Only the attached client issues a decision on its own trusted host socket.
 /// Untrusted terminal output is never interpreted as a handoff or stop request.
-pub(crate) fn leave(ws: &Path, lease: Uuid, on_detach: bool) -> Result<bool> {
+pub(crate) fn leave(
+    ws: &Path,
+    lease: Uuid,
+    on_detach: bool,
+    modes: terminal::InputModes,
+) -> Result<bool> {
     use crossterm::{
         cursor,
         event::{self, Event, KeyCode, KeyEventKind},
@@ -188,12 +196,21 @@ pub(crate) fn leave(ws: &Path, lease: Uuid, on_detach: bool) -> Result<bool> {
         )
     };
     let mut output = io::stdout();
+    // Discard keys already buffered by a previous crossterm review and
+    // typeahead from the application before displaying a new question.
+    rustix::termios::tcflush(io::stdin(), rustix::termios::QueueSelector::IFlush)?;
+    while event::poll(Duration::ZERO)? {
+        event::read()?;
+    }
     let size = crossterm::terminal::size()?;
     let cols = usize::from(size.0.saturating_sub(1)).max(1);
     let fits = cols >= 32 && usize::from(size.1) >= 2 + question.chars().count().div_ceil(cols);
     execute!(
         output,
+        crossterm::style::Print("\x18\x1b[?2026l\x1b[0m"),
         EnterAlternateScreen,
+        event::EnableBracketedPaste,
+        event::EnableFocusChange,
         Clear(ClearType::All),
         cursor::MoveTo(0, 0)
     )?;
@@ -203,35 +220,43 @@ pub(crate) fn leave(ws: &Path, lease: Uuid, on_detach: bool) -> Result<bool> {
         write!(output, "Resize and retry. Any key cancels.")?;
     }
     output.flush()?;
-    let key = review_key((reply != "last").then_some(&socket));
-    if matches!(key, Ok(None)) {
+    let key = review_key((reply != "last").then_some(&socket))?;
+    let interrupted = match key {
+        None => Some("Request no longer pending."),
+        Some(Event::Paste(_) | Event::FocusLost) => Some("Review cancelled."),
+        _ => None,
+    };
+    if let Some(reason) = interrupted {
+        if key.is_some() && reply != "last" {
+            decide(ws, lease, &reply, "decline")?;
+        }
         execute!(output, Clear(ClearType::All), cursor::MoveTo(0, 0))?;
-        write!(
-            output,
-            "Bay · Request no longer pending. Press Esc to leave review."
-        )?;
+        write!(output, "Bay · {reason} Press Esc to leave review.")?;
         output.flush()?;
-        let dismissed = loop {
-            match event::read() {
-                Ok(Event::Key(k)) if k.code == KeyCode::Esc => break Ok(()),
-                Ok(_) => (),
-                Err(error) => break Err(error),
+        loop {
+            if matches!(event::read()?, Event::Key(k) if k.code == KeyCode::Esc && k.kind == KeyEventKind::Press)
+            {
+                break;
             }
-        };
-        execute!(output, LeaveAlternateScreen)?;
-        dismissed?;
-        return Ok(false);
+        }
+    }
+    if !modes.paste {
+        execute!(output, event::DisableBracketedPaste)?;
+    }
+    if !modes.focus {
+        execute!(output, event::DisableFocusChange)?;
     }
     execute!(output, LeaveAlternateScreen)?;
-    let approve = matches!(key?, Some(Event::Key(k)) if k.kind == KeyEventKind::Press
+    if interrupted.is_some() {
+        return Ok(false);
+    }
+    let approve = matches!(key, Some(Event::Key(k)) if k.kind == KeyEventKind::Press
         && k.code == KeyCode::Char('y') && k.modifiers.is_empty())
         && fits
         && crossterm::terminal::size()? == size;
     if reply == "last" && !approve {
         return Ok(false);
     }
-    let mut decision = connect(ws)?;
-    decision.set_read_timeout(None)?;
     let verb = if reply == "last" {
         "end"
     } else if approve {
@@ -239,6 +264,12 @@ pub(crate) fn leave(ws: &Path, lease: Uuid, on_detach: bool) -> Result<bool> {
     } else {
         "decline"
     };
+    decide(ws, lease, &reply, verb)
+}
+
+fn decide(ws: &Path, lease: Uuid, reply: &str, verb: &str) -> Result<bool> {
+    let mut decision = connect(ws)?;
+    decision.set_read_timeout(None)?;
     match request(&mut decision, &format!("{verb} {lease} {reply}")) {
         Ok(status) => Ok(status != "declined"),
         Err(Error::Refused(reason)) => {

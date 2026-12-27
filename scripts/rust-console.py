@@ -555,6 +555,16 @@ def live_stop(bay, base, env, ident, run):
             occupied = response(connect(b'open'))
             assert occupied.startswith(b'occupied ')
             writer_step(b'function y { touch leaked-approval; }; echo SET=$((1+2))\r', b'SET=3')
+            for interrupt in (b'\x1b[200~y\x1b[201~', b'\x1b[O'):
+                interrupted = connect(b'request ' + occupied.split()[1])
+                assert census()['request_pending']
+                writer_step(b'\x1d', b'Hand control')
+                writer_step(interrupt, b'Review cancelled')
+                assert b'request declined' in response(interrupted)
+                assert census()['writer'] and not census()['request_pending']
+                writer_step(b'y\r\x1b', b'\x1b[?1049l')
+                writer_step(b'echo OWN=$((2*17))\r', b'OWN=34')
+                assert not (ws / 'project/leaked-approval').exists()
             abandoned = connect(b'request ' + occupied.split()[1])
             assert census()['request_pending']
             writer_step(b'\x1d', b'Hand control')
@@ -594,7 +604,7 @@ def live_stop(bay, base, env, ident, run):
             grant = connect(b'request ' + occupied.split()[1])
             assert census()['request_pending']
             writer_step(b'\x1d', b'Hand control')
-            os.write(primary, b'y')
+            os.write(primary, b'\x1b[Iy')
             attached = response(grant)
             assert attached.startswith(b'attached ') and attached.split()[1] != occupied.split()[1]
             assert client.wait(5) == 0

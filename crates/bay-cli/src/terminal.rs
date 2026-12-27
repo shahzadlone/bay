@@ -15,6 +15,7 @@ use std::{
     process::{Child, Command},
     time::{Duration, Instant},
 };
+pub(crate) use title::InputModes;
 
 fn size((cols, rows): (u16, u16)) -> libc::winsize {
     libc::winsize {
@@ -317,7 +318,7 @@ pub(crate) fn attach(
                     continue;
                 }
             }
-            if len != n && (watch || crate::clients::leave(ws, lease, on_detach)?) {
+            if len != n && (watch || crate::clients::leave(ws, lease, on_detach, title.modes)?) {
                 break;
             }
         }

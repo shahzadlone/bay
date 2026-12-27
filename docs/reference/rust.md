@@ -339,6 +339,11 @@ Hover previews the full consequence without selecting it. Click to focus, then E
 
 A connection menu ignores input while the terminal reports it is unfocused. To approve a handoff or the last writer's `on_detach = "stop"` prompt, the current writer must press plain **y** with the complete question visible. If the window is too small or changes size during review, the writer keeps control. Resize and retry with Ctrl-]. A declined handoff needs a new request.
 
+If the terminal reports a paste or loss of focus, the host cancels
+the review. Press **Esc** to return to the application. Bay asks the
+terminal to report both events; terminals without bracketed paste
+cannot distinguish pasted text from typing.
+
 If the requester leaves, the request expires, or Stop cancels the
 request during review, the host replaces the question with **Request
 no longer pending**. Press **Esc** to leave that screen. A late **y**

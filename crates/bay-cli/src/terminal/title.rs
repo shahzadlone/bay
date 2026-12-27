@@ -7,8 +7,31 @@ pub(super) struct Title {
     label: String,
     state: State,
     watching: bool,
+    pub(super) modes: InputModes,
     glyph: [u8; 16],
     used: usize,
+}
+
+/// DEC input modes belong to the attached program between host reviews.
+#[derive(Default, Clone, Copy)]
+pub(crate) struct InputModes {
+    pub paste: bool,
+    pub focus: bool,
+}
+
+impl InputModes {
+    fn update(&mut self, params: &[u8], enabled: bool) {
+        for param in params.split(|&b| b == b';') {
+            match param
+                .split_at(param.iter().take_while(|&&b| b == b'0').count())
+                .1
+            {
+                b"2004" => self.paste = enabled,
+                b"1004" => self.focus = enabled,
+                _ => (),
+            }
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -18,6 +41,7 @@ enum State {
     Osc,
     Selector(u8),
     Csi,
+    Private,
     Two,
     Stack(u8),
     StackArg,
@@ -78,6 +102,7 @@ impl Title {
             label,
             state: State::Text,
             watching: false,
+            modes: InputModes::default(),
             glyph: [0; 16],
             used: 0,
         }
@@ -139,6 +164,22 @@ impl Title {
                 (OmitEscape, b'\\') => Text,
                 (Escape, b']') => Osc,
                 (Escape, b'[') => Csi,
+                (Escape, b'c') => {
+                    self.modes = InputModes::default();
+                    out.write_all(b"\x1bc")?;
+                    Text
+                }
+                // Hold the prefix until the final byte. Host review cancels
+                // incomplete terminal operations before drawing its question.
+                (Csi, b'?') => {
+                    self.used = 0;
+                    Private
+                }
+                (Private, b'0'..=b'9' | b';') if self.used < self.glyph.len() => {
+                    self.glyph[self.used] = byte;
+                    self.used += 1;
+                    Private
+                }
                 (Csi, b'2') => Two,
                 (Two, op @ (b'2' | b'3')) => Stack(op),
                 // Save/pop operations belong to the host client's lifetime,
@@ -179,6 +220,14 @@ impl Title {
                         Escape | End => out.write_all(b"\x1b")?,
                         Osc => out.write_all(b"\x1b]")?,
                         Csi => out.write_all(b"\x1b[")?,
+                        Private => {
+                            let params = &self.glyph[..self.used];
+                            if matches!(byte, b'h' | b'l') {
+                                self.modes.update(params, byte == b'h');
+                            }
+                            out.write_all(b"\x1b[?")?;
+                            out.write_all(params)?;
+                        }
                         Two => out.write_all(b"\x1b[2")?,
                         Stack(op) => out.write_all(&[0x1b, b'[', b'2', op])?,
                         StackArg => {
@@ -208,6 +257,34 @@ impl Title {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn host_review_can_restore_split_application_input_modes() {
+        for mode in [b"\x1b[?2004h", b"\x1b[?1004h"] {
+            for split in 1..mode.len() {
+                let mut title = Title::new("work".into());
+                let mut out = Vec::new();
+                title.forward(&mode[..split], &mut out).unwrap();
+                assert!(out.is_empty());
+                title.forward(&mode[split..], &mut out).unwrap();
+                assert_eq!(out, mode);
+            }
+        }
+        let stream = b"\x1b[?1004;2004;25h\x1b[?1004l";
+        for width in 1..=stream.len() {
+            let mut title = Title::new("work".into());
+            let mut out = Vec::new();
+            for part in stream.chunks(width) {
+                title.forward(part, &mut out).unwrap();
+            }
+            assert_eq!(out, stream);
+            assert!(title.modes.paste && !title.modes.focus);
+            title.forward(b"\x1b[?2004l\x1b[?1004h", &mut out).unwrap();
+            assert!(!title.modes.paste && title.modes.focus);
+            title.forward(b"\x1bc", &mut out).unwrap();
+            assert!(!title.modes.paste && !title.modes.focus);
+        }
+    }
 
     #[test]
     fn watch_omits_terminal_strings_without_losing_adjacent_display_bytes() {
