@@ -349,6 +349,14 @@ pub fn next_save_review(
     Ok((impact, details))
 }
 
+/// Review Stop against the committed queue without blocking the supervisor.
+/// An earlier failed capture may still need cleanup by the next writer.
+/// Reading its committed index neither performs cleanup nor verifies files.
+pub fn try_stop_impact(ws: &Path, retain: Option<usize>) -> Result<NextSave> {
+    validate_retain(retain)?;
+    next_save_in(Store::try_read(ws)?, retain, None)
+}
+
 /// Estimate count losses without waiting for publication or repairing history.
 pub fn try_next_save(ws: &Path, retain: Option<usize>) -> Result<NextSave> {
     validate_retain(retain)?;

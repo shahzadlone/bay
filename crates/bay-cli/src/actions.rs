@@ -1065,7 +1065,12 @@ pub(crate) fn save_review(
     }
     let space = bay_history::capacity(&ws.join("history"))?;
     space.check_write(1)?;
-    let next = bay_history::next_save(ws, cfg.checkpoints.limit())?;
+    // Stop review runs on the terminal loop, including failed-save retries.
+    let next = if matches!(op, "stop" | "checkpoint-stop") {
+        bay_history::try_stop_impact(ws, cfg.checkpoints.limit())?
+    } else {
+        bay_history::next_save(ws, cfg.checkpoints.limit())?
+    };
     // Ordinary free-block fluctuations must not invalidate a review, but
     // crossing the warning threshold requires a fresh operator decision.
     let hash = review_id(cfg, op, (&cfg.owner, &next.history_id, &next, space.low()))?;

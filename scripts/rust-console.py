@@ -456,6 +456,8 @@ def exercise(bay, base, stop_review):
         assert process.wait(5) == 0
         if stop_review:
             live_stop(bay, base, env, run('enroll', 'active', '--empty', '--yes'), run)
+            for save in (True, False):
+                last_writer(bay, base, env, run, save)
     finally:
         if process.poll() is None:
             process.kill()
@@ -463,6 +465,88 @@ def exercise(bay, base, stop_review):
         os.close(master)
         os.close(slave)
     print('Console: focus, idle refresh, identity, search, frozen review, stale refusal and recovery passed')
+
+
+def last_writer(bay, base, env, run, save):
+    ident = run('enroll', 'final-' + str(int(save)), '--empty', '--network', 'off', '--yes')
+    ws = Path(env['BAY_HOME']) / 'workspaces' / ident
+    with (ws / 'bay.toml').open('a') as f:
+        f.write(f'\n[lifecycle]\non_detach="stop"\n[checkpoints]\nretain=1\non_stop={str(save).lower()}\n')
+    refresh = ['config', 'refresh', '--id', ident]
+    run(*refresh, '--confirm', run(*refresh, '-n').split('Review ID: ')[1].splitlines()[0])
+    run('checkpoint', '--id', ident)
+    master, slave = pty.openpty()
+    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 25, 90, 0, 0))
+    writer = subprocess.Popen([bay, 'open', ident], cwd=base, env=env,
+                              stdin=slave, stdout=slave, stderr=slave)
+
+    def step(keys, text):
+        if keys:
+            os.write(master, keys)
+        frame = bytearray()
+        until = time.monotonic() + 6
+        while text not in frame:
+            left = until - time.monotonic()
+            assert left > 0 and select.select([master], [], [], left)[0], frame[-500:]
+            frame.extend(os.read(master, 4096))
+        return frame
+
+    try:
+        step(b'', b'Ctrl-]')
+        step(b'echo READY=$((2+3))\r', b'READY=5')
+        effect = b'Expiring: 1' if save else b'No Stop checkpoint'
+        if save:
+            history = os.open(ws / 'history', os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                fcntl.flock(history, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                step(b'\x1d', b'detach review refused')
+                step(b'echo BUSY=$((3+6))\r', b'BUSY=9')
+            finally:
+                os.close(history)
+        assert effect in step(b'\x1d', b'End this run?')
+        if save:
+            run('checkpoint', '--id', ident)
+        else:
+            with socket.socket(socket.AF_UNIX) as viewer:
+                viewer.settimeout(4)
+                viewer.connect(str(ws / 'control.sock'))
+                viewer.sendall(b'watch\n')
+                with viewer.makefile('rb') as response:
+                    assert response.readline(4096).startswith(b'attached ')
+                # Admission commits after the initial display repaint.
+                assert json.loads(run('terminals', ident))['viewers'] == 1
+            until = time.monotonic() + 4
+            while json.loads(run('terminals', ident))['viewers']:
+                assert time.monotonic() < until
+        step(b'y', b'decision refused')
+        step(b'echo RETAINED=$((5+6))\r', b'RETAINED=11')
+        assert effect in step(b'\x1d', b'End this run?')
+        os.write(master, b'y')
+        assert writer.wait(8) == 0
+        guard = os.open(ws, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            until = time.monotonic() + 5
+            while True:
+                try:
+                    fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    assert time.monotonic() < until
+                    time.sleep(.01)
+            assert not (ws / 'control.sock').exists()
+        finally:
+            os.close(guard)
+        points = json.loads(run('checkpoint', 'list', '--id', ident))
+        assert sum(p['cause'] == 'stop' for p in points) == int(save)
+    finally:
+        if writer.poll() is None:
+            writer.kill()
+            writer.wait()
+        os.close(master)
+        os.close(slave)
+        if (ws / 'control.sock').exists():
+            run('emergency-stop', ident)
+    print('Last writer: stale review kept control, Stop saved', int(save))
 
 
 def live_stop(bay, base, env, ident, run):

@@ -184,13 +184,37 @@ pub(crate) fn leave(
         terminal::{Clear, ClearType, EnterAlternateScreen, LeaveAlternateScreen},
     };
     let mut socket = connect(ws)?;
-    let reply = request(&mut socket, &format!("leaving {lease}"))?;
-    if reply == "detach" || reply == "last" && !on_detach {
+    if on_detach {
+        // A slow retention review must not silently detach the writer.
+        socket.set_read_timeout(None)?;
+    }
+    let reply = match request(&mut socket, &format!("leaving {lease}")) {
+        Ok(reply) => reply,
+        Err(Error::Refused(reason)) => {
+            eprintln!(
+                "\r\nBay: detach review refused: {}\r",
+                reason.escape_default()
+            );
+            return Ok(false);
+        }
+        Err(error) => return Err(error),
+    };
+    if reply == "detach" {
         return Ok(true);
     }
-    let question = if reply == "last" {
-        "Checkpoint policy applies. End this run? Files remain, unsaved process memory will be lost. y stop · Esc cancel".to_owned()
+    let stop = reply
+        .strip_prefix("last ")
+        .and_then(|body| body.split_once(' '));
+    let question = if let Some((_, effect)) = stop {
+        require!(on_detach, "Detach policy changed; check bay status");
+        format!(
+            "{effect} End this run? Files remain, unsaved process memory will be lost. y stop · Esc cancel"
+        )
     } else {
+        require!(
+            reply.starts_with("host client "),
+            "Unsupported detach review; check bay status"
+        );
         format!(
             "Hand control to {reply}? You will disconnect. The new writer gets the same file access. y approve · Esc decline"
         )
@@ -220,14 +244,14 @@ pub(crate) fn leave(
         write!(output, "Resize and retry. Any key cancels.")?;
     }
     output.flush()?;
-    let key = review_key((reply != "last").then_some(&socket))?;
+    let key = review_key(stop.is_none().then_some(&socket))?;
     let interrupted = match key {
         None => Some("Request no longer pending."),
         Some(Event::Paste(_) | Event::FocusLost) => Some("Review cancelled."),
         _ => None,
     };
     if let Some(reason) = interrupted {
-        if key.is_some() && reply != "last" {
+        if key.is_some() && stop.is_none() {
             decide(ws, lease, &reply, "decline")?;
         }
         execute!(output, Clear(ClearType::All), cursor::MoveTo(0, 0))?;
@@ -254,16 +278,14 @@ pub(crate) fn leave(
         && k.code == KeyCode::Char('y') && k.modifiers.is_empty())
         && fits
         && crossterm::terminal::size()? == size;
-    if reply == "last" && !approve {
-        return Ok(false);
+    if let Some((review, _)) = stop {
+        return if approve {
+            decide(ws, lease, review, "end")
+        } else {
+            Ok(false)
+        };
     }
-    let verb = if reply == "last" {
-        "end"
-    } else if approve {
-        "grant"
-    } else {
-        "decline"
-    };
+    let verb = if approve { "grant" } else { "decline" };
     decide(ws, lease, &reply, verb)
 }
 

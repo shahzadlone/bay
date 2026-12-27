@@ -350,6 +350,14 @@ Hover previews the full consequence without selecting it. Click to focus, then E
 
 A connection menu ignores input while the terminal reports it is unfocused. To approve a handoff or the last writer's `on_detach = "stop"` prompt, the current writer must press plain **y** with the complete question visible. If the window is too small or changes size during review, the writer keeps control. Resize and retry with Ctrl-]. A declined handoff needs a new request.
 
+With `on_detach = "stop"` the last writer sees whether Stop saves a
+checkpoint, how many rolling points will expire by count and how many of
+those include conversations. A byte budget may expire additional points.
+To inspect or pin a save first, cancel with Esc. A new viewer, shell or
+control request invalidates the prompt even if that client leaves again.
+When Stop saves, a changed retention review or low-space warning also
+requires a fresh **Ctrl-]**. A refused decision leaves the writer attached.
+
 While attached, a **Ctrl-]** byte inside a reported bracketed paste
 stays in the pasted text. It cannot open a handoff prompt or leave Watch.
 Watch discards the paste. The writer forwards it to the application;

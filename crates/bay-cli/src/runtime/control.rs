@@ -132,6 +132,7 @@ impl Run<'_> {
                     pid: peer.pid.as_raw_nonzero().get() as u32,
                     until: Instant::now() + Duration::from_secs(30),
                 });
+                self.admissions += 1;
             }
             "separate" => {
                 require!(
@@ -152,6 +153,7 @@ impl Run<'_> {
                     child,
                     stream: Some(s.try_clone()?),
                 });
+                self.admissions += 1;
                 writeln!(s, "attached {id}")?;
             }
             "leaving" => {
@@ -167,18 +169,52 @@ impl Run<'_> {
                     && self.watchers.is_empty()
                     && self.shells.is_empty()
                 {
-                    writeln!(s, "last")?;
+                    let (save, impact) = crate::actions::save_review(self.ws, &self.cfg, "stop")?;
+                    let effect = match impact {
+                        None => "No Stop checkpoint.".to_owned(),
+                        Some(impact) => {
+                            let mut text = format!(
+                                "Save Stop checkpoint. Expiring: {} ({} with conversations).",
+                                impact.next.expiring.len(),
+                                impact.next.expiring_sessions.len()
+                            );
+                            if impact.next.byte_budget.is_some() {
+                                text.push_str(" Byte limit may expire more.");
+                            }
+                            if impact.space.low() {
+                                text.push_str(" Low storage.");
+                            }
+                            text
+                        }
+                    };
+                    writeln!(s, "last {save}:{} {effect}", self.census()?.revision)?;
                 } else {
                     self.writer = None;
                     writeln!(s, "detach")?;
                 }
             }
-            "end" if answer == "last" => {
+            "end" => {
                 require!(
-                    self.pending.is_none() && self.watchers.is_empty() && self.shells.is_empty(),
+                    answer
+                        .split_once(':')
+                        .is_some_and(|(save, census)| [save, census]
+                            .iter()
+                            .all(|part| part.len() == 64
+                                && part.bytes().all(|b| b.is_ascii_hexdigit()))),
+                    "Invalid last-writer review"
+                );
+                require!(
+                    self.cfg.lifecycle.on_detach == "stop"
+                        && self.pending.is_none()
+                        && self.watchers.is_empty()
+                        && self.shells.is_empty(),
                     "occupancy changed"
                 );
-                return self.handle(s, "stop", bay_execution::resources::now_ms());
+                return self.handle(
+                    s,
+                    &format!("reviewed {answer} stop"),
+                    bay_execution::resources::now_ms(),
+                );
             }
             "grant" | "decline" => {
                 let p = self

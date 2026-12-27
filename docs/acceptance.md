@@ -6,6 +6,16 @@
 
 ## Development checks outside the frozen kit
 
+**D4/D2 · Last-writer Stop (Partial).** Linux debug
+`379387614ce75b584d66334717e887640a2da311957444818dc86f253c05d3d4`.
+`rust-console.py --stop-review` held an exclusive history lock, changed
+the retention queue during approval and admitted then disconnected a
+viewer. Each stale or unavailable review kept the writer. Fresh approval
+saved exactly one or zero Stop points according to policy. A failed FIFO
+capture could be retried after repair. `rust-entry-exit.py`, terminal,
+legacy approval and history lifecycle controls passed. Process PTYs only
+for last-writer approval; no VM detach claim.
+
 **D4 · Pasted detach key (Partial).** Linux debug
 `833a2288ff336fe4745e3cfd8f51eeff485d7980a448481abf12413055e3971f`.
 Eleven terminal tests, `rust-entry-exit.py` and `rust-console.py
