@@ -247,6 +247,10 @@ def exercise(bay, base):
         hold = held / 'transfer.hold'
         hold.write_text('test')
         assert terminals(held)['shutdown']['interrupted']
+        index = held / 'history/index'
+        before = index.read_bytes()
+        run('checkpoint', '--id', held.name, refused=True)
+        assert index.read_bytes() == before
         hold.unlink()
         terminal(held, b'exit\r')
         armed = terminals(held)['shutdown']

@@ -313,6 +313,10 @@ pub fn exchange_expiry(
 /// A byte budget can expire more points once the new objects are known.
 #[derive(serde::Serialize)]
 pub struct NextSave {
+    /// Bind interactive saves to the timeline without changing the serialized
+    /// settings approval used by interrupted legacy profile adoptions.
+    #[serde(skip)]
+    pub history_id: String,
     pub expiring: Vec<String>,
     /// Subset of expiring checkpoint IDs, never native conversation IDs.
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
@@ -357,6 +361,7 @@ fn next_save_in(
     let expiring_sessions = store.expiring_sessions(count, details)?;
     store.state.rolling.truncate(count);
     Ok(NextSave {
+        history_id: store.state.history_id,
         expiring: store.state.rolling,
         expiring_sessions,
         byte_budget: store.state.max_storage,

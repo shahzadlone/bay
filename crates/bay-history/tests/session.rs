@@ -253,6 +253,18 @@ fn exchange_forecast_distinguishes_before_save_and_conditional_release() -> Resu
 }
 
 #[test]
+fn an_identical_new_beginning_invalidates_outstanding_save_reviews() -> Result<()> {
+    let (_tmp, ws) = workspace()?;
+    let before = bay_history::next_save(&ws, Some(3))?;
+    bay_history::reset(&ws, None, &bay_history::review_reset(&ws, None)?)?;
+    let after = bay_history::next_save(&ws, Some(3))?;
+    assert!(before.expiring.is_empty() && after.expiring.is_empty());
+    assert_ne!(before.history_id, after.history_id);
+    assert_eq!(serde_json::to_value(before)?, serde_json::to_value(after)?);
+    Ok(())
+}
+
+#[test]
 fn save_review_identifies_only_rolling_conversations_lost_by_count() -> Result<()> {
     let (_tmp, ws) = workspace()?;
     let capture = |op| {

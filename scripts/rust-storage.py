@@ -117,7 +117,7 @@ def save_pressure(ws):
     cmd = ['/bay', 'checkpoint', '--label', 'pressure']
     refused = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, timeout=10)
     require(refused.returncode > 0 and b'--save-anyway' in refused.stderr and not refused.stdout, refused)
-    for answer in (b'n\n', b'y\n'):
+    for decision in ('cancel', 'stale', 'save'):
         master, slave = pty.openpty()
         try:
             os.write(master, b'y\n')
@@ -129,12 +129,18 @@ def save_pressure(ws):
                     remaining = deadline - time.monotonic()
                     require(remaining > 0 and select.select([master], [], [], remaining)[0], message)
                     message.extend(os.read(master, 4096))
-                os.write(master, answer)
+                if decision == 'stale':
+                    bay('checkpoint', '--save-anyway', '--label', 'concurrent')
+                    competing = bay('checkpoint', 'list')
+                os.write(master, b'n\n' if decision == 'cancel' else b'y\n')
                 output, _ = child.communicate(timeout=10)
                 while select.select([master], [], [], 0)[0]:
                     message.extend(os.read(master, 4096))
-                if answer == b'n\n':
+                if decision == 'cancel':
                     require(child.returncode > 0 and not output and bay('checkpoint', 'list') == initial, message)
+                elif decision == 'stale':
+                    require(child.returncode > 0 and not output and b'history or settings changed' in message
+                            and bay('checkpoint', 'list') == competing, message)
                 else:
                     require(child.returncode == 0 and message.count(b'Low checkpoint space') == 2, message)
                     bay('checkpoint', 'verify', output.decode().strip())

@@ -86,6 +86,15 @@ ttl_seconds = 300
         assert (stage / 'other').read_bytes() == b'keep'
         assert (stage / 'share/report').exists() != applied
     assert (incoming if applied else stage / 'share/report').read_bytes() == payload
+    if stage.exists():
+        hold = history.parent / 'transfer.hold'
+        hold.write_text('test')
+        checkpoint = [bay, 'checkpoint', '--id', receiver]
+        denied = subprocess.run(checkpoint, cwd=source, env=env, capture_output=True, timeout=10)
+        assert denied.returncode > 0 and stage.exists() and (history / 'capture').exists()
+        hold.unlink()
+        point = run(*checkpoint[1:])
+        assert read('checkpoint', 'list', '--id', receiver)[0]['id'] == point
     receipts = ('checkpoint', 'receipts', '--id', receiver)
     recovered = read(*receipts)
     assert len(recovered) == int(applied) and read(*receipts) == recovered

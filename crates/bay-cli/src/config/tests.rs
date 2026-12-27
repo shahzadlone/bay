@@ -17,6 +17,31 @@ fn preferences_for(kind: &str) -> String {
 }
 
 #[test]
+fn legacy_settings_approval_survives_a_retention_reduction_and_new_save_fences() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let (root, ws) = registry(&dir)?;
+    let text = preferences_for("shell");
+    let cfg = resolve(&root, &text, 1)?;
+    store::dir(&ws.join("project"))?;
+    bay_history::save(&ws, "origin", None, None)?;
+    let old_save = crate::actions::save_review(&ws, &cfg, "checkpoint")?.0;
+    let mut next = resolve(&root, &(text + "[checkpoints]\nretain=1\n"), 2)?;
+    next.defaults_sha256 = None;
+    let historical_queue = digest_source(r#"["origin",[],[]]"#);
+    let historical = format!(
+        r#"[{},{{"expiring":[],"byte_budget":null,"retention_sha256":"{}"}}]"#,
+        serde_json::to_string(&next)?,
+        historical_queue
+    );
+    let approval = || -> Result<String> { digest(&(&next, bay_history::next_save(&ws, Some(1))?)) };
+    assert_eq!(approval()?, digest_source(&historical));
+    bay_history::reset(&ws, None, &bay_history::review_reset(&ws, None)?)?;
+    assert_eq!(approval()?, digest_source(&historical));
+    assert!(crate::actions::check_save(&ws, &cfg, "checkpoint", &old_save).is_err());
+    Ok(())
+}
+
+#[test]
 fn legacy_locks_keep_their_approval_and_gain_encrypted_native_defaults() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let (root, ws) = registry(&dir)?;

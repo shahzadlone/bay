@@ -635,7 +635,7 @@ pub(crate) fn save_review(
     let next = bay_history::next_save(ws, cfg.checkpoints.limit())?;
     // Ordinary free-block fluctuations must not invalidate a review, but
     // crossing the warning threshold requires a fresh operator decision.
-    let hash = review_id(cfg, op, (&next, space.low()))?;
+    let hash = review_id(cfg, op, (&cfg.owner, &next.history_id, &next, space.low()))?;
     Ok((hash, Some(SaveImpact { next, space })))
 }
 
@@ -685,40 +685,57 @@ pub(crate) fn manual_save(
 ) -> Result<()> {
     use std::io::{self, IsTerminal};
     let path = ws.join("history");
-    let space = bay_history::capacity(&path)?;
-    space.check_write(1)?;
-    if space.low() && review.is_none() {
-        warn_space(&path, space);
-        if !approved {
-            require!(
-                io::stdin().is_terminal() && io::stderr().is_terminal(),
-                "checkpoint not saved; free space or pass --save-anyway before the label"
-            );
-            let reply = bay_terminal::approval(io::stderr(), "Save anyway? [y/N] ")?;
-            require!(matches!(reply.as_str(), "y" | "Y"), "checkpoint cancelled");
-        }
-    }
     let action = args.get(2).map_or_else(
         || "checkpoint".to_owned(),
         |label| format!("checkpoint {label}"),
     );
-    if matches!(runtime::state(ws).as_str(), "running" | "detached") {
-        let message = match review {
-            Some(hash) => format!("reviewed {hash} {action}"),
-            None if args.len() == 1 => "checkpoint ".into(),
-            None => action,
-        };
-        runtime::client(ws, cfg, &message)?;
-    } else if let Some(hash) = review {
-        let _guard = runtime::offline(ws)?;
-        let current = config::load(root, ws)?;
-        if current.workspace.exchange {
+    let active = matches!(runtime::state(ws).as_str(), "running" | "detached");
+    // Reconcile interrupted restores before reading the save queue. Do not
+    // hold the writer lock across an operator prompt.
+    let stopped = || {
+        let guard = runtime::transition(ws)?;
+        require!(
+            config::load(root, ws)? == *cfg,
+            "Workspace changed; review again"
+        );
+        if cfg.workspace.exchange {
             bay_reconcile::ensure_ready(ws)?;
         }
-        check_save(ws, &current, &action, hash)?;
-        checkpoint(ws, &current, &args[1..])?;
+        Ok::<_, Error>(guard)
+    };
+    let mut guard = if active { None } else { Some(stopped()?) };
+    let direct;
+    let hash = if let Some(hash) = review {
+        hash
     } else {
-        stopped(root, ws, args)?;
+        let (id, impact) = save_review(ws, cfg, &action)?;
+        direct = id;
+        if let Some(impact) = impact.filter(|impact| impact.space.low()) {
+            warn_space(&path, impact.space);
+            if !approved {
+                require!(
+                    io::stdin().is_terminal() && io::stderr().is_terminal(),
+                    "checkpoint not saved; free space or pass --save-anyway before the label"
+                );
+                drop(guard.take());
+                let reply = bay_terminal::approval(io::stderr(), "Save anyway? [y/N] ")?;
+                require!(matches!(reply.as_str(), "y" | "Y"), "checkpoint cancelled");
+            }
+        }
+        &direct
+    };
+    if active {
+        runtime::client(ws, cfg, &format!("reviewed {hash} {action}"))?;
+    } else {
+        let recheck = guard.is_none() || review.is_some();
+        let _guard = match guard {
+            Some(guard) => guard,
+            None => stopped()?,
+        };
+        if recheck {
+            check_save(ws, cfg, &action, hash)?;
+        }
+        checkpoint(ws, cfg, &args[1..])?;
     }
     after_save(&path);
     Ok(())

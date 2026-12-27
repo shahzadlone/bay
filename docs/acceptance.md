@@ -6,6 +6,17 @@
 
 ## Development checks outside the frozen kit
 
+**D5 · Manual checkpoint consent (Partial).** Debug host
+`d54787417b962b2ab7dc3d7c719a8414ff4913626f25490efe159a0c23283c22`:
+three history reviews, six focused Draft cases, legacy settings approval,
+history/CLI Clippy and Dylint passed. `scripts/rust-peer-crash.py` passed
+six Live/Draft cuts. Before and after exchange, custody holds left the
+stage untouched; a direct checkpoint after release recovered the right
+side and preserved a single reversible receipt. The storage and warm-save
+PTY cases passed on the preceding build; the final storage run stopped
+before admission (memory full avg10 1.12). No pressure override or claim
+of final-build PTY qualification.
+
 **D5 · Reset warning and receipt (Partial).** Linux debug `1318aaada441c3349fbbf142c7b7d27ef5556fe6a240219a0b45faebf24ccb20`. The isolated storage drill rejected a stale Reset approval when only projected file usage crossed the warning threshold. A 60×12 History PTY on low storage displayed both the warning and the signed change measured by `checkpoint usage`. The healthy `rust-palette.py` history reset, two focused Draft cases, storage recovery, CLI Clippy and Dylint passed. Retiring bytes do not fund staging.
 
 **D5 · Scoped file estimates (Partial).** Linux debug `40f30615828ba7866d20b2c2279673e66ca3f93f37be7afdd98808842e1f216c`. `rust-storage.py` held free space 32 KiB above the warning boundary. A 64 KiB new file projected 17 missing 4 KiB pages with framing and invalidated the healthy preview, without losing prior points. 13 focused history unit, 42 capture/hybrid/lifecycle/session and five Draft cases plus history/CLI Clippy and Dylint passed. Covered paired sharing, hard links, abandoned objects before and after recovery, missing deployment, packed vs chunked and unchanged addresses. This estimates file objects only, not encrypted session or metadata allocation.

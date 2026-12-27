@@ -3229,6 +3229,27 @@ fn profile_repair_does_not_export_excluded_private_edits() {
 }
 
 #[test]
+fn manual_checkpoint_cannot_settle_a_held_timeline() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let index = ws.join("history/index");
+    let before = fs::read(&index).unwrap();
+    let capture = ws.join("history/capture");
+    fs::write(&capture, "").unwrap();
+    for marker in ["transfer.hold", "updating"] {
+        let path = ws.join(marker);
+        std::os::unix::fs::symlink("missing", &path).unwrap();
+        f.bad(&["checkpoint", "--save-anyway", "--label", "held"]);
+        assert!(path.is_symlink() && capture.exists());
+        assert_eq!(fs::read(&index).unwrap(), before);
+        fs::remove_file(path).unwrap();
+    }
+    let saved = f.ok(&["checkpoint", "--label", "admitted"]);
+    assert_eq!(f.json(&["checkpoint", "list"])[0]["id"], saved);
+    assert!(!capture.exists());
+}
+
+#[test]
 fn held_settings_do_not_settle_history_or_activate_preferences() {
     let f = Fixture::new();
     let ws = f.enroll();

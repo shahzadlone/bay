@@ -671,7 +671,8 @@ pub(crate) fn client(ws: &Path, cfg: &Config, op: &str) -> Result<()> {
         }
         reply
     };
-    if stopping(op) || op.contains("checkpoint ") {
+    let action = reviewed(op).map_or(op, |(_, action)| action);
+    if stopping(op) || action == "checkpoint" || action.starts_with("checkpoint ") {
         let id = reply.strip_prefix("stopped · ").unwrap_or(&reply);
         if let Some(issue) = bay_history::list(ws)
             .ok()
@@ -1067,6 +1068,7 @@ impl Run<'_> {
                 self.writer(s)?;
             }
             _ if op.starts_with("checkpoint ") => {
+                require_custody(self.ws)?;
                 let label = &op["checkpoint ".len()..];
                 let point = self.capture("manual", (!label.is_empty()).then_some(label))?;
                 self.problem = None;
