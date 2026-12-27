@@ -4,6 +4,8 @@
 
 mod budget;
 mod disk;
+mod estimate;
+pub use estimate::FileEstimate;
 mod object;
 mod original;
 mod provenance;
@@ -678,6 +680,7 @@ pub fn pin(
 
 #[derive(serde::Serialize)]
 pub struct CaptureReview {
+    pub files: FileEstimate,
     history: String,
     project: Option<String>,
     host: Option<String>,
@@ -689,7 +692,21 @@ impl CaptureReview {
     // Portable tree hashes deliberately omit device and inode. A local
     // approval must also bind each selected directory, even for equal copies.
     fn new(store: &Store, project: Option<&Tree>, host: Option<&Tree>) -> Result<Self> {
+        let mut estimate = estimate::Counter::new(store)?;
+        Self::counted(store, project, host, &mut estimate)
+    }
+
+    fn counted(
+        store: &Store,
+        project: Option<&Tree>,
+        host: Option<&Tree>,
+        estimate: &mut estimate::Counter<'_>,
+    ) -> Result<Self> {
+        for tree in project.into_iter().chain(host) {
+            estimate.add(tree)?;
+        }
         Ok(Self {
+            files: estimate.files,
             history: disk::digest(&store.state)?,
             project: project.map(Tree::digest).transpose()?,
             host: host.map(Tree::digest).transpose()?,
@@ -745,15 +762,19 @@ pub fn review_reset(ws: &Path, host: Option<&Path>) -> Result<CaptureReview> {
 }
 
 fn review_capture(ws: &Path, store: &Store, host: Option<&Path>) -> Result<CaptureReview> {
-    let mut review = CaptureReview::new(
+    let mut estimate = estimate::Counter::new(store)?;
+    let mut review = CaptureReview::counted(
         store,
         Some(&Tree::scan(&original::project(ws)?, None)?),
         None,
+        &mut estimate,
     )?;
     if let Some(path) = host {
         let tree = Tree::scan(path, None)?;
         review.host = Some(tree.digest()?);
         review.host_root = Some(tree.root);
+        estimate.add(&tree)?;
+        review.files = estimate.files;
     }
     Ok(review)
 }

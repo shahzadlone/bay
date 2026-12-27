@@ -1617,11 +1617,7 @@ impl Store {
         Ok(())
     }
 
-    pub(crate) fn collect(&mut self) -> Result<()> {
-        check(
-            self.state.pending.is_none(),
-            "cannot collect during restore",
-        )?;
+    pub(crate) fn reachable(&self) -> Result<(HashSet<&str>, HashSet<String>)> {
         let mut manifests = HashSet::new();
         let mut objects = HashSet::new();
         for (index, digest) in self.retained() {
@@ -1634,6 +1630,15 @@ impl Store {
             manifests.insert(receipt.undo.as_str());
             objects.extend(tree.objects().map(str::to_owned));
         }
+        Ok((manifests, objects))
+    }
+
+    pub(crate) fn collect(&mut self) -> Result<()> {
+        check(
+            self.state.pending.is_none(),
+            "cannot collect during restore",
+        )?;
+        let (manifests, objects) = self.reachable()?;
         for dir in [&self.manifests, &self.objects] {
             for entry in fs::read_dir(dir)? {
                 let entry = entry?;

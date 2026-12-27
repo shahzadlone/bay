@@ -423,6 +423,25 @@ impl Content {
         })
     }
 
+    /// A file pack is one object even when several frames have the same hash.
+    pub(crate) fn file_objects(&self, layout: Deduplication) -> impl Iterator<Item = (&str, u64)> {
+        let packed = self.packed(layout);
+        let chunks = if packed { &[][..] } else { &self.chunks[..] };
+        packed
+            .then(|| (self.sha256.as_str(), self.pack_limit()))
+            .into_iter()
+            .chain(
+                chunks
+                    .iter()
+                    .map(|chunk| (chunk.sha256.as_str(), u64::from(chunk.len) + HEADER as u64)),
+            )
+    }
+
+    fn pack_limit(&self) -> u64 {
+        self.size
+            .saturating_add((self.chunks.len() as u64).saturating_mul(HEADER as u64))
+    }
+
     pub fn packed(&self, deduplication: Deduplication) -> bool {
         deduplication == Deduplication::File && self.size > MAX as u64
     }
@@ -438,8 +457,7 @@ impl Content {
             disk::valid_hash(&self.sha256),
             "invalid packed file address",
         )?;
-        let headers = (self.chunks.len() as u64).saturating_mul(HEADER as u64);
-        let pack = Frames::open(&dir.join(&self.sha256), self.size.saturating_add(headers))?;
+        let pack = Frames::open(&dir.join(&self.sha256), self.pack_limit())?;
         self.stream_chunks(dir, Space::Files, Some(pack), out)
     }
 

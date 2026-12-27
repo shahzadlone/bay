@@ -365,6 +365,23 @@ def warning_boundary():
     initial = bay('checkpoint', 'list')
     clear = json.loads(bay(*args, '-n'))
     require(not clear['storage']['low'], 'expected healthy history volume')
+    # Both readings stay healthy before the save. Only the projected missing
+    # object, rounded to whole tmpfs pages, crosses the warning boundary.
+    marker = source / 'projected'
+    marker.write_bytes(b'p' * 65536)
+    healthy = json.loads(bay(*args, '-n'))
+    require(not healthy['storage']['low'], healthy)
+    with tempfile.TemporaryFile(dir=root) as hold:
+        remaining = (256 << 20) + 32768
+        os.posix_fallocate(hold.fileno(), 0, healthy['storage']['available_bytes'] - remaining)
+        projected = json.loads(bay(*args, '-n'))
+        require(projected['storage']['available_bytes'] == remaining and projected['storage']['low']
+                and projected['capture']['files']['estimated_bytes'] == 17 * 4096, projected)
+        stale = subprocess.run(['/bay', *args, '--confirm', healthy['plan_id']], capture_output=True, timeout=10)
+        require(stale.returncode and b'review changed' in stale.stderr, stale)
+        require(bay('checkpoint', 'list') == initial, 'projected warning silently accepted')
+    marker.unlink()
+    clear = json.loads(bay(*args, '-n'))
     with console() as step, tempfile.TemporaryFile(dir=root) as hold:
         frame = step(b'c', b'Confirm checkpoint?')
         require(b'Low checkpoint space' not in frame, frame)

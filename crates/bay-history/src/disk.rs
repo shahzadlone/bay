@@ -136,10 +136,12 @@ impl Capacity {
         Ok(())
     }
 
+    pub(crate) fn rounded(self, bytes: u64) -> u128 {
+        u128::from(bytes.div_ceil(self.block)) * u128::from(self.block)
+    }
+
     fn check_bytes(self, bytes: u64) -> Result<()> {
-        let blocks = bytes.div_ceil(self.block);
-        let required =
-            u128::from(blocks) * u128::from(self.block) + u128::from(Self::WRITE_RESERVE_BYTES);
+        let required = self.rounded(bytes) + u128::from(Self::WRITE_RESERVE_BYTES);
         if u128::from(self.available_bytes) < required {
             return Err(Error::Space {
                 required,
@@ -208,6 +210,28 @@ impl Pack {
     pub fn finish(self, path: &Path) -> Result<()> {
         persist(self.0, path, false)
     }
+}
+
+#[test]
+fn projected_warning_uses_distinct_objects_and_whole_blocks() {
+    let estimate = crate::FileEstimate {
+        logical_bytes: 3,
+        estimated_bytes: 4096,
+        new_objects: 1,
+    };
+    let mut space = Capacity {
+        available_bytes: (256 << 20) + 4096,
+        available_inodes: Some(257),
+        block: 4096,
+    };
+    assert!(!estimate.low_after(space));
+    space.available_inodes = Some(256);
+    assert!(!space.low());
+    assert!(estimate.low_after(space));
+    space.available_inodes = None;
+    space.available_bytes -= 1;
+    assert!(!space.low());
+    assert!(estimate.low_after(space));
 }
 
 #[test]

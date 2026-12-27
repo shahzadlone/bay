@@ -689,6 +689,8 @@ For the same reviewed workspace capture without a conversation, use `bay checkpo
 
 **Before saving Host or Paired**, read `storage` and `retention` in the preview. `expiring` lists the rolling IDs the count limit would remove. A byte budget can remove more once the new data is known. Free bytes and inodes describe the host history store, not a guarantee that the capture fits. Confirming a low-space preview means **Save anyway**. Crossing the warning threshold invalidates the preview. A confirmation never overrides the hard reserve. Bay repeats the warning on stderr if space is still low after saving.
 
+**How much file data is new?** In `checkpoint create -n` read `capture.files`. `logical_bytes` counts regular file contents on each selected side, once per hard-linked file within a tree. `new_objects` excludes existing addresses and counts shared files or chunks once across both sides. `estimated_bytes` rounds each missing object to whole storage blocks, including frame headers and assuming no compression savings. `storage.low` warns if that estimate would cross the byte or inode threshold, even if current space looks healthy. It excludes manifests, indexes, conversation data, filesystem metadata and concurrent writes. An existing address is not proof that its contents verify. Capture still verifies the data before publication.
+
 **Save only the original.** Stop the exchange-enabled Draft and external writers. To preserve the authorized host project without capturing the private copy, review the path and use the plan ID from the first command:
 
 ```sh

@@ -7432,12 +7432,15 @@ fn paired_capture_keeps_divergent_trees_without_moving_protection() {
     let confirm =
         |p: &Value| f.run(&[&args[..], &["--confirm", p["plan_id"].as_str().unwrap()]].concat());
     let first = preview();
+    assert_eq!(first["capture"]["files"]["new_objects"], 0);
     fs::write(&host, "host only").unwrap();
     assert!(!confirm(&first).status.success());
     let second = preview();
     fs::write(&draft, "draft only").unwrap();
     assert!(!confirm(&second).status.success());
     let third = preview();
+    assert_eq!(third["capture"]["files"]["new_objects"], 2);
+    assert_eq!(third["capture"]["files"]["logical_bytes"], 19);
     let keep = f.ok(&["checkpoint", "--label", "keep"]);
     assert!(!confirm(&third).status.success());
     let pin = f.json(&["checkpoint", "pin", &keep, "-n"]);

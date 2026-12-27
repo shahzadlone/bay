@@ -548,6 +548,7 @@ impl<'a> Custody<'a> {
         let folder = ws.join("history");
         let space = bay_history::capacity(&folder)?;
         space.check_write(data.len() as u64)?;
+        let low = review.files.low_after(space);
         let checksum: [u8; 32] = Sha256::digest(&data).into();
         let hash = actions::review_id(
             cfg,
@@ -565,7 +566,7 @@ impl<'a> Custody<'a> {
                 checksum,
                 &self.key.stamp,
                 &retention,
-                space.low(),
+                low,
             ),
         )?;
         self.check()?;
@@ -579,7 +580,7 @@ impl<'a> Custody<'a> {
             return actions::output(
                 &json!({"plan_id":hash,"workspace":cfg.id,"scope":scope,"name":name,"host":host,"comparison":base,"capture":review,"retention":retention,"reset":retiring,
                 "session":{"adapter":kind,"id":id,"bytes":data.len(),"cwd":cwd,"inventory":bay_entry::snapshot_summary(&data)?},
-                "storage":{"low":space.low(),"available_bytes":space.available_bytes,"available_inodes":space.available_inodes},
+                "storage":{"low":low,"available_bytes":space.available_bytes,"available_inodes":space.available_inodes},
                 "effect":effect}),
             );
         };
@@ -599,7 +600,7 @@ impl<'a> Custody<'a> {
         );
         require!(snapshot()? == data, "conversation changed during capture");
         self.check()?;
-        if space.low() {
+        if low {
             actions::warn_space(&folder, space);
         }
         if reset {

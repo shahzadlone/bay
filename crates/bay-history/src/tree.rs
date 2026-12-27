@@ -888,16 +888,16 @@ impl Tree {
                 let Kind::File(content) = &entry.kind else {
                     return None;
                 };
-                let packed = content.packed(self.layout(name));
-                let chunks = if packed { &[][..] } else { &content.chunks[..] };
-                Some(
-                    packed
-                        .then_some(content.sha256.as_str())
-                        .into_iter()
-                        .chain(chunks.iter().map(|chunk| chunk.sha256.as_str())),
-                )
+                Some(content.file_objects(self.layout(name)).map(|(key, _)| key))
             })
             .flatten()
+    }
+
+    pub(crate) fn files(&self) -> impl Iterator<Item = &Content> {
+        self.entries.values().filter_map(|entry| match &entry.kind {
+            Kind::File(content) => Some(content),
+            _ => None,
+        })
     }
 
     pub fn verify(&self, objects: &Path) -> Result<()> {

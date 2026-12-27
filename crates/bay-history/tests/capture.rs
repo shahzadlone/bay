@@ -161,10 +161,13 @@ fn old_points_keep_unknown_provenance_and_new_points_retain_their_own_lock() -> 
     assert!(save(&ws, "manual", None, None).is_err());
     write(id, "process", "private-canary")?;
     assert!(save(&ws, "manual", None, None).is_err());
+    write(id, "microvm", &image)?;
+    let review = bay_history::review_reset(&ws, None)?;
     fs::remove_file(&path)?;
     assert!(save(&ws, "manual", None, None).is_err());
     let before = serde_json::to_vec(&list(&ws)?)?;
-    let review = bay_history::review_reset(&ws, None)?;
+    // Without a deployment the review cannot know the file storage layout.
+    assert!(bay_history::review_reset(&ws, None).is_err());
     assert!(bay_history::reset(&ws, None, &review).is_err());
     assert!(bay_history::reset_with_session(&ws, None, &review, "reset", b"sealed").is_err());
     assert_eq!(serde_json::to_vec(&list(&ws)?)?, before);

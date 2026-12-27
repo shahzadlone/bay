@@ -468,6 +468,7 @@ pub(crate) fn capture_review(
     let retention = bay_history::next_save(ws, cfg.checkpoints.limit())?;
     let space = bay_history::capacity(&path)?;
     space.check_write(1)?;
+    let low = review.files.low_after(space);
     // A warning changes the decision. Ordinary filesystem activity must not.
     let hash = review_id(
         cfg,
@@ -482,7 +483,7 @@ pub(crate) fn capture_review(
             with_session,
             digest,
             &retention,
-            space.low(),
+            low,
         ),
     )?;
     let Some(approval) = &opts.confirm else {
@@ -510,8 +511,8 @@ pub(crate) fn capture_review(
             "comparison_generation":generation, "base_sha256":base, "capture":review,
             "retention":retention,
             "storage":{"path":path, "available_bytes":space.available_bytes,
-                "available_inodes":space.available_inodes, "low":space.low(),
-                "warning":space.low().then_some("Low checkpoint space. Confirm only to save anyway. The hard reserve still applies.")},
+                "available_inodes":space.available_inodes, "low":low,
+                "warning":low.then_some("Low checkpoint space now or after estimated file writes. Confirm only to save anyway. The hard reserve still applies.")},
             "effect":if workspace && cfg.workspace.original().is_some() {
                 "Live: save the original host folder including ignored files and Git metadata. Retention applies. No full home, transfer or change of protection."
             } else if workspace {
@@ -527,7 +528,7 @@ pub(crate) fn capture_review(
         approval == &hash,
         "checkpoint capture review changed; preview again"
     );
-    if space.low() {
+    if low {
         warn_space(&path, space);
     }
     let operation = match &comparison {

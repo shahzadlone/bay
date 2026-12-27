@@ -103,6 +103,48 @@ fn automatic_sessions_share_objects_and_preserve_stop_replay_and_expiry() -> Res
 }
 
 #[test]
+fn scoped_estimates_share_new_data_and_follow_the_approved_layout() -> Result<()> {
+    let (tmp, ws) = workspace()?;
+    let host = tmp.path().join("host");
+    fs::create_dir(&host)?;
+    let path = ws.join("project/data");
+    let data = vec![42; 3 << 20];
+    fs::write(&path, &data)?;
+    fs::hard_link(&path, ws.join("project/alias"))?;
+    fs::write(host.join("data"), &data)?;
+    let pair = review_session(&ws, Some(&host))?;
+    assert_eq!(pair.files.logical_bytes, 2 * data.len() as u64);
+    assert_eq!(pair.files.new_objects, 1);
+    assert!(pair.files.estimated_bytes < data.len() as u64);
+    assert_eq!(
+        bay_history::review_host(&ws, &host, false)?
+            .files
+            .logical_bytes,
+        data.len() as u64
+    );
+    bay_history::save_host(&ws, &host, &pair, "shared", None, None)?;
+    let reused = review_session(&ws, Some(&host))?;
+    assert_eq!(reused.files.estimated_bytes, 0);
+    let lock = ws.join("bay.lock");
+    fs::write(
+        &lock,
+        format!(
+            "schema=1\nid='{}'\ngeneration=1\n[workspace]\nmode='copy'\n[barrier]\nkind='process'\n[checkpoints]\ndeduplication='file'\ncompression='off'\n",
+            ws.file_name().unwrap().to_str().unwrap()
+        ),
+    )?;
+    fs::set_permissions(lock, Permissions::from_mode(0o600))?;
+    let packed = review_session(&ws, Some(&host))?;
+    assert_eq!(packed.files.new_objects, 1);
+    assert!(packed.files.estimated_bytes > data.len() as u64);
+    bay_history::save_host(&ws, &host, &packed, "packed", None, None)?;
+    let reused = review_session(&ws, Some(&host))?;
+    assert_eq!(reused.files.new_objects, 0);
+    assert_eq!(reused.files.estimated_bytes, 0);
+    Ok(())
+}
+
+#[test]
 fn reviewed_paired_capture_promotion_and_reset_keep_their_coverage() -> Result<()> {
     let (tmp, ws) = workspace()?;
     let host = tmp.path().join("host");
@@ -317,6 +359,16 @@ fn stale_incomplete_or_conflicting_session_saves_cannot_publish() -> Result<()> 
     assert!(attempt(&host_only).is_err());
     fs::write(host.join("file"), "changed")?;
     assert!(attempt(&paired).is_err());
+    let marker = ws.join("history/capture");
+    assert!(marker.exists());
+    let before = review_session(&ws, Some(&host))?.files;
+    assert_eq!(before.new_objects, 1);
+    assert!(marker.exists(), "preview must not repair history");
+    bay_history::reconcile(&ws)?;
+    assert!(!marker.exists());
+    let after = review_session(&ws, Some(&host))?.files;
+    assert_eq!(before.estimated_bytes, after.estimated_bytes);
+    assert!(after.estimated_bytes >= 7);
     let review = review_session(&ws, None)?;
     let save_bytes = |review: &bay_history::CaptureReview, bytes: &[u8]| {
         save_session(&ws, None, review, "one", None, None, bytes)
