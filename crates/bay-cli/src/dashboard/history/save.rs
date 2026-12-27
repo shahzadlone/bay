@@ -140,6 +140,7 @@ pub(super) fn review(root: &Path, row: &Value, ws: &Path, named: bool) -> Result
         scope: scope.into(),
         name,
         files_only,
+        sealed: Vec::new(),
         quiesced: host.is_some(),
         dry_run: false,
         confirm: None,

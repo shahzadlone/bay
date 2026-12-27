@@ -9,7 +9,7 @@ pub use estimate::FileEstimate;
 mod object;
 mod original;
 mod provenance;
-pub use provenance::Provenance;
+pub use provenance::{Provenance, SealedRef};
 #[cfg(test)]
 mod publication;
 pub use original::{bind_original, check_live_extraction, check_original, original_directory};
@@ -807,6 +807,8 @@ pub fn pin(
 #[derive(serde::Serialize)]
 pub struct CaptureReview {
     pub files: FileEstimate,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    sealed: Vec<SealedRef>,
     history: String,
     project: Option<String>,
     host: Option<String>,
@@ -815,6 +817,16 @@ pub struct CaptureReview {
 }
 
 impl CaptureReview {
+    pub fn bind_sealed(&mut self, mut refs: Vec<SealedRef>) -> Result<()> {
+        refs.sort_unstable_by_key(|r| r.revision);
+        check(
+            self.project.is_some() && provenance::valid_refs(&refs),
+            "select up to 32 distinct sealed revisions for workspace or paired capture",
+        )?;
+        self.sealed = refs;
+        Ok(())
+    }
+
     // Portable tree hashes deliberately omit device and inode. A local
     // approval must also bind each selected directory, even for equal copies.
     fn new(store: &Store, project: Option<&Tree>, host: Option<&Tree>) -> Result<Self> {
@@ -834,6 +846,7 @@ impl CaptureReview {
         Ok(Self {
             files: estimate.files,
             history: disk::digest(&store.state)?,
+            sealed: Vec::new(),
             project: project.map(Tree::digest).transpose()?,
             host: host.map(Tree::digest).transpose()?,
             project_root: project.map(|t| t.root),

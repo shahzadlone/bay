@@ -4,6 +4,24 @@ use crate::{Error, Result, check, disk};
 use serde::{Deserialize, Serialize};
 use std::{io::ErrorKind, path::Path};
 
+/// Historical evidence, never an instruction to release or export an input.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SealedRef {
+    pub revision: uuid::Uuid,
+    pub ciphertext_sha256: String,
+}
+
+pub(crate) fn valid_refs(refs: &[SealedRef]) -> bool {
+    refs.len() <= 32
+        && refs
+            .windows(2)
+            .all(|pair| pair[0].revision < pair[1].revision)
+        && refs
+            .iter()
+            .all(|r| !r.revision.is_nil() && disk::valid_hash(&r.ciphertext_sha256))
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Provenance {
@@ -13,6 +31,8 @@ pub struct Provenance {
     pub image_sha256: Option<String>,
     pub profile_set_sha256: String,
     pub lock_sha256: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sealed: Vec<SealedRef>,
 }
 
 #[derive(Deserialize)]
@@ -40,6 +60,7 @@ struct Barrier {
 impl Provenance {
     pub(crate) fn valid(&self) -> bool {
         self.generation > 0
+            && valid_refs(&self.sealed)
             && disk::valid_hash(&self.profile_set_sha256)
             && disk::valid_hash(&self.lock_sha256)
             && matches!(self.mode.as_str(), "copy" | "original")
@@ -81,6 +102,7 @@ impl Provenance {
             image_sha256,
             profile_set_sha256: disk::digest(&lock.pins)?,
             lock_sha256: disk::hash(&bytes),
+            sealed: Vec::new(),
         };
         check(record.valid(), "unsupported checkpoint deployment metadata")?;
         Ok((Some(record), lock.checkpoints))

@@ -2534,6 +2534,30 @@ Preview checks metadata without reading the input. The path and public recipient
 
 Every capture creates a separate revision in `$BAY_HOME/sealed/UUID`. No reader or guest grant is created. Neither a checkpoint nor a workspace or group backup includes these records. `bay manifest`, migration previews and group backup reviews show how many revisions are `local_only`, `withdrawn` or `eligible_for_separate_export`. The last category still needs separate approval. Withdrawal changes `policy_sha256` and invalidates the review even though the encrypted bytes and `inventory_sha256` stay the same. Group inventory uses opaque dependency IDs. Trash and purge retain the separate records; export what you need **before** retiring the workspace. Keep recovery identities separately.
 
+**Remember which inputs went with a checkpoint.** Stop the Bay and select
+up to 32 distinct revision IDs from `bay sealed list`. Repeat `--sealed`
+for each. These are historical references, not file attachments.
+
+```sh
+bay checkpoint create --id api --scope workspace --sealed REVISION -n
+bay checkpoint create --id api --scope workspace --sealed REVISION --confirm PLAN
+bay sealed status --id api --point POINT
+```
+
+Compare `capture.sealed` with your records. Only revision IDs and
+ciphertext digests travel in history, not slot names, keys, permissions
+or ciphertext. Paired capture also accepts references. Host-only capture
+does not. `--files-only` excludes conversations, not explicitly requested
+references. Automatic checkpoints do not inherit selections. The first
+save with references upgrades the history index to version 7. Older
+controllers cannot open that history, even after Reset.
+
+History details show the IDs. Status checks local ciphertext, not the
+ability to decrypt or export. A missing revision does not block file
+recovery. Corrupt local records fail inspection; investigate with
+`bay sealed audit --inventory`. Restore never grants access, and withdrawal
+does not erase history. Back up eligible revisions separately.
+
 **Prove you still have the right key.** Stop the workspace. Use one native, unencrypted `age-keygen` identity (at most 16 KiB, same location and permission rules as capture) and a trusted, independently pinned `age` executable. No plugins, SSH keys or key bundles.
 
 ```sh

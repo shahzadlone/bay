@@ -120,6 +120,46 @@ fn changed_chunk_order_is_not_covered_by_a_matching_file_digest() -> Result<()> 
     Ok(())
 }
 
+#[test]
+fn sealed_selection_fences_legacy_writers_even_after_reset() -> Result<()> {
+    for (layout, previous) in [("chunked", 5), ("file", 6)] {
+        let tmp = tempfile::tempdir()?;
+        let id = Uuid::new_v4();
+        let ws = tmp.path().join(id.to_string());
+        disk::mkdir(&ws)?;
+        disk::mkdir(&ws.join("project"))?;
+        let lock = format!(
+            "schema=1\nid='{id}'\ngeneration=1\n[workspace]\nmode='copy'\n[barrier]\nkind='process'\n[checkpoints]\ndeduplication='{layout}'\n"
+        );
+        disk::write_file(&ws.join("bay.lock"), &[lock.as_bytes()], false)?;
+        crate::save(&ws, "origin", None, None)?;
+        assert_eq!(Store::read(&ws)?.state.version, previous);
+        let mut review = crate::review_session(&ws, None)?;
+        let refs: Vec<_> = (1..=33)
+            .map(|n| crate::SealedRef {
+                revision: Uuid::from_u128(n),
+                ciphertext_sha256: disk::hash(b"opaque"),
+            })
+            .collect();
+        assert!(review.bind_sealed(refs.clone()).is_err());
+        review.bind_sealed(refs[..32].to_vec())?;
+        let saved = crate::save_session(&ws, None, &review, "selected", None, None, b"session")?;
+        {
+            let mut store = Store::read(&ws)?;
+            assert_eq!(store.state.version, 7);
+            assert_eq!(
+                store.verified(&saved)?.provenance.unwrap().sealed,
+                refs[..32]
+            );
+            store.state.version = previous;
+            assert!(store.verified(&saved).is_err());
+        }
+        crate::reset(&ws, None, &crate::review_reset(&ws, None)?)?;
+        assert_eq!(Store::read(&ws)?.state.version, 7);
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 #[test]
 fn legacy_and_separated_sessions_coexist_through_expiry() -> Result<()> {
@@ -613,7 +653,7 @@ impl State {
 
     fn validate(&self, workspace: &str) -> Result<()> {
         check(
-            matches!(self.version, 1..=6)
+            matches!(self.version, 1..=7)
                 && self.workspace == workspace
                 && Uuid::parse_str(&self.history_id).is_ok(),
             "wrong history version or workspace identity",
@@ -1137,9 +1177,12 @@ impl Store {
                 }
                 _ => false,
             }) && event.session.is_none_or(|v| v == m.session.is_some())
-                && m.provenance
-                    .as_ref()
-                    .is_none_or(|p| self.state.version >= 5 && p.valid())
+                && m.provenance.as_ref().is_none_or(|p| {
+                    self.state.version >= 5
+                        && p.valid()
+                        && (p.sealed.is_empty()
+                            || (self.state.version >= 7 && m.tree.is_some() && m.cause == "manual"))
+                })
                 && m.session.as_ref().is_none_or(|session| {
                     (1..=crate::MAX_SESSION_BYTES as u64).contains(&session.size)
                 })
@@ -1329,9 +1372,12 @@ impl Store {
     }
 
     fn stage_event(&mut self, mut m: Manifest, capture: SessionCapture<'_>) -> Result<()> {
-        if m.provenance.is_some() {
+        if let Some(record) = &m.provenance {
             // Fence old index-only writers before publishing an extended manifest.
-            self.state.version = self.state.version.max(5);
+            self.state.version =
+                self.state
+                    .version
+                    .max(if record.sealed.is_empty() { 5 } else { 7 });
             for tree in m.trees() {
                 self.fence_layout(tree);
             }
@@ -1419,6 +1465,10 @@ impl Store {
                         && m.tree.is_none() == host_only
                         && m.host.is_some() == host.is_some()
                         && session.matches(&m)
+                        && m.provenance
+                            .as_ref()
+                            .map_or(&[][..], |p| p.sealed.as_slice())
+                            == review.map_or(&[][..], |r| r.sealed.as_slice())
                         && review.is_none_or(|r| {
                             m.tree_sha256 == r.project
                                 && m.host_sha256 == r.host
@@ -1442,7 +1492,17 @@ impl Store {
         if let Some(review) = review {
             review.check_directories(&self.ws, host)?;
         }
-        let (provenance, encoding) = self.deployment()?;
+        let (mut provenance, encoding) = self.deployment()?;
+        if let Some(r) = review.filter(|r| !r.sealed.is_empty()) {
+            check(
+                cause == "manual" && !host_only,
+                "sealed references require manual workspace capture",
+            )?;
+            let record = provenance.as_mut().ok_or(Error::Invalid(
+                "sealed references require a deployment lock",
+            ))?;
+            record.sealed.clone_from(&r.sealed);
+        }
         let last = if cause == "timer" {
             self.latest_workspace()?
         } else {

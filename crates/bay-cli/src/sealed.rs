@@ -133,6 +133,52 @@ fn policy_records(root: &Path, id: Uuid) -> Result<Vec<Revision>> {
     Ok(rows)
 }
 
+pub(crate) fn references(
+    root: &Path,
+    id: Uuid,
+    selected: &[Uuid],
+) -> Result<Vec<bay_history::SealedRef>> {
+    require!(selected.len() <= 32, "select at most 32 sealed revisions");
+    let records = policy_records(root, id)?;
+    selected
+        .iter()
+        .map(|revision| {
+            let row = records
+                .iter()
+                .find(|r| r.receipt.revision == *revision)
+                .ok_or_else(|| {
+                    Error::Refused("sealed revision unavailable for this workspace".into())
+                })?;
+            Ok(bay_history::SealedRef {
+                revision: *revision,
+                ciphertext_sha256: row.receipt.ciphertext_sha256.clone(),
+            })
+        })
+        .collect()
+}
+
+fn point_status(root: &Path, ws: &Path, id: Uuid, point: &str) -> Result<()> {
+    let saved = bay_history::retained_point(ws, point)?;
+    let refs = saved.provenance.map(|p| p.sealed).unwrap_or_default();
+    let rows = if refs.is_empty() {
+        Vec::new()
+    } else {
+        receipts(root, id)?
+    };
+    let status: Vec<_> = refs
+        .iter()
+        .map(|r| {
+            let state = match rows.iter().find(|row| row.receipt.revision == r.revision) {
+                None => "missing",
+                Some(row) if row.receipt.ciphertext_sha256 == r.ciphertext_sha256 => "present",
+                Some(_) => "mismatch",
+            };
+            json!({"revision":r.revision,"ciphertext":state})
+        })
+        .collect();
+    actions::output(&json!({"point":saved.id,"references":status}))
+}
+
 // The ciphertext stays byte-identical on withdrawal. Commit separately
 // to the host's current export decisions without listing private slot names.
 pub(crate) fn coverage(root: &Path, id: Uuid) -> Result<serde_json::Value> {
@@ -326,6 +372,7 @@ pub(crate) fn run(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
     let cfg = config::load(root, ws)?;
     match args.get(1).map(String::as_str) {
         Some("list") if args.len() == 2 => actions::output(&policy_records(root, cfg.id)?),
+        Some("status") if args.len()==4 && args[2]=="--point" =>point_status(root,ws,cfg.id,&args[3]),
         Some("audit") => audit::inspect(root, cfg.id, &args[2..]),
         Some("export") => export::run(root, &registry, &cfg, &args[1..]),
         Some("withdraw") => export::withdraw(root, &cfg, &args[1..]),
@@ -337,7 +384,7 @@ pub(crate) fn run(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
             capture(root, &registry, &cfg, opts)
         }
         _ => Err(Error::Refused(
-            "expected sealed capture, list, audit, verify, validate, export or withdraw".into(),
+            "expected sealed capture, list, status --point ID, audit, verify, validate, export or withdraw".into(),
         )),
     }
 }

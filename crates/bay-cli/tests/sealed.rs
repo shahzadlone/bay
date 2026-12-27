@@ -324,12 +324,58 @@ fn native_age_inventory_detects_missing_publication_without_replaying_unknowns()
     assert!(lab.capture(&lab.input, Some(&lab.plan())).status.success());
     let revision = lab.list()[0]["revision"].clone();
     let original = lab.audit();
+    let rev = revision.as_str().unwrap();
+    let create = [
+        "checkpoint",
+        "create",
+        "--id",
+        &lab.id,
+        "--scope",
+        "workspace",
+        "--sealed",
+        rev,
+    ];
+    let preview = lab.ok(&[&create[..], &["-n"]].concat());
+    assert!(!preview.contains("schema") && !preview.contains("recipient_sha256"));
+    let plan: Value = serde_json::from_str(&preview).unwrap();
+    let confirmation = ["--confirm", plan["plan_id"].as_str().unwrap()];
+    assert!(
+        !lab.run(&[&create[..6], &confirmation].concat())
+            .status
+            .success()
+    );
+    assert!(
+        !lab.run(&[&create[..], &["--sealed", rev, "-n"]].concat())
+            .status
+            .success()
+    );
+    let point = lab.ok(&[&create[..], &confirmation].concat());
+    let status = || -> Value {
+        serde_json::from_str(&lab.ok(&["sealed", "status", "--point", &point, "--id", &lab.id]))
+            .unwrap()
+    };
+    assert_eq!(
+        status()["references"],
+        serde_json::json!([{"revision":rev,"ciphertext":"present"}])
+    );
+    let saved: Value =
+        serde_json::from_str(&lab.ok(&["checkpoint", "list", "--point", &point, "--id", &lab.id]))
+            .unwrap();
+    assert_eq!(saved[0]["provenance"]["sealed"], plan["capture"]["sealed"]);
+    let digest = lab.list()[0]["ciphertext_sha256"].clone();
+    assert_eq!(
+        saved[0]["provenance"]["sealed"][0]["ciphertext_sha256"],
+        digest
+    );
     let report = lab.inventory();
     assert_eq!(report["completed_retained"], 1);
     let dir = lab.root.join("sealed").join(&lab.id);
     let withheld = lab.dir.path().join("withheld");
     fs::rename(&dir, &withheld).unwrap();
     let missing = lab.inventory();
+    assert_eq!(status()["references"][0]["ciphertext"], "missing");
+    lab.ok(&["checkpoint", "verify", &point, "--id", &lab.id]);
+    assert!(!lab.run(&[&create[..], &["-n"]].concat()).status.success());
     assert_eq!(missing["completed_missing"], serde_json::json!([revision]));
     assert_eq!(missing["retained"], 0);
     for args in [

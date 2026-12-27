@@ -529,6 +529,8 @@ pub(crate) struct CaptureOptions {
     pub quiesced: bool,
     #[arg(long)]
     pub files_only: bool,
+    #[arg(long)]
+    pub sealed: Vec<uuid::Uuid>,
     #[arg(short = 'n', long, conflicts_with = "confirm")]
     pub dry_run: bool,
     #[arg(long)]
@@ -591,10 +593,14 @@ pub(crate) fn capture_review(
     let generation = comparison.as_ref().map(|(_, generation, _)| *generation);
     let base = comparison.as_ref().map(|(_, _, base)| base);
     let path = ws.join("history");
-    let review = match host {
+    let mut review = match host {
         Some(host) => bay_history::review_host(ws, host, paired)?,
         None => bay_history::review_session(ws, None)?,
     };
+    if !opts.sealed.is_empty() {
+        let root = ws.parent().unwrap().parent().unwrap();
+        review.bind_sealed(crate::sealed::references(root, cfg.id, &opts.sealed)?)?;
+    }
     let with_session = (workspace || paired)
         && !opts.files_only
         && cfg.checkpoints.include_session

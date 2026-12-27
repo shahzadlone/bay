@@ -590,6 +590,14 @@ fn inspect(p: &Point, mut summary: String) -> Result<()> {
             record.barrier, record.generation
         )
         .unwrap();
+        for input in &record.sealed {
+            writeln!(
+                summary,
+                "Sealed revision: {} (reference only)",
+                input.revision
+            )
+            .unwrap();
+        }
         if let Some(image) = &record.image_sha256 {
             writeln!(summary, "Image SHA-256: {image}").unwrap();
         }
