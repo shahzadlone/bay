@@ -652,6 +652,9 @@ impl Stage {
         }
         let verified = if present == plan.size {
             self.verify_complete(plan, args, key)?;
+            if !self.published {
+                plan.out.require_new()?;
+            }
             present
         } else {
             // Torn tails are not a complete authenticated object. Re-read
@@ -713,11 +716,10 @@ impl Stage {
         key: &[u8; 32],
         present: u64,
     ) -> Result<Progress> {
-        let progress = if self.published {
-            Progress::new(plan.id, plan.size, plan.size, plan.size)
-        } else {
-            self.copy(plan, args, present)?
-        };
+        if self.published {
+            return self.observe(plan, args, key);
+        }
+        let progress = self.copy(plan, args, present)?;
         if progress.missing_bytes == 0 {
             self.finish(plan, args, key)?;
         } else {
@@ -733,16 +735,18 @@ impl Stage {
 
     fn finish(mut self, plan: &Plan, args: &Args, key: &[u8; 32]) -> Result<()> {
         self.verify_complete(plan, args, key)?;
-        if !self.published {
-            sys::renameat_with(
-                &self.dir,
-                PAYLOAD,
-                CWD,
-                plan.out.path(),
-                RenameFlags::NOREPLACE,
-            )?;
-        }
-        self.sync_publication(plan)
+        sys::renameat_with(
+            &self.dir,
+            PAYLOAD,
+            CWD,
+            plan.out.path(),
+            RenameFlags::NOREPLACE,
+        )?;
+        self.published = true;
+        // Rename changes ctime, so metadata cannot prove the first published
+        // generation still contains the bytes authenticated before rename.
+        self.sync_publication(plan)?;
+        self.verify_complete(plan, args, key)
     }
 
     fn sync_publication(&self, plan: &Plan) -> Result<()> {

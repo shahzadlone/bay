@@ -13,11 +13,12 @@ import tomllib
 import uuid
 
 
-def interrupt(base, env, command, leaf, *, workspace_marker=None, publication=None, move_backup=False):
+def interrupt(base, env, command, leaf, *, workspace_marker=None, publication=None, move_backup=False,
+              damage_copy=False):
     # Stop at syscall return. rename uses RSI for the destination; renameat
     # and renameat2 use R10. Match a named commit, never a guessed call count.
     script = base / 'cut.gdb'
-    refused = 'if $_exitcode == 1\nquit 0\nend' if move_backup else ''
+    refused = 'if $_exitcode == 1\nquit 0\nend' if move_backup or damage_copy else ''
     script.write_text(f'''set confirm off
 set disable-randomization off
 set language c
@@ -48,11 +49,16 @@ if matched and publication:
     if matched and prefix:
         with open(name[:-1], "rb") as fp:
             matched = fp.read(len(prefix)) == prefix
+if matched and {damage_copy!r}:
+    with open('damaged-copy', 'r+b') as fp:
+        byte = fp.read(1)
+        fp.seek(0)
+        fp.write(bytes([byte[0] ^ 1]))
 gdb.set_convenience_variable("matched", int(matched))
   end
   if $matched
     echo completed publication\\n
-    {"python import os; os.rename('previous', 'displaced')" if move_backup else "kill"}
+    {"python import os; os.rename('previous', 'displaced')" if move_backup else "continue" if damage_copy else "kill"}
     {"continue" if move_backup else "quit 0"}
   end
 end
@@ -66,6 +72,8 @@ quit 1
                              '--args', *command], cwd=base, env=env, capture_output=True,
                             text=True, timeout=20)
     expected = 'sealed input changed' in result.stderr if move_backup else 'killed' in result.stdout
+    if damage_copy:
+        expected = 'verified_bytes' not in result.stdout and 'bay:' in result.stderr
     if result.returncode or 'completed publication' not in result.stdout or not expected:
         raise RuntimeError((leaf, result.stdout, result.stderr))
 
@@ -353,7 +361,7 @@ def transfer_sync_cut(bay, base):
     ceiling = [*resume, '--through-chunk', '2']
     script = base / 'sync.gdb'
 
-    def interrupt_sync(command, target=None, move=False):
+    def interrupt_sync(command, target=None, move=False, collide=False):
         # Kill on syscall entry. For replay, fail the sync without flushing
         # the real descriptor; require an error and no progress response.
         commands = ("""catch syscall fdatasync
@@ -371,11 +379,14 @@ path = os.readlink('/proc/%s/fd/%s' % (gdb.selected_inferior().pid, fd))
 matched = path == {str(target)!r}
 if matched and {move!r}:
     os.rename(path, 'displaced-journal')
+if matched and {collide!r}:
+    with open('destination', 'xb') as output:
+        output.write(b'unrelated')
 gdb.set_convenience_variable('matched', int(matched))
   end
   if $matched
     echo interrupted sync\\n
-    if {int(not move)}
+    if {int(not move and not collide)}
       set $rdi=-1
     end
   end
@@ -417,11 +428,31 @@ quit 1""")
         assert not (base / 'destination').exists()
     retry = json.loads(run(*ceiling))
     assert retry['verified_chunks'] == 2 and not retry['copied_bytes']
+    with payload.open('ab') as tail:
+        tail.write(archive[2 << 20:])
+    interrupt_sync([*resume, '--inspect'], payload, collide=True)
+    destination = base / 'destination'
+    assert destination.read_bytes() == b'unrelated' and payload.read_bytes() == archive
+    destination.unlink()
+    assert json.loads(run(*resume, '--inspect'))['phase'] == 'staged'
+    # Publication succeeds, but the receipt disappears during its final
+    # directory sync. Both first completion and replay must withhold success.
+    for _ in range(2):
+        interrupt_sync(resume, payload.parent, move=True)
+        assert destination.read_bytes() == archive and not payload.parent.exists()
+        (base / 'displaced-journal').rename(payload.parent)
     assert json.loads(run(*resume))['phase'] == 'complete'
     interrupt_sync([*resume, '--inspect'], base)
     interrupt_sync([*resume, '--inspect'], payload.parent)
     assert json.loads(run(*resume, '--inspect'))['phase'] == 'complete'
     assert (base / 'destination').read_bytes() == archive
+
+    damaged = [*args]
+    damaged[damaged.index('destination')] = 'damaged-copy'
+    interrupt(base, env, [bay, *damaged], 'damaged-copy', damage_copy=True)
+    stored = (base / 'damaged-copy').read_bytes()
+    assert stored[0] == archive[0] ^ 1 and stored[1:] == archive[1:]
+    assert (base / 'archive').read_bytes() == archive
 
 
 def transfer_cut(bay, base, change):

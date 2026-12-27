@@ -6,6 +6,16 @@
 
 ## Development checks outside the frozen kit
 
+**R1 · Verify after archive publication (Partial).** Linux x86-64 debug
+`a55ea4809005c49e6eb79cd08b96ce00077c6d1891df2b4ef80f166cd7e1cc5c`.
+21 transfer tests, three adapter tests and `rust-settings-crash.py
+--transfer` passed. A collision during a staged inspection preserved
+both files. Moving the journal at final sync withheld completion on
+publication and replay; restoring it allowed verification. A same-length
+byte change at rename return also withheld success. The source remained
+intact. New publication reads the whole archive again after both syncs.
+This is not evidence of physical power-loss durability.
+
 **X4 · Pre-dispatch heartbeat (Partial).** Linux placement lab
 `a0d129a532d6beb9250816679290fcf487547c1c72b319e27c3c6c0710add089`.
 Nine tests, build, Clippy and Dylint passed. The guarded
