@@ -43,6 +43,21 @@ impl Report {
         matches!(self.kind.as_str(), "git" | "github").then_some(self.dirty != 0)
     }
 
+    /// Only an observed non-repository or a clean, even tracked checkout
+    /// can be skipped. No local comparison proves a remote ref is current.
+    pub fn needs_review(&self) -> bool {
+        if matches!(self.source.as_str(), "cached" | "enrollment") {
+            return true;
+        }
+        match self.kind.as_str() {
+            "none" => false,
+            "git" | "github" => {
+                self.tracking != "tracked" || self.dirty != 0 || self.ahead != 0 || self.behind != 0
+            }
+            _ => true,
+        }
+    }
+
     pub fn label(&self) -> String {
         if self.source == "enrollment" {
             return "GitHub seed · status unknown".into();

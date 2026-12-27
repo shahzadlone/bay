@@ -20,6 +20,7 @@ H / F   Open or focus the registered pane. Choose one trusted target with --herd
 z   Show Resources. Space freezes only this view, not the workload.
 /   Search names, IDs and entry types. Enter keeps the filter. Esc cancels editing.
 f   Cycle running, detached, stopped, attention, retired and all.
+D   Next Git review in filtered rows. Uses last local checks; includes unknown. R rechecks all.
 Z   List quarantined Bays and pending purge cleanup. Read only.
 I   Import one encrypted backup as a stopped offline Draft. Requires a trusted SHA-256.
 m   Cycle Draft, Live and all. v cycles barriers. Filters combine with search.
@@ -214,7 +215,9 @@ fn plan(root: &Path, row: &Value, route_help: &str) -> Result<(String, Option<St
     }
     let (review, migration) = preferences(root, &ws, &cfg);
     if migration == Some(true) {
-        next.push_str("\nBarrier change not applied. Inspect with bay config explain barrier --id ");
+        next.push_str(
+            "\nBarrier change not applied. Inspect with bay config explain barrier --id ",
+        );
         next.push_str(text(row, "id"));
     }
     let terminal = occupancy(&ws, &cfg, &phase);

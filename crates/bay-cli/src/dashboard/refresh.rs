@@ -1,4 +1,4 @@
-use super::{Observation, Selection, git_observation, rows, text};
+use super::{GitProbe, Selection, git_label, git_report, needs_review, rows, text};
 use crate::{Error, Result};
 use crossterm::event::{self, Event};
 use serde_json::Value;
@@ -23,6 +23,7 @@ struct GitObservation {
     label: String,
     at: Option<String>,
     previous: bool,
+    review: bool,
 }
 
 // The registry format distinguishes native and legacy IDs.
@@ -48,7 +49,7 @@ fn order(a: &Value, b: &Value) -> std::cmp::Ordering {
 impl Inventory {
     pub fn read(root: &Path) -> Result<Self> {
         let observed = Instant::now();
-        let mut items = rows(root, true, false, true, false)?;
+        let mut items = rows(root, true, GitProbe::Skip, true, false)?;
         items.sort_unstable_by(order);
         Ok(Self {
             git: (0..items.len()).map(|_| None).collect(),
@@ -96,6 +97,11 @@ impl Inventory {
         *self = next;
     }
 
+    pub fn git_review(&self, index: usize) -> bool {
+        // Unchecked, unavailable and legacy guest rows have no native sample.
+        self.git[index].as_ref().is_none_or(|git| git.review)
+    }
+
     pub fn label(&self, index: usize) -> &str {
         self.items[index]["git"]
             .as_str()
@@ -126,7 +132,7 @@ impl Inventory {
 
 enum Update {
     Inventory(Result<Inventory>),
-    Git(usize, Observation),
+    Git(usize, GitObservation),
 }
 
 // One outstanding read, never a backlog of ticks or focus events. Joining the
@@ -185,13 +191,7 @@ impl<'scope, 'env> Monitor<'scope, 'env> {
                 return Ok(());
             }
             match self.finish()? {
-                Update::Git(i, (label, at)) => {
-                    inventory.git[i] = Some(GitObservation {
-                        label,
-                        at,
-                        previous: false,
-                    });
-                }
+                Update::Git(i, git) => inventory.git[i] = Some(git),
                 Update::Inventory(result) => {
                     // A read started before losing focus can't satisfy the return.
                     if self.next.is_none() {
@@ -239,10 +239,22 @@ impl<'scope, 'env> Monitor<'scope, 'env> {
                 });
             if let Some(i) = index {
                 let items = Arc::clone(&inventory.items);
-                self.task = Some(
-                    self.scope
-                        .spawn(move || Update::Git(i, git_observation(root, &items[i]))),
-                );
+                self.task = Some(self.scope.spawn(move || {
+                    let result = git_report(root, &items[i]);
+                    let review = needs_review(&result);
+                    let (label, at) = result
+                        .map(git_label)
+                        .unwrap_or_else(|_| ("unknown".into(), None));
+                    Update::Git(
+                        i,
+                        GitObservation {
+                            label,
+                            at,
+                            previous: false,
+                            review,
+                        },
+                    )
+                }));
             }
         }
         Ok(())

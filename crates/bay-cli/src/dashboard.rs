@@ -283,11 +283,24 @@ fn preferences(root: &Path, ws: &Path, cfg: &Config) -> (&'static str, Option<bo
     }
 }
 
-fn rows(root: &Path, live: bool, git: bool, interactive: bool, json: bool) -> Result<Vec<Value>> {
+#[derive(Clone, Copy, PartialEq)]
+enum GitProbe {
+    Skip,
+    All,
+    Review,
+}
+
+fn rows(
+    root: &Path,
+    live: bool,
+    git: GitProbe,
+    interactive: bool,
+    json: bool,
+) -> Result<Vec<Value>> {
     let mut items = Vec::new();
     for record in bay_core::list(root)? {
         let mut value = serde_json::to_value(&record)?;
-        if git || interactive {
+        if git != GitProbe::Skip || interactive {
             let observation = bay_core::git::last_report(root, &record)
                 .map(bay_core::git::Report::into_observation)
                 .unwrap_or_else(|_| ("Git status unknown".into(), None));
@@ -317,8 +330,11 @@ fn rows(root: &Path, live: bool, git: bool, interactive: bool, json: bool) -> Re
             value["exchange"] = cfg.workspace.exchange.into();
             value["owner"] = cfg.owner.into();
         }
-        if git {
-            annotate_local_git(root, &mut value, json)?;
+        if git != GitProbe::Skip {
+            let review = annotate_local_git(root, &mut value, json)?;
+            if git == GitProbe::Review && !review {
+                continue;
+            }
         }
         items.push(value);
     }
@@ -359,25 +375,6 @@ fn line(row: &Value) -> String {
     )
 }
 
-// Only suppress a row on positive evidence from the current local probe.
-// Legacy observations can describe a different, earlier guest checkout.
-fn needs_git_review(row: &Value) -> bool {
-    let report = &row["git_report"];
-    if row["version"] != 2 || report["source"] != "local" {
-        return true;
-    }
-    match text(report, "kind") {
-        "none" => false,
-        "git" | "github" => {
-            report["tracking"] != "tracked"
-                || report["dirty"] != 0
-                || report["ahead"] != 0
-                || report["behind"] != 0
-        }
-        _ => true,
-    }
-}
-
 pub(crate) fn list(root: &Path, args: &[String]) -> Result<()> {
     require!(
         args.iter().all(|v| matches!(
@@ -387,17 +384,19 @@ pub(crate) fn list(root: &Path, args: &[String]) -> Result<()> {
         "list [--json] [--runtime] [--git | --git-review]"
     );
     let json = args.iter().any(|s| s == "--json");
-    let review = args.iter().any(|s| s == "--git-review");
-    let git = review || args.iter().any(|s| s == "--git");
-    if json && !git && store::workspaces(root)?.is_empty() {
+    let git = if args.iter().any(|s| s == "--git-review") {
+        GitProbe::Review
+    } else if args.iter().any(|s| s == "--git") {
+        GitProbe::All
+    } else {
+        GitProbe::Skip
+    };
+    if json && git == GitProbe::Skip && store::workspaces(root)?.is_empty() {
         println!("{}", serde_json::to_string(&bay_core::list(root)?)?);
         return Ok(());
     }
-    let live = !json || git || args.iter().any(|s| s == "--runtime");
-    let mut items = rows(root, live, git, false, json || review)?;
-    if review {
-        items.retain(needs_git_review);
-    }
+    let live = !json || git != GitProbe::Skip || args.iter().any(|s| s == "--runtime");
+    let items = rows(root, live, git, false, json)?;
     if json {
         println!("{}", serde_json::to_string(&items)?);
     } else {
@@ -492,8 +491,9 @@ fn local_git(report: &bay_core::git::Report) -> Result<Value> {
     Ok(value)
 }
 
-fn annotate_local_git(root: &Path, row: &mut Value, json: bool) -> Result<()> {
+fn annotate_local_git(root: &Path, row: &mut Value, json: bool) -> Result<bool> {
     let result = git_report(root, row);
+    let review = needs_review(&result);
     if json {
         row["git_report"] = match &result {
             Ok(Some(report)) => local_git(report)?,
@@ -506,7 +506,11 @@ fn annotate_local_git(root: &Path, row: &mut Value, json: bool) -> Result<()> {
             .map(git_label)
             .unwrap_or_else(|_| ("unknown".into(), None)),
     );
-    Ok(())
+    Ok(review)
+}
+
+fn needs_review(result: &Result<Option<bay_core::git::Report>>) -> bool {
+    !matches!(result, Ok(Some(report)) if !report.needs_review())
 }
 
 // Don't hold a writer lease over a slow Git command. Sample the checkout
@@ -1243,6 +1247,7 @@ fn choose(
     let mut pending: Option<&'static str> = None;
     let mut effect = String::new();
     let mut clients = false;
+    const NO_GIT_REVIEW: &str = "No Git review matches in last observations · R rechecks all";
     let mut prior_search: Option<PriorSearch> = None;
     loop {
         if pending.is_none() {
@@ -1256,6 +1261,9 @@ fn choose(
             selection.save_review = None;
         }
         selection.results(items, &mut filtered);
+        if notice == NO_GIT_REVIEW && filtered.iter().any(|hit| inventory.git_review(hit.index)) {
+            notice.clear();
+        }
         let pos = filtered
             .iter()
             .position(|hit| Some(hit.index) == selection.index);
@@ -1377,6 +1385,22 @@ fn choose(
                     .to_string();
                 details::pager("Last notice", &text)?;
                 continue;
+            }
+            KeyCode::Char('D')
+                if (key.modifiers - event::KeyModifiers::SHIFT).is_empty()
+                    && inventory.warning().is_none() =>
+            {
+                let start = pos.map_or(0, |p| p + 1);
+                let next = filtered[start..]
+                    .iter()
+                    .chain(&filtered[..start])
+                    .find(|hit| inventory.git_review(hit.index));
+                if let Some(hit) = next {
+                    selection.index = Some(hit.index);
+                    *notice = "Git review · includes unchecked and unknown · R rechecks all".into();
+                } else {
+                    *notice = NO_GIT_REVIEW.into();
+                }
             }
             KeyCode::Char('/') => {
                 let identity = selected.map(|row| (row["id"].clone(), row["owner"].clone()));

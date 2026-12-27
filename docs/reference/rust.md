@@ -201,6 +201,14 @@ rows. Unknown results, guest custody and legacy rows stay visible even if
 a cached label says clean. An empty list says nothing about remote changes
 since the last fetch. `--json` keeps the normal row format.
 
+In **`bay -i`**, press **D** (Next Git review) to jump through the
+current search and filters, wrapping at the end. This uses each row's
+last local observation, including rows marked `last:`. It includes
+unchecked, unavailable and legacy rows. A previous clean result can
+miss subsequent edits: press **R** to recheck the library. As checks
+finish, the selection stays put until you navigate again. **D** never
+opens a terminal or fetches from a remote.
+
 For a custom report restricted to native workspaces:
 
 ```sh

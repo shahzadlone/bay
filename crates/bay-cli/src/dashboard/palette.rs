@@ -287,6 +287,12 @@ const ACTIONS: &[Action] = &[
     ),
     action(
         "Library",
+        "D",
+        "Next Git review",
+        "Jump to changes or unknowns in last checks. R rechecks all.",
+    ),
+    action(
+        "Library",
         "Esc",
         "Clear filters",
         "Clear workspace search and all active filters.",
@@ -359,6 +365,7 @@ impl Context<'_> {
             "!" if !warning && !self.notice => return Some("No recent notice"),
             "?" | "!" | "Z" => return (width < 40 || height < 7).then_some("Enlarge to 40x7"),
             _ if warning => return Some("Refresh with R"),
+            "D" => return None,
             "n" | "E" | "I" => return view.compact().then_some("Enlarge to 60x12"),
             _ => (),
         }
