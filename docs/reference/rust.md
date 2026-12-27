@@ -4063,6 +4063,15 @@ reliable comparison exists. These aren't the top-level `dirty` and
 Group observations show the same sample, not a new probe. A later plain
 `bay observe` omits Git instead of repeating old counts.
 
+Run `bay catalog query --git-review --json` to find observations with
+edits, commits ahead or behind, missing tracking or an unknown Git state.
+A row without `git` means **not sampled**, not clean. Only a recorded
+non-repository or a clean tree even with its local upstream is omitted.
+Use `--defra` to require a verified projection of the same selection.
+No Git probe runs. Unobserved Bays are absent; check group coverage for
+gaps. Use `bay list --git-review` for a new local check. `--unapplied`
+is a separate filter and cannot be combined with `--git-review`.
+
 **Before opting in:** The first Git observation adds a signed v2 event.
 Older readers cannot replay that journal. Existing v1 records stay intact.
 Git fields contain no paths, branches, commit IDs, provider or remote URLs.
@@ -4091,7 +4100,8 @@ it does not fall back to local results. No peer receives this report.
 
 **Reconnect without skipping a replaced journal.** Save `continuation`
 from a successful JSON response, including one with no matching rows.
-Pass it back with the same `--id`, `--unapplied` and `--defra` selection:
+Pass it back with the same `--id`, `--unapplied` or `--git-review` filter,
+and `--defra` selection:
 
 ```sh
 bay catalog query --id "$id" --json

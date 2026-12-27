@@ -288,6 +288,7 @@ pub(crate) fn read(root: &Path, project: bool, id: Option<Uuid>) -> Result<Snaps
 // This is a continuity check, not a new authority or a freshness guarantee.
 pub(crate) struct Selection<'a> {
     pub unapplied: bool,
+    pub git_review: bool,
     pub since: Option<(u64, &'a str)>,
 }
 
@@ -340,7 +341,13 @@ pub(crate) fn replay(
                 let mut hash = Sha256::new();
                 hash.update(b"bay:operator:catalog-continuation:v1\0");
                 hash.update(key.as_bytes());
-                hash.update([u8::from(project), u8::from(scope.unapplied)]);
+                // Preserve existing all (0) and unapplied (1) tokens.
+                let filter = if scope.git_review {
+                    2
+                } else {
+                    u8::from(scope.unapplied)
+                };
+                hash.update([u8::from(project), filter]);
                 hash.update(id.unwrap_or_default().as_bytes());
                 hash.update(digest.as_bytes());
                 let token = format!("{sequence}:{:x}", hash.finalize());

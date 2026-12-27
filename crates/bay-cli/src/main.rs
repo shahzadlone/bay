@@ -240,7 +240,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay sealed withdraw REVISION -n         block future local exports, not existing copies
   bay sealed audit [--unknown | --inventory | --budget REVISION]   inspect custody and attempts
   bay observe [--git]                    save a private observation; Git counters opt into journal v2
-  bay catalog query [--defra] [--json]   show last observations, not live status
+  bay catalog query [--git-review | --unapplied] [--defra] [--json]   last observations, not live status
   bay keygen FILE
   bay verify --key KEY [--sha256 DIGEST] [--receipt] ARCHIVE
   bay rekey --key OLD --new-key NEW --out NEW_ARCHIVE [--sha256 DIGEST] ARCHIVE

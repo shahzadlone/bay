@@ -14,6 +14,9 @@ pub(crate) struct Options {
     /// Include only Drafts with known changes from their reconciliation base.
     #[arg(long)]
     unapplied: bool,
+    /// Include changes, tracking gaps and unknown or missing Git samples.
+    #[arg(long, conflicts_with = "unapplied")]
+    git_review: bool,
     /// Return updates after this local journal cursor.
     #[arg(long, default_value_t = 0)]
     after: u64,
@@ -63,6 +66,23 @@ fn report(snapshot: Snapshot, options: &Options, after: u64, now: u64) -> Report
             let unapplied = observation.dirty.map(|n| n != 0);
             unknown += usize::from(unapplied.is_none());
             if options.unapplied && unapplied != Some(true) {
+                return None;
+            }
+            if options.git_review
+                && matches!(
+                    observation.git,
+                    Some(
+                        journal::Git::NotGit {}
+                            | journal::Git::Repo {
+                                dirty_paths: 0,
+                                tracking: Some(journal::Tracking {
+                                    ahead: 0,
+                                    behind: 0
+                                }),
+                            }
+                    )
+                )
+            {
                 return None;
             }
             Some(Row {
@@ -240,6 +260,7 @@ fn query(root: &Path, options: &Options) -> Result<Report> {
         id,
         Some(journal::Selection {
             unapplied: options.unapplied,
+            git_review: options.git_review,
             since,
         }),
     )?;
@@ -301,6 +322,8 @@ pub(crate) fn run(root: &Path, options: Options) -> Result<()> {
                         }
                     }
                 }
+            } else if options.git_review {
+                println!("  Git not sampled");
             }
         }
     }
@@ -328,6 +351,21 @@ pub(crate) fn compare_unapplied(root: &Path, changed: Uuid, cursor: u64) -> Resu
         local.observations[0].observed_at_ms,
         projected.observations[0].observed_at_ms
     );
+    options.unapplied = false;
+    options.git_review = true;
+    let projected = query(root, &options)?;
+    options.defra = false;
+    let local = query(root, &options)?;
+    assert_eq!(local.observations.len(), 2);
+    assert!(local.observations.iter().any(|row| row.git.is_none()));
+    assert_eq!(local.observations.len(), projected.observations.len());
+    for (left, right) in local.observations.iter().zip(projected.observations) {
+        assert_eq!(left.id, right.id);
+        assert_eq!(
+            serde_json::to_value(left.git)?,
+            serde_json::to_value(right.git)?
+        );
+    }
     Ok(())
 }
 
@@ -356,6 +394,27 @@ pub(crate) fn projected_since(
 mod tests {
     use super::*;
     use crate::observe;
+
+    #[test]
+    fn an_unreadable_git_observation_still_needs_review() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let id = Uuid::new_v4();
+        crate::observe_git(
+            root.path(),
+            &id.to_string(),
+            Some(0),
+            journal::Git::Unknown {},
+        )?;
+        let options = Options {
+            git_review: true,
+            ..Default::default()
+        };
+        let report = query(root.path(), &options)?;
+        assert!(
+            matches!(report.observations.as_slice(), [row] if row.id == id && matches!(row.git, Some(journal::Git::Unknown {})))
+        );
+        Ok(())
+    }
 
     #[test]
     fn coverage_keeps_unobserved_and_unknown_distinct() -> Result<()> {
@@ -458,6 +517,9 @@ mod tests {
         opts.unapplied = true;
         assert!(matches!(query(root, &opts), Err(Error::Continuation)));
         opts.unapplied = false;
+        opts.git_review = true;
+        assert!(matches!(query(root, &opts), Err(Error::Continuation)));
+        opts.git_review = false;
         opts.id = None;
         assert!(matches!(query(root, &opts), Err(Error::Continuation)));
         opts.id = Some(selected.clone());

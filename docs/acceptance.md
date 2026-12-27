@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**X2 · Git review from observations (Partial).** Linux debug
+`e4ed481cac410ad336255d764fb90dedc74684c13b33976fbb34f2a5f9b1a6af`.
+Six catalog and two CLI checks passed, including clean, ahead, behind,
+dirty, missing comparison, failed probe, non-repository and unsampled
+states. `private_defra_scoped_projection` returned the same Git review
+rows as local replay across two private stores. An edit without a new
+observation did not change the result. No remote Git freshness claim.
+
 **W3 · Broker journal interruptions (Partial).** Linux x86-64 debug
 `1f3d09c42e8c0786f4739ca83273f3cc2bfba0b4bf2effaccc307edfd8caa441`.
 `rust-settings-crash.py --broker` passed five cuts: displacement during

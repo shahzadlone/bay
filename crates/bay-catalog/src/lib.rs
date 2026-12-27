@@ -134,7 +134,7 @@ pub enum Error {
     )]
     Continuation,
     #[error(
-        "usage: catalog query [--id UUID] [--unapplied] [--after SEQUENCE | --since TOKEN] [--max-age-ms MS] [--defra] [--json] | catalog rebuild --defra [--json]"
+        "usage: catalog query [--id UUID] [--unapplied | --git-review] [--after SEQUENCE | --since TOKEN] [--max-age-ms MS] [--defra] [--json] | catalog rebuild --defra [--json]"
     )]
     Usage,
 }
