@@ -82,6 +82,49 @@ fn mixed_git_history_rejects_unsigned_changes_and_downgrades() -> Result<()> {
 }
 
 #[test]
+fn signed_barrier_history_rejects_relabeling_and_omission() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let id = Uuid::new_v4().to_string();
+    observe(root, &id, "stopped", None)?;
+    observe_git(root, &id, None, Git::Unknown {})?;
+    for barrier in [
+        Barrier::Process,
+        Barrier::Container,
+        Barrier::Gvisor,
+        Barrier::Microvm,
+        Barrier::Fullvm,
+    ] {
+        observe_barrier(root, &id, None, None, barrier)?;
+    }
+    assert_eq!(journal::read(root, true, None)?.cursor, 7);
+    let path = root.join("catalog/00000000000000000003");
+    let mut event: Value = serde_json::from_slice(&fs::read(&path)?)?;
+    for value in [
+        Value::Null,
+        Value::from("fullvm"),
+        Value::from("private-image"),
+    ] {
+        event["observation"]["barrier"] = value;
+        fs::write(&path, serde_json::to_vec(&event)?)?;
+        assert!(matches!(
+            journal::read(root, true, None),
+            Err(Error::Integrity)
+        ));
+    }
+    event["observation"]
+        .as_object_mut()
+        .unwrap()
+        .remove("barrier");
+    fs::write(&path, serde_json::to_vec(&event)?)?;
+    assert!(matches!(
+        journal::read(root, false, None),
+        Err(Error::Integrity)
+    ));
+    Ok(())
+}
+
+#[test]
 fn replay_refuses_gaps_and_signed_content_changes_even_outside_query_filter() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let root = dir.path();

@@ -522,6 +522,27 @@ fn git_counts_distinguish_dirty_from_unpushed_without_disclosing_refs() {
 }
 
 #[test]
+fn barrier_observation_is_explicit_and_does_not_repeat_an_old_sample() {
+    let f = Fixture::new();
+    f.enroll();
+    let current = || f.json(&["catalog", "query", "--json"])["observations"][0].clone();
+    f.bad(&["observe", "--barrier", "--barrier"]);
+    f.ok(&["observe", "--barrier"]);
+    let sample = current();
+    assert_eq!(sample["sequence"], 1);
+    assert_eq!(sample["barrier"], "process");
+    assert!(sample.get("git").is_none());
+    for flags in [["--git", "--barrier"], ["--barrier", "--git"]] {
+        f.ok(&["observe", flags[0], flags[1]]);
+        let combined = current();
+        assert_eq!(combined["barrier"], "process");
+        assert_eq!(combined["git"]["state"], "not_git");
+    }
+    f.ok(&["observe", "--git"]);
+    assert!(current().get("barrier").is_none());
+}
+
+#[test]
 fn git_observation_never_labels_a_held_or_recovering_tree_as_current() {
     let f = Fixture::new();
     let ws = f.enroll();
@@ -538,6 +559,8 @@ fn git_observation_never_labels_a_held_or_recovering_tree_as_current() {
         let path = ws.join(marker);
         std::os::unix::fs::symlink(ws.join("missing"), &path).unwrap();
         f.bad(&["observe", "--git"]);
+        f.bad(&["observe", "--barrier"]);
+        f.bad(&["observe", "--git", "--barrier"]);
         assert!(!f.root.join("catalog").exists());
         let row = f.json(&status);
         assert_eq!(row["git"], "unknown", "{marker}");

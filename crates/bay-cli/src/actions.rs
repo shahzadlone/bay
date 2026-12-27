@@ -1721,7 +1721,23 @@ pub(crate) fn stopped_at(
     let saved_only = matches!(args,[cmd,sub,..] if cmd=="checkpoint" && matches!(sub.as_str(),"list"|"receipts"|"extract"));
     let rollback = matches!(args, [cmd, op, ..] if cmd == "migrate" && op == "verify");
     let inventory = args == ["profile", "status", "--recovery"];
-    let observe_git = args == ["observe", "--git"];
+    let (observe_git, observe_barrier) = match args {
+        [cmd, flags @ ..] if cmd == "observe" => match flags {
+            [] => (false, false),
+            [flag] if flag == "--git" => (true, false),
+            [flag] if flag == "--barrier" => (false, true),
+            [a, b] if (a == "--git" && b == "--barrier") || (a == "--barrier" && b == "--git") => {
+                (true, true)
+            }
+            _ => {
+                return Err(Error::Refused(
+                    "usage: bay observe [--git] [--barrier]".into(),
+                ));
+            }
+        },
+        _ => (false, false),
+    };
+    let sampling = observe_git || observe_barrier;
     let managed = inventory
         || args == ["profile", "status", "--files"]
         || matches!(args, [cmd, op, ..] if cmd == "profile" && op == "repair");
@@ -1731,7 +1747,7 @@ pub(crate) fn stopped_at(
     let explaining = matches!(args, [cmd, op, ..] if cmd == "config" && op == "explain");
     let lock = if recovering_settings || refreshing {
         runtime::settings(ws, recovering_settings)
-    } else if inspecting || bounded_history || managed || explaining || rollback || observe_git {
+    } else if inspecting || bounded_history || managed || explaining || rollback || sampling {
         runtime::inspect_stopped(ws)
     } else if saved_only {
         runtime::offline_history(ws)
@@ -1754,7 +1770,7 @@ pub(crate) fn stopped_at(
         generation.is_none_or(|g| g == cfg.generation),
         "Workspace changed; review again"
     );
-    if explaining || inventory || rollback || observe_git {
+    if explaining || inventory || rollback || sampling {
         runtime::require_custody(ws)?;
     }
     if rollback {
@@ -1990,21 +2006,21 @@ pub(crate) fn stopped_at(
                 crate::portable::archive_receipt(&serde_json::to_string_pretty(&receipt)?)?;
             }
         }
-        "observe" if rest.is_empty() || observe_git => {
+        "observe" => {
             require!(
-                !observe_git
+                !sampling
                     || (cfg.workspace.mode == "copy"
                         && !workspace::present(&ws.join("original.json"))?),
-                "Git catalog observation requires a stopped Draft"
+                "Git and barrier observations require a stopped Draft"
             );
             let changed = if cfg.workspace.exchange {
                 Some(bay_reconcile::changed(ws)?)
             } else {
                 None
             };
-            if observe_git {
+            let git = observe_git.then(|| {
                 use bay_catalog::{Git, Tracking};
-                let git = match crate::git::observe(ws, None) {
+                match crate::git::observe(ws, None) {
                     Err(_) => Git::Unknown {},
                     Ok(report) => match report.checkout_counts() {
                         Some(counts) => Git::Repo {
@@ -2015,7 +2031,20 @@ pub(crate) fn stopped_at(
                         },
                         None => Git::NotGit {},
                     },
+                }
+            });
+            if observe_barrier {
+                use bay_catalog::Barrier;
+                let barrier = match cfg.barrier.kind.as_str() {
+                    "process" => Barrier::Process,
+                    "container" => Barrier::Container,
+                    "gvisor" => Barrier::Gvisor,
+                    "microvm" => Barrier::Microvm,
+                    "fullvm" => Barrier::Fullvm,
+                    _ => return Err(Error::Refused("Unsupported observation barrier".into())),
                 };
+                bay_catalog::observe_barrier(root, &cfg.id.to_string(), changed, git, barrier)?;
+            } else if let Some(git) = git {
                 bay_catalog::observe_git(root, &cfg.id.to_string(), changed, git)?;
             } else {
                 bay_catalog::observe(root, &cfg.id.to_string(), "stopped", changed)?;

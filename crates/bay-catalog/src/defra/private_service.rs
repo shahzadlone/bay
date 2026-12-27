@@ -180,18 +180,28 @@ fn private_defra_scoped_projection() -> Result<()> {
         let id = snapshot.documents[0].workspace;
         let (token, position) = crate::query::projected_since(root, id, None)?;
         assert_eq!(position, Some(PAGE as u64));
-        crate::observe_git(
+        crate::observe_barrier(
             root,
             &id.to_string(),
             Some(2),
-            crate::Git::Repo {
+            Some(crate::Git::Repo {
                 dirty_paths: 3,
                 tracking: Some(crate::Tracking {
                     ahead: 1,
                     behind: 4,
                 }),
-            },
+            }),
+            crate::Barrier::Gvisor,
         )?;
+        let pending = preview(root, &journal::read(root, true, None)?)?;
+        assert_eq!(
+            (
+                pending.missing,
+                pending.missing_git,
+                pending.missing_barrier
+            ),
+            (1, 1, 1)
+        );
         assert!(matches!(
             crate::query::projected_since(root, id, Some(token.clone())),
             Err(Error::Stale)

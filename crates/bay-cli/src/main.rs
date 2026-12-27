@@ -239,7 +239,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay sealed export REVISION --out NEW_FILE -n    ciphertext only; separate approval
   bay sealed withdraw REVISION -n         block future local exports, not existing copies
   bay sealed audit [--unknown | --inventory | --budget REVISION]   inspect custody and attempts
-  bay observe [--git]                    save a private observation; Git counters opt into journal v2
+  bay observe [--git] [--barrier]        private observation; Git opts into v2, barrier into v3
   bay catalog query [--git-review | --unapplied] [--defra] [--json]   last observations, not live status
   bay catalog rebuild --defra [-n | --confirm PLAN]   preview or submit missing observations
   bay keygen FILE

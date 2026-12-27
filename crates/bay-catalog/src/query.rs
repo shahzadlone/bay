@@ -44,6 +44,8 @@ struct Row {
     unapplied: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     git: Option<journal::Git>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    barrier: Option<journal::Barrier>,
 }
 
 #[derive(Serialize)]
@@ -96,6 +98,7 @@ fn report(snapshot: Snapshot, options: &Options, after: u64, now: u64) -> Report
                 dirty: observation.dirty,
                 unapplied,
                 git: observation.git,
+                barrier: observation.barrier,
             })
         })
         .collect();
@@ -137,6 +140,8 @@ struct Member {
     unapplied_paths: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     git: Option<journal::Git>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    barrier: Option<journal::Barrier>,
 }
 
 /// Last-observed evidence only; it does not check registration or live state.
@@ -218,6 +223,7 @@ pub fn coverage(root: &Path, ids: &[Uuid], max_age_ms: u64, defra: bool) -> Resu
                 observed_at_ms,
                 unapplied_paths: entry.as_ref().and_then(|row| row.dirty),
                 git: entry.as_ref().and_then(|row| row.git),
+                barrier: entry.as_ref().and_then(|row| row.barrier),
                 phase: entry.map(|row| row.phase),
             }
         })
@@ -310,6 +316,9 @@ pub(crate) fn run(root: &Path, options: Options) -> Result<()> {
                 "{} {:?} unapplied paths: {dirty} | observed {} (Unix ms), age {age}",
                 row.id, row.phase, row.observed_at_ms
             );
+            if let Some(barrier) = row.barrier {
+                println!("  Approved Draft barrier: {barrier:?}");
+            }
             if let Some(git) = row.git {
                 use journal::Git;
                 match git {
@@ -367,6 +376,10 @@ pub(crate) fn compare_unapplied(root: &Path, changed: Uuid, cursor: u64) -> Resu
     assert_eq!(local.observations.len(), projected.observations.len());
     for (left, right) in local.observations.iter().zip(projected.observations) {
         assert_eq!(left.id, right.id);
+        if left.id == changed {
+            assert!(matches!(left.barrier, Some(journal::Barrier::Gvisor)));
+            assert!(matches!(right.barrier, Some(journal::Barrier::Gvisor)));
+        }
         assert_eq!(
             serde_json::to_value(left.git)?,
             serde_json::to_value(right.git)?

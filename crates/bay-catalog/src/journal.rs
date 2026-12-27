@@ -47,11 +47,22 @@ pub enum Git {
     },
 }
 
-fn present_git<'de, D>(de: D) -> std::result::Result<Option<Git>, D::Error>
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Barrier {
+    Process,
+    Container,
+    Gvisor,
+    Microvm,
+    Fullvm,
+}
+
+fn present<'de, D, T>(de: D) -> std::result::Result<Option<T>, D::Error>
 where
     D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
 {
-    Git::deserialize(de).map(Some)
+    T::deserialize(de).map(Some)
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -65,19 +76,27 @@ pub(crate) struct Observation {
     predecessor: Option<String>,
     #[serde(
         default,
-        deserialize_with = "present_git",
+        deserialize_with = "present",
         skip_serializing_if = "Option::is_none"
     )]
     pub git: Option<Git>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub barrier: Option<Barrier>,
 }
 
 impl Observation {
     fn digest(&self) -> Result<[u8; 32]> {
         let mut digest = Sha256::new();
-        if self.git.is_some() {
-            if !matches!(self.phase, Phase::Stopped) {
-                return Err(Error::Integrity);
-            }
+        if (self.git.is_some() || self.barrier.is_some()) && !matches!(self.phase, Phase::Stopped) {
+            return Err(Error::Integrity);
+        }
+        if self.barrier.is_some() {
+            digest.update(b"bay:operator:workspace-observation:v3\0");
+        } else if self.git.is_some() {
             digest.update(b"bay:operator:workspace-observation:v2\0");
         } else {
             digest.update(b"bay:operator:workspace-observation:v1\0");
@@ -229,6 +248,7 @@ pub(crate) fn append(
     phase: &str,
     dirty: Option<u64>,
     git: Option<Git>,
+    barrier: Option<Barrier>,
 ) -> Result<()> {
     let id = parse_id(id)?;
     let phase = match phase {
@@ -238,7 +258,7 @@ pub(crate) fn append(
         "unknown" => Phase::Unknown,
         _ => return Err(Error::Observation),
     };
-    if git.is_some() && !matches!(phase, Phase::Stopped) {
+    if (git.is_some() || barrier.is_some()) && !matches!(phase, Phase::Stopped) {
         return Err(Error::Observation);
     }
     let path = root.join(JOURNAL);
@@ -263,6 +283,7 @@ pub(crate) fn append(
         observed_at_ms: now_ms()?,
         predecessor,
         git,
+        barrier,
     };
     let record = Record {
         signature: hex::encode(key.sign(&observation.digest()?).to_bytes()),

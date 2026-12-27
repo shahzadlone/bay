@@ -134,6 +134,7 @@ pub(crate) struct Preview {
     pub cursor: u64,
     pub missing: usize,
     pub missing_git: usize,
+    pub missing_barrier: usize,
 }
 
 fn plan_id(snapshot: &Snapshot, pending: &[&Document]) -> Result<String> {
@@ -161,20 +162,24 @@ pub(crate) fn preview(root: &Path, snapshot: &Snapshot) -> Result<Preview> {
     #[derive(Deserialize)]
     struct Sample {
         git: Option<serde::de::IgnoredAny>,
+        barrier: Option<serde::de::IgnoredAny>,
     }
 
     let pending = gaps(root, snapshot, None)?;
     let mut missing_git = 0;
+    let mut missing_barrier = 0;
     for document in &pending {
         // Count the actual historical records, not just the latest per workspace.
         let record: Saved = serde_json::from_str(&document.record)?;
         missing_git += usize::from(record.observation.git.is_some());
+        missing_barrier += usize::from(record.observation.barrier.is_some());
     }
     Ok(Preview {
         plan_id: plan_id(snapshot, &pending)?,
         cursor: snapshot.cursor,
         missing: pending.len(),
         missing_git,
+        missing_barrier,
     })
 }
 

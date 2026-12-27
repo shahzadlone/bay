@@ -4047,6 +4047,17 @@ The native trial does not put Vera in front of every database protocol message. 
 
 `bay observe` and `bay catalog query --json` use the local observation journal. Do not grant administrative privileges to get a remote projection working.
 
+**Which barrier was approved?** `bay observe --barrier` records the
+stopped Draft's approved provider (`process`, `container`, `gvisor`,
+`microvm` or `fullvm`), not a proposed change or proof of enforcement.
+Combine with `--git` for a single observation. The first `--barrier`
+writes a signed v3 event; older readers cannot replay the journal.
+This does not record image names, paths or policy. `catalog query` and
+`group observations` show `barrier` only when present in the latest
+sample. Private DefraDB replay includes earlier samples too. Its
+`--dry-run` counts them in `missing_barrier`; one gap can count towards
+both Git and barrier disclosure. Omit `--barrier` to avoid recording it.
+
 **Did I leave uncommitted work or commits ahead?** Opt in on a stopped Draft:
 
 ```sh
@@ -4072,7 +4083,7 @@ No Git probe runs. Unobserved Bays are absent; check group coverage for
 gaps. Use `bay list --git-review` for a new local check. `--unapplied`
 is a separate filter and cannot be combined with `--git-review`.
 
-**Before opting in:** The first Git observation adds a signed v2 event.
+**Before opting in:** `--git` without `--barrier` adds a signed v2 event.
 Older readers cannot replay that journal. Existing v1 records stay intact.
 Git fields contain no paths, branches, commit IDs, provider or remote URLs.
 Counts persist in history even after another observation replaces the

@@ -120,13 +120,15 @@ fn observation_coverage_includes_missing_members_and_excludes_other_projects() {
         let member = rows.iter().find(|row| row["id"] == *id).unwrap();
         assert_eq!(member["freshness"], expected);
     }
-    h.ok(&["observe", "--git", "--id", &second]);
+    h.ok(&["observe", "--git", "--barrier", "--id", &second]);
     let observed = h.group(&args);
     assert_eq!(observed["coverage"]["all_recent"], true);
     for row in observed["coverage"]["members"].as_array().unwrap() {
         if row["id"] == second {
             assert_eq!(row["git"]["state"], "not_git");
+            assert_eq!(row["barrier"], "process");
         } else {
+            assert!(row.get("barrier").is_none());
             assert!(row.get("git").is_none());
         }
     }

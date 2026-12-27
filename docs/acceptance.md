@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**X2 · Approved barrier observations (Partial).** Linux debug
+`a8758925f243abd95f36854a0341df862c44ac4854d4cfd6c9eb172114af36d4`.
+Mixed v1/v2/v3 replay covered all five provider labels and refused
+relabeling or stripping. Process Draft CLI checks covered both flag
+orders, missing samples, custody holds and scoped group output. The
+private DefraDB drill projected one combined Git and gVisor sample,
+refused a changed gap set and reconstructed the journal in a new store.
+Synthetic provider labels do not establish execution or isolation.
+
 **X2 · Private replay preview (Partial).** Linux debug
 `c0c57d53ba38f391267998a462a33715ac2c406ffd69e796dba637081c7617c5`.
 Both isolated DefraDB stores stayed stale after query-only preview and
