@@ -1810,7 +1810,7 @@ pub(crate) fn stopped_at(
             .get(1)
             .is_some_and(|op| matches!(op.as_str(), "select" | "reset"));
     let saved_only = matches!(args,[cmd,sub,..] if cmd=="checkpoint" && matches!(sub.as_str(),"list"|"receipts"|"extract"));
-    let rollback = matches!(args, [cmd, op, ..] if cmd == "migrate" && op == "verify");
+    let rollback = matches!(args, [cmd, op, ..] if cmd == "migrate" && matches!(op.as_str(), "verify" | "identify"));
     let inventory = args == ["profile", "status", "--recovery"];
     let (mut observe_git, mut observe_barrier, mut observe_recovery) = (false, false, false);
     let mut observe_profiles = false;
@@ -1910,7 +1910,7 @@ pub(crate) fn stopped_at(
         runtime::require_custody(ws)?;
     }
     if rollback {
-        return crate::migration::verify_rollback(ws, &cfg, &args[2..]);
+        return crate::migration::verify_rollback(ws, &cfg, &args[1..]);
     }
     if inventory {
         return output(&serde_json::json!({

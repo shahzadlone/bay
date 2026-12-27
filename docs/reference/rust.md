@@ -3433,6 +3433,14 @@ For a pinned mode or barrier change, **T** and `transitions` show a
 substitutes locations from a receipt. A broken link instead of the
 receipt directory is an inspection failure, not an empty timeline.
 
+**Moved a backup and forgot which switch it belongs to?** Stop the Bay
+and run `bay migrate identify --id demo --key "$key" "$archive"`. Bay
+authenticates that file once and looks for its exact digest in the local
+receipts. It reports the matching generation and operation without paths.
+No match or multiple matches means no result. It never searches your disk
+or opens the recorded locations. Discovery does not establish that this
+is the generation you intended to restore. Check the receipt separately.
+
 **Is this the rollback archive for that transition?** On the trusted
 host with the Bay stopped, run `bay migrate verify 3 --id demo --key "$key" "$archive"`.
 Use the generation **after** the switch. Bay checks the supplied file

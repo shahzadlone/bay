@@ -190,6 +190,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay mode draft|live --quiesced --key KEY --out BACKUP -n   review where edits land
   bay migrate receipts [GENERATION]       list transitions or recover a committed receipt
   bay migrate verify GENERATION --key KEY ARCHIVE  check rollback bytes against one receipt
+  bay migrate identify --key KEY ARCHIVE  find the unique transition for a moved backup
   bay migrate --barrier process|container|gvisor [--oci DIGEST] --key KEY --out BACKUP -n
   bay migrate --barrier microvm|fullvm --image HEX --key KEY --out BACKUP -n
   bay migrate ... [--entry shell|none]   replace startup at project root; repeat on confirmation

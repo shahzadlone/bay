@@ -7807,6 +7807,38 @@ fn mode_switch_preserves_identity_without_applying_divergent_work() {
     assert_eq!(result["backup_sha256"], receipt["backup_sha256"]);
     assert_eq!(result["workspace"], id);
     assert!(!result.to_string().contains("relocated.bay"));
+    let mut identify = [
+        "migrate",
+        "identify",
+        "--id",
+        id,
+        "--key",
+        key,
+        archived.to_str().unwrap(),
+    ];
+    assert_eq!(f.json(&identify), result);
+    identify[6] = backup.to_str().unwrap();
+    let older = f.json(&identify);
+    assert_ne!(older["generation"], result["generation"]);
+    let index = f.json(&["migrate", "receipts", "--id", id]);
+    let prior = ws
+        .join("migrations")
+        .join(index[1]["lock_sha256"].as_str().unwrap());
+    let original = read(&prior);
+    let mut duplicate: Value = serde_json::from_str(&original).unwrap();
+    duplicate["backup_sha256"] = receipt["backup_sha256"].clone();
+    fs::write(&prior, duplicate.to_string()).unwrap();
+    for (path, reason) in [
+        (&backup, "no transition pins this archive"),
+        (&archived, "multiple transitions pin this archive"),
+    ] {
+        identify[6] = path.to_str().unwrap();
+        let refused = f.run(&identify);
+        assert!(!refused.status.success() && refused.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&refused.stderr).contains(reason));
+    }
+    assert_eq!(f.json(&verify), result);
+    fs::write(&prior, original).unwrap();
     let mut wrong = verify;
     wrong[7] = backup.to_str().unwrap();
     f.bad(&wrong);
@@ -7818,12 +7850,17 @@ fn mode_switch_preserves_identity_without_applying_divergent_work() {
     wrong[6] = other_key.to_str().unwrap();
     f.ok(&["keygen", wrong[6]]);
     f.bad(&wrong);
+    identify[5] = wrong[6];
+    f.bad(&identify);
+    identify[5] = key;
     let marker = ws.join("history/capture");
     fs::write(&marker, "1").unwrap();
     f.bad(&verify);
+    f.bad(&identify);
     assert_eq!(read(&marker), "1");
     fs::remove_file(marker).unwrap();
     assert_eq!(f.json(&verify), result);
+    assert_eq!(f.json(&identify), result);
     fs::remove_file(&backup).unwrap();
     fs::remove_file(&archived).unwrap();
     fs::remove_file(key).unwrap();

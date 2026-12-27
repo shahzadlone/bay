@@ -349,13 +349,12 @@ fn uuid_named_legacy_vm_is_not_a_workspace_rollback() -> Result<()> {
     let end = metadata[second..].find(']').unwrap();
     metadata.replace_range(second..second + end, "");
     let bytes = sealed(&metadata, b"")?;
-    let pin = format!("{:x}", Sha256::digest(&bytes));
     fs::write(&archive, bytes)?;
     let legacy = crate::verify(&key, &archive)?;
     assert_eq!(legacy.kind, "backup");
     assert_eq!(legacy.projects, [id.to_string()]);
     assert!(matches!(
-        crate::verify_rollback(&key, &archive, id, &pin),
+        crate::rollback_digest(&key, &archive, id),
         Err(Error::Inventory)
     ));
     Ok(())

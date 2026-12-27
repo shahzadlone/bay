@@ -143,16 +143,12 @@ pub fn verify(key: &Path, archive: &Path) -> Result<Inventory> {
     verify_stream(&mut file, &*storage::key(key)?)
 }
 
-/// Authenticate one published workspace backup against a trusted local
-/// transition receipt. Neither archive nor key comes from receipt paths.
-pub fn verify_rollback(key: &Path, path: &Path, id: Uuid, expected: &str) -> Result<()> {
+/// Authenticate one workspace backup and return the digest of the same
+/// stream. Callers must match it against an independently trusted pin.
+pub fn rollback_digest(key: &Path, path: &Path, id: Uuid) -> Result<String> {
     let file = storage::archive(path)?;
     let revision = file.metadata()?;
-    let mut backup = PublishedBackup { file, revision };
-    if backup.authenticate(key, path, id)? != expected {
-        return Err(Error::WrongDigest);
-    }
-    Ok(())
+    PublishedBackup { file, revision }.authenticate(key, path, id)
 }
 
 fn verify_stream(input: &mut dyn io::Read, key: &[u8; 32]) -> Result<Inventory> {

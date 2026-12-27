@@ -253,31 +253,64 @@ struct Transition {
 }
 
 #[derive(Parser)]
-#[command(name = "bay migrate verify")]
-struct VerifyRollback {
-    generation: u64,
+#[command(name = "bay migrate")]
+enum Rollback {
+    Verify {
+        generation: u64,
+        #[command(flatten)]
+        input: RollbackInput,
+    },
+    Identify(RollbackInput),
+}
+
+#[derive(clap::Args)]
+struct RollbackInput {
     #[arg(long)]
     key: PathBuf,
     archive: PathBuf,
 }
 
 pub(super) fn verify_rollback(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
-    let opt = VerifyRollback::try_parse_from(
-        std::iter::once("verify").chain(args.iter().map(String::as_str)),
+    let request = Rollback::try_parse_from(
+        std::iter::once("migrate").chain(args.iter().map(String::as_str)),
     )?;
     let (entries, _) = transition_index(ws, cfg, None)?;
-    let transition = entries
-        .iter()
-        .find(|e| e.generation == opt.generation)
-        .ok_or_else(|| Error::Refused("no transition receipt for this generation".into()))?;
-    let pin = transition
-        .backup_sha256
-        .as_str()
-        .filter(|_| matches!(transition.operation, "migrate" | "mode"))
-        .ok_or_else(|| Error::Refused("transition has no rollback archive pin".into()))?;
-    bay_transfer::verify_rollback(&opt.key, &opt.archive, cfg.id, pin)?;
+    let authenticate =
+        |input: RollbackInput| bay_transfer::rollback_digest(&input.key, &input.archive, cfg.id);
+    let transition = match request {
+        Rollback::Verify { generation, input } => {
+            let entry = entries
+                .iter()
+                .find(|e| e.generation == generation)
+                .ok_or_else(|| {
+                    Error::Refused("no transition receipt for this generation".into())
+                })?;
+            let pin = entry
+                .backup_sha256
+                .as_str()
+                .ok_or_else(|| Error::Refused("transition has no rollback archive pin".into()))?;
+            if authenticate(input)? != pin {
+                return Err(bay_transfer::Error::WrongDigest.into());
+            }
+            entry
+        }
+        Rollback::Identify(input) => {
+            let digest = authenticate(input)?;
+            // Only mode and barrier transitions can carry pins in transition_index.
+            let mut matches = entries.iter().filter(|e| e.backup_sha256 == digest);
+            let entry = matches
+                .next()
+                .ok_or_else(|| Error::Refused("no transition pins this archive".into()))?;
+            require!(
+                matches.next().is_none(),
+                "multiple transitions pin this archive"
+            );
+            entry
+        }
+    };
+    let pin = &transition.backup_sha256;
     actions::output(&serde_json::json!({
-        "workspace":cfg.id,"generation":opt.generation,"operation":transition.operation,
+        "workspace":cfg.id,"generation":transition.generation,"operation":transition.operation,
         "backup_sha256":pin,"verified":true
     }))
 }

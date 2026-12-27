@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**W6 · Identify a moved rollback archive (Partial).** Linux debug
+`de2d208e56f0b4782372230be5094abbb62903ca5602da5d33ca0734eadb51bb`.
+Draft `mode_switch_preserves` and `transition_receipts` plus transfer
+`rollback` passed: distinguished both sides of a Draft → Live → Draft
+round trip, refused an unmatched or multiply pinned file, wrong key,
+unfinished capture and legacy VM. Explicit generation verification still
+worked during ambiguity. This checks trusted local receipts, not a
+restore on another device.
+
 **D2/W5 · Multiple key generations (Partial).** Linux debug
 `3580595a0677567a780aba6acf688592d2b6a9ea1d155c02f80689f12997f22e`
 verified all-explicit key assignments in an original history and fork
