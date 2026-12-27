@@ -513,12 +513,20 @@ fn launch(ws: &Path, cfg: &Config, pin: &str, fresh: bool) -> Result<UnixStream>
     Ok(stream)
 }
 
-pub(crate) fn withdraw_account(root: &Path, owner: &str, args: &[String]) -> Result<()> {
-    use serde_json::json;
+pub(crate) struct AccountSelection<'a> {
+    pub alias: &'a str,
+    pub ids: std::collections::BTreeSet<&'a String>,
+    pub approval: Option<&'a String>,
+}
+
+pub(crate) fn account_selection<'a>(
+    command: &str,
+    args: &'a [String],
+) -> Result<AccountSelection<'a>> {
     let usage = || {
-        Error::Refused(
-            "usage: bay policy withdraw --account SLOT UUID... {-n | --confirm PLAN}".into(),
-        )
+        Error::Refused(format!(
+            "usage: bay {command} --account SLOT UUID... {{-n | --confirm PLAN}}"
+        ))
     };
     let [flag, alias, rest @ ..] = args else {
         return Err(usage());
@@ -532,7 +540,6 @@ pub(crate) fn withdraw_account(root: &Path, owner: &str, args: &[String]) -> Res
         flag == "--account" && (1..=128).contains(&targets.len()),
         "expected --account SLOT and 1 to 128 workspace UUIDs"
     );
-    let filter = bay_broker::AccountFilter::new(alias)?;
     let mut ids = std::collections::BTreeSet::new();
     for id in targets {
         require!(
@@ -540,6 +547,21 @@ pub(crate) fn withdraw_account(root: &Path, owner: &str, args: &[String]) -> Res
             "expected distinct canonical workspace UUIDs"
         );
     }
+    Ok(AccountSelection {
+        alias,
+        ids,
+        approval,
+    })
+}
+
+pub(crate) fn withdraw_account(root: &Path, owner: &str, args: &[String]) -> Result<()> {
+    use serde_json::json;
+    let AccountSelection {
+        alias,
+        ids,
+        approval,
+    } = account_selection("policy withdraw", args)?;
+    let filter = bay_broker::AccountFilter::new(alias)?;
     let base = root.join("workspaces");
     store::private(&base)?;
     let mut reviews = Vec::new();

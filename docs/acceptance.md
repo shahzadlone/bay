@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**W3/W6 · Account rotation (Partial).** Debug Bay
+`993458480e111d7f20f648b0458ccc06195a83a0c6702a7499522d4d50560433`
+passed `scripts/rust-wip-publish.py` with SHA-1 and SHA-256 Git repositories.
+A busy shelf, replacement schedule and failed tick that paused the same
+policy each refused the previous batch. After account removal a fresh
+review disabled the paused and ready selections, left the third active
+and preserved local saves without another HTTP request. This does not
+cancel external timers or reverse an upload whose response was lost.
+
 **X2 · Approved settings and dense projection (Partial).** Debug Bay
 `25e1dc8ae3c84681060e9378e1e39faefface8b6ea451db2b6f3be99dad8b457`
 kept the previous generation and lock digest through an unapproved edit,

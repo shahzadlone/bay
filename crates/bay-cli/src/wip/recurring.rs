@@ -249,6 +249,16 @@ pub(super) fn disable(
     cfg: &Config,
     expected: Option<Cancellation<'_>>,
 ) -> Result<()> {
+    disable_locked(dir, lock, cfg.id, expected)?;
+    actions::output(&json!({"workspace":cfg.id,"outcome":"disabled"}))
+}
+
+fn disable_locked(
+    dir: &Path,
+    lock: &std::fs::File,
+    workspace: Uuid,
+    expected: Option<Cancellation<'_>>,
+) -> Result<()> {
     let policy = read(dir)?;
     if let Some(expected) = expected {
         let matches = match (&policy, expected) {
@@ -263,7 +273,7 @@ pub(super) fn disable(
     }
     if let Some(mut policy) = policy {
         require!(
-            policy.workspace == cfg.id,
+            policy.workspace == workspace,
             "WIP schedule belongs to another workspace"
         );
         if policy.state == State::Disabled {
@@ -275,7 +285,68 @@ pub(super) fn disable(
             policy.put(dir)?;
         }
     }
-    actions::output(&json!({"workspace":cfg.id,"outcome":"disabled"}))
+    Ok(())
+}
+
+pub(crate) fn cancel_account(root: &Path, owner: &str, args: &[String]) -> Result<()> {
+    use crate::runtime::{AccountSelection, account_selection};
+    let AccountSelection {
+        alias,
+        ids,
+        approval,
+    } = account_selection("wip unschedule", args)?;
+    bay_broker::AccountFilter::new(alias)?;
+    let registry = store::DirectoryLock::Shared.acquire(root)?;
+    let base = root.join("workspaces");
+    let shelf = root.join("wip");
+    store::private(&base)?;
+    store::private(&shelf)?;
+    let mut targets = Vec::with_capacity(ids.len());
+    let mut guards = Vec::with_capacity(ids.len());
+    for id in ids {
+        let ws = base.join(id);
+        let dir = shelf.join(id);
+        let inspect = || -> Result<_> {
+            store::private(&ws)?;
+            let cfg = config::load(root, &ws)?;
+            store::private(&dir)?;
+            let guard = store::lock_directory(&dir)?;
+            let policy = read(&dir)?
+                .filter(|p| p.account == alias && p.state != State::Disabled)
+                .ok_or_else(|| Error::Refused("no matching schedule".into()))?;
+            let pin = policy.cancellation_pin()?;
+            Ok((cfg.id, guard, policy.state, pin))
+        };
+        let (uuid, guard, state, pin) = inspect().map_err(|_| Error::Refused(format!(
+            "Cannot review {id}: check account, registration and schedule availability. No schedules disabled."
+        )))?;
+        targets.push(json!({"id":uuid,"state":state,"cancel_sha256":pin}));
+        guards.push((uuid, dir, guard, pin));
+    }
+    let plan = config::digest(&("wip.unschedule.account.v1", owner, alias, &targets))?;
+    let Some(approval) = approval else {
+        drop(guards);
+        drop(registry);
+        return actions::output(&json!({"plan_id":plan, "account":alias, "targets":targets,
+            "effect":"Disable recurring Git uploads only. Stop external timers separately. No broker, provider or saved file changes. Not atomic across Bays."}));
+    };
+    require!(approval == &plan, "WIP schedules changed; preview again");
+    let mut disabled = Vec::new();
+    let mut uncertain = Vec::new();
+    for (uuid, dir, guard, pin) in guards {
+        if disable_locked(&dir, &guard, uuid, Some(Cancellation::Pin(&pin))).is_ok() {
+            disabled.push(uuid);
+        } else {
+            uncertain.push(uuid);
+        }
+    }
+    drop(registry);
+    actions::output(&json!({"disabled":disabled, "uncertain":uncertain}))?;
+    require!(
+        uncertain.is_empty(),
+        "cancellation incomplete; check bay policy inventory and bay wip status before retrying"
+    );
+    Ok(())
 }
 
 pub(super) fn schedule(

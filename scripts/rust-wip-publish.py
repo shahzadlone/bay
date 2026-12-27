@@ -636,6 +636,61 @@ max_ttl_seconds = 600
         wip('tick', '--policy', json.loads(original_schedule)[1]['id'], denied=True)
         assert wip('status')['schedule']['state'] == 'disabled'
         assert len(server.requests) == before
+
+        # New shelves: a rotation may cover some, never implicitly all, Bays.
+        def timed(ident):
+            preview = wip(*schedule, '300', '-n', ident=ident)
+            return wip(*schedule, '300', '--confirm', preview['plan_id'], ident=ident)['policy']
+        members = [run(bay, 'enroll', name, '--from', '.', '--network', 'balanced', '--quiesced', '--yes')
+                   for name in ('alpha', 'bravo', 'charlie')]
+        for ident in members:
+            wip('save', ident=ident)
+        policies = [timed(ident) for ident in members]
+        a, b, c = members
+        batch = [bay, 'wip', 'unschedule', '--account', 'backup']
+        def preview_pair():
+            raw = run(*batch, a, b, '-n')
+            for private_text in [url, 'daily-', str(auth), *policies]:
+                assert private_text not in raw
+            review = json.loads(raw)
+            assert [target['id'] for target in review['targets']] == sorted([a, b])
+            return review['plan_id']
+        old = preview_pair()
+        for invalid in ([a, a], [a, off], [a, 'bravo'], [a, '--id', b], members * 43):
+            run(*batch, *invalid, '-n', denied=True)
+        run(*batch[:-1], 'Backup', a, b, '-n', denied=True)
+        run(*batch, a, '--confirm', old, denied=True)
+        run(*batch, a, c, '--confirm', old, denied=True)
+        held = os.open(root / 'wip' / max(a, b), os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            run(*batch, a, b, '--confirm', old, denied=True)
+        finally:
+            os.close(held)
+        policies[1] = timed(b)
+        run(*batch, a, b, '--confirm', old, denied=True)
+        assert all(wip('status', ident=ident)['schedule']['state'] == 'ready' for ident in members)
+        assert len(server.requests) == before
+        ready = preview_pair()
+        server.drop = True
+        (root / 'workspaces' / a / 'project/data').write_text('interrupted scheduled upload')
+        wip('tick', '--policy', policies[0], ident=a, denied=True)
+        before = len(server.requests)
+        run(*batch, a, b, '--confirm', ready, denied=True)
+        paused = wip('status', ident=a)['schedule']
+        assert paused['state'] == 'paused' and paused['id'] == policies[0]
+        assert wip('status', ident=b)['schedule']['state'] == 'ready'
+        slot.unlink()
+        fresh = preview_pair()
+        assert fresh != ready
+        saved = [wip('status', ident=ident)['latest'] for ident in members]
+        result = json.loads(run(*batch, b, a, '--confirm', fresh))
+        assert result == {'disabled': sorted([a, b]), 'uncertain': []}
+        run(*batch, a, b, '--confirm', fresh, denied=True)
+        statuses = [wip('status', ident=ident) for ident in members]
+        assert [s['schedule']['state'] for s in statuses] == ['disabled', 'disabled', 'ready']
+        assert [s['latest'] for s in statuses] == saved
+        assert len(server.requests) == before
         server.shutdown()
     print(fmt, 'smart HTTP: exact commit, off, stale approvals, occupied ref, disconnect and no replay passed')
 

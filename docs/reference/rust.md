@@ -2230,6 +2230,26 @@ cannot start an upload. It stays valid across ticks and pauses but not
 replacement. Both forms refuse a missing or replaced policy. Retrying
 against the same disabled policy is safe.
 
+**Disable recurring uploads in several Bays.** Stop their external timers
+first. Select 1–128 distinct full UUIDs from `wip_schedules`, not the
+broker `matches` list. Run from the host, even after removing the account.
+
+```sh
+bay wip unschedule --account backup "$a" "$b" -n
+read -r plan
+bay wip unschedule --account backup "$a" "$b" --confirm "$plan"
+bay policy inventory --account backup
+```
+
+Review each UUID, state and cancellation fingerprint. Reordering the same
+IDs is fine. A busy shelf, wrong account, missing or disabled schedule,
+replacement or state change refuses the batch before writes. A successful
+tick does not change the identity of a ready schedule. The command does
+not remove local saves, contact Git, withdraw broker routes or stop a
+timer outside Bay. Writes are **not atomic across Bays**. Check `disabled`
+and `uncertain`; after any interruption inspect inventory and each affected
+`bay wip status --id UUID` before reviewing remaining schedules again.
+
 **Withdraw an account from selected Bays.** Copy 1–128 distinct full
 workspace UUIDs from inventory. Never use a folder default for this action.
 

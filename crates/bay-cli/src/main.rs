@@ -130,6 +130,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay wip publish --account SLOT --label LABEL (-n | --confirm PLAN)   create a private WIP ref
   bay wip schedule --account SLOT --prefix daily- --interval-seconds 300 (-n | --confirm PLAN)
   bay wip tick --policy UUID | unschedule [--policy UUID | --if-match SHA256]   no timer installed
+  bay wip unschedule --account SLOT UUID... {-n | --confirm PLAN}  disable selected upload schedules
   bay checkpoint [--save-anyway] [--label TEXT]   save a recovery point
   bay checkpoint create --scope workspace|host|paired [--quiesced] [--files-only] [--name TEXT] [-n | --confirm PLAN]
   bay checkpoint create --include-session --key KEY [--scope workspace|paired] [--quiesced] [--sealed REVISION] [-n | --confirm PLAN]
@@ -399,6 +400,9 @@ fn run(mut args: Vec<String>) -> Result<()> {
                 "usage: bay emergency-stop --all [--revoke]"
             );
             runtime::emergency_all(&root, &owner, flags.len() == 2)
+        }
+        "wip" if matches!(&args[1..], [verb, flag, ..] if verb == "unschedule" && flag == "--account") => {
+            wip::cancel_account(&root, &owner, &args[2..])
         }
         "policy" if args.get(1).is_some_and(|verb| verb == "withdraw") => {
             runtime::withdraw_account(&root, &owner, &args[2..])
