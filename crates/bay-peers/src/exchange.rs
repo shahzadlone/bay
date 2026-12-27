@@ -668,7 +668,12 @@ impl Store {
                     },
                 )
             }
-            Action::Change { channel, from, to } => {
+            Action::Change {
+                channel,
+                from,
+                to,
+                diff,
+            } => {
                 let path = actor.file_path(peer, channel, Kind::Change)?;
                 let ws = consent.root.join("workspaces").join(a.to_string());
                 let saved = bay_history::saved_change(&ws, from, to, path, MAX_SELECTION)
@@ -676,8 +681,16 @@ impl Store {
                 let next = saved.next.map(Zeroizing::new);
                 let data = next.as_ref().map(|v| v.as_slice());
                 let hex = Zeroizing::new(hex::encode(data.unwrap_or_default()));
-                let change = Change::new(saved.expected, data, &hex)?;
-                self.prepare(actor, peer, channel, Payload::Change { change })
+                let previous = saved.previous.map(Zeroizing::new);
+                let old = previous.as_ref().map(|v| v.as_slice());
+                let change = Change::new(old.map(digest), data, &hex)?;
+                let mut view = self.prepare(actor, peer, channel, Payload::Change { change })?;
+                // Previous text belongs only to this host. It is not part of
+                // the payload, journal, or a subsequent release preview.
+                if diff {
+                    view["local_diff"] = bay_reconcile::content_diff(old, data).into();
+                }
+                Ok(view)
             }
             Action::Release(id, plan) => self.review(consent, id, Review::Release, plan),
             Action::Receive(id, plan) => self.review(consent, id, Review::Receive, plan),

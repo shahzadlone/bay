@@ -23,6 +23,7 @@ fn offer(p: &Pair, from: &str, to: &str) -> Result<Value> {
             channel: "review",
             from,
             to,
+            diff: false,
         },
         100,
     )
@@ -168,8 +169,28 @@ fn change_diff_stays_private_and_escapes_untrusted_text() -> Result<()> {
         let from = bay_history::save(&sender, "manual", None, None)?;
         fs::write(sender.join("project/share/report"), data)?;
         let to = bay_history::save(&sender, "manual", None, None)?;
-        let id = stage(&p, &from, &to)?;
+        let basic = offer(&p, &from, &to)?;
+        assert!(basic.get("local_diff").is_none());
+        let local = p.act(
+            p.a,
+            Action::Change {
+                channel: "review",
+                from: &from,
+                to: &to,
+                diff: true,
+            },
+            100,
+        )?;
+        assert_eq!(local["change"], basic["change"]);
+        let id = uuid(local["exchange_id"].as_str().unwrap())?;
+        let release = p.act(p.a, Action::Release(id, None), 100)?;
+        assert_eq!(release["change"], basic["change"]);
+        assert!(release.get("local_diff").is_none());
+        assert!(!release.to_string().contains("prior"));
+        p.act(p.a, Action::Release(id, local["plan_id"].as_str()), 100)?;
         let preview = p.act(p.b, accept(id, None), 100)?;
+        assert_eq!(preview["diff"], local["local_diff"]);
+        assert!(preview.get("local_diff").is_none());
         let diff = preview["diff"].as_str().unwrap();
         assert!(diff.contains(expected), "{diff:?}");
         assert!(!diff.contains(['\u{1b}', '\r', '\0']));

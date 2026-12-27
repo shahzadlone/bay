@@ -3047,7 +3047,7 @@ review = "each"
 ```
 
 ```sh
-bay peer --id "$sender" change "$receiver" report "$from" "$to"
+bay peer --id "$sender" change "$receiver" report "$from" "$to" --diff
 # Review the action, path, expected digest or absence, and proposed bytes.
 bay peer --id "$sender" release "$receiver" "$exchange" --confirm "$release_plan"
 bay peer --id "$receiver" accept-change "$sender" "$exchange" -n
@@ -3066,6 +3066,13 @@ for separate create and replace limits and `delete_fits`. For changes,
 deletion because deletion has no new content. The outgoing
 offer includes the previous digest when present, **not** the old bytes.
 Digests can disclose guessable data.
+
+In a private host terminal, append **`--diff`** when preparing the
+offer to see `local_diff` between the two saved sender versions. This
+can show text that was removed. It creates a pending offer, not a
+delivery. Neither this comparison nor old bytes are included in the
+payload, receipts or later `release -n` preview. Omit the flag when
+capturing output for automation.
 
 Review privately. The recipient preview includes an escaped `diff` of
 the local file against the proposed result. It shows one changed span,

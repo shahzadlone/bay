@@ -162,7 +162,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay peer reference PEER_UUID CHANNEL CHECKPOINT   review only its byte count and SHA-256
   bay peer compare SOURCE_UUID EXCHANGE_ID LOCAL_CHECKPOINT   compare without accepting
   bay peer accept-file PEER_UUID EXCHANGE_ID [-n | --confirm PLAN]
-  bay peer change PEER_UUID CHANNEL FROM TO    offer one change between saved Draft points
+  bay peer change PEER_UUID CHANNEL FROM TO [--diff]  offer one saved change; optional private diff
   bay peer accept-change PEER_UUID EXCHANGE_ID [-n | --confirm PLAN]
   bay peer transform PEER_UUID CHANNEL MODULE < TEXT    review a pinned Wasm projection
   bay peer identity | request|answer|accept|receipt PEER_UUID CHANNEL

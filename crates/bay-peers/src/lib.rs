@@ -30,7 +30,7 @@ use zeroize::Zeroizing;
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error(
-        "peer note TARGET_UUID CHANNEL < TEXT | file|reference TARGET_UUID CHANNEL CHECKPOINT | change TARGET_UUID CHANNEL FROM TO | compare SOURCE_UUID EXCHANGE_ID LOCAL_CHECKPOINT | release TARGET_UUID EXCHANGE_ID [-n | --confirm PLAN] | receive|accept-file|accept-change SOURCE_UUID EXCHANGE_ID [-n | --confirm PLAN] | list OTHER_UUID [--pending | --exchange EXCHANGE_ID] | cancel TARGET_UUID EXCHANGE_ID | reject SOURCE_UUID EXCHANGE_ID"
+        "peer note TARGET_UUID CHANNEL < TEXT | file|reference TARGET_UUID CHANNEL CHECKPOINT | change TARGET_UUID CHANNEL FROM TO [--diff] | compare SOURCE_UUID EXCHANGE_ID LOCAL_CHECKPOINT | release TARGET_UUID EXCHANGE_ID [-n | --confirm PLAN] | receive|accept-file|accept-change SOURCE_UUID EXCHANGE_ID [-n | --confirm PLAN] | list OTHER_UUID [--pending | --exchange EXCHANGE_ID] | cancel TARGET_UUID EXCHANGE_ID | reject SOURCE_UUID EXCHANGE_ID"
     )]
     Usage,
     #[error(
@@ -140,6 +140,7 @@ enum Action<'a> {
         channel: &'a str,
         from: &'a str,
         to: &'a str,
+        diff: bool,
     },
     AcceptChange(Uuid, Option<&'a str>, Acceptance),
     Compare(Uuid, &'a str),
@@ -168,7 +169,16 @@ where
     }
     let other = uuid(other)?;
     let action = match (verb.as_str(), rest) {
-        ("change", [channel, from, to]) => Action::Change { channel, from, to },
+        ("change", [channel, from, to, options @ ..])
+            if options.is_empty() || options == ["--diff"] =>
+        {
+            Action::Change {
+                channel,
+                from,
+                to,
+                diff: !options.is_empty(),
+            }
+        }
         ("file" | "reference", [channel, checkpoint]) => Action::File {
             channel,
             checkpoint,

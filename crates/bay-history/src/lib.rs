@@ -481,7 +481,7 @@ pub fn saved_file(ws: &Path, id: &str, path: &str, limit: usize) -> Result<Vec<u
 }
 
 pub struct SavedChange {
-    pub expected: Option<String>,
+    pub previous: Option<Vec<u8>>,
     pub next: Option<Vec<u8>>,
 }
 
@@ -502,13 +502,13 @@ pub fn saved_change(
             .map(|_| tree.read_file(&store.objects, path, limit))
             .transpose()
     };
-    let expected = read(from)?.map(|bytes| disk::hash(&bytes));
+    let previous = read(from)?;
     let next = read(to)?;
     check(
-        expected.is_some() || next.is_some(),
+        previous.is_some() || next.is_some(),
         "no saved file at either point",
     )?;
-    Ok(SavedChange { expected, next })
+    Ok(SavedChange { previous, next })
 }
 
 /// Inspect immutable checkpoint data without resolving any saved path on disk.
