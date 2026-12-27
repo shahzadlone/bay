@@ -2749,6 +2749,23 @@ A trusted host display can launch `bay adapter status UUID` and require `workspa
 
 A `status` request takes `owner`, `workspace`, `generation` and `git`, with empty binary input. The output wraps the [compact JSON](#actions-and-resources) in `status` alongside a host boot-clock `monotonic_ms` sampled before inspection. At two seconds the adapter returns `timed_out` without data; the same pipe can serve another request. The Rust client also rejects delayed or future readings. Refresh only while visible. A stale connection must be closed and the binding reviewed again, including after a rename. Do not infer pane ownership or grant control from a label.
 
+### Saved route requirements
+
+For a display that needs to show **why a cold launch is blocked** without
+seeing service names, start `bay adapter requirements UUID`, require
+`route_requirements_v1` and call `client.requirements(&owner, uuid, generation)`.
+A `requirements` request has these three fields and empty input. The reply
+counts only required routes by eligibility, absence, operation mismatch,
+expiry and withholding. Zero requirements does not mean online. No grants,
+credentials or service identities are returned. Use `bay policy required`
+on the trusted host to investigate names.
+
+This is a stopped-workspace snapshot, not a live permission check.
+Discard it after two seconds. Retry `capacity` after the lock is released.
+`setup_failed` is not an empty list; check stopped state and policy.
+Reconnect after `stale`. No requests to change access or start a run are
+accepted on this pipe.
+
 ### Recent checkpoint events
 
 For a trusted host display launch `bay adapter history UUID`, require `checkpoint_history_v1` and call `client.history(&owner, uuid, generation)`. The `history` action carries `owner`, `workspace` and `generation` with empty input. It returns the retained count and up to five newest retained events: sequence, cause, protected and pinned flags, and saved or incomplete conversation coverage. No labels, paths, conversation IDs or contents. Protection can be outside this window. Sequence numbers restart after Reset; replace the display on refresh, never use them as restore IDs.

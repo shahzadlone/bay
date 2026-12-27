@@ -7,20 +7,58 @@ use std::{collections::BTreeMap, fmt::Write, time::Duration};
 
 const OPERATIONS: [&str; 4] = ["model.chat", "git.fetch", "git.push", "package.download"];
 
+fn saved(ws: &Path, specs: &[String]) -> Result<Vec<bay_broker::RouteSummary>> {
+    if specs.is_empty() {
+        return Ok(Vec::new());
+    }
+    bay_broker::routes(ws).map_err(|_| {
+        Error::Refused("Cannot verify saved routes. Inspect bay policy list on the host.".into())
+    })
+}
+
+pub(crate) fn counts(
+    ws: &Path,
+    cfg: &Config,
+    monotonic_ms: u64,
+) -> Result<bay_execution::requirements::Observation> {
+    let _guard = super::inspect_stopped(ws)?;
+    super::require_custody(ws)?;
+    require!(
+        !cfg.barrier.private_kernel(),
+        "guest network policy is not a Process grant"
+    );
+    let specs = cfg.network.required.as_deref().unwrap_or_default();
+    let routes = saved(ws, specs)?;
+    let mut sample = bay_execution::requirements::Observation {
+        workspace: cfg.id,
+        generation: cfg.generation,
+        monotonic_ms,
+        total: specs.len() as u8,
+        eligible: 0,
+        missing: 0,
+        wrong_operation: 0,
+        expired: 0,
+        withheld: 0,
+    };
+    for spec in specs {
+        match config::route_status(&routes, spec) {
+            "eligible" => sample.eligible += 1,
+            "missing" => sample.missing += 1,
+            "wrong_operation" => sample.wrong_operation += 1,
+            "expired" => sample.expired += 1,
+            "withheld" => sample.withheld += 1,
+            _ => return Err(Error::Refused("unknown route state".into())),
+        }
+    }
+    Ok(sample)
+}
+
 pub(crate) fn required(root: &Path, ws: &Path) -> Result<()> {
     let guard = super::inspect_stopped(ws)?;
     super::require_custody(ws)?;
     let cfg = config::load(root, ws)?;
     let specs = cfg.network.required.as_deref().unwrap_or_default();
-    let routes = if specs.is_empty() {
-        Vec::new()
-    } else {
-        bay_broker::routes(ws).map_err(|_| {
-            Error::Refused(
-                "Cannot verify saved routes. Inspect bay policy list on the host.".into(),
-            )
-        })?
-    };
+    let routes = saved(ws, specs)?;
     let mut blocked = false;
     let mut required = BTreeMap::new();
     for spec in specs {

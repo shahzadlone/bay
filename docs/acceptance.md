@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**W3/W7 · Count-only dependency reader (Partial).** Linux debug
+`fbbb8a121d339ee8420359db44fabe7ba302b00ee345505db04bfe38cf4c295c`.
+Two client and six adapter checks plus `rust-restricted.py` passed.
+With two required routes and three saved grants, the reader counted one
+eligible and one wrong operation without disclosing names. Revocation
+showed two missing. Busy and interrupted states returned no sample.
+Mismatched owner, generation and target refused, as did unrelated requests
+and the general adapter. No live broker or provider qualification.
+
 **R1/W3 · Export a single selection (Partial).** Linux debug
 `0132a8b35dede74448f8af450cccb69c8f85ee289b9a44e3b0eaba92476ab6c6`.
 Both native age kit tests and five associated CLI cases passed.

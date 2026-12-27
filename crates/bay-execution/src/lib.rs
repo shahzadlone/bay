@@ -8,6 +8,7 @@ pub use group::{
 };
 pub mod history;
 mod progress;
+pub mod requirements;
 pub mod resources;
 pub mod status;
 pub mod terminals;
@@ -45,6 +46,8 @@ pub enum Error {
     Trials(State),
     #[error("checkpoint history unavailable: {0:?}")]
     History(State),
+    #[error("saved route requirements unavailable: {0:?}")]
+    Requirements(State),
 }
 pub fn run(
     command: &mut std::process::Command,
@@ -140,6 +143,11 @@ pub enum Action {
         generation: u64,
     },
     History {
+        owner: String,
+        workspace: Uuid,
+        generation: u64,
+    },
+    Requirements {
         owner: String,
         workspace: Uuid,
         generation: u64,

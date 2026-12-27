@@ -290,6 +290,106 @@ fn status_observers_pin_generation_and_cannot_opt_into_a_git_probe() {
 }
 
 #[test]
+fn requirements_observer_counts_only_required_routes_and_never_discloses_names() {
+    let host = Host::new();
+    let defaults = host.dir.path().join("state/defaults.toml");
+    fs::write(
+        &defaults,
+        "[network]\nrequired=['private:model.chat','fetch:git.fetch']\n",
+    )
+    .unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(&defaults, fs::Permissions::from_mode(0o600)).unwrap();
+    let id = host.cli(&["enroll", "review", "--empty", "--yes"]);
+    let workspace = Uuid::parse_str(&id).unwrap();
+    let ws = host.dir.path().join("state/workspaces").join(&id);
+    let owner = host.cli(&["owner"]);
+    let generation = serde_json::from_str::<serde_json::Value>(
+        &host.cli(&["status", &id, "--json"]),
+    )
+    .unwrap()["generation"]
+        .as_u64()
+        .unwrap();
+    let query = || Action::Requirements {
+        owner: owner.clone(),
+        workspace,
+        generation,
+    };
+    let mut pipe = host.pipe(&["requirements", &id], bay_execution::requirements::FEATURE);
+    let read = |pipe: &mut Pipe| {
+        pipe.client
+            .requirements(&owner, workspace, generation)
+            .unwrap()
+    };
+    for (name, target, revision) in [
+        ("another-owner", workspace, generation),
+        (owner.as_str(), host.id, generation),
+        (owner.as_str(), workspace, generation + 1),
+    ] {
+        assert!(matches!(
+            pipe.client.requirements(name, target, revision),
+            Err(bay_execution::Error::Requirements(State::Stale))
+        ));
+    }
+    let start = read(&mut pipe);
+    assert_eq!((start.total, start.missing), (2, 2));
+    for name in ["private", "fetch", "outside"] {
+        host.cli(&[
+            "policy",
+            "grant-model",
+            name,
+            "--model",
+            "example",
+            "--url",
+            "http://127.0.0.1:8000/v1/chat/completions",
+            "--ttl",
+            "5m",
+            "--id",
+            &id,
+        ]);
+    }
+    let sample = read(&mut pipe);
+    assert_eq!(
+        (sample.total, sample.eligible, sample.wrong_operation),
+        (2, 1, 1)
+    );
+    let raw = String::from_utf8(pipe.call(query(), &[]).1).unwrap();
+    for text in [
+        "private",
+        "outside",
+        "fetch",
+        "127.0.0.1",
+        "example",
+        "model.chat",
+    ] {
+        assert!(!raw.contains(text));
+    }
+    assert_eq!(pipe.call(query(), b"x").0.state, State::PolicyDenied);
+    assert_eq!(
+        pipe.call(Action::Inspect { workspace }, &[]).0.state,
+        State::PolicyDenied
+    );
+    assert_eq!(
+        host.connect().call(query(), &[]).0.state,
+        State::Unsupported
+    );
+    let lock = fs::File::open(&ws).unwrap();
+    rustix::fs::flock(&lock, rustix::fs::FlockOperation::NonBlockingLockExclusive).unwrap();
+    assert_eq!(pipe.call(query(), &[]).0.state, State::Capacity);
+    drop(lock);
+    let marker = ws.join("history/capture");
+    fs::write(&marker, "pending").unwrap();
+    let (reply, out, err) = pipe.call(query(), &[]);
+    assert_eq!(reply.state, State::SetupFailed);
+    assert!(out.is_empty() && err.is_empty() && marker.exists());
+    fs::remove_file(marker).unwrap();
+    host.cli(&["policy", "revoke", "--all", "--id", &id]);
+    assert_eq!(read(&mut pipe).missing, 2);
+    host.cli(&["rename", "renamed", "--id", &id]);
+    assert_eq!(pipe.call(query(), &[]).0.state, State::Stale);
+}
+
+#[test]
 fn history_observer_is_bounded_and_never_repairs_or_exposes_labels() {
     let host = Host::new();
     let target = host.connect().inspect(host.id);

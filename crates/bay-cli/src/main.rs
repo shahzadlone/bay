@@ -113,6 +113,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay adapter trials UUID                read-only Trial inventory for one parent
   bay adapter group UUID --revision N    read-only reports for a pinned selection
   bay adapter history UUID               recent checkpoint events, no labels or contents
+  bay adapter requirements UUID          stopped: dependency counts, no service names
   bay adapter status UUID [--git]        read-only compact status; Git opt-in at launch
   bay adapter transfer --resume ID --key KEY --out DEST ARCHIVE    read-only observation pipe
   bay adapter advance --resume ID --sha256 SHA --key KEY --out DEST [--through-chunk N] [--bytes-per-second BYTES] ARCHIVE
