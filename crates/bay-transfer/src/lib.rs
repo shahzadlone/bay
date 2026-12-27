@@ -93,6 +93,10 @@ pub enum Error {
     )]
     GroupPublished,
     #[error(
+        "Output published but path or durability uncertain. Preserve the source and inspect the destination before retrying."
+    )]
+    OutputPublished,
+    #[error(
         "backup rotation inputs or destination changed before publication; verify both keys and paths"
     )]
     RotationChanged,
@@ -238,7 +242,7 @@ fn export_tree(
     let key = storage::key(key)?;
     let output = storage::Output::new(root, dest, false)?;
     let mut file = output.temporary()?;
-    let mut writer = Sealer::new(&mut file, &key, Version::Workspace)?;
+    let mut writer = Sealer::new(file.temp.as_file_mut(), &key, Version::Workspace)?;
     workspace::send(ws, &mut writer, original)?;
     writer.finish()?;
     let file = output.publish_open(file)?;
@@ -480,20 +484,13 @@ fn rekey(
     receipt: bool,
 ) -> Result<()> {
     use std::io::Seek;
-    use std::os::{
-        fd::AsRawFd,
-        unix::fs::{MetadataExt, PermissionsExt},
-    };
+    use std::os::unix::fs::MetadataExt;
     let old = storage::key(key)?;
     let new = storage::key(next)?;
     if *old == *new {
         return Err(Error::UnchangedKey);
     }
     let output = storage::Output::new(root, dest, false)?;
-    let parent = output.path().parent().ok_or(Error::Output)?;
-    let directory = File::open(parent)?;
-    let initial = directory.metadata()?;
-    let fixed = PathBuf::from(format!("/proc/self/fd/{}", directory.as_raw_fd()));
     let mut pinned = expected.map(|pin| pinned_wire(archive, pin)).transpose()?;
     let mut plain;
     let (before, input): (_, &mut dyn Read) = if let Some(wire) = &mut pinned {
@@ -508,11 +505,10 @@ fn rekey(
         Version::Incremental => return Err(Error::Incremental),
         _ => return Err(Error::Unsupported),
     }
-    storage::check_space(&fixed, before.len())?;
-    let mut tmp = tempfile::NamedTempFile::new_in(&fixed)?;
-    tmp.as_file()
-        .set_permissions(std::fs::Permissions::from_mode(0o600))?;
-    let writer = Sealer::new(&mut tmp, &new, source.version)?;
+    output.check_space(before.len())?;
+    let mut pending = output.temporary()?;
+    let tmp = &mut pending.temp;
+    let writer = Sealer::new(tmp.as_file_mut(), &new, source.version)?;
     source.reseal(writer)?;
     if let Some((wire, pin)) = pinned.zip(expected) {
         wire.check_digest(pin)?;
@@ -525,36 +521,25 @@ fn rekey(
     let checking = storage::key(next)?;
     let (verified, pin) = if receipt {
         let mut wire = Wire {
-            file: &mut tmp,
+            file: tmp.as_file_mut(),
             hash: Sha256::new(),
         };
         let inventory = verify_stream(&mut wire, &checking)?;
         (inventory, Some(format!("{:x}", wire.hash.finalize())))
     } else {
-        (verify_stream(&mut tmp, &checking)?, None)
+        (verify_stream(tmp.as_file_mut(), &checking)?, None)
     };
     let after = archive.symlink_metadata()?;
     if before.dev() != after.dev()
         || before.ino() != after.ino()
         || before.ctime() != after.ctime()
         || before.ctime_nsec() != after.ctime_nsec()
-    {
-        return Err(Error::Changed);
-    }
-    let current = parent.symlink_metadata()?;
-    if !current.is_dir()
-        || initial.dev() != current.dev()
-        || initial.ino() != current.ino()
-        || storage::Output::new(root, dest, false)?.path() != output.path()
         || *storage::key(next)? != *new
     {
         return Err(Error::RotationChanged);
     }
     PublishedBackup::check_revision(&staged, tmp.path()).map_err(|_| Error::RotationChanged)?;
-    let file = tmp
-        .persist_noclobber(fixed.join(dest.file_name().ok_or(Error::Output)?))
-        .map_err(|e| e.error)?;
-    directory.sync_all().map_err(|_| Error::RotationPublished)?;
+    let file = output.publish_open(pending)?;
     PublishedBackup::check_publication(file, dest, &staged, pin.as_deref())
         .map_err(|_| Error::RotationPublished)?;
     match pin {
@@ -597,7 +582,7 @@ pub fn write_random_key(file: &mut File) -> Result<()> {
 pub fn keygen(root: &Path, dest: &Path) -> Result<()> {
     let output = storage::Output::new(root, dest, true)?;
     let mut file = output.temporary()?;
-    write_random_key(file.as_file_mut())?;
+    write_random_key(file.temp.as_file_mut())?;
     output.publish(file)
 }
 

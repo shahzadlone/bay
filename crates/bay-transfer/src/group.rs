@@ -47,7 +47,7 @@ impl GroupKit {
 /// An authenticated private stage. Dropping it cancels publication.
 pub struct StagedGroup {
     output: Output,
-    file: tempfile::NamedTempFile,
+    file: storage::Pending,
     verified: Inventory,
     digest: String,
     pinned: crate::PublishedBackup,
@@ -56,7 +56,7 @@ pub struct StagedGroup {
 impl StagedGroup {
     /// Publish only after rechecking the whole selection under the same locks.
     pub fn publish(self) -> Result<(Inventory, String)> {
-        self.pinned.check_path(self.file.path())?;
+        self.pinned.check_path(self.file.temp.path())?;
         let dest = self.output.path().to_owned();
         let file = self.output.publish_open(self.file)?;
         crate::PublishedBackup::check_publication(
@@ -81,7 +81,7 @@ pub fn stage_group(root: &Path, group: &GroupKit, key: &Path, dest: &Path) -> Re
     let key = storage::key(key)?;
     let output = Output::new(root, dest, false)?;
     let mut file = output.temporary()?;
-    let mut writer = Sealer::new(&mut file, &key, Version::Group)?;
+    let mut writer = Sealer::new(file.temp.as_file_mut(), &key, Version::Group)?;
     let header = serde_json::to_vec(group)?;
     writer.write(&(header.len() as u32).to_be_bytes())?;
     writer.write(&header)?;
@@ -93,10 +93,10 @@ pub fn stage_group(root: &Path, group: &GroupKit, key: &Path, dest: &Path) -> Re
         workspace::send(&ws, &mut writer, None)?;
     }
     writer.finish()?;
-    file.as_file().sync_all()?;
-    let revision = file.as_file().metadata()?;
+    file.temp.as_file().sync_all()?;
+    let revision = file.temp.as_file().metadata()?;
     let mut wire = crate::Wire {
-        file: file.reopen()?,
+        file: file.temp.reopen()?,
         hash: sha2::Sha256::default(),
     };
     let verified = crate::verify_stream(&mut wire, &key)?;

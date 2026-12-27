@@ -171,6 +171,26 @@ fn cold_fork_preserves_work_and_pins_but_not_writer_authority() -> Result<()> {
             fence,
         )
     };
+    let reviewed = crate::VmExport::new(&root, &key, &out)?;
+    fs::write(&out, "another writer")?;
+    let mut fenced = false;
+    assert!(
+        reviewed
+            .handoff(
+                successor.clone(),
+                File::open(&image)?,
+                Some(profile),
+                File::open(&disk)?,
+                &mut || {
+                    fenced = true;
+                    Ok(())
+                }
+            )
+            .is_err()
+    );
+    assert!(!fenced);
+    assert_eq!(fs::read(&out)?, b"another writer");
+    fs::remove_file(&out)?;
     assert!(handoff(&mut || Err(std::io::Error::other("retirement unavailable"))).is_err());
     assert!(!out.exists());
     let mut retired = false;

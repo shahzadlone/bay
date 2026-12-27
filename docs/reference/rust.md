@@ -1834,6 +1834,13 @@ Password changes rewrap the filesystem key; they do not revoke old configuration
 
 The filesystem protects files, names, history, undo data and indexes under the registry while locked. It does not hide sizes or timing, prevent rollback, protect an unlocked registry from the host user, encrypt external Live folders or cover external logs, temporary files or backups. Session encryption remains separate. This is not an in-place converter. Evaluate the provider on the intended host before use.
 
+**If Bay reports “Output published but path or durability uncertain”**
+after writing a key or backup file, do not discard the source, replace
+the key or assume the destination is absent. Check the destination
+directory and disk first. Verify full archives with `bay verify --receipt`
+and keep a known-good copy until a fresh backup and restore succeed.
+A readable file does not prove it survived a power loss.
+
 **Rotate a recovery key without restoring the project.** Work offline with a full workspace or group backup. Generate a separate recovery key, then write a new archive:
 
 ```sh

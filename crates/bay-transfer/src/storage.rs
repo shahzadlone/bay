@@ -1,5 +1,6 @@
 use std::fs::{File, OpenOptions, Permissions};
 use std::io::Read;
+use std::os::fd::AsRawFd;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
@@ -129,6 +130,27 @@ impl Drop for Stage {
 pub(crate) struct Output {
     parent: PathBuf,
     path: PathBuf,
+    requested: PathBuf,
+    identity: (u64, u64),
+    private: bool,
+}
+
+// The procfs path used for cleanup must remain valid until the temporary
+// file is gone, even when a caller abandons a stage or moves its parent.
+pub(crate) struct Pending {
+    pub(crate) temp: NamedTempFile,
+    directory: File,
+}
+
+impl Drop for Pending {
+    fn drop(&mut self) {
+        // A competing directory entry is not ours to remove.
+        if let Ok(metadata) = self.temp.as_file().metadata() {
+            if crate::PublishedBackup::check_revision(&metadata, self.temp.path()).is_ok() {
+                let _ = std::fs::remove_file(self.temp.path());
+            }
+        }
+    }
 }
 
 impl Output {
@@ -172,6 +194,7 @@ impl Output {
             .parent()
             .filter(|p| !p.as_os_str().is_empty())
             .unwrap_or(Path::new("."));
+        let requested = parent.to_owned();
         let parent = parent.canonicalize()?;
         let meta = parent.metadata()?;
         let owner = meta.uid() == getuid().as_raw();
@@ -193,34 +216,174 @@ impl Output {
         if inside || !meta.is_dir() || !owner || meta.mode() & 0o022 != 0 {
             return Err(Error::Output);
         }
-        Ok(Self { parent, path })
+        Ok(Self {
+            parent,
+            path,
+            requested,
+            identity: (meta.dev(), meta.ino()),
+            private,
+        })
     }
 
     pub(crate) fn check_space(&self, bytes: u64) -> Result<()> {
         check_space(&self.parent, bytes)
     }
 
-    pub(crate) fn temporary(&self) -> Result<NamedTempFile> {
-        let file = NamedTempFile::new_in(&self.parent)?;
-        file.as_file()
-            .set_permissions(Permissions::from_mode(0o600))?;
-        Ok(file)
+    fn check_parent(&self, dir: &File) -> Result<()> {
+        let meta = dir.metadata()?;
+        let named = self.parent.symlink_metadata()?;
+        let mask = if self.private { 0o077 } else { 0o022 };
+        if !named.is_dir()
+            || (meta.dev(), meta.ino()) != self.identity
+            || (named.dev(), named.ino()) != self.identity
+            || meta.uid() != getuid().as_raw()
+            || meta.mode() & mask != 0
+            || self.requested.canonicalize()? != self.parent
+        {
+            return Err(Error::Output);
+        }
+        Ok(())
     }
 
-    pub(crate) fn publish(self, file: NamedTempFile) -> Result<()> {
+    pub(crate) fn temporary(&self) -> Result<Pending> {
+        let directory = open(&self.parent)?;
+        self.check_parent(&directory)?;
+        let mut temp = NamedTempFile::new_in(format!("/proc/self/fd/{}", directory.as_raw_fd()))?;
+        temp.disable_cleanup(true);
+        let pending = Pending { temp, directory };
+        pending
+            .temp
+            .as_file()
+            .set_permissions(Permissions::from_mode(0o600))?;
+        Ok(pending)
+    }
+
+    pub(crate) fn publish(self, file: Pending) -> Result<()> {
         self.publish_open(file).map(drop)
     }
 
-    pub(crate) fn publish_open(self, file: NamedTempFile) -> Result<File> {
-        file.as_file().sync_all()?;
-        let published = file.persist_noclobber(self.path).map_err(|err| err.error)?;
-        File::open(self.parent)?.sync_all()?;
+    pub(crate) fn check_pending(&self, pending: &Pending) -> Result<std::fs::Metadata> {
+        self.check_parent(&pending.directory)?;
+        self.require_new()?;
+        let staged = pending.temp.as_file().metadata()?;
+        if staged.mode() & 0o077 != 0 || staged.uid() != getuid().as_raw() {
+            return Err(Error::Output);
+        }
+        crate::PublishedBackup::check_revision(&staged, pending.temp.path())
+            .map_err(|_| Error::Output)?;
+        Ok(staged)
+    }
+
+    pub(crate) fn publish_open(self, pending: Pending) -> Result<File> {
+        pending.temp.as_file().sync_all()?;
+        let published = pending.temp.as_file().try_clone()?;
+        let staged = self.check_pending(&pending)?;
+        renameat_with(
+            &pending.directory,
+            pending.temp.path().file_name().ok_or(Error::Output)?,
+            &pending.directory,
+            self.path.file_name().ok_or(Error::Output)?,
+            RenameFlags::NOREPLACE,
+        )?;
+        pending
+            .directory
+            .sync_all()
+            .map_err(|_| Error::OutputPublished)?;
+        self.check_parent(&pending.directory)
+            .map_err(|_| Error::OutputPublished)?;
+        let revision = published.metadata().map_err(|_| Error::OutputPublished)?;
+        if revision.mode() != staged.mode()
+            || revision.uid() != staged.uid()
+            || revision.len() != staged.len()
+            || revision.mtime() != staged.mtime()
+            || revision.mtime_nsec() != staged.mtime_nsec()
+        {
+            return Err(Error::OutputPublished);
+        }
+        crate::PublishedBackup::check_revision(&revision, &self.path)
+            .map_err(|_| Error::OutputPublished)?;
         Ok(published)
     }
 
     pub(crate) fn stage(&self) -> Result<Stage> {
         Stage::new(&self.parent)
     }
+}
+
+#[test]
+fn directory_sync_failure_distinguishes_published_file_from_refusal() -> Result<()> {
+    let lab = tempfile::tempdir()?;
+    let dir = lab.path();
+    std::fs::set_permissions(dir, Permissions::from_mode(0o700))?;
+    let dest = dir.join("key");
+    let output = Output::new(&dir.join("registry"), &dest, true)?;
+    let mut pending = output.temporary()?;
+    crate::write_random_key(pending.temp.as_file_mut())?;
+    // O_PATH can identify the directory and resolve the temporary name, but
+    // rejects fsync. Keep the same descriptor number used by the procfs path.
+    let path = OpenOptions::new()
+        .read(true)
+        .custom_flags(OFlags::PATH.bits() as i32)
+        .open(dir)?;
+    let mut original: std::os::fd::OwnedFd =
+        std::mem::replace(&mut pending.directory, path.try_clone()?).into();
+    rustix::io::dup2(&path, &mut original)?;
+    pending.directory = original.into();
+    assert!(matches!(
+        output.publish(pending),
+        Err(Error::OutputPublished)
+    ));
+    assert_eq!(dest.metadata()?.len(), 32);
+    assert_eq!(std::fs::read_dir(dir)?.count(), 1);
+    Ok(())
+}
+
+#[test]
+fn cancellation_and_publication_never_remove_a_replacement_stage() -> Result<()> {
+    let lab = tempfile::tempdir()?;
+    let dir = lab.path();
+    std::fs::set_permissions(dir, Permissions::from_mode(0o700))?;
+    for publish in [false, true] {
+        let output = Output::new(&dir.join("registry"), &dir.join("backup"), false)?;
+        let pending = output.temporary()?;
+        let name = dir.join(pending.temp.path().file_name().unwrap());
+        std::fs::rename(&name, dir.join("relocated"))?;
+        std::fs::write(&name, "unrelated")?;
+        if publish {
+            assert!(matches!(output.publish(pending), Err(Error::Output)));
+        } else {
+            drop(pending);
+        }
+        assert_eq!(std::fs::read(&name)?, b"unrelated");
+        assert!(!dir.join("backup").exists());
+    }
+    Ok(())
+}
+
+#[test]
+fn key_output_rechecks_private_directory_and_its_alias() -> Result<()> {
+    use std::os::unix::fs::symlink;
+    let lab = tempfile::tempdir()?;
+    let path = lab.path();
+    let root = path.join("registry");
+    let alias = path.join("destination");
+    let dir = path.join("private");
+    std::fs::create_dir(&dir)?;
+    std::fs::set_permissions(&dir, Permissions::from_mode(0o700))?;
+    symlink(&dir, &alias)?;
+    let output = Output::new(&root, &alias.join("key"), true)?;
+    let pending = output.temporary()?;
+    std::fs::remove_file(&alias)?;
+    symlink(path, &alias)?;
+    assert!(matches!(output.publish(pending), Err(Error::Output)));
+    assert!(!path.join("key").exists());
+    assert_eq!(std::fs::read_dir(&dir)?.count(), 0);
+    let output = Output::new(&root, &dir.join("key"), true)?;
+    let pending = output.temporary()?;
+    std::fs::set_permissions(&dir, Permissions::from_mode(0o755))?;
+    assert!(matches!(output.publish(pending), Err(Error::Output)));
+    assert_eq!(std::fs::read_dir(&dir)?.count(), 0);
+    Ok(())
 }
 
 impl Stage {

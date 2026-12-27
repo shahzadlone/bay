@@ -6,6 +6,17 @@
 
 ## Development checks outside the frozen kit
 
+**R1 · Key and archive destination identity (Partial).** Linux debug
+`582c950e726f6b22823969c582ac1ad0cd7550a1e1383cf0d89052f4303d670a`.
+Twenty-four transfer and six CLI cases plus four local cold Git drills
+passed. Redirecting an alias, opening private directory permissions or
+replacing a parent blocked publication. Cancellation and rejection left
+replacement files untouched. Forced a real directory sync failure with
+an `O_PATH` descriptor; Bay reported uncertain durability and retained
+the published file. A late VM handoff collision did not call retirement.
+Quiescent host contract; not protection against concurrent hostile host
+writes, power loss or proof of cross-device handoff.
+
 **R1 · Whole-group source comparison (Partial).** Linux debug
 `aa8e03e96334ee16705dff438c88259a618d02ea216164f69be3496f65cc9534`.
 Nine group backup, rekey and fork tests and the published-byte regression

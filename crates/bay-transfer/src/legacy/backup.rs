@@ -79,7 +79,7 @@ impl VmExport {
         snapshot: File,
     ) -> Result<()> {
         let file = self.output.temporary()?;
-        let mut stream = file.as_file();
+        let mut stream = file.temp.as_file();
         let mut library = VmLibrary::new(&mut stream, &self)?;
         library.add(p, Some(image), profile, snapshot)?;
         library.finish(None)?;
@@ -93,7 +93,7 @@ impl VmExport {
         E: From<Error>,
     {
         let file = self.output.temporary()?;
-        let mut stream = file.as_file();
+        let mut stream = file.temp.as_file();
         let mut library = VmLibrary::new(&mut stream, &self)?;
         capture(&mut library)?;
         library.finish(None)?;
@@ -117,10 +117,10 @@ impl VmExport {
             return Err(Error::ColdVm);
         }
         let file = self.output.temporary()?;
-        let mut stream = file.as_file();
+        let mut stream = file.temp.as_file();
         let mut library = VmLibrary::new(&mut stream, &self)?;
         library.push(successor, Some(image), profile, snapshot)?;
-        library.finish(Some((file.as_file(), retire)))?;
+        library.finish(Some((&file, retire)))?;
         self.output.publish(file)
     }
 }
@@ -279,13 +279,14 @@ impl<'output> VmLibrary<'output> {
         Ok(())
     }
 
-    fn finish(mut self, handoff: Option<(&File, &mut Retire<'_>)>) -> Result<()> {
+    fn finish(mut self, handoff: Option<(&storage::Pending, &mut Retire<'_>)>) -> Result<()> {
         self.manifest.validate()?;
         let json = self.manifest.encode()?;
         check_size(b'M', json.len() as u64)?;
         if let Some((file, retire)) = handoff {
             self.writer.flush_payload()?;
-            file.sync_all()?;
+            file.temp.as_file().sync_all()?;
+            self.output.check_pending(file)?;
             // A recoverable move must never coexist with a writable source,
             // even if the operator finds an interrupted temporary file.
             retire()?;

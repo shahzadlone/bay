@@ -215,7 +215,7 @@ fn capture(
     index.sort_unstable();
     let mut file = output.temporary()?;
     let mut sealed = DeltaWriter {
-        file: file.as_file_mut(),
+        file: file.temp.as_file_mut(),
         hash: Sha256::new(),
         bytes: 0,
     };
@@ -244,7 +244,7 @@ fn capture(
         delta_bytes: sealed.bytes,
         delta_sha256: format!("{:x}", sealed.hash.finalize()),
     };
-    let staged = file.as_file().metadata()?;
+    let staged = file.temp.as_file().metadata()?;
     if staged.len() != receipt.delta_bytes {
         return Err(Error::BackupChanged);
     }
@@ -254,7 +254,7 @@ fn capture(
 
 fn publish_checked(
     output: storage::Output,
-    staged: tempfile::NamedTempFile,
+    staged: storage::Pending,
     dest: &Path,
     initial: std::fs::Metadata,
     expected: Option<&str>,
@@ -316,12 +316,12 @@ pub fn materialize_incremental(
     };
     let output = storage::Output::new(root, dest, false)?;
     let mut file = output.temporary()?;
-    let (inventory, _) = reconstruct(&key, base, input, file.as_file_mut())?;
+    let (inventory, _) = reconstruct(&key, base, input, file.temp.as_file_mut())?;
     if let (Some(wire), Some(pin)) = (pinned, delta_sha256) {
         wire.check_digest(pin)?;
     }
-    let staged = file.as_file().metadata()?;
-    let result = verify_rebuilt(&key, file.as_file_mut(), &inventory, receipt)?;
+    let staged = file.temp.as_file().metadata()?;
+    let result = verify_rebuilt(&key, file.temp.as_file_mut(), &inventory, receipt)?;
     let pin = result.as_ref().map(|r| r.backup_sha256.as_str());
     publish_checked(output, file, dest, staged, pin)?;
     Ok(result)
