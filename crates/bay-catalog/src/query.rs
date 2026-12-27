@@ -351,6 +351,49 @@ pub(crate) struct ReceiptReport {
     verified_receipt: journal::VerifiedReceipt,
 }
 
+#[derive(Serialize, Debug, PartialEq, Eq)]
+pub(crate) struct PointReport {
+    workspace: Uuid,
+    cursor: u64,
+    sequence: u64,
+    observed_at_ms: u64,
+    verified_point: journal::VerifiedPoint,
+}
+
+pub(crate) fn checkpoint(
+    root: &Path,
+    workspace: &str,
+    history: &str,
+    point: &str,
+    project: bool,
+) -> Result<PointReport> {
+    let id = journal::parse_id(workspace)?;
+    journal::parse_id(history)?;
+    if point != "origin" {
+        journal::parse_id(point)?;
+    }
+    let mut snapshot = journal::replay(
+        root,
+        project,
+        Some(id),
+        Some(journal::Selection {
+            checkpoint: Some((history, point)),
+            ..Default::default()
+        }),
+    )?;
+    if project {
+        defra::verify(root, &snapshot, Some(id))?;
+    }
+    let row = snapshot.latest.remove(&id).ok_or(Error::PointMissing)?;
+    Ok(PointReport {
+        workspace: id,
+        cursor: snapshot.cursor,
+        sequence: row.sequence,
+        observed_at_ms: row.observed_at_ms,
+        verified_point: row.verified_point.ok_or(Error::Integrity)?,
+    })
+}
+
 pub(crate) fn receipt(
     root: &Path,
     workspace: &str,
@@ -411,6 +454,7 @@ fn query(root: &Path, options: &Options) -> Result<Report> {
             since,
             anchor: false,
             receipt: None,
+            checkpoint: None,
             sample: options.sample,
             timeline_limit: options
                 .timeline
@@ -794,6 +838,49 @@ pub(crate) fn projected_since(
 mod tests {
     use super::*;
     use crate::observe;
+
+    #[test]
+    fn checkpoint_lookup_separates_beginnings_and_rejects_changed_facts() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        let id = Uuid::new_v4().to_string();
+        let history = Uuid::new_v4().to_string();
+        let other = Uuid::new_v4().to_string();
+        let sample = |history: &str, created_at, protected| {
+            crate::observe_draft(
+                root,
+                &id,
+                None,
+                crate::Samples {
+                    barrier: Some(crate::Barrier::Fullvm),
+                    verified_point: Some(crate::VerifiedPoint {
+                        history_id: history.into(),
+                        id: "origin".into(),
+                        cause: "beginning".into(),
+                        coverage: "paired".into(),
+                        protected,
+                        pinned: false,
+                        created_at,
+                    }),
+                    ..Default::default()
+                },
+            )
+        };
+        sample(&history, 1, true)?;
+        sample(&history, 1, false)?;
+        sample(&other, 2, true)?;
+        let report = checkpoint(root, &id, &history, "origin", false)?;
+        assert_eq!((report.sequence, report.cursor), (2, 3));
+        assert!(!report.verified_point.protected);
+        assert!(!serde_json::to_string(&report)?.contains("barrier"));
+        sample(&history, 3, true)?;
+        assert!(matches!(
+            checkpoint(root, &id, &history, "origin", false),
+            Err(Error::PointConflict)
+        ));
+        assert_eq!(checkpoint(root, &id, &other, "origin", false)?.sequence, 3);
+        Ok(())
+    }
 
     #[test]
     fn receipt_lookup_rejects_conflicting_claims_and_omits_other_samples() -> Result<()> {

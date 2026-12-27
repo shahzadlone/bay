@@ -5516,6 +5516,19 @@ fn observation_of_one_verified_checkpoint_tracks_pin_changes_without_labels() {
         plan["plan_id"].as_str().unwrap(),
     ]);
     assert_eq!(sample(&point)["pinned"], true);
+    let id = ws.file_name().unwrap().to_str().unwrap();
+    let find = ["catalog", "checkpoint", history, &point, "--id", id];
+    let verified = f.json(&find);
+    assert_eq!(verified["sequence"], 3);
+    assert_eq!(verified["verified_point"]["pinned"], true);
+    assert_eq!(
+        f.json(&["catalog", "checkpoint", history, "origin", "--id", id])["sequence"],
+        1
+    );
+    f.bad(&["catalog", "checkpoint", id, &point, "--id", id]);
+    f.bad(&["catalog", "checkpoint", history, &point, "--id", history]);
+    f.bad(&["catalog", "checkpoint", history, &point]);
+    f.bad(&["catalog", "checkpoint", history, "latest", "--id", id]);
     assert_eq!(
         f.json(&["catalog", "query", "--at", "2", "--json"])["observations"][0]["verified_point"],
         manual
@@ -5532,6 +5545,7 @@ fn observation_of_one_verified_checkpoint_tracks_pin_changes_without_labels() {
     fs::set_permissions(object, permissions).unwrap();
     f.bad(&["observe", "--checkpoint", history, &point]);
     assert_eq!(f.json(&["catalog", "query", "--json"])["cursor"], 3);
+    assert_eq!(f.json(&find), verified);
 }
 
 #[test]

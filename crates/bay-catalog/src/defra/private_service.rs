@@ -336,6 +336,11 @@ fn private_defra_scoped_projection() -> Result<()> {
         ));
         let changed = journal::read(root, true, Some(id))?;
         let selected = &changed.latest[&id].verified_receipt.as_ref().unwrap().id;
+        let point = changed.latest[&id].verified_point.as_ref().unwrap();
+        let lookup = |project| {
+            crate::query::checkpoint(root, &id.to_string(), &point.history_id, &point.id, project)
+        };
+        assert!(matches!(lookup(true), Err(Error::Stale)));
         assert!(matches!(
             crate::query::projected_page(root, id, None),
             Err(Error::Stale)
@@ -349,6 +354,7 @@ fn private_defra_scoped_projection() -> Result<()> {
             Err(Error::Stale)
         ));
         assert_eq!(rebuild(root, &journal::read(root, true, None)?, None)?, 1);
+        assert_eq!(lookup(false)?, lookup(true)?);
         let (next, position) = crate::query::projected_since(root, id, Some(token))?;
         assert_eq!(position, Some((PAGE + 2) as u64));
         fs::write("continuation", next)?;

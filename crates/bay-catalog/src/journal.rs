@@ -661,6 +661,7 @@ pub(crate) struct Selection<'a> {
     pub at_ms: Option<u64>,
     pub anchor: bool,
     pub receipt: Option<&'a str>,
+    pub checkpoint: Option<(&'a str, &'a str)>,
     pub timeline_limit: Option<usize>,
     pub sample: Option<Sample>,
 }
@@ -677,6 +678,7 @@ pub(crate) fn replay(
     let historical = at.is_some() || at_ms.is_some();
     let anchoring = selection.as_ref().is_some_and(|s| s.anchor);
     let receipt = selection.as_ref().and_then(|s| s.receipt);
+    let checkpoint = selection.as_ref().and_then(|s| s.checkpoint);
     let timeline = selection.as_ref().and_then(|s| s.timeline_limit);
     let path = root.join(JOURNAL);
     let lock = match directory(&path, false) {
@@ -748,7 +750,7 @@ pub(crate) fn replay(
                 .is_none_or(|kind| kind.present(&record.observation));
         if let Some(scope) = selection
             .as_ref()
-            .filter(|_| !historical && !anchoring && receipt.is_none())
+            .filter(|_| !historical && !anchoring && receipt.is_none() && checkpoint.is_none())
         {
             let previous = since.filter(|(position, _)| *position == sequence);
             // Pin the last returned event if another matching event exists.
@@ -805,6 +807,29 @@ pub(crate) fn replay(
                 snapshot.timeline.push(record.observation);
             }
             continue;
+        }
+        if let Some((history, point)) = checkpoint {
+            let Some(found) = record
+                .observation
+                .verified_point
+                .as_ref()
+                .filter(|p| p.history_id == history && p.id == point)
+            else {
+                continue;
+            };
+            // Pin and protection are observations, not immutable attributes.
+            if snapshot
+                .latest
+                .get(&workspace)
+                .and_then(|row| row.verified_point.as_ref())
+                .is_some_and(|p| {
+                    p.created_at != found.created_at
+                        || p.cause != found.cause
+                        || p.coverage != found.coverage
+                })
+            {
+                return Err(Error::PointConflict);
+            }
         }
         if let Some(wanted) = receipt {
             let Some(found) = record

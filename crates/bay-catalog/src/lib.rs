@@ -157,7 +157,13 @@ pub enum Error {
     #[error("conflicting observations for this Restore receipt; inspect the original history")]
     ReceiptConflict,
     #[error(
-        "usage: catalog query [--id UUID] [--unapplied | --git-review | --recovery-review | --profile-review] [--at SEQUENCE | --at-ms UNIX_MS | --after SEQUENCE | --since TOKEN] [--max-age-ms MS] [--defra] [--json] | catalog query --timeline --id UUID [--sample git|barrier|recovery|profiles|checkpoint|restore-receipt|policy] [--limit 1..100] [--since TOKEN] [--defra] [--json] | catalog receipt UUID --id WORKSPACE_UUID [--defra] | catalog anchor [--at SEQUENCE | --check] [--defra] | catalog rebuild --defra [--dry-run | --confirm PLAN] [--json]"
+        "no verified checkpoint observation for this workspace, history and point; check bay checkpoint list on the original host"
+    )]
+    PointMissing,
+    #[error("conflicting checkpoint observations; inspect the original history")]
+    PointConflict,
+    #[error(
+        "usage: catalog query [--id UUID] [--unapplied | --git-review | --recovery-review | --profile-review] [--at SEQUENCE | --at-ms UNIX_MS | --after SEQUENCE | --since TOKEN] [--max-age-ms MS] [--defra] [--json] | catalog query --timeline --id UUID [--sample git|barrier|recovery|profiles|checkpoint|restore-receipt|policy] [--limit 1..100] [--since TOKEN] [--defra] [--json] | catalog checkpoint HISTORY_UUID POINT --id WORKSPACE_UUID [--defra] | catalog receipt UUID --id WORKSPACE_UUID [--defra] | catalog anchor [--at SEQUENCE | --check] [--defra] | catalog rebuild --defra [--dry-run | --confirm PLAN] [--json]"
     )]
     Usage,
 }
@@ -172,6 +178,15 @@ struct Cli {
 enum Action {
     /// List the most recent observation per Draft. No refresh or implicit service access.
     Query(query::Options),
+    /// Look up the last verification of one checkpoint in a specific history.
+    Checkpoint {
+        #[arg(long)]
+        id: String,
+        history: String,
+        point: String,
+        #[arg(long)]
+        defra: bool,
+    },
     /// Inspect the last verification of a Restore receipt, not current Undo availability.
     Receipt {
         #[arg(long)]
@@ -245,6 +260,17 @@ pub fn observe_draft(
     journal::append(root, id, "stopped", unapplied, samples)
 }
 
+fn print_record<T>(record: &T) -> Result<()>
+where
+    T: serde::Serialize,
+{
+    use std::io::Write;
+    let mut out = std::io::stdout().lock();
+    serde_json::to_writer(&mut out, record)?;
+    writeln!(out)?;
+    Ok(out.flush()?)
+}
+
 /// `args` starts with `catalog`. The caller verifies the host operator root.
 pub fn run(root: &Path, args: &[String]) -> Result<()> {
     if args.first().map(String::as_str) != Some("catalog") {
@@ -261,13 +287,14 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
     match cli.action {
         Action::Query(options) => query::run(root, options),
         Action::Receipt { id, receipt, defra } => {
-            use std::io::Write;
-            let report = query::receipt(root, &id, &receipt, defra)?;
-            let mut out = std::io::stdout().lock();
-            serde_json::to_writer(&mut out, &report)?;
-            writeln!(out)?;
-            Ok(out.flush()?)
+            print_record(&query::receipt(root, &id, &receipt, defra)?)
         }
+        Action::Checkpoint {
+            id,
+            history,
+            point,
+            defra,
+        } => print_record(&query::checkpoint(root, &id, &history, &point, defra)?),
         Action::Anchor { at, check, defra } => anchor::run(root, defra, at, check),
         Action::Rebuild {
             defra: true,

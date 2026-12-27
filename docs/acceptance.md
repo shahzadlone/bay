@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**X2 · Checkpoint evidence lookup (Partial).** Linux debug
+`85fe9535f2f3450b8fe70847ea31fb8cb5f2f8057450515bd4a2c19b2f968021`.
+Four catalog and two CLI cases passed, covering distinct Beginnings,
+changed pins, conflicting creation times and historical results after
+local object damage. `private_defra_scoped_projection` rejected the
+stale projection and matched local results after replay. This private
+fixture tests operator observations, not access to checkpoint contents.
+
 **X1 · Pin manual status decisions (Partial).** Linux debug
 `afd825a58af586a1239e8387ce947013f9ea1175c74f28ca0bf08b3e135d33e2`.
 Twenty-one device tests and two isolated CLI drills passed. Concurrent
