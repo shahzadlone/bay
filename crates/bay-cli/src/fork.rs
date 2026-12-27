@@ -67,7 +67,54 @@ fn publication(path: &Path) -> Result<Option<Uuid>> {
 }
 
 pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
-    let opts = Args::try_parse_from(args)?;
+    match execute(root, Args::try_parse_from(args)?)? {
+        Outcome::Review { plan, receipt } => {
+            actions::output(&json!({"plan_id":plan,"fork":receipt}))
+        }
+        Outcome::Created(id) => {
+            println!("{id}");
+            Ok(())
+        }
+    }
+}
+
+pub(crate) enum Outcome {
+    Review {
+        plan: String,
+        receipt: serde_json::Value,
+    },
+    Created(Uuid),
+}
+
+pub(crate) fn pinned(
+    root: &Path,
+    name: &str,
+    archive: &Path,
+    key: &Path,
+    pin: &str,
+    confirm: Option<String>,
+) -> Result<Outcome> {
+    require!(
+        archive.is_absolute() && key.is_absolute(),
+        "Use absolute recovery paths"
+    );
+    execute(
+        root,
+        Args {
+            name: name.into(),
+            key: key.into(),
+            sha256: Some(pin.into()),
+            member: None,
+            defer_images: false,
+            archive: archive.into(),
+            budget: None,
+            dry_run: confirm.is_none(),
+            confirm,
+        },
+    )
+}
+
+fn execute(root: &Path, opts: Args) -> Result<Outcome> {
     if let Some(expected) = &opts.sha256 {
         require!(
             bay_core::valid_digest(expected),
@@ -148,7 +195,7 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
     require!(publication(&marker)? == generation, "fork review expired");
     let Some(approval) = opts.confirm else {
         drop(_guard);
-        return actions::output(&json!({"plan_id":plan,"fork":receipt}));
+        return Ok(Outcome::Review { plan, receipt });
     };
     require!(approval == plan, "fork review expired");
     let new = Uuid::new_v4();
@@ -176,8 +223,7 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
     )?;
     storage.sync_all()?;
     store::remember(root, new)?;
-    println!("{new}");
-    Ok(())
+    Ok(Outcome::Created(new))
 }
 
 pub(crate) struct Prepared {

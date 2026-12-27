@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**D5 · Guided offline fork (Partial).** Debug host
+`f07a294b95f65aeb077ffa158ecbb7f0bc4a19a6b6201a752b40c7f79865dd6c`:
+six Draft and two group cases, `rust-palette.py` import and quarantine
+PTYs and CLI Clippy/Dylint passed. A fresh registry displayed the CLI
+plan ID, rejected a wrong pin and a name taken during review, cancelled
+without publishing, then recovered unsent bytes and selected the new UUID
+without starting it. Same host, separate registries; not independent media.
+
 **D5 · Quarantine discovery (Partial).** Debug host
 `547b60761615241770df42ab2afa3a007febf0f8fcd7a245e4001693d62e9ab7`:
 three trash tests, `rust-palette.py` trash PTYs, `rust-routes.py`,

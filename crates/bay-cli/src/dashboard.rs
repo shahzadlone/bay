@@ -22,6 +22,7 @@ pub(crate) mod desktop;
 mod details;
 pub(crate) use details::pager;
 mod exchange;
+mod fork;
 mod history;
 mod launch;
 mod managed;
@@ -932,8 +933,11 @@ pub(crate) fn browse(root: &Path, args: &[String]) -> Result<()> {
             inventory.replace(Inventory::read(root), &mut selection, true);
             continue;
         }
-        if matches!(action, "new" | "empty") {
-            let created = if action == "empty" {
+        if matches!(action, "new" | "empty" | "fork") {
+            let created = if action == "fork" {
+                let _screen = Screen::enter()?;
+                fork::review(root)
+            } else if action == "empty" {
                 crate::workspace::guided_empty(root)
             } else {
                 create_from_folder(root)
@@ -946,9 +950,15 @@ pub(crate) fn browse(root: &Path, args: &[String]) -> Result<()> {
                         index: inventory.items.iter().position(|row| row["id"] == id),
                         ..Selection::default()
                     };
-                    format!("Created {id} · not started")
+                    if action == "fork" {
+                        format!("Recovered {id} · offline, not started")
+                    } else {
+                        format!("Created {id} · not started")
+                    }
                 }
+                Ok(None) if action == "fork" => "Recovery cancelled".into(),
                 Ok(None) => "Creation cancelled".into(),
+                Err(e) if action == "fork" => e.to_string().escape_debug().to_string(),
                 Err(e) => format!("Cannot create: {}", e.to_string().escape_debug()),
             };
             continue;
@@ -1272,6 +1282,13 @@ fn choose(
             KeyCode::Char(c @ ('f' | 'm' | 'v')) if key.modifiers.is_empty() => {
                 selection.filters.cycle(c);
                 selection.filter(items);
+            }
+            KeyCode::Char('I')
+                if !compact
+                    && (key.modifiers - event::KeyModifiers::SHIFT).is_empty()
+                    && inventory.warning().is_none() =>
+            {
+                return Ok("fork");
             }
             KeyCode::Char('E')
                 if !compact

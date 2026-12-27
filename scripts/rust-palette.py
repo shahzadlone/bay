@@ -1817,6 +1817,83 @@ def profile_settings(bay, base, env, run):
     print('Managed repair: disclosure, cancellation, drift, hold, recovery, link and missing copy passed')
 
 
+def import_test(bay, base):
+    import hashlib
+    env = dict(HOME=str(base), BAY_HOME=str(base / 'source'), PATH='/usr/bin:/bin',
+               TERM='xterm-256color', NO_COLOR='1')
+    def run(*args):
+        return subprocess.check_output([bay, *args], cwd=base, env=env, timeout=12,
+                                       stderr=subprocess.PIPE).strip()
+    run('init')
+    folder = base / 'checkout'
+    folder.mkdir()
+    source = run('enroll', 'original', '--from', folder, '--allow-exchange', '--quiesced',
+                 '--yes', '--network', 'balanced', '--entry', 'exec', '--', '/bin/false')
+    original = json.loads(run('plan', 'original'))
+    assert original['entry_kind'] == 'exec' and original['binding'] == str(folder)
+    (base / 'source/workspaces' / source.decode() / 'project/work').write_text('unsent')
+    key, archive = base / 'key', base / 'archive'
+    run('keygen', key)
+    run('export', '--id', source, '--key', key, '--out', archive)
+    digest = hashlib.sha256(archive.read_bytes()).hexdigest().encode()
+    env['BAY_HOME'] = str(base / 'new')
+    run('init')
+    args = ('fork', 'recovered', '--key', key, '--sha256', digest, archive, '-n')
+    plan = json.loads(run(*args))['plan_id'].encode()
+    ui = Console(bay, base, env, size=(90, 16))
+    try:
+        ui.step(None, b'Welcome to Bay', b'I import', QUIT)
+        ui.palette(b':import', b'Verify a pinned kit')
+        ui.step(ENTER, b'Never paste', b'Y confirm inspect')
+        ui.step(ESC, b'Recovery cancelled', QUIT)
+        def submit(pin):
+            ui.step(b'I', b'Y confirm inspect')
+            ui.step(b'Y', b'New name')
+            ui.step(b'recovered' + ENTER, b'Absolute archive path')
+            ui.step(os.fsencode(archive) + ENTER, b'Archive SHA-256')
+            ui.step(pin + ENTER, b'Absolute key file path')
+            return os.fsencode(key) + ENTER
+        ui.step(submit(b'0' * 64), b'Preview failed', QUIT)
+        def preview():
+            frames = []
+            keys = submit(digest)
+            for _ in range(16):
+                frame = ui.step(keys, b'BAY / Import / Backup', b'any other key cancels')
+                frames.append(frame)
+                if b'Y confirm import' in frame:
+                    break
+                assert b'Space next page' in frame
+                keys = b' '
+            else:
+                raise AssertionError('missing final approval')
+            joined = b''.join(frames)
+            assert plan in joined and source in joined and digest in joined and b'network off' in joined
+        preview()
+        ui.step(ESC, b'Recovery cancelled', QUIT)
+        assert json.loads(run('list', '--json')) == []
+        preview()
+        run('enroll', 'recovered', '--empty', '--yes')
+        ui.step(b'Y', b'Import not confirmed', QUIT)
+        assert len(json.loads(run('list', '--json'))) == 1
+        run('rename', 'neighbor', '--id', 'recovered')
+        preview()
+        ui.step(b'Y', b'Recovered ', b'offline, not started', QUIT)
+        recovered = json.loads(run('plan', 'recovered'))
+        ident = recovered['id']
+        assert ident != source.decode() and recovered['phase'] == 'stopped'
+        assert recovered['network'] == 'off' and recovered['entry_kind'] == 'shell'
+        assert recovered['mode'] == 'copy' and recovered['binding'] is None
+        assert not (folder / 'work').exists()
+        ws = base / 'new/workspaces' / ident
+        assert (ws / 'project/work').read_text() == 'unsent' and not (ws / 'control.sock').exists()
+        assert (ws / 'ancestry' / source.decode()).is_dir()
+        ui.step(b'G', ident.encode(), BACK)
+        ui.step(ESC, QUIT)
+    finally:
+        ui.abort()
+    print('Import: empty library, CLI plan parity, cancellation, pin, collision and fresh offline selection passed')
+
+
 def trash_test(bay, base):
     env = dict(HOME=str(base), BAY_HOME=str(base / 'state'), PATH='/usr/bin:/bin',
                TERM='xterm-256color', NO_COLOR='1')
@@ -1828,6 +1905,8 @@ def trash_test(bay, base):
 
 
 def exercise(bay, base):
+    with tempfile.TemporaryDirectory(dir=base) as tmp:
+        import_test(bay, Path(tmp))
     with tempfile.TemporaryDirectory(dir=base) as tmp:
         trash_test(bay, Path(tmp))
     state = base / 'state'

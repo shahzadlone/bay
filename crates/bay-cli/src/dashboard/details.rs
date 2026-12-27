@@ -21,6 +21,7 @@ z   Show Resources. Space freezes only this view, not the workload.
 /   Search names, IDs and entry types. Enter keeps the filter. Esc cancels editing.
 f   Cycle running, detached, stopped, attention, retired and all.
 Z   List quarantined Bays and pending purge cleanup. Read only.
+I   Import one encrypted backup as a stopped offline Draft. Requires a trusted SHA-256.
 m   Cycle Draft, Live and all. v cycles barriers. Filters combine with search.
 Esc   Clear all accepted filters. R refreshes local observations without fetching.
 n   Review a Draft or Live workspace from the current unbound folder.

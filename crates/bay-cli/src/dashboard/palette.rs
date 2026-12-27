@@ -190,6 +190,12 @@ const ACTIONS: &[Action] = &[
         "List quarantined Bays and unfinished purges. Read only.",
     ),
     action(
+        "Library",
+        "I",
+        "Import backup",
+        "Verify a pinned kit. Review a new offline Draft.",
+    ),
+    action(
         "Herdr",
         "H",
         "Open in Herdr",
@@ -341,7 +347,7 @@ impl Context<'_> {
             "!" if !warning && !self.notice => return Some("No recent notice"),
             "?" | "!" | "Z" => return (width < 40 || height < 7).then_some("Enlarge to 40x7"),
             _ if warning => return Some("Refresh with R"),
-            "n" | "E" => return view.compact().then_some("Enlarge to 60x12"),
+            "n" | "E" | "I" => return view.compact().then_some("Enlarge to 60x12"),
             _ => (),
         }
         let Some(row) = self.selected else {

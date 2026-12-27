@@ -1233,6 +1233,18 @@ bay verify --key "$lab/key" "$lab/new.bay"
 
 To continue work from a workspace backup, choose a fresh name. Preview and confirmation decrypt into private scratch space inside the registry. With a mounted encrypted registry this keeps staging on the encrypted volume. An interrupted fork can leave private scratch files there; do not mistake them for a published workspace. Keep enough free space for the restored tree and history.
 
+**From an empty or populated library:** press **I** in `bay -i` or search
+`:import backup`. Use a private terminal: the file paths are visible.
+Choose a new name, give the absolute archive path, the lowercase SHA-256
+saved separately at export and the absolute **path** to the key file.
+Never type the key itself. The highlighted Bay is not the destination.
+Review the source UUID, retained point count, barrier, save policy and
+budget. Space advances; **Y** on the last page confirms. Esc cancels.
+Bay verifies the approved kit again and selects the newly registered
+offline Draft without launching a shell. Inspect its recovered startup
+files before opening. For a selected group member, deferred image checks
+or a different budget, use `bay fork` on the host.
+
 **One publication per review.** From `7464a8d7b4`, a single-workspace fork (including a selected group member) retires the review for that destination name immediately before publication. A competing publication invalidates a preview in progress, even if the other workspace is already renamed. Renaming the recovered Bay does not make the old confirmation usable. Other names have separate reviews. Preserve the complete registry, including its private review markers; deleting those records or restoring an earlier registry loses this protection.
 
 **Lost reply?** Check `bay list --json` and `bay registry backfill -n` before doing anything else. A listed new UUID may already be committed even if registration was interrupted. Verify its ancestry and local history as below. Review **every** missing registration against your inventory before `bay registry backfill --confirm PLAN_ID`; this operation records all listed missing markers together. If the registry is intact and no workspace was published, obtain a new fork preview. Never infer success from a private staging directory or review marker, and do not retry a confirmation blindly.

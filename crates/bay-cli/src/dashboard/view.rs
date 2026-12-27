@@ -520,7 +520,12 @@ impl View {
                 trash.span(PLAIN, format_args!("   Inspect quarantine."));
             }
             if y + 6 < bottom {
-                self.at(y + 6)
+                let mut import = self.at(y + 6);
+                import.span(KEY, format_args!(" I import      "));
+                import.span(PLAIN, format_args!("   Restore an offline Draft."));
+            }
+            if y + 7 < bottom {
+                self.at(y + 7)
                     .span(BLUE, format_args!(" Review first. New Bays start stopped."));
             }
             if let Some(art) = Harbor::fit(self.size, self.color) {
