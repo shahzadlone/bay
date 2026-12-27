@@ -189,6 +189,61 @@ def exercise(bay, base, runsc):
             if (ws / 'control.sock').exists():
                 run('emergency-stop', ident)
 
+    def recurring():
+        (state / 'defaults.toml').write_text(
+            '[entry]\nkind="exec"\nwhen="cold-open"\non_exit="shell"\n'
+            'argv=["/bin/bash","-c","echo ran >>count; echo waiting; read -r line"]\n'
+            '[checkpoints]\non_open=true\nretain="all"\n[lifecycle]\non_empty="keep"\n')
+        ident = run('enroll', 'recurring', '--empty', '--network', 'off', '--yes')
+        ws = state / 'workspaces' / ident
+        count = ws / 'project/count'
+        assert json.loads(run('plan', ident))['entry_when'] == 'cold-open'
+        assert json.loads(run('config', 'explain', 'entry.when', '--id', ident))['active'] == 'cold-open'
+
+        def session(command, marker, answer, follow=False):
+            ui = Console(bay, base, env, ident, command=command, size=(104, 28))
+            try:
+                expect(ui, marker)
+                ui.send(answer)
+                if follow:
+                    expect(ui, FOLLOW)
+                    ui.send(b'exit\r')
+                assert ui.process.wait(6) == 0
+            finally:
+                ui.abort()
+
+        def refuse(marker):
+            ui = Console(bay, base, env, ident, command='open')
+            try:
+                expect(ui, marker)
+                assert ui.process.wait(6) != 0
+            finally:
+                ui.abort()
+
+        try:
+            run('start', ident)
+            session('shell', b'Ctrl-]', b'exit\r')
+            assert not count.exists()
+            session('open', b'waiting', b'\x1d')
+            session('open', b'waiting', b'done\r', follow=True)
+            assert count.read_text() == 'ran\n'
+            refuse(b'already started in this run')
+            assert (ws / 'control.sock').exists()
+            run('stop', ident)
+            points = json.loads(run('checkpoint', 'list', '--id', ident))
+            assert sum(p['cause'] == 'open' for p in points) == 3, points
+            assert sum(p['cause'] == 'reattach' for p in points) == 1, points
+            session('open', b'waiting', b'\x1d')
+            assert count.read_text() == 'ran\nran\n'
+            run('emergency-stop', ident)
+            refuse(b'already claimed')
+            assert count.read_text() == 'ran\nran\n'
+            print('Cold-open: Start and manual shell inert, warm reconnect, repeat refused, second run, interrupted claim')
+        finally:
+            if (ws / 'control.sock').exists():
+                run('emergency-stop', ident)
+
+    recurring()
     check('fast')
     check('success', detach=True)
     check('failure', exit_code=23)

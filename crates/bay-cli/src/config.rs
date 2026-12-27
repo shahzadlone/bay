@@ -38,6 +38,8 @@ pub(crate) struct Entry {
     pub cwd: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub on_exit: Option<OnExit>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub when: Option<ExecWhen>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -48,11 +50,23 @@ pub(crate) enum OnExit {
     Shell,
     HoldOutput,
 }
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum ExecWhen {
+    #[default]
+    Once,
+    ColdOpen,
+}
 fn root_cwd() -> String {
     "project:/".into()
 }
 impl Entry {
     pub fn command(&self) -> Result<Vec<String>> {
+        require!(
+            self.when.is_none() || self.kind == "exec",
+            "entry.when requires an exec entry"
+        );
         require!(
             self.on_exit.is_none() || matches!(self.kind.as_str(), "exec" | "omp" | "pi"),
             "on_exit requires an exec, omp or pi entry"
@@ -503,8 +517,9 @@ impl Config {
         self.peers
             .validate_workspace(self.id, self.workspace.original().is_some())?;
         require!(
-            self.entry.on_exit.is_none() || !self.barrier.private_kernel(),
-            "entry.on_exit is available only on Process, Container and gVisor"
+            (self.entry.on_exit.is_none() && self.entry.when.is_none())
+                || !self.barrier.private_kernel(),
+            "entry.on_exit and entry.when are available only on Process, Container and gVisor"
         );
         let cwd = self.entry.path()?;
         let command = self.entry.command()?;
@@ -820,7 +835,7 @@ fn settings(config: &Config) -> serde_json::Value {
     serde_json::json!({
         "barrier": {"kind": config.barrier.kind, "image": config.barrier.image},
         "entry": {"kind":config.entry.kind,"argv":config.entry.argv,"cwd":config.entry.cwd,
-                  "on_exit":config.entry.on_exit.unwrap_or_default()},
+                  "when":config.entry.when_or_default(), "on_exit":config.entry.on_exit.unwrap_or_default()},
         "network": config.network, "checkpoints": config.checkpoints.effective(),
         "lifecycle": config.lifecycle,
         "updates": {"approval": config.updates.as_ref().map_or(&Approval::Individual, |u| &u.approval)},
@@ -868,6 +883,7 @@ impl Config {
                     "checkpoints.compression",
                     "checkpoints.deduplication",
                     "entry.on_exit",
+                    "entry.when",
                 ])
                 .filter(|key| !origins.contains_key(*key))
                 .map(|key| (key, "built-in")),
@@ -898,6 +914,7 @@ impl Config {
 fn policy_source<'a>(origins: &'a Origins, key: &str) -> Option<&'a str> {
     origins.get(key).map(String::as_str).or_else(|| match key {
         "entry.on_exit"
+        | "entry.when"
         | "lifecycle.empty_preset"
         | "updates.approval"
         | "network.required"
@@ -915,6 +932,7 @@ fn policy_source<'a>(origins: &'a Origins, key: &str) -> Option<&'a str> {
 fn implicit_layer(key: &str) -> Option<serde_json::Value> {
     match key {
         "entry.on_exit" => Some("close".into()),
+        "entry.when" => Some("once".into()),
         "lifecycle.empty_preset" => Some("standalone".into()),
         "updates.approval" => Some(serde_json::json!(Approval::Individual)),
         "network.required" => Some(serde_json::json!([])),
@@ -986,7 +1004,7 @@ fn section_sources<'a>(
         })
         .collect();
     if section == "entry" {
-        for name in ["argv", "cwd", "on_exit"] {
+        for name in ["argv", "cwd", "on_exit", "when"] {
             fields.entry(name).or_insert("built-in");
         }
     }
@@ -994,6 +1012,14 @@ fn section_sources<'a>(
 }
 
 impl Entry {
+    fn when_or_default(&self) -> Option<ExecWhen> {
+        (self.kind == "exec").then(|| self.when.unwrap_or_default())
+    }
+
+    pub(crate) fn cold_exec(&self) -> bool {
+        self.when == Some(ExecWhen::ColdOpen)
+    }
+
     pub(crate) fn projected_command(&self, barrier: &Barrier) -> Result<Vec<String>> {
         let manual = barrier.kind == "microvm" && self.kind == "none";
         if barrier.private_kernel()
@@ -1015,6 +1041,7 @@ fn entry_view(entry: &Entry, barrier: &Barrier) -> Result<serde_json::Value> {
     Ok(
         serde_json::json!({"kind":entry.kind,"argv":entry.argv,"cwd":entry.cwd,
         "on_exit":entry.on_exit.unwrap_or_default(),
+        "when":entry.when_or_default(),
         "command":entry.projected_command(barrier)?,"directory":entry.path()?,"barrier":barrier.kind}),
     )
 }
@@ -1171,6 +1198,7 @@ fn display_sources(saved: Option<&Origins>) -> serde_json::Value {
         for key in Checkpoints::SESSION_FIELDS.into_iter().chain([
             "updates.approval",
             "entry.on_exit",
+            "entry.when",
             "checkpoints.compression",
             "checkpoints.deduplication",
         ]) {

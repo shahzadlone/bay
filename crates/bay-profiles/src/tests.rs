@@ -471,6 +471,9 @@ fn shell_follow_requires_a_command_or_native_agent_profile() -> Result<()> {
     let src = private();
     for (entry, accept) in [
         ("kind='pi'\non_exit='shell'", true),
+        ("kind='pi'\nwhen='cold-open'", false),
+        ("kind='exec'\nargv=['echo']\nwhen='cold-open'", true),
+        ("kind='exec'\nargv=['echo']\nwhen='reconnect'", false),
         ("kind='exec'\nargv=['true']\non_exit='hold-output'", true),
         ("kind='exec'\nargv=['echo','done']\non_exit='close'", true),
         ("kind='none'\non_exit='shell'", false),

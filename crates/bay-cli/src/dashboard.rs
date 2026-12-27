@@ -166,6 +166,9 @@ pub(crate) fn describe(root: &Path, ws: &Path, cfg: &Config, json: bool, git: bo
     value["checkpoints"] = cfg.checkpoints.effective();
     value["lifecycle"] = cfg.shutdown_summary();
     value["entry_argv"] = json!(cfg.entry.projected_command(&cfg.barrier)?);
+    if cfg.entry.kind == "exec" {
+        value["entry_when"] = json!(cfg.entry.when.unwrap_or_default());
+    }
     if let Some(on_exit) = cfg.entry.on_exit {
         value["entry_on_exit"] = json!(on_exit);
     }

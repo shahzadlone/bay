@@ -437,14 +437,48 @@ fn one_shot_exit_requires_an_unfinished_claim_and_never_enables_replay() -> Resu
     let file = ws.join(receipt(&cmd, CWD));
     assert!(!fs::read_to_string(&file)?.contains("private argument"));
     fs::write(&file, r#"{"state":"unclaimed"}"#)?;
-    assert!(matches!(status(), Err(Error::Record)));
+    assert!(matches!(status(), Err(Error::Receipt)));
     assert!(matches!(
         prepare(ws, "exec", &cmd, CWD),
-        Err(Error::Claimed)
+        Err(Error::Receipt)
     ));
+    assert!(prepare_cold_exec(ws, &cmd, CWD).is_err());
     fs::remove_file(&file)?;
     symlink("missing", file)?;
     assert!(status().is_err());
+    Ok(())
+}
+
+#[test]
+fn cold_exec_rearms_only_after_verified_success_and_preserves_once_fences() -> Result<()> {
+    use std::os::unix::process::ExitStatusExt;
+    use std::process::ExitStatus;
+    let dir = tempdir()?;
+    let ws = dir.path();
+    let cmd = argv(&["echo", "private"]);
+    let launch = || prepare_cold_exec(ws, &cmd, CWD);
+    let exit = |raw| record_exit(ws, &cmd, CWD, ExitStatus::from_raw(raw));
+    let reset_cmd = || reset(ws, "exec", &cmd, CWD);
+    prepare(ws, "exec", &cmd, CWD)?;
+    exit(0)?;
+    launch()?;
+    assert!(launch().is_err());
+    assert_eq!(one_shot(ws, &cmd, CWD)?, OneShot::Claimed);
+    exit(0)?;
+    assert!(prepare(ws, "exec", &cmd, CWD).is_err());
+    launch()?;
+    fs::remove_file(ws.join(receipt(&cmd, CWD)))?;
+    assert!(launch().is_err());
+    assert!(prepare(ws, "exec", &cmd, CWD).is_err());
+    assert_eq!(one_shot(ws, &cmd, "/work/repo")?, OneShot::Unclaimed);
+    for raw in [15, 23 << 8] {
+        reset_cmd()?;
+        launch()?;
+        exit(raw)?;
+        assert!(launch().is_err());
+    }
+    reset_cmd()?;
+    assert_eq!(one_shot(ws, &cmd, CWD)?, OneShot::Unclaimed);
     Ok(())
 }
 

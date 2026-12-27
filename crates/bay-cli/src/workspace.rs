@@ -570,6 +570,7 @@ fn create(
             argv: opt.argv,
             cwd: "project:/".into(),
             on_exit: None,
+            when: None,
         }),
         workspace: &workspace,
     })?;
@@ -607,6 +608,12 @@ fn create(
         &mut *out
     };
     writeln!(info, "{}", toml::to_string_pretty(&locked)?)?;
+    if locked.entry.cold_exec() {
+        writeln!(
+            out,
+            "Repeats on first Open each run after exit 0. Start and reconnect never repeat it."
+        )?;
+    }
     if locked.entry.on_exit == Some(config::OnExit::HoldOutput) {
         writeln!(
             out,

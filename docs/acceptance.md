@@ -6,6 +6,18 @@
 
 ## Development checks outside the frozen kit
 
+**W4 · Cold-open commands (Partial).** Linux debug
+`db7658cf63c14ff6a3b5f2f79f056d80c0af519a8eca6512c3b0a6eb5c6dc8c3`.
+In `scripts/rust-entry-exit.py`, Start and a manual shell left the
+command unused. First Open ran it; reconnect and a successor shell
+didn't. Duplicate Open left the supervisor available without adding
+a checkpoint. A second run launched once and Emergency Stop blocked
+subsequent replay. A separate Process PTY changed `once` to `cold-open`
+and back with the same arguments. The dashboard showed eligibility
+without private arguments; the command ran twice total. Receipt tests
+covered nonzero exits, signals, missing records, malformed claims and
+explicit reset. Not a guarantee across independent registry copies.
+
 **W4 · Read the result after Stop (Partial).** Linux debug
 `53429e0ecfc850e1aa45463a6f6f5955f25ba23f667fcbb1dff97d5f3969d792`.
 The entry-exit drill paused a Process writer while the command printed

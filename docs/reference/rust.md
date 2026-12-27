@@ -342,6 +342,33 @@ Press **E** from any folder, even a bound one, for an **empty Draft** with no ho
 
 Library confirmations use a separate review showing the workspace name and UUID, mode, entry, network and effect. Long values wrap. If the review needs more than one screen, **Page Down** through it; approval is available only on the last page after reading the earlier pages. Resizing, pasting or leaving the window cancels the review. A stale review needs a refresh.
 
+**Run a command at the start of each working session.** For Process,
+Container and gVisor, use a reviewed `exec` entry:
+
+```toml
+[entry]
+kind = "exec"
+argv = ["echo", "Ready"]
+when = "cold-open"
+on_exit = "shell"
+```
+
+The first Open without an existing primary runs the command. `bay start`
+alone does not run it. `bay shell` does not consume it. Reconnect
+attaches to the live terminal. Closing the program or its successor
+shell and opening again during the **same run** never repeats it.
+Use `bay shell` to work manually. After Stop, the next run can repeat
+the command only if its last recorded exit was zero.
+
+Omit `when` or use `"once"` for a one-shot command. Both schedules
+share the same receipt for the exact arguments and directory. Switching
+to `cold-open` explicitly permits repetition after a recorded success,
+not after a signal, nonzero exit or missing outcome. Switching back to
+`once` does not erase the claim. Use `bay config explain entry` and
+review the policy before accepting it. A lost receipt with a surviving
+claim marker blocks both schedules. This check cannot detect losing the
+whole registry or rolling the registry back to an older backup.
+
 **Stay inside after the agent exits.** On Process, Container and gVisor,
 set `on_exit` in the same entry as the command. For example:
 

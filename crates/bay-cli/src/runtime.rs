@@ -859,6 +859,7 @@ struct Run<'a> {
     broker: Option<bay_broker::Broker>,
     job: Option<(File, Child)>,
     one_shot: bool,
+    exec_started: bool,
     after_exit: config::OnExit,
     follow_offer: Option<FollowOffer>,
     held_result: Option<terminal::Outcome>,
@@ -925,6 +926,7 @@ impl Run<'_> {
         let kind = if shell { "shell" } else { &self.cfg.entry.kind };
         self.job = Some(self.spawn_terminal(kind, &argv, true)?);
         self.one_shot = kind == "exec";
+        self.exec_started |= self.one_shot;
         self.follow_offer = None;
         self.after_exit = if shell {
             config::OnExit::Close
@@ -939,7 +941,11 @@ impl Run<'_> {
         let usr = crate::image::runtime(self.ws, &self.cfg)?;
         let prepared;
         let argv = if primary {
-            prepared = bay_entry::prepare(self.ws, kind, argv, &cwd)?;
+            prepared = if kind == "exec" && self.cfg.entry.cold_exec() {
+                bay_entry::prepare_cold_exec(self.ws, argv, &cwd)?
+            } else {
+                bay_entry::prepare(self.ws, kind, argv, &cwd)?
+            };
             prepared.as_slice()
         } else {
             argv
@@ -1335,6 +1341,10 @@ impl Run<'_> {
                             self.follow_offer.is_none() || !matches!(action, "open" | "shell"),
                             "entry finished; waiting for its writer to receive the outcome"
                         );
+                        require!(
+                            action != "open" || self.job.is_some() || !self.exec_started,
+                            "command already started in this run; use bay shell or inspect the receipt after Stop"
+                        );
                         if matches!(action, "open" | "shell" | "start") {
                             require_custody(self.ws)?;
                         }
@@ -1400,6 +1410,7 @@ pub(crate) fn serve(root: &Path, ws: &Path) -> Result<()> {
         admissions: 0,
         job: None,
         one_shot: false,
+        exec_started: false,
         after_exit: config::OnExit::Close,
         follow_offer: None,
         held_result: None,

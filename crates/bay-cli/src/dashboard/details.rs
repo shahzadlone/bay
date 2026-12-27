@@ -113,13 +113,21 @@ fn conversation(
     use bay_entry::{Conversation, OneShot};
     if cfg.entry.kind == "exec" && !cfg.barrier.private_kernel() {
         let result = match bay_entry::one_shot(ws, &cfg.entry.argv, &cfg.entry.path()?) {
+            Ok(OneShot::Exited { code: 0 }) if cfg.entry.cold_exec() => {
+                "Exited 0 - eligible on first Open in a new run".into()
+            }
             Ok(OneShot::Unclaimed) => "Unclaimed - eligible on next entry launch".into(),
             Ok(OneShot::Claimed) => "Claimed - no exit observed; no automatic replay".into(),
             Ok(OneShot::Exited { code }) => format!("Exited {code} - no automatic replay"),
             Ok(OneShot::Signaled { signal }) => format!("Signal {signal} - no automatic replay"),
             Err(_) => "Cannot verify claim - inspect before opening".into(),
         };
-        return Ok((format!("\nOne-shot: {result}"), None));
+        let label = if cfg.entry.cold_exec() {
+            "Cold-open command"
+        } else {
+            "One-shot"
+        };
+        return Ok((format!("\n{label}: {result}"), None));
     }
     if !matches!(cfg.entry.kind.as_str(), "omp" | "pi") {
         return Ok((String::new(), None));
@@ -482,6 +490,7 @@ fn settings(root: &Path, row: &Value) -> Result<String> {
         "network.required",
         "entry.kind",
         "entry.on_exit",
+        "entry.when",
         "barrier.kind",
         "updates.approval",
         "lifecycle.on_detach",
@@ -504,7 +513,7 @@ fn settings(root: &Path, row: &Value) -> Result<String> {
     ];
     for key in keys {
         let (section, field) = key.split_once('.').unwrap();
-        if key == "network.required"
+        if matches!(key, "network.required" | "entry.when")
             && report["active"][section][field].is_null()
             && report["candidate"][section][field].is_null()
         {

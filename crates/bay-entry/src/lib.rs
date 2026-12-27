@@ -38,6 +38,8 @@ pub enum Error {
         "this one-shot command was already claimed; use a manual shell or explicitly reset the entry"
     )]
     Claimed,
+    #[error("missing or invalid command receipt; inspect the work before using bay entry reset")]
+    Receipt,
     #[error("expected a full lowercase native session UUID")]
     Id,
     #[error("invalid native entry record; explicitly select a session or reset the entry")]
@@ -129,16 +131,31 @@ fn receipt(argv: &[String], cwd: &str) -> String {
     format!("entry-exec-{:x}", hash.finalize())
 }
 
-fn claim(ws: &File, argv: &[String], cwd: &str) -> Result<()> {
+fn claim(ws: &File, argv: &[String], cwd: &str, cold: bool) -> Result<()> {
+    let name = receipt(argv, cwd);
+    let witness = format!("claimed-{name}");
+    let prior = read_claim(ws, &name)?;
+    match prior {
+        OneShot::Unclaimed => (),
+        OneShot::Exited { code: 0 } if cold => {
+            // Never remove the previous result before the replacement is durable.
+            if history::small(ws, &witness, 4)?.is_none() {
+                history::save(ws, &witness, &true)?;
+            }
+            return history::save(ws, &name, &OneShot::Claimed);
+        }
+        _ => return Err(Error::Claimed),
+    }
     let flags = OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::CLOEXEC;
-    let file = match openat(ws, receipt(argv, cwd), flags, Mode::RUSR | Mode::WUSR) {
+    let file = match openat(ws, name, flags, Mode::RUSR | Mode::WUSR) {
         Ok(fd) => File::from(fd),
         Err(Errno::EXIST) => return Err(Error::Claimed),
         Err(e) => return Err(e.into()),
     };
     file.sync_all()?;
     ws.sync_all()?;
-    Ok(())
+    // A lost receipt must not make a previously launched command look new.
+    history::save(ws, &witness, &true)
 }
 
 /// A claim precedes spawn. Only a reaped, admitted primary can supply a
@@ -154,6 +171,9 @@ pub enum OneShot {
 
 fn read_claim(root: &File, name: &str) -> Result<OneShot> {
     let Some(data) = history::small(root, name, 128)? else {
+        if history::small(root, &format!("claimed-{name}"), 4)?.is_some() {
+            return Err(Error::Receipt);
+        }
         return Ok(OneShot::Unclaimed);
     };
     // Empty files are also the on-disk format from before exit reporting.
@@ -161,8 +181,12 @@ fn read_claim(root: &File, name: &str) -> Result<OneShot> {
         return Ok(OneShot::Claimed);
     }
     match serde_json::from_slice(&data) {
-        Ok(status @ (OneShot::Exited { .. } | OneShot::Signaled { signal: 1..=64 })) => Ok(status),
-        _ => Err(Error::Record),
+        Ok(
+            status @ (OneShot::Claimed
+            | OneShot::Exited { .. }
+            | OneShot::Signaled { signal: 1..=64 }),
+        ) => Ok(status),
+        _ => Err(Error::Receipt),
     }
 }
 
@@ -184,14 +208,14 @@ pub fn record_exit(
     let root = history::workspace(ws)?;
     let name = receipt(argv, cwd);
     if read_claim(&root, &name)? != OneShot::Claimed {
-        return Err(Error::Record);
+        return Err(Error::Receipt);
     }
     let result = match (exit.code(), exit.signal()) {
         (Some(code @ 0..=255), _) => OneShot::Exited { code: code as u8 },
         (_, Some(signal @ 1..=64)) => OneShot::Signaled {
             signal: signal as u8,
         },
-        _ => return Err(Error::Record),
+        _ => return Err(Error::Receipt),
     };
     history::save(&root, &name, &result)
 }
@@ -199,6 +223,22 @@ pub fn record_exit(
 /// Claim a one-shot entry or pin the native session *before* spawning. An
 /// interrupted launch never grants permission to repeat the command.
 pub fn prepare(ws: &Path, kind: &str, argv: &[String], cwd: &str) -> Result<Vec<String>> {
+    prepare_entry(ws, kind, argv, cwd, false)
+}
+
+/// Only for the first configured Open of a fresh supervisor run. A prior
+/// successful exit permits a new claim; interruptions never grant replay.
+pub fn prepare_cold_exec(ws: &Path, argv: &[String], cwd: &str) -> Result<Vec<String>> {
+    prepare_entry(ws, "exec", argv, cwd, true)
+}
+
+fn prepare_entry(
+    ws: &Path,
+    kind: &str,
+    argv: &[String],
+    cwd: &str,
+    cold: bool,
+) -> Result<Vec<String>> {
     validate(kind, argv, cwd)?;
     let root = history::workspace(ws)?;
     // A different entry can start a manual session and reuse the last
@@ -214,7 +254,7 @@ pub fn prepare(ws: &Path, kind: &str, argv: &[String], cwd: &str) -> Result<Vec<
         return pi::launch(&root, argv, cwd);
     }
     if kind == "exec" {
-        claim(&root, argv, cwd)?;
+        claim(&root, argv, cwd, cold)?;
     }
     if kind == "shell" && argv.is_empty() {
         return Ok(vec!["/bin/bash".into(), "-i".into()]);
@@ -380,10 +420,17 @@ pub fn reset(ws: &Path, kind: &str, argv: &[String], cwd: &str) -> Result<()> {
         _ => return Err(Error::Arguments),
     };
     let root = history::workspace(ws)?;
-    match unlinkat(&root, name, AtFlags::empty()) {
-        Ok(()) => root.sync_all()?,
-        Err(Errno::NOENT) => (),
-        Err(e) => return Err(e.into()),
+    let remove = |path: &str| -> Result<()> {
+        match unlinkat(&root, path, AtFlags::empty()) {
+            Ok(()) => root.sync_all()?,
+            Err(Errno::NOENT) => (),
+            Err(e) => return Err(e.into()),
+        }
+        Ok(())
+    };
+    remove(&name)?;
+    if kind == "exec" {
+        remove(&format!("claimed-{name}"))?;
     }
     Ok(())
 }
