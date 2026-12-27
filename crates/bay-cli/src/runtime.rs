@@ -67,16 +67,19 @@ fn message(s: &mut UnixStream) -> Result<String> {
     String::from_utf8(line).map_err(|_| Error::Refused("invalid control message".into()))
 }
 pub(crate) fn state(ws: &Path) -> String {
-    if ws.join("machine.json").exists() {
-        return "VM custody".into();
+    match crate::machine::present(ws) {
+        Ok(true) => return "VM custody".into(),
+        Err(_) => return "unknown".into(),
+        Ok(false) => (),
     }
     if let Ok(mut s) = connect(ws) {
         return request(&mut s, "status").unwrap_or_else(|_| "unknown".into());
     }
     if store::lock(ws).is_err()
-        || ws.join("scope").exists()
         || require_custody(ws).is_err()
-        || ws.join("migrating").exists()
+        || ["scope", "migrating"]
+            .iter()
+            .any(|name| !matches!(crate::workspace::present(&ws.join(name)), Ok(false)))
     {
         return "unknown".into();
     }
@@ -272,12 +275,12 @@ pub(crate) fn require_custody(ws: &Path) -> Result<()> {
 }
 
 fn settle_offline(ws: &Path, lock: File, saved_only: bool, reconcile: Reconcile) -> Result<Locks> {
+    require!(
+        !crate::machine::present(ws)?,
+        "VM custody unresolved; finish bay stop before host operations"
+    );
     Scope::reconcile(ws)?;
     crate::migration::recover(ws)?;
-    require!(
-        !ws.join("machine.json").try_exists()?,
-        "microVM holds the current Draft; finish bay stop before host operations"
-    );
     // Only a reconciled, exclusively owned workspace may retire a stale socket.
     let socket = endpoint(&lock);
     if socket.try_exists()? {
@@ -576,10 +579,7 @@ pub(crate) fn stop_and_revoke(ws: &Path, cfg: &Config) -> Result<()> {
 }
 
 fn emergency_one(ws: &Path, owner: &str, id: &str) -> Result<&'static str> {
-    require!(
-        !ws.join("machine.json").try_exists()?,
-        "VM custody; stop separately"
-    );
+    require!(!crate::machine::present(ws)?, "VM custody; stop separately");
     if let Ok(_lock) = store::lock(ws) {
         // A killed batch controller can release its lock before the sandbox
         // finishes exiting. Never signal a task based on a saved path.

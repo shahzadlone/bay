@@ -50,7 +50,7 @@ fn persist(ws: &File, root: &str) -> Result<()> {
 // or a reboot immediately after Stop can resurrect a stale owner.
 pub(crate) fn retired(ws: &Path) -> Result<()> {
     require!(
-        !ws.join("scope").try_exists()?,
+        !crate::workspace::present(&ws.join("scope"))?,
         "scope remains after shutdown"
     );
     File::open(ws)?.sync_all()?;

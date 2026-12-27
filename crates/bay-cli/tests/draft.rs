@@ -301,6 +301,36 @@ fn desktop_snapshot_never_exports_private_labels_paths_or_actions() {
 }
 
 #[test]
+fn unresolved_guest_record_keeps_host_files_out_of_service() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let record = ws.join("machine.json");
+    std::os::unix::fs::symlink("absent", &record).unwrap();
+    let plan = f.json(&["plan", "--git"]);
+    assert_eq!(plan["phase"], "VM custody");
+    assert_eq!(plan["git"], "guest holds latest files · stop to inspect");
+    let compact = f.json(&["status", "--compact", "--git", "--json"]);
+    assert_eq!(compact["git_state"], "guest_custody");
+    assert!(compact["git"].is_null());
+    let storage = f.json(&["resources", "demo", "--storage", "--json"]);
+    assert!(storage["project"].is_null() && storage["private_home"].is_null());
+    assert!(storage["history"].is_object());
+    for args in [
+        &["exchange", "receipts"][..],
+        &["checkpoint"],
+        &["exec", "--", "/bin/true"],
+        &["start"],
+        &["stop"],
+        &["emergency-stop"],
+    ] {
+        f.bad(args);
+        assert_eq!(fs::read_link(&record).unwrap(), Path::new("absent"));
+    }
+    fs::remove_file(record).unwrap();
+    assert_eq!(f.json(&["plan"])["phase"], "stopped");
+}
+
+#[test]
 fn desktop_snapshot_quarantines_contradictory_custody_by_id() {
     let f = Fixture::new();
     let ws = f.enroll();
@@ -1905,6 +1935,12 @@ fn policy_audit_distinguishes_interrupted_intents_and_rejects_untrusted_rows() {
             assert!(hold.is_symlink());
             fs::remove_file(hold).unwrap();
         }
+        let record = ws.join("machine.json");
+        std::os::unix::fs::symlink("absent", &record).unwrap();
+        f.bad(&["start"]);
+        f.bad(&["stop"]);
+        assert_eq!(fs::read_link(&record).unwrap(), Path::new("absent"));
+        fs::remove_file(record).unwrap();
         let rejected = f.run(&[
             "export",
             "--key",

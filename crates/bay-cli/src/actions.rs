@@ -1107,7 +1107,7 @@ pub(crate) fn exchange_receipts(
     );
     require!(
         cfg.workspace.mode == "copy"
-            && !ws.join("machine.json").try_exists()?
+            && !crate::machine::present(ws)?
             && ws.join("reconcile").try_exists()?,
         "Requires a stopped Draft with exchange history"
     );

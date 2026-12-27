@@ -303,7 +303,7 @@ impl Storage {
                 config::load(root, ws)? == *cfg,
                 "Workspace changed; refresh before measuring"
             );
-            Ok(!ws.join("machine.json").try_exists()? && !ws.join("migrating").try_exists()?)
+            Ok(!crate::machine::present(ws)? && !crate::workspace::present(&ws.join("migrating"))?)
         };
         let local = available()?;
         let mut project = None;

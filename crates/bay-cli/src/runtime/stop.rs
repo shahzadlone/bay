@@ -75,8 +75,8 @@ fn committed(ws: &Path, cfg: &Config, epoch: Uuid) -> Result<Completion> {
             && receipt.epoch == epoch
             && matches!(receipt.reason.as_str(), "operator" | "idle" | "empty")
             && receipt.point.is_some() == (receipt.explicit || cfg.checkpoints.stop())
-            && !ws.join("machine.json").try_exists()?
-            && !ws.join("control.sock").try_exists()?,
+            && !crate::machine::present(ws)?
+            && !crate::workspace::present(&ws.join("control.sock"))?,
         "Stop receipt not current"
     );
     if let Some(point) = &receipt.point {

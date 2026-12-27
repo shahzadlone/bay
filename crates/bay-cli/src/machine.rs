@@ -125,6 +125,12 @@ fn cleanup(ws: &Path, record: &Record, vm: &Disk<'_>) -> Result<()> {
     Ok(())
 }
 
+/// The guest copy may be authoritative until the custody record is removed.
+/// A dangling link is a damaged record, not permission to use the host copy.
+pub(crate) fn present(ws: &Path) -> Result<bool> {
+    crate::workspace::present(&ws.join("machine.json"))
+}
+
 fn create<'root>(
     root: &'root Path,
     ws: &Path,
@@ -132,10 +138,7 @@ fn create<'root>(
     target: &config::Barrier,
     probe: bool,
 ) -> Result<Disk<'root>> {
-    require!(
-        !ws.join("machine.json").try_exists()?,
-        "VM recovery required before provisioning"
-    );
+    require!(!present(ws)?, "VM recovery required before provisioning");
     let mut record = Record {
         workspace: cfg.id,
         machine: Uuid::new_v4(),
@@ -318,7 +321,7 @@ pub(crate) fn handle(
         },
         "use open or shell in a terminal, exec -- COMMAND, start or stop"
     );
-    let existing = ws.join("machine.json").try_exists()?;
+    let existing = present(ws)?;
     let vm = if existing {
         let mut record = read(ws, &cfg)?;
         let vm = Disk::connect(root, &record, false)?;

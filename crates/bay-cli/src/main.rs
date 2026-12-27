@@ -518,7 +518,7 @@ fn dispatch(root: &Path, mut args: Vec<String>, bare: bool) -> Result<()> {
             cmd,
             "start" | "open" | "shell" | "exec" | "stop" | "emergency-stop"
         ))
-        || (ws.join("machine.json").try_exists()? && matches!(cmd, "stop" | "emergency-stop"))
+        || (matches!(cmd, "stop" | "emergency-stop") && machine::present(&ws)?)
     {
         return machine::handle(root, &ws, &cfg, &args, None);
     }

@@ -877,6 +877,8 @@ Wait for the approval prompt before responding. In line mode, Bay discards queue
 
 If an interrupted settings update or pending ownership transfer leaves a stopped workspace in an unknown state, finish that operation before starting it or exporting it. For settings, inspect `bay config recover -n`. A broken marker is not proof that recovery finished. Do not delete it to force a start.
 
+**VM custody** means the guest may have newer files. It does not prove the VM is running. Bay withholds host Git and working-copy storage observations until custody ends. If Stop cannot read the custody record, preserve both copies and the record for recovery.
+
 Before deleting a local retention override, run `bay config explain checkpoints.retain`. Under `lower_retention_next_save`, compare the current proposal (`candidate`) with removing the setting (`without_override`). Each reduction from the approved limit lists the expiring checkpoints, the subset with encrypted conversations and the byte budget. `null` means no reduction to preview, not that future saves can never expire points. Fix an invalid inherited value before removing the override. Explanation does not adopt settings or expire checkpoints.
 
 In **Settings** (`i` in the library or `settings` in plain mode), a proposed reduction of the rolling count shows how many checkpoints would expire on the next ordinary save, including how many contain encrypted conversations. No labels, checkpoint IDs or transcripts appear in this warning. A busy or unsettled history means **Expiry not checked**, not zero. Reopen Settings to refresh the estimate.

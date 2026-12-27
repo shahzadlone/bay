@@ -213,7 +213,7 @@ fn inherited(root: &Path, row: &Value, ws: &Path, verify: bool) -> Result<String
     let _lock = crate::store::lock(ws)?;
     let cfg = current(root, row)?;
     require!(
-        !ws.join("machine.json").try_exists()?,
+        !crate::machine::present(ws)?,
         "Stop the guest before inspecting ancestry"
     );
     require!(

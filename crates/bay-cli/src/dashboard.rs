@@ -97,7 +97,7 @@ pub(crate) fn indicator_snapshot(root: &Path, ws: &Path, cfg: &Config, git: bool
     };
     current(root, &row)?;
     require!(
-        ws.join("machine.json").try_exists()? == guest,
+        crate::machine::present(ws)? == guest,
         "Guest custody changed; refresh status"
     );
     // Only explicitly public indicator fields. The dashboard row and
@@ -133,7 +133,7 @@ impl Managed {
             .is_ok_and(|now| now.generation == cfg.generation && now.owner == cfg.owner)
             || ["machine.json", "scope", "updating", "migrating"]
                 .iter()
-                .any(|file| !matches!(ws.join(file).try_exists(), Ok(false)))
+                .any(|file| !matches!(crate::workspace::present(&ws.join(file)), Ok(false)))
         {
             return Self::Unavailable;
         }
@@ -455,12 +455,12 @@ fn observe(root: &Path, row: &Value) -> Result<Observation> {
 fn git_report(root: &Path, row: &Value) -> Result<Option<bay_core::git::Report>> {
     let cfg = current(root, row)?;
     let ws = root.join("workspaces").join(text(row, "id"));
-    if ws.join("machine.json").try_exists()? {
+    if crate::machine::present(&ws)? {
         return Ok(None);
     }
     let report = crate::git::observe(&ws, cfg.workspace.original())?;
     current(root, row)?;
-    require!(!ws.join("machine.json").try_exists()?, "guest started");
+    require!(!crate::machine::present(&ws)?, "guest started");
     Ok(Some(report))
 }
 
@@ -802,7 +802,7 @@ fn invoke(root: &Path, row: &Value, action: &str, selection: &Selection) -> Resu
                 }
                 return actions::manual_save(root, &ws, &cfg, &args, false, Some(hash));
             }
-            if cfg.barrier.private_kernel() || ws.join("machine.json").try_exists()? {
+            if cfg.barrier.private_kernel() || crate::machine::present(&ws)? {
                 return crate::machine::handle(root, &ws, &cfg, &args, Some(hash));
             }
             return runtime::client(&ws, &cfg, &format!("reviewed {hash} {action}"));
