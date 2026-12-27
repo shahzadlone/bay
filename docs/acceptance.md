@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**W2/W4 · Tool inspector (Partial).** Linux debug
+`a53e34f9f535eda96778709925f030f37231376ca96c85415d64b2cefb95d99e`.
+`tool_review` in `scripts/rust-palette.py` opened a disposable stopped
+Process Draft through the palette, **V** at 60×12 and plain `tools`.
+It checked the staged fixture's digest, distinguished a dangling tools
+directory from an empty installation, and confirmed the original recipe
+and stopped state. No provider, guest image or tool launch involved.
+
 **W2/R1 · Pinned tool installation (Partial).** Linux debug
 `a5eae85122c9bdc2df90de70275e6a3b4dd13dbe214c7e04239e1d101aca81d3`.
 `bay-cli --test draft recipe_bundle` refused both directions of approval
@@ -13,7 +21,6 @@ reuse between pinned and unpinned installs. A whitespace-only manifest
 change after preview left the destination recipe unchanged. Restoring
 the exact approved bytes allowed installation into the other registry.
 The source pin must come from an independent trusted record.
-
 
 **W2/R1 · Registry-free bundle verification (Partial).** Linux debug
 `f77bd39db9c4c91315fba2fe5c727f58f16f5256f2ef0f381df51b26ffc596fe`.

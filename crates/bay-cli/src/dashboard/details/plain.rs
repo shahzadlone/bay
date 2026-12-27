@@ -60,7 +60,7 @@ pub(in crate::dashboard) fn browse(
     let mut stdin = io::stdin().lock();
     loop {
         print!(
-            "list | /text | plan | history | git | wip | resources | storage | traffic | recovery | settings | transitions | trials | groups | coverage | channels | routes | audit | sealed | trash | r | q > "
+            "list | /text | plan | history | git | wip | resources | storage | traffic | recovery | settings | tools | transitions | trials | groups | coverage | channels | routes | audit | sealed | trash | r | q > "
         );
         io::stdout().flush()?;
         input.clear();
@@ -92,9 +92,9 @@ pub(in crate::dashboard) fn browse(
             }
             "plan" | "settings" | "routes" | "audit" | "sealed" | "git" | "wip" | "resources"
             | "storage" | "traffic" | "recovery" | "channels" | "transitions" | "trials"
-            | "groups" | "coverage" | "history" | "history sessions" | "history issues"
-            | "history protected" | "history pinned" | "history beginning" | "history manual"
-            | "history automatic" => {
+            | "groups" | "coverage" | "tools" | "history" | "history sessions"
+            | "history issues" | "history protected" | "history pinned" | "history beginning"
+            | "history manual" | "history automatic" => {
                 let Some(row) = selection.index.map(|i| &inventory.items[i]) else {
                     println!("No selection. Use / followed by a full ID.");
                     continue;
@@ -134,6 +134,7 @@ pub(in crate::dashboard) fn browse(
                     "routes" => access::review(root, row),
                     "audit" => access::audit(root, row),
                     "sealed" => access::sealed(root, row),
+                    "tools" => super::tools(root, row),
                     "transitions" => super::transitions(root, row),
                     "trials" => super::trials(root, row),
                     "groups" => super::groups(root, row),

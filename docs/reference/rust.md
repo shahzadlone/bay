@@ -2153,6 +2153,13 @@ exact bytes it parses on each invocation. Omitting that flag cannot reuse
 a pinned approval. Installation verifies the named artifacts, not other
 files in the directory. Repeat bundle verification to check for extras.
 
+**Which tools are installed?** Select a stopped Bay in `bay -i` and
+press **V** or search `:staged tools`. In plain mode type `tools`.
+Bay hashes the selected installation without launching anything. Compare
+the full digests with your trusted records. This view does not inspect
+system tools or tools inside a guest image. Lowercase **v** still cycles
+the barrier filter; **V** inside History checks fork ancestry instead.
+
 **Upgrade one tool.** Stop the Bay. Keep a verified offline bundle of the
 old tools for rollback. Obtain the new executable's SHA-256 from a trusted
 source. For a tool already staged in this Bay, you need only the replacement

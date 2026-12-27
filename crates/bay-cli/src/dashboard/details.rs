@@ -35,6 +35,7 @@ r   Review model, Git and package routes, status and expiry. No changes.
 A   Check broker audit space and unknown outcomes. No route names.
 K   Check sealed inputs for missing captures. Counts only.
 T   Inspect transition receipts on a stopped workspace. No private paths.
+V   Check staged tools and their SHA-256 digests while stopped. No launch.
 W   Verify the latest Git WIP save and check local upload records. No network.
 t   List retained Trials for this parent, including expired and promoted attempts.
 o   Inspect peer channels and matching local limits without opening messages.
@@ -567,6 +568,36 @@ fn wip(root: &Path, row: &Value) -> Result<String> {
     Ok(format!("Bay: {}\n{report}", cfg.id))
 }
 
+fn tools(root: &Path, row: &Value) -> Result<String> {
+    use std::fmt::Write as _;
+    let ws = root.join("workspaces").join(text(row, "id"));
+    let _guard = runtime::inspect_stopped(&ws).map_err(|_| {
+        crate::Error::Refused("Stop the workspace and finish pending recovery first".into())
+    })?;
+    let cfg = current(root, row)
+        .map_err(|_| crate::Error::Refused("Workspace changed; refresh and reselect".into()))?;
+    let mut summary = format!("Bay: {}\nBarrier: {}", cfg.id, cfg.barrier.kind);
+    if cfg.barrier.private_kernel() {
+        summary.push_str("\nGuest tools belong to the image. Not inspected.");
+        return Ok(summary);
+    }
+    let recipe = crate::recipe::current(&ws, &cfg).map_err(|_| {
+        crate::Error::Refused(
+            "Cannot verify staged tools. Check bay tool verify and bay recipe.".into(),
+        )
+    })?;
+    if recipe.tools.is_empty() {
+        summary.push_str("\nNo staged executables. System tools not inspected.");
+    } else {
+        summary.push_str("\nLocal SHA-256 · no execution or publisher check");
+        for (name, digest) in recipe.tools {
+            write!(summary, "\n{name}\n{digest}").unwrap();
+        }
+        summary.push_str("\nUse bay recipe --replace for a reviewed upgrade.");
+    }
+    Ok(summary)
+}
+
 fn transitions(root: &Path, row: &Value) -> Result<String> {
     let ws = root.join("workspaces").join(text(row, "id"));
     let _guard = runtime::inspect_stopped(&ws).map_err(|_| {
@@ -724,6 +755,10 @@ pub(super) fn show(root: &Path, selected: Option<&Value>, action: &str) -> Resul
         ("wip", Some(row)) => {
             summary = wip(root, row)?;
             ("Git WIP", summary.as_str())
+        }
+        ("tools", Some(row)) => {
+            summary = tools(root, row)?;
+            ("Staged tools", summary.as_str())
         }
         ("transitions", Some(row)) => {
             summary = transitions(root, row)?;

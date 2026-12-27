@@ -1678,6 +1678,47 @@ def trash_review(bay, base, env, run):
     print('Trash: empty library, palette, plain, narrow, restored and read-only passed')
 
 
+def tool_review(bay, base, env, run, ids):
+    import hashlib
+    source = Path('/usr/bin/true')
+    digest = hashlib.sha256(source.read_bytes()).hexdigest().encode()
+    ident = run('enroll', 'tool-review', '--empty', '--omp-binary', source, '--yes')
+    ws = Path(env['BAY_HOME']) / 'workspaces' / ident.decode()
+    before = run('recipe', '--id', ident)
+    ui = Console(bay, base, dict(env, NO_COLOR='1'), '--id', ident)
+    try:
+        ui.step(None, QUIT)
+        ui.palette(b':staged tools', b'Check local SHA-256')
+        frame = ui.step(ENTER, b'Staged tools', ident, digest, b'no execution', BACK)
+        assert str(base).encode() not in frame
+        ui.step(ESC, QUIT)
+        ui.resize(60, 12)
+        ui.step(b'V', b'Staged tools', digest[:32], digest[-7:], BACK)
+        ui.step(ESC, QUIT)
+        tools = ws / 'tools'
+        held = ws / 'held'
+        tools.rename(held)
+        tools.symlink_to(ws / 'missing')
+        try:
+            ui.step(b'V', b'Cannot verify staged tools', QUIT)
+        finally:
+            tools.unlink()
+            held.rename(tools)
+    finally:
+        ui.abort()
+    ui = Console(bay, base, env, '--plain', '--id', ident)
+    try:
+        ui.step(None, b'| q > ')
+        frame = ui.step(b'tools' + ENTER, ident, digest, b'| q > ')
+        assert ESC not in frame and str(base).encode() not in frame
+        ui.step(b'/' + ids[0] + ENTER, b'| q > ')
+        ui.step(b'tools' + ENTER, b'No staged executables', b'| q > ')
+    finally:
+        ui.abort()
+    assert before == run('recipe', '--id', ident)
+    assert not (ws / 'scope').exists() and not (ws / 'control.sock').exists()
+
+
 def group_review(bay, base, env, run, ids):
     def create(name, *members):
         args = ('group', 'create', name, *members)
@@ -2106,6 +2147,7 @@ def exercise(bay, base):
     assert all(not (state / 'workspaces' / ident.decode() / 'control.sock').exists() for ident in ids)
     channel_review(bay, base, env, run, ids)
     group_review(bay, base, env, run, ids)
+    tool_review(bay, base, env, run, ids)
     history_budget(bay, base, env, run)
     history_reset(bay, base, env, run)
     mixed_history(bay, base, env, run)

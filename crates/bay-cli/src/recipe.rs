@@ -84,7 +84,7 @@ pub(crate) fn current(ws: &Path, cfg: &Config) -> Result<Recipe> {
         tools: BTreeMap::new(),
     };
     let dir = ws.join("tools");
-    if !cfg.barrier.private_kernel() && dir.try_exists()? {
+    if !cfg.barrier.private_kernel() && crate::workspace::present(&dir)? {
         store::private(&dir)?;
         for name in bay_sandbox::tools::NAMES {
             if let Some(pin) = bay_sandbox::tools::installed_digest(ws, name)? {

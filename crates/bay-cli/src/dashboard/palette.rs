@@ -173,6 +173,12 @@ const ACTIONS: &[Action] = &[
     ),
     action(
         "Settings",
+        "V",
+        "Staged tools",
+        "Check local SHA-256 digests. Never runs the tools.",
+    ),
+    action(
+        "Settings",
         "T",
         "Transitions",
         "Inspect past changes and backup pins. No private paths.",
@@ -364,8 +370,8 @@ impl Context<'_> {
         match key {
             _ if row["unavailable"] == true => Some("Check bay.lock"),
             _ if !native && !matches!(key, "Enter" | "s" | "S") => Some("Not for legacy VMs"),
-            "T" if phase != "stopped" => Some("Stop workspace first"),
-            "p" | "r" | "i" | "o" | "A" | "K" | "T" | "t" | "G" | "g" | "W" => {
+            "T" | "V" if phase != "stopped" => Some("Stop workspace first"),
+            "p" | "r" | "i" | "o" | "A" | "K" | "T" | "V" | "t" | "G" | "g" | "W" => {
                 (width < 40).then_some("Enlarge to 40 columns")
             }
             "z" => (width < 50 || height < 8).then_some("Enlarge to 50x8"),
