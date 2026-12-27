@@ -137,9 +137,27 @@ for observation in unknown clean dirty restored unsafe; do
 done
 if bound; then exit 1; fi
 test "$(sent)" -gt "$before"
+if test "$1" = sender; then
+    # No requester: a pause must close an already bound, waiting helper.
+    exchange </dev/null >../waiting 2>../paused &
+    server=$!
+    until bound; do kill -0 "$server"; sleep 0.05; done
+fi
+bay peer pause --id "$id" >/dev/null
+if test "$1" = sender; then
+    if wait "$server"; then exit 1; fi
+    grep -q 'communication paused' ../paused
+    test ! -s ../waiting
+    if bound; then exit 1; fi
+fi
 before=$(sent)
+refused 'communication paused'
+if bay peer unpause --id "$id" >../output 2>../error; then exit 1; fi
+grep -q 'direction none' ../error
+echo STATUS paused
 cp ../unpaired "$config"
 approve
+bay peer unpause --id "$id" >/dev/null
 refused 'not permitted'
 if test "$1" = receiver; then
     if recover >../output 2>../error; then exit 1; fi

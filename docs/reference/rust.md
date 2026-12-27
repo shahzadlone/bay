@@ -4293,6 +4293,14 @@ bay peer poll "$source" work --id "$target"
 
 `serve-status` reports transport delivery, not the recipient's decision. Only `poll` prints the verified observation. The signed question and answer travel on a single PINC connection. Each controller independently requires its pinned Vera evaluator to allow the exact audience and signed answer digest. A missing helper, stale approval, bad pin or timeout fails the exchange. The manual commands cannot bypass a direct channel's helper requirements. Retry both commands after a connection failure; an unexpired pending poll uses the same question. No automatic listener, discovery, relay, database grant or workspace replication is enabled.
 
+**Pausing during a poll.** A waiting direct listener or poll checks for
+a local pause while waiting for input and closes its helper on detection.
+The operator can pause during the network wait. A short local handoff
+holds the workspace and registry locks; retry a busy pause and check
+`pause-status`. Bay checks approval and expiry again before passing the
+signed frame to the helper. A pause cannot retract a frame already
+handed off or prove what reached the other device.
+
 ### Two-guest network drill
 
 `python3 -I scripts/rust-pair.py` runs **two disposable Linux kernels on one host**, outside the Bay launcher. Each guest starts with an empty Bay registry, a local in-memory DefraDB.rs fixture and fresh identities. Only the two virtio NICs share the emulated Ethernet cable. There is no host network adapter, internet route, shared folder or host account in either guest. The operator test driver conveys public peer pins, the approved digest and length over the serial consoles; the synthetic record itself travels over PINC.

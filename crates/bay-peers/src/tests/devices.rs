@@ -367,6 +367,19 @@ fn successful_device_reply_persists_the_publication_second() -> Result<()> {
 }
 
 #[test]
+fn handoff_fences_clock_rollback_and_persists_expiry_before_release() -> Result<()> {
+    let link = Link::new();
+    let p = &link.receiver;
+    let args = ["request".into(), link.sender.a.to_string(), "review".into()];
+    crate::device::exercise_handoff(p.root.path(), &p.ws(p.a), &args)?;
+    assert!(matches!(
+        link.call("request", &Value::Null, 10, || unreachable!()),
+        Err(Error::Rollback)
+    ));
+    Ok(())
+}
+
+#[test]
 fn expiry_during_publication_survives_clock_rollback() {
     let link = Link::new();
     let request = link.ask();

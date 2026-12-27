@@ -181,20 +181,28 @@ impl Drop for Session {
     }
 }
 impl Session {
-    fn send(&mut self, packet: &Value) -> Result<()> {
-        let bytes = serde_json::to_vec(packet)?;
+    fn send(&mut self, mut publication: Publication<'_>) -> Result<()> {
+        let bytes = serde_json::to_vec(&publication.packet)?;
         if bytes.len() > wire::LIMIT {
             return Err(Error::Quota);
         }
+        // Helper startup can cross the deadline. Record expiry before
+        // refusing, so a backwards clock cannot revive this question.
+        publication.check_handoff(now)?;
         // Seed and one frame fit within Linux PIPE_BUF; close to signal EOF.
         let mut input = self.child.stdin.take().ok_or(Error::Bridge)?;
         input.write_all(&(bytes.len() as u16).to_be_bytes())?;
         input.write_all(&bytes)?;
         Ok(())
     }
-    fn fill(&mut self, mut bytes: &mut [u8]) -> Result<()> {
+    fn fill(&mut self, ws: &Path, mut bytes: &mut [u8]) -> Result<()> {
         let output = self.child.stdout.as_mut().unwrap();
+        let mut check = Instant::now();
         while !bytes.is_empty() && Instant::now() < self.deadline {
+            if Instant::now() >= check {
+                crate::pause::admit(ws)?;
+                check = Instant::now() + Duration::from_millis(100);
+            }
             match output.read(bytes) {
                 Ok(0) => return Err(Error::Bridge),
                 Ok(n) => bytes = &mut bytes[n..],
@@ -211,15 +219,15 @@ impl Session {
             Err(Error::Bridge)
         }
     }
-    fn receive(&mut self) -> Result<Vec<u8>> {
+    fn receive(&mut self, ws: &Path) -> Result<Vec<u8>> {
         let mut prefix = [0; 2];
-        self.fill(&mut prefix)?;
+        self.fill(ws, &mut prefix)?;
         let len = u16::from_be_bytes(prefix) as usize;
         if !(1..=wire::LIMIT).contains(&len) {
             return Err(Error::Bridge);
         }
         let mut bytes = vec![0; len];
-        self.fill(&mut bytes)?;
+        self.fill(ws, &mut bytes)?;
         Ok(bytes)
     }
     fn finish(&mut self) -> Result<()> {
@@ -247,7 +255,8 @@ pub(super) fn prepare(root: &Path, ws: &Path, peer: Uuid, channel: &str) -> Resu
         now,
         || unreachable!(),
         Some(&route),
-    )?;
+    )?
+    .packet;
     Ok(json!({"request":packet["body"]["nonce"], "expires_at":packet["body"]["until"]}))
 }
 
@@ -274,13 +283,25 @@ pub(super) fn exchange(
         )
     };
     if serve {
-        let mut session = route.start(verb)?;
-        let question = session.receive()?;
+        let mut session = {
+            let _locks = [store::lock(ws)?, store::lock(root)?];
+            let endpoint = Endpoint::load(ws, route.revision.id, &store::owner(root)?)?;
+            if endpoint.revision != route.revision {
+                return Err(Error::Approval);
+            }
+            route.start(verb)?
+        };
+        let question = session.receive(ws)?;
         let answer = act(&route, "answer", &question)?;
-        session.send(&answer)?;
+        let nonce = uuid(
+            answer.packet["body"]["nonce"]
+                .as_str()
+                .ok_or(Error::Replay)?,
+        )?;
+        session.send(answer)?;
         session.finish()?;
         // Transport completion says nothing about the peer's local decision.
-        Ok(json!({"transport":"delivered", "request":answer["body"]["nonce"]}))
+        Ok(json!({"transport":"delivered", "request":nonce}))
     } else {
         let op = if request.is_some() {
             "prepared"
@@ -288,15 +309,19 @@ pub(super) fn exchange(
             "request"
         };
         let question = act(&route, op, &[])?;
-        let nonce = uuid(question["body"]["nonce"].as_str().ok_or(Error::Replay)?)?;
+        let nonce = uuid(
+            question.packet["body"]["nonce"]
+                .as_str()
+                .ok_or(Error::Replay)?,
+        )?;
         if request.is_some_and(|expected| expected != nonce) {
             return Err(Error::Replay);
         }
         route.expected = Some(nonce);
         let mut session = route.start(verb)?;
-        session.send(&question)?;
-        let answer = session.receive()?;
+        session.send(question)?;
+        let answer = session.receive(ws)?;
         session.finish()?;
-        act(&route, "accept", &answer)
+        Ok(act(&route, "accept", &answer)?.packet)
     }
 }

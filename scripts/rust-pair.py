@@ -234,6 +234,7 @@ class Status:
     def __init__(self, children):
         self.children = children
         self.clocks = set()
+        self.paused = set()
         self.peers = {}
         self.revoked = set()
         self.observations = []
@@ -273,8 +274,12 @@ class Status:
             self.observations.append(receipt['status'])
             require(self.observations == self.expected[:len(self.observations)],
                     f'incorrect status sequence: {self.observations}')
+        elif line == b'STATUS paused':
+            require(role not in self.paused and (role == 'sender' or self.observations == self.expected),
+                    'missing status receipt or repeated pause')
+            self.paused.add(role)
         elif line == b'STATUS revoked':
-            require(role not in self.revoked and (role == 'sender' or self.observations == self.expected),
+            require(role in self.paused and role not in self.revoked,
                     'missing status receipt or repeated revocation')
             self.revoked.add(role)
         else:
@@ -465,9 +470,10 @@ def run(lab, args):
             print('VM-only placement: recovered one grade (3/4) after worker loss, expiry and decision-writer loss.')
         if args.pinc:
             lab.note('direct-status', observations=Status.expected, automatic_sends=0,
-                     wrong_helper='denied', after_revocation='denied')
+                     wrong_helper='denied', paused='denied', waiting_listener='closed',
+                     after_revocation='denied')
             print('Approved peer polls:', ', '.join(Status.expected),
-                  '· wrong helper and revoked channel refused on both guests.')
+                  '· waiting listener closed; wrong helper, paused and revoked channels refused.')
         lab.admit()
         lab.note('pair-verified', transport='PINC', policy='Vera', projection='DefraDB.rs')
     finally:

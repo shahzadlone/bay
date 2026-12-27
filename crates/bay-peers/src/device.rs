@@ -307,18 +307,62 @@ pub(super) fn transact(
     clock: impl Clock,
     probe: impl Probe,
 ) -> Result<Value> {
-    process(root, ws, args, bytes, clock, probe, None)
+    Ok(process(root, ws, args, bytes, clock, probe, None)?.packet)
 }
 
-fn process(
-    root: &Path,
+// Keep the approval stable through local handoff, never while waiting on
+// the network. Moving out the packet releases both locks at scope exit.
+struct Publication<'a> {
+    packet: Value,
+    root: &'a Path,
+    owner: String,
+    state: Store,
+    endpoint: Endpoint,
+    _locks: [std::fs::File; 2],
+}
+
+impl Publication<'_> {
+    fn check_handoff(&mut self, clock: impl Clock) -> Result<()> {
+        let until = self.packet["body"]["until"].as_u64().ok_or(Error::Replay)?;
+        self.state.confirm_publication(
+            self.root,
+            &self.owner,
+            std::iter::once(&self.endpoint),
+            &clock,
+            Some(until),
+        )
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn exercise_handoff(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
+    let mut publication = process(root, ws, args, &[], || Ok(10), || unreachable!(), None)?;
+    let until = publication.packet["body"]["until"].as_u64().unwrap();
+    assert!(matches!(
+        crate::pause::control(root, ws, "pause"),
+        Err(Error::Busy)
+    ));
+    assert!(matches!(
+        publication.check_handoff(|| Ok(9)),
+        Err(Error::Rollback)
+    ));
+    publication.check_handoff(|| Ok(10))?;
+    assert!(matches!(
+        publication.check_handoff(|| Ok(until)),
+        Err(Error::Replay)
+    ));
+    Ok(())
+}
+
+fn process<'a>(
+    root: &'a Path,
     ws: &Path,
     args: &[String],
     bytes: &[u8],
     clock: impl Clock,
     probe: impl Probe,
     connection: Option<&direct::Route>,
-) -> Result<Value> {
+) -> Result<Publication<'a>> {
     let id = uuid(
         ws.file_name()
             .and_then(|s| s.to_str())
@@ -441,7 +485,14 @@ fn process(
         .or_else(|| packet.get("expires_at"))
         .and_then(Value::as_u64);
     state.confirm_publication(root, &owner, std::iter::once(&endpoint), &clock, expires)?;
-    Ok(packet)
+    Ok(Publication {
+        packet,
+        root,
+        owner,
+        state,
+        endpoint,
+        _locks,
+    })
 }
 
 pub fn device(root: &Path, ws: &Path, args: &[String], probe: WorktreeProbe) -> Result<()> {
@@ -462,7 +513,7 @@ pub fn device(root: &Path, ws: &Path, args: &[String], probe: WorktreeProbe) -> 
         [verb, other, channel, request] if verb == "poll-receipt" => {
             uuid(request)?;
             let route = direct::Route::load(root, ws, uuid(other)?, channel, false)?;
-            process(root, ws, args, &[], now, || unreachable!(), Some(&route))?
+            process(root, ws, args, &[], now, || unreachable!(), Some(&route))?.packet
         }
         [verb, other, channel] if verb == "prepare-poll" => {
             direct::prepare(root, ws, uuid(other)?, channel)?

@@ -6,6 +6,21 @@
 
 ## Development checks outside the frozen kit
 
+**X1/X2 · Direct status withdrawal (Partial).** Linux debug
+`e28f3e886a67e94e8d6cd73f25cbf5ed0984f4f6d9ac1344c976f8813937280c`.
+16 device cases, the peer queue PTY, Clippy and Dylint passed. Two
+disposable registries using real pinned PINC and Vera helpers over
+loopback matched a delivered nonce to the `unknown` receipt. Separately
+paused an already bound listener and a waiting poll. Both returned
+a pause refusal without a payload, released the port within the three
+second test deadline and refused a fresh exchange. Expiry observed
+during handoff stayed refused after clock rollback.
+
+The `--accounts --pinc` Q35 run stopped at the unchanged host pressure
+guard before the direct-status phase (full memory PSI 1.12%, 11,481 MiB
+available, zero scope OOM kills). This is **not** two-guest pause proof.
+No model, fleet or independent-machine qualification.
+
 **X1 · Local peer pause (Partial).** Linux debug
 `7b3122fb0bfceb09609cf734af3a634c859bcae890152d5f6c1b3f56bd46e1aa`.
 61 peer cases plus the separate real PINC/Vera bridge test, both Live
