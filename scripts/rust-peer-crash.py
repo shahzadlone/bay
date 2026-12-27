@@ -186,6 +186,7 @@ ttl_seconds = 300
         assert read('checkpoint', 'list', '--id', receiver)[0]['id'] == point
     receipts = ('checkpoint', 'receipts', '--id', receiver)
     recovered = read(*receipts)
+    assert read(*receipts, '--exchange', ticket) == recovered
     assert len(recovered) == int(applied) and read(*receipts) == recovered
     assert not (history / 'capture').exists() and not stage.exists()
     fresh = read(*accept, '-n')
@@ -229,6 +230,7 @@ ttl_seconds = 300
     run(*undo, '--confirm', read(*undo, '-n')['plan_id'])
     check_file(incoming, False)
     assert (project / 'other').read_bytes() == b'keep'
+    assert read(*receipts, '--exchange', ticket) == saved
     run('checkpoint', 'verify', '--all', '--id', receiver)
     print(label, cut, 'recovered, one import and reversible receipt')
 

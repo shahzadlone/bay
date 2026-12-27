@@ -1709,6 +1709,16 @@ ttl_seconds = 300
     assert_eq!(inbox[0]["exchange_id"], exchange);
     assert_eq!(pending(&b, &unrelated), serde_json::json!([]));
     assert_eq!(queue(&b)["pending"], inbox);
+    let lookup = ["checkpoint", "receipts", "--id", &b, "--exchange", exchange];
+    assert_eq!(f.json(&lookup), serde_json::json!([]));
+    for invalid in [
+        &exchange[..8],
+        "00000000-0000-0000-0000-000000000000",
+        "peer",
+    ] {
+        f.bad(&["checkpoint", "receipts", "--id", &b, "--exchange", invalid]);
+    }
+    f.bad(&[&lookup[..], &["--exchange", exchange]].concat());
     assert_eq!(queue(a)["pending"], serde_json::json!([]));
     assert!(inbox[0].get("hex").is_none() && inbox[0].get("path").is_none());
     f.bad(&["peer", "--id", &b, "receive", a, exchange, "-n"]);
@@ -1782,6 +1792,12 @@ ttl_seconds = 300
         0o600
     );
     let receipt = received["undo_receipt"].as_str().unwrap();
+    let imported = f.json(&lookup);
+    assert_eq!(imported[0]["id"], receipt);
+    assert_eq!(
+        f.json(&["checkpoint", "receipts", "--id", a, "--exchange", exchange]),
+        serde_json::json!([])
+    );
     let points = f.json(&["checkpoint", "list", "--id", &b]);
     assert!(
         points
@@ -1806,6 +1822,7 @@ ttl_seconds = 300
     ]);
     assert!(!confirm(token).status.success());
     assert!(!incoming.exists());
+    assert_eq!(f.json(&lookup), imported);
     assert_eq!(fs::read(project.join("other")).unwrap(), b"unrelated");
     assert_eq!(fs::read(original).unwrap(), b"saved\0bytes");
     if live {

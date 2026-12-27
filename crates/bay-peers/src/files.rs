@@ -6,6 +6,32 @@ use serde_json::{Value, json};
 use std::{os::unix::fs::MetadataExt, path::Path};
 use zeroize::Zeroizing;
 
+/// Only local history is needed, including after the offer has expired.
+pub fn import_receipt(ws: &Path, exchange: &str) -> Result<Option<bay_history::Receipt>> {
+    let id = uuid(exchange).map_err(|_| Error::ExchangeId)?;
+    find_import(ws, &format!("peer:{id}:"))
+}
+
+fn find_import(ws: &Path, tag: &str) -> Result<Option<bay_history::Receipt>> {
+    let mut matches = bay_history::receipts(ws)?
+        .into_iter()
+        .filter(|r| r.source.starts_with(tag));
+    let Some(receipt) = matches.next() else {
+        return Ok(None);
+    };
+    let plan = &receipt.source[tag.len()..];
+    if matches.next().is_some()
+        || uuid(&receipt.id).is_err()
+        || plan.len() != 64
+        || !plan
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+    {
+        return Err(Error::Custody);
+    }
+    Ok(Some(receipt))
+}
+
 pub(crate) fn valid_path(path: &str) -> bool {
     let Some(name) = path.strip_prefix("share/") else {
         return false;
@@ -132,10 +158,7 @@ impl Offer<'_> {
         let tag = format!("peer:{}:", self.id);
         // A crash can commit the restore before publishing the inbox decision.
         // An existing undo receipt is authoritative even after a later Undo.
-        if let Some(prior) = bay_history::receipts(&ws)?
-            .into_iter()
-            .find(|r| r.source.starts_with(&tag))
-        {
+        if let Some(prior) = find_import(&ws, &tag)? {
             let plan = &prior.source[tag.len()..];
             if confirm.is_some_and(|value| value != plan) {
                 return Err(Error::Review);

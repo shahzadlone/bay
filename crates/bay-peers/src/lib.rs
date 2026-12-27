@@ -5,7 +5,7 @@ mod bridge;
 mod change;
 mod exchange;
 mod files;
-pub use files::{Acceptance, accept_change, accept_file};
+pub use files::{Acceptance, accept_change, accept_file, import_receipt};
 mod policy;
 mod projection;
 pub use projection::{Projection, projection};
@@ -44,6 +44,8 @@ pub enum Error {
     },
     #[error("peer requires distinct, canonical local workspace UUIDs")]
     Identity,
+    #[error("expected a canonical exchange UUID")]
+    ExchangeId,
     #[error(
         "invalid peer policy; expected reviewed note.v1, files.v1, change-set.v1, checkpoint-ref.v1 or pinned automatic status.v1"
     )]

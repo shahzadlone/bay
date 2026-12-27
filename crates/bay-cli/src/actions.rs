@@ -1206,6 +1206,11 @@ fn checkpoint(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
             return output(&points)
         }
         [cmd] if cmd=="receipts"=>return output(&bay_history::receipts(ws)?),
+        [cmd,flag,id] if cmd=="receipts" && flag=="--exchange"=>{
+            let receipt = bay_peers::import_receipt(ws,id)?;
+            return output(&receipt.as_slice())
+        }
+        [cmd,..] if cmd=="receipts"=>return Err(Error::Refused("checkpoint receipts [--exchange EXCHANGE_UUID]".into())),
         [cmd] if cmd=="usage"=>return output(&bay_history::usage(ws)?),
         [cmd,amount,options @ ..] if cmd=="budget"=>{
             let (review,hash)=budget_review(ws,cfg,amount).map_err(|error| match error {

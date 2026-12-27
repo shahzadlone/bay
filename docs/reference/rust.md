@@ -3157,7 +3157,27 @@ still present. If output fails after acknowledgment, use the command on
 stderr instead of accepting again. If a retained manifest needed for
 cleanup is missing, recover it before attempting a new import.
 
-After an interruption, run `bay checkpoint receipts --id "$receiver"` on the stopped receiver, then preview `accept-file` again while the offer is still valid. If `already_committed` is true, compare `undo_receipt` with the recovered receipt. Confirmation acknowledges the existing import; it does not write the file again. Without a committed receipt, review the new preview as a **new write**. Do not delete the recovery directory or run an old confirmation blindly. Sealing protects the offer in transit between local Bays, **not** the imported file, workspace history or recovery stage.
+**Lost the acceptance result?** On the stopped receiver, use the offer's
+full `exchange_id`, not the sender UUID or plan digest:
+
+```sh
+bay checkpoint receipts --id "$receiver" --exchange "$exchange_id"
+```
+
+This checks the receiver's own restore history without contacting the
+sender or opening the inbox. It works after expiry or policy withdrawal.
+An empty array means no matching import receipt in **this** history,
+not permission to retry. Omit `--exchange` to see all restore receipts.
+A match survives Undo; it does not prove the file is still in place.
+Use its `id` for `bay restore --undo RECEIPT -n` to check current applicability.
+
+If the offer is still valid, preview `accept-file` or `accept-change`
+again. When `already_committed` is true, compare `undo_receipt` with
+the recovered ID. Confirmation acknowledges the existing import without
+writing again. Otherwise review the preview as a **new write**. Do not
+delete the recovery directory or run an old confirmation blindly.
+Sealing protects the offer in transit between local Bays, **not** the
+imported file, workspace history or recovery stage.
 
 ### Transform a note before review
 
