@@ -109,6 +109,10 @@ fn verify(valid: bool, reason: &'static str) -> Result<()> {
     }
 }
 
+/// Receive the route name and operation, never its endpoint or credentials.
+pub trait RouteVisitor: FnMut(&str, &'static str) {}
+impl<F> RouteVisitor for F where F: FnMut(&str, &'static str) {}
+
 /// Holds the run's listener and all admitted requests, including live streams.
 #[must_use = "dropping the broker revokes the run's routes"]
 pub struct Broker {
@@ -134,6 +138,21 @@ impl Broker {
                     .as_ref()
                     .is_none_or(|c| c.inject(&mut hyper::HeaderMap::new()).is_ok())
         })
+    }
+
+    /// Visit metadata-eligible leases and return the original route count.
+    /// Discard all observations on None (no worker or unstable policy).
+    /// A match does not verify the provider or header.
+    pub fn observe_routes<F>(&self, visit: F) -> Option<usize>
+    where
+        F: RouteVisitor,
+    {
+        let worker = self.worker.as_ref()?;
+        if worker.is_finished() {
+            return None;
+        }
+        let original = self.policy.observed(visit)?;
+        (!worker.is_finished()).then_some(original)
     }
 
     /// Bytes read from and written to this listener's workspace sockets,

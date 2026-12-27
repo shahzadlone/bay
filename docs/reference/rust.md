@@ -2033,6 +2033,22 @@ In the `bay -i` library, press **A** or search **Broker audit** (`audit` in plai
 
 Press **r** in `bay -i` to review the selected workspace's saved service routes. Check the operation and expiry before opening. This read-only snapshot hides upstream addresses, model identifiers and credential references. A saved grant does not prove the current run can use it. Press **Esc**, then **r** again to refresh.
 
+**What can this run use?** Press **r** in a running or detached
+host-managed Bay, or run `bay policy runtime --id demo`. The current
+listener and saved grants can differ: after revocation and reapproval,
+a saved route may be eligible for the next start but unavailable now.
+This query never starts a workspace. No live supervisor or an unreadable
+observation is an error, not zero routes.
+
+`enabled: false` means networking is off. `loaded` counts routes loaded
+at broker startup. `eligible` counts leases by operation that still pass
+expiry and reference checks. `missing_required` gives zero-based indexes
+in the approved `network.required` list. `run_epoch` distinguishes
+restarts. This is a snapshot, not permission. It inspects file metadata
+and, for account slots, nonsecret template contents. It does not read
+header values, test upstream access, check audit capacity or prove delivery.
+Every use still needs the broker's normal authorization.
+
 The broker refuses redirects instead of sending credentials to a new destination. Withdrawal interrupts active streams, but cannot recall bytes already sent or undo an upstream operation. Use trusted endpoints only; filtering a literal credential cannot prevent a service from returning a transformed copy.
 
 A grant preview checks the credential reference's location, permissions and file identity **without reading its value**. Only a current confirmation or direct grant reads and validates the header. An invalid header can therefore pass preview but will never activate. Replacing the reference requires another review.

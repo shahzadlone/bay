@@ -1,0 +1,201 @@
+//! Snapshot the supervisor's own leases. This is not a grant, a provider
+//! probe, a credential-content check or evidence that a request succeeded.
+use super::{Config, Error, Path, Result, Scope, Uuid, config, connect, request};
+use bay_execution::resources::now_ms;
+use serde::{Deserialize, Serialize};
+use std::{collections::BTreeMap, fmt::Write, time::Duration};
+
+const OPERATIONS: [&str; 4] = ["model.chat", "git.fetch", "git.push", "package.download"];
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Reading {
+    schema: u8,
+    workspace_id: Uuid,
+    generation: u64,
+    run_epoch: Uuid,
+    monotonic_ms: u64,
+    config_digest: String,
+    enabled: bool,
+    loaded: usize,
+    eligible: BTreeMap<String, usize>,
+    missing_required: Vec<usize>,
+}
+
+impl Reading {
+    pub(super) fn sample(
+        cfg: &Config,
+        run_epoch: Uuid,
+        broker: Option<&bay_broker::Broker>,
+        query: &str,
+        monotonic_ms: u64,
+    ) -> Result<Self> {
+        let config_digest = config::digest(cfg)?;
+        require!(
+            query.strip_prefix("runtime-routes ") == Some(&config_digest),
+            "Workspace settings changed; refresh before inspection"
+        );
+        let required = cfg.network.required.as_deref().unwrap_or_default();
+        let mut missing_required: Vec<_> = (0..required.len()).collect();
+        let mut eligible = BTreeMap::new();
+        let enabled = cfg.network.mode != "off";
+        let loaded = if enabled {
+            broker
+                .and_then(|b| {
+                    b.observe_routes(|name, operation| {
+                        if let Some(count) = eligible.get_mut(operation) {
+                            *count += 1;
+                        } else {
+                            eligible.insert(operation.to_owned(), 1);
+                        }
+                        missing_required.retain(|&index| {
+                            required[index].split_once(':') != Some((name, operation))
+                        });
+                    })
+                })
+                .ok_or_else(|| Error::Refused("Broker unavailable or changing".into()))?
+        } else {
+            0
+        };
+        Ok(Self {
+            schema: 1,
+            workspace_id: cfg.id,
+            generation: cfg.generation,
+            run_epoch,
+            monotonic_ms,
+            config_digest,
+            enabled,
+            loaded,
+            eligible,
+            missing_required,
+        })
+    }
+
+    fn consistent(&self, required: &[String]) -> bool {
+        if self
+            .missing_required
+            .last()
+            .is_some_and(|&index| index >= required.len())
+            || self
+                .missing_required
+                .windows(2)
+                .any(|pair| pair[0] >= pair[1])
+            || (!self.enabled && self.loaded != 0)
+            || self
+                .eligible
+                .keys()
+                .any(|key| !OPERATIONS.contains(&key.as_str()))
+        {
+            return false;
+        }
+        let mut left = self.loaded;
+        for op in OPERATIONS {
+            let count = self.eligible.get(op).copied().unwrap_or_default();
+            let matched = required
+                .iter()
+                .enumerate()
+                .filter(|(i, spec)| {
+                    !self.missing_required.contains(i)
+                        && spec.split_once(':').is_some_and(|(_, a)| a == op)
+                })
+                .count();
+            if count < matched || count > left {
+                return false;
+            }
+            left -= count;
+        }
+        true
+    }
+
+    pub(crate) fn read(ws: &Path, cfg: &Config) -> Result<Self> {
+        let unavailable = || {
+            Error::Refused(
+                "Run-local route status unavailable; select a running Process Bay".into(),
+            )
+        };
+        let pin = config::digest(cfg)?;
+        let epoch = Scope::recorded_epoch(ws).map_err(|_| unavailable())?;
+        let mut socket = connect(ws).map_err(|_| unavailable())?;
+        socket.set_read_timeout(Some(Duration::from_millis(500)))?;
+        let reply =
+            request(&mut socket, &format!("runtime-routes {pin}")).map_err(|_| unavailable())?;
+        let reading: Self = serde_json::from_str(&reply).map_err(|_| unavailable())?;
+        if reading.schema != 1
+            || reading.workspace_id != cfg.id
+            || reading.generation != cfg.generation
+            || reading.config_digest != pin
+            || reading.run_epoch != epoch
+            || reading.enabled != (cfg.network.mode != "off")
+            || !reading.consistent(cfg.network.required.as_deref().unwrap_or_default())
+            || Scope::recorded_epoch(ws).ok() != Some(epoch)
+            || config::load(ws.parent().unwrap().parent().unwrap(), ws)
+                .ok()
+                .as_ref()
+                != Some(cfg)
+            || now_ms()
+                .checked_sub(reading.monotonic_ms)
+                .is_none_or(|age| age >= 2000)
+        {
+            return Err(unavailable());
+        }
+        Ok(reading)
+    }
+
+    pub(crate) fn description(&self, cfg: &Config) -> String {
+        if !self.enabled {
+            return "Current run: network off.\n".into();
+        }
+        let mut line = format!(
+            "Current run: {} of {} leases eligible by metadata.\n",
+            self.eligible.values().sum::<usize>(),
+            self.loaded
+        );
+        for (operation, count) in &self.eligible {
+            writeln!(line, "  {operation}: {count}").unwrap();
+        }
+        for &index in &self.missing_required {
+            writeln!(
+                line,
+                "  Missing now: {}",
+                cfg.network.required.as_ref().unwrap()[index]
+            )
+            .unwrap();
+        }
+        line.push_str("Not a credential or provider test. Saved grants for next start follow.\n");
+        line
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn count_must_cover_the_exact_required_operation() {
+        let mut sample = Reading {
+            schema: 1,
+            workspace_id: Uuid::new_v4(),
+            generation: 1,
+            run_epoch: Uuid::new_v4(),
+            monotonic_ms: now_ms(),
+            config_digest: String::new(),
+            enabled: true,
+            loaded: 1,
+            eligible: BTreeMap::from([("git.fetch".into(), 1)]),
+            missing_required: vec![],
+        };
+        let required = ["local:model.chat".to_owned()];
+        assert!(!sample.consistent(&required));
+        sample.missing_required.push(0);
+        assert!(sample.consistent(&required));
+        sample.missing_required.push(0);
+        assert!(!sample.consistent(&required));
+        sample.missing_required = vec![1];
+        assert!(!sample.consistent(&required));
+        sample.missing_required.clear();
+        sample.eligible.insert("model.chat".into(), 1);
+        assert!(!sample.consistent(&required));
+        sample.loaded = 2;
+        assert!(sample.consistent(&required));
+    }
+}

@@ -471,6 +471,69 @@ fn traffic_counts_actual_guest_stream_bytes_including_refusals_per_listener() {
 }
 
 #[test]
+fn policy_replacement_during_observation_invalidates_the_entire_sample() {
+    let ws = tempdir().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let first = local(&listener, now() + 60);
+    let mut second = first.clone();
+    second["name"] = "other".into();
+    let grants = json!([first, second]);
+    approve(ws.path(), grants.clone());
+    let broker = start(ws.path()).unwrap();
+    let mut replaced = false;
+    let result = broker.observe_routes(|_, _| {
+        if !replaced {
+            fs::rename(ws.path().join("broker.json"), ws.path().join("previous")).unwrap();
+            approve(ws.path(), grants.clone());
+            replaced = true;
+        }
+    });
+    assert!(replaced);
+    assert!(result.is_none());
+    assert_eq!(
+        broker.observe_routes(|_, _| panic!("replacement admitted")),
+        Some(2)
+    );
+}
+
+#[test]
+fn observing_routes_does_not_latch_a_transient_fence_or_contact_the_provider() {
+    let root = tempdir().unwrap();
+    let ws = locked(root.path(), "balanced");
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let (_dir, token) = ephemeral("Bearer Synthetic-Only");
+    grant_model(&ws, &listener, &token).unwrap();
+    let broker = start(&ws).unwrap();
+    let visible = || {
+        let mut found = false;
+        assert_eq!(
+            broker.observe_routes(|name, op| {
+                assert_eq!((name, op), ("local", "model.chat"));
+                found = true;
+            }),
+            Some(1)
+        );
+        found
+    };
+    assert!(visible());
+    let fence = ws.join("migrating");
+    put(&fence, "moving");
+    assert!(!visible());
+    fs::remove_file(&fence).unwrap();
+    assert!(visible());
+    put(&fence, "moving");
+    assert!(!broker.admits("local", "model.chat"));
+    fs::remove_file(fence).unwrap();
+    assert!(!visible());
+    assert_eq!(broker.traffic(), Some((0, 0)));
+    listener.set_nonblocking(true).unwrap();
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+}
+
+#[test]
 fn private_default_deny_and_no_new_grants_mid_run() {
     let ws = tempdir().unwrap();
     let empty = start(ws.path()).unwrap();

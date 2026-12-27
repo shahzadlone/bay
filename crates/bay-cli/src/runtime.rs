@@ -5,6 +5,7 @@ mod control;
 mod durability;
 pub(crate) use durability::{finish, retired};
 mod empty;
+pub(crate) mod routes;
 mod stop;
 mod target;
 use crate::clients::{self, Pending, Shell};
@@ -1071,6 +1072,16 @@ impl Run<'_> {
             query if query.starts_with("raise-budget ") => {
                 let reply = budget::handle(self.ws, &self.cfg, self.scope.epoch, query)?;
                 writeln!(s, "{}", serde_json::to_string(&reply)?)?;
+            }
+            query if query.starts_with("runtime-routes ") => {
+                let sample = routes::Reading::sample(
+                    &self.cfg,
+                    self.scope.epoch,
+                    self.broker.as_ref(),
+                    query,
+                    census_ms,
+                )?;
+                writeln!(s, "{}", serde_json::to_string(&sample)?)?;
             }
             query if query.starts_with("traffic ") => {
                 require!(

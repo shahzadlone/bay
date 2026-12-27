@@ -1,11 +1,12 @@
 #!/usr/bin/env -S python3 -I
-"""Review saved broker routes on a real terminal, without starting a workspace."""
+"""Review saved routes, or explicitly exercise a disposable run-local listener."""
 import argparse
 import fcntl
 import json
 import os
 from pathlib import Path
 import pty
+import runpy
 import select
 import struct
 import subprocess
@@ -202,7 +203,9 @@ max_ttl_seconds = 3600
         library(b'q', other)
         prefs.write_text(approved + "\n[checkpoints]\nretain=17\n[entry]\nkind='exec'\n"
                          "argv=['echo','hidden-argument']\n")
-        frame(b'i', 'BAY / Settings', other, 'Pending changes', '17 [bay.toml]', 'Esc back')
+        page = frame(b'i', 'BAY / Settings', other, 'Pending changes', 'Esc back')
+        if b'17 [bay.toml]' not in page:
+            frame(b'\x1b[6~', '17 [bay.toml]', 'Esc back')
         frame(b'\x1b[F', 'entry.argv: changed (value hidden)', 'bay config refresh')
         library(b'q', other)
         # Full review intentionally prints argv outside the redacted pager.
@@ -320,10 +323,107 @@ max_ttl_seconds = 3600
     print('Settings: pending sources, argument redaction, name validation, cancellation and stale review passed')
 
 
+def runtime(bay, base, private):
+    os.umask(0o077)
+    console = runpy.run_path(str(Path(__file__).with_name('rust-palette.py')))['Console']
+    state = base / 'state'
+    env = dict(HOME=str(base), BAY_HOME=str(state), PATH='/usr/bin:/bin', TERM='xterm-256color')
+
+    def run(*args, refused=False):
+        p = subprocess.run([bay,*args], env=env, cwd=base, timeout=12, text=True, capture_output=True)
+        assert (p.returncode != 0) == refused, (args, p.stderr)
+        if refused:
+            assert not p.stdout
+        return p.stdout
+
+    def check(ident):
+        result = run('policy','runtime','--id',ident)
+        assert not any(s in result for s in ('private-', 'local', 'hidden-', 'synthetic'))
+        data = json.loads(result)
+        assert data['workspace_id'] == ident
+        return data
+
+    run('init')
+    for network in ('off','balanced'):
+        ident = run('enroll','empty-'+network,'--empty','--network',network,'--yes').strip()
+        run('policy','runtime','--id',ident,refused=True)
+        try:
+            run('start',ident)
+            reading = check(ident)
+            assert reading['enabled'] == (network != 'off') and reading['loaded'] == 0
+            assert not reading['eligible'] and not reading['missing_required']
+        finally:
+            run('stop',ident)
+        run('policy','runtime','--id',ident,refused=True)
+
+    (state/'defaults.toml').write_text('[network]\nrequired=["local:model.chat"]\n')
+    ident = run('enroll','listener','--empty','--network','balanced','--yes').strip()
+    ws = state/'workspaces'/ident
+    header = private/'hidden-reference'
+    header.write_text('Bearer synthetic-only\n')
+    grant = ['policy','grant-model','local','--model','hidden-model','--ttl','1h',
+             '--url','https://private-route.example/v1/chat/completions','--id',ident,
+             '--credential-ref',header,'--header','Authorization']
+
+    def show(*tokens):
+        ui = console(bay, base, env, '--id',ident,size=(110,34))
+        try:
+            ui.step(None,b'Workspaces')
+            frame = ui.step(b'r',b'Service routes',*tokens)
+            assert not any(s in frame for s in (b'hidden-',b'private-route',b'synthetic'))
+        finally:
+            ui.abort()
+
+    try:
+        run(*grant)
+        run('start',ident)
+        audit = ['policy','audit','--id',ident]
+        before = run(*audit)
+        import ctypes
+        libc = ctypes.CDLL(None)
+        watch = libc.inotify_init1(os.O_NONBLOCK | os.O_CLOEXEC)
+        assert watch >= 0
+        try:
+            assert libc.inotify_add_watch(watch, bytes(header), 1) >= 0  # IN_ACCESS
+            first = check(ident)
+            assert first['eligible'] == {'model.chat':1} and first['missing_required'] == []
+            show(b'1 of 1 leases eligible',b'model.chat: 1')
+            assert not select.select([watch],[],[],0)[0], 'header read during observation'
+            header.read_bytes()
+            assert select.select([watch],[],[],0)[0], 'missing positive access control'
+        finally:
+            os.close(watch)
+        assert before == run(*audit)
+        header.rename(private/'prior')
+        header.write_text('Bearer synthetic-next\n')
+        assert check(ident)['missing_required'] == [0]
+        run('policy','revoke','local','--id',ident)
+        run(*grant)
+        reading = check(ident)
+        assert not reading['eligible'] and reading['run_epoch'] == first['run_epoch']
+        show(b'0 of 1 leases eligible',b'Missing now: local:model.chat',b'eligible for launch check')
+        run('stop',ident)
+        run('start',ident)
+        current = check(ident)
+        assert current['eligible'] == first['eligible'] and current['run_epoch'] != first['run_epoch']
+        policy = ws/'broker.json'
+        policy.write_text('hidden-broken-policy')
+        show(b'0 of 1 leases eligible',b'Cannot verify saved routes')
+        run('stop',ident)
+        print('Run routes: offline, empty, stopped, rotated, replaced, reopened and malformed saved grants')
+    finally:
+        if (ws/'control.sock').exists():
+            run('emergency-stop',ident)
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bay', type=Path, required=True)
+    parser.add_argument('--runtime', action='store_true', help='only test running Process listeners in a delegated scope')
     parser.add_argument('--pi', type=Path, help='stage a trusted standalone Pi and check model route readiness')
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory(dir='/dev/shm') as private:
-        exercise(args.bay.resolve(strict=True), Path(tmp), Path(private), args.pi)
+        if args.runtime:
+            runtime(args.bay.resolve(strict=True), Path(tmp), Path(private))
+        else:
+            exercise(args.bay.resolve(strict=True), Path(tmp), Path(private), args.pi)

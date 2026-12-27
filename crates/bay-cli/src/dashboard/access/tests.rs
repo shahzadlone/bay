@@ -141,6 +141,9 @@ fn unverified_policy_is_not_empty_and_parse_errors_stay_private() -> Result<()> 
     let root = dir.path().canonicalize()?.join("state");
     let (ws, row) = workspace(&root)?;
     assert!(review(&root, &row)?.contains("No saved service routes"));
+    let mut unknown = row.clone();
+    unknown["phase"] = "unknown".into();
+    assert!(review(&root, &unknown)?.contains("Current run: unknown"));
     assert!(!ws.join("broker.lock").try_exists()?);
     store::put(&ws.join("broker.json"), b"hidden-policy")?;
     let error = review(&root, &row).unwrap_err().to_string();

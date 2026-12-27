@@ -126,11 +126,11 @@ pub(super) fn review(root: &Path, row: &Value) -> Result<String> {
     let cfg = selected()?;
     let id = text(row, "id");
     let ws = root.join("workspaces").join(id);
-    let routes = bay_broker::routes(&ws).map_err(|_| {
-        Error::Refused(format!(
-            "Cannot verify saved routes; check bay policy list --id {id}"
-        ))
-    })?;
+    let unknown = row["phase"] == "unknown";
+    let live = matches!(row["phase"].as_str(), Some("running" | "detached"))
+        && !cfg.barrier.private_kernel();
+    let runtime = live.then(|| crate::runtime::routes::Reading::read(&ws, &cfg));
+    let routes = bay_broker::routes(&ws);
     selected()?;
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -140,6 +140,24 @@ pub(super) fn review(root: &Path, row: &Value) -> Result<String> {
         "{} / {id}\nApproved network: {} · Barrier: {} · Generation: {}\nRead-only snapshot at {now} (Unix seconds), not live access.\n",
         cfg.name, cfg.network.mode, cfg.barrier.kind, cfg.generation
     );
+    match runtime {
+        Some(Ok(reading)) => out.push_str(&reading.description(&cfg)),
+        _ if live || unknown => {
+            out.push_str("Current run: unknown. Refresh before relying on access.\n")
+        }
+        _ => (),
+    }
+    let routes = match routes {
+        Ok(routes) => routes,
+        Err(_) => {
+            let error = format!("Cannot verify saved routes; check bay policy list --id {id}");
+            if live || unknown {
+                out.push_str(&error);
+                return Ok(out);
+            }
+            return Err(Error::Refused(error));
+        }
+    };
     if cfg.network.mode == "off" {
         out.push_str("Network off: no broker on the next start.\n");
     } else if cfg.network.mode == "restricted" {

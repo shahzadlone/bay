@@ -6,6 +6,8 @@
 
 ## Development checks outside the frozen kit
 
+**W3 · Run-local service routes (Partial).** Linux debug `6d6bb1459a48633d01cfe9af78e6374bcf8cfa76cf47870b7701e2edcd14dcea`. In a delegated scope `scripts/rust-routes.py --bay target/debug/bay --runtime` compared the CLI and real terminal with networking off, an empty listener, a rotated synthetic header, same-name reapproval, cold restart, malformed saved policy and stopped workspaces. An inotify access watch with a positive control saw no header reads during inspection. Broker tests rejected mid-scan replacement and distinguished observation from latching withdrawal. No external account, inference, successful delivery or guest listener qualified.
+
 **W5 · Budget expiry accounting (Partial).** Linux debug
 `52611ece0603dfe65c61685bc54333e6ef2b0784c12d2e9f3fbaea19db4561f2`.
 A stopped budget reduction reported the observed difference between

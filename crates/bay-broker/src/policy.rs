@@ -706,18 +706,41 @@ impl Policy {
         })
     }
 
-    pub fn current(&self) -> bool {
+    fn unchanged(&self) -> bool {
         if self.revoked.load(Ordering::Relaxed) {
             return false;
         }
-        let current = self.source.as_ref().is_some_and(|source| {
+        self.source.as_ref().is_some_and(|source| {
             source.unchanged()
                 && source
                     .path
                     .parent()
                     .is_some_and(|ws| available(ws).is_ok() && workspace(ws).is_ok())
         }) && self.settings.as_ref().is_none_or(Approval::unchanged)
-            && self.head.as_ref().is_none_or(Approval::unchanged);
+            && self.head.as_ref().is_none_or(Approval::unchanged)
+    }
+
+    // Host observation must not latch a withdrawal, inject credentials or
+    // adopt a newer policy. Discard the sample if authority changed mid-scan.
+    pub(super) fn observed<F>(&self, mut visit: F) -> Option<usize>
+    where
+        F: crate::RouteVisitor,
+    {
+        if self.unchanged() {
+            for (name, route) in &self.routes {
+                if route.lease.live() {
+                    visit(name, route.service.operation());
+                }
+            }
+            if !self.unchanged() {
+                return None;
+            }
+        }
+        Some(self.routes.len())
+    }
+
+    pub fn current(&self) -> bool {
+        let current = self.unchanged();
         // A transient missing approval or migration fence is still a
         // withdrawal. Only a fresh run may re-admit the workspace.
         if !current {

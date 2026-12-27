@@ -154,6 +154,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay entry inspect UUID                  check one journal without selecting it
   bay entry --preset KIND [--cwd DIR] [--resume-id UUID] VM_ID [-- args...]
   bay policy list | revoke NAME|--account SLOT|--all
+  bay policy runtime                       this run's route counts, not saved approvals
   bay policy inventory --account SLOT        saved grants across registered Bays
   bay policy withdraw --account SLOT UUID... {-n | --confirm PLAN}
   bay policy audit [--unknown | --capacity]  broker decisions or journal space
@@ -748,6 +749,9 @@ fn dispatch(root: &Path, mut args: Vec<String>, bare: bool) -> Result<()> {
         }
         "terminals" if rest.is_empty() => runtime::client(&ws, &cfg, "terminals"),
         "resources" => resource_view::report(&ws, &cfg, rest),
+        "policy" if rest == ["runtime"] => {
+            actions::output(&runtime::routes::Reading::read(&ws, &cfg)?)
+        }
         "policy" => Ok(bay_broker::run(&ws, &args)?),
         "status" if rest == ["--tab-label"] => {
             println!("{}", clients::tab_label(&cfg));
