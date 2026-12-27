@@ -60,6 +60,22 @@ impl Slot {
     }
 }
 
+#[derive(Clone, Copy)]
+enum Expected {
+    Manual(Option<Uuid>),
+    Direct(Uuid),
+}
+
+impl Expected {
+    fn check(self, nonce: Uuid) -> Result<()> {
+        match self {
+            Self::Manual(None) => Ok(()),
+            Self::Manual(Some(id)) | Self::Direct(id) if id == nonce => Ok(()),
+            _ => Err(Error::Replay),
+        }
+    }
+}
+
 impl Devices {
     pub fn empty(&self) -> bool {
         self.keys.is_empty() && self.requests.is_empty()
@@ -193,8 +209,15 @@ impl Devices {
         Ok(SigningKey::from_bytes(&self.keys[&id].0))
     }
 
-    fn answer(&mut self, grant: &Grant<'_>, bytes: &[u8], probe: impl Probe) -> Result<Value> {
+    fn answer(
+        &mut self,
+        grant: &Grant<'_>,
+        bytes: &[u8],
+        probe: impl Probe,
+        expected: Expected,
+    ) -> Result<Value> {
         let question = grant.question(bytes)?;
+        expected.check(question.nonce)?;
         if let Some(slot) = self.requests.get(&question.nonce) {
             if slot.retired || slot.revision != *grant.local || slot.question != question {
                 return Err(Error::Replay);
@@ -219,12 +242,10 @@ impl Devices {
         grant: &Grant<'_>,
         bytes: &[u8],
         lookup: bool,
-        expected: Option<Uuid>,
+        expected: Expected,
     ) -> Result<Value> {
         let answer: Response = grant.open(bytes)?;
-        if expected.is_some_and(|nonce| nonce != answer.nonce) {
-            return Err(Error::Replay);
-        }
+        expected.check(answer.nonce)?;
         let slot = self.requests.get_mut(&answer.nonce).ok_or(Error::Replay)?;
         if slot.retired || &slot.revision != grant.local {
             return Err(Error::Replay);
@@ -238,7 +259,7 @@ impl Devices {
         }
         let receipt = receipt(grant, &answer);
         if !lookup {
-            if expected.is_some() {
+            if matches!(expected, Expected::Direct(_)) {
                 slot.accepted_packet = Some(
                     std::str::from_utf8(bytes)
                         .map_err(|_| Error::Denied)?
@@ -257,7 +278,7 @@ impl Devices {
         bytes: &[u8],
         now: u64,
         probe: impl Probe,
-        expected: Option<Uuid>,
+        expected: Expected,
     ) -> Result<Value> {
         let id = endpoint.revision.id;
         let key = self.identity(id, args == ["identity"])?;
@@ -298,7 +319,7 @@ impl Devices {
                 self.reserve(&grant, question, None)?;
                 Ok(packet)
             }
-            "answer" => self.answer(&grant, bytes, probe),
+            "answer" => self.answer(&grant, bytes, probe, expected),
             "accept" | "receipt" => self.receive(&grant, bytes, verb == "receipt", expected),
             _ => Err(Error::DeviceUsage),
         }
@@ -322,7 +343,12 @@ impl Devices {
     ) -> Result<()> {
         let key = self.identity(endpoint.revision.id, false)?;
         let grant = Grant::new(endpoint, key, sender, "review", false, 13)?;
-        self.receive(&grant, &serde_json::to_vec(answer)?, false, Some(expected))?;
+        self.receive(
+            &grant,
+            &serde_json::to_vec(answer)?,
+            false,
+            Expected::Direct(expected),
+        )?;
         Ok(())
     }
 }
@@ -513,6 +539,21 @@ fn process<'a>(
             state.journal.recheck(ws, &endpoint, &owner)?;
             return Ok((receipt(&grant, &answer), endpoint));
         }
+        let (args, expected) = match args {
+            [verb, _, _, flag, nonce]
+                if connection.is_none()
+                    && flag == "--request"
+                    && matches!(verb.as_str(), "answer" | "accept" | "receipt") =>
+            {
+                (&args[..3], Expected::Manual(Some(uuid(nonce)?)))
+            }
+            _ => (
+                args,
+                connection
+                    .and_then(|r| r.expected)
+                    .map_or(Expected::Manual(None), Expected::Direct),
+            ),
+        };
         if let [verb, other, channel] = args {
             let peer = uuid(other)?;
             let outbound = verb == "answer";
@@ -528,14 +569,10 @@ fn process<'a>(
                 _ => return Err(Error::Denied),
             }
         }
-        let packet = state.journal.devices.apply(
-            &endpoint,
-            args,
-            bytes,
-            start,
-            probe,
-            connection.and_then(|r| r.expected),
-        )?;
+        let packet = state
+            .journal
+            .devices
+            .apply(&endpoint, args, bytes, start, probe, expected)?;
         if let Some(route) = connection.filter(|_| args[0] == "answer") {
             route.authorize(root, uuid(&args[1])?, &serde_json::to_vec(&packet)?)?;
         }
@@ -609,6 +646,16 @@ pub fn device(root: &Path, ws: &Path, args: &[String], probe: WorktreeProbe) -> 
     let result = writeln!(output, "{packet}").and_then(|()| output.flush());
     if result.is_err() && args[0] == "request" {
         return Err(Error::RequestOutput(uuid(
+            packet["body"]["nonce"].as_str().ok_or(Error::Replay)?,
+        )?));
+    }
+    if result.is_err() && args[0] == "accept" {
+        return Err(Error::AcceptOutput(uuid(
+            packet["request"].as_str().ok_or(Error::Replay)?,
+        )?));
+    }
+    if result.is_err() && args[0] == "answer" {
+        return Err(Error::AnswerOutput(uuid(
             packet["body"]["nonce"].as_str().ok_or(Error::Replay)?,
         )?));
     }

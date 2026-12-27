@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**X1 · Pin manual status decisions (Partial).** Linux debug
+`afd825a58af586a1239e8387ce947013f9ea1175c74f28ca0bf08b3e135d33e2`.
+Twenty-one device tests and two isolated CLI drills passed. Concurrent
+requests refused crossed pins on Answer, Accept and Receipt. Lost
+Answer and Accept output to `/dev/full` recovered the original answer
+and receipt without consuming the other question. Manual acceptance
+did not retain the signed packet. No two-host PINC run.
+
 **X1 · Recover manual status questions (Partial).** Linux debug
 `8c12889e62dee10c14a49dd65cadb4c593a9d99abeee7710183872fac993cb18`.
 Twenty device tests passed, including expiry during list publication,

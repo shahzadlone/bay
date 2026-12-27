@@ -300,6 +300,68 @@ fn manual_recovery_keeps_nonce_deadline_and_quota() -> Result<()> {
 }
 
 #[test]
+fn pinned_manual_packets_only_commit_the_intended_request() -> Result<()> {
+    let link = Link::new();
+    let q = link.ask();
+    let other = link.ask();
+    let id = q["body"]["nonce"].as_str().unwrap();
+    let wrong = other["body"]["nonce"].as_str().unwrap();
+    let call = |verb: &str, packet: &Value, pin: &str, observe: bool| {
+        let (local, remote) = if verb == "answer" {
+            (&link.sender, &link.receiver)
+        } else {
+            (&link.receiver, &link.sender)
+        };
+        let args = [
+            verb.into(),
+            remote.a.to_string(),
+            "review".into(),
+            "--request".into(),
+            pin.into(),
+        ];
+        transact(
+            local.root.path(),
+            &local.ws(local.a),
+            &args,
+            &serde_json::to_vec(packet)?,
+            || Ok(12),
+            || {
+                assert!(observe);
+                Status::Dirty
+            },
+        )
+    };
+    assert!(matches!(
+        call("answer", &q, wrong, false),
+        Err(Error::Replay)
+    ));
+    let answer = call("answer", &q, id, true)?;
+    assert_eq!(call("answer", &q, id, false)?, answer);
+    assert!(matches!(
+        call("accept", &answer, wrong, false),
+        Err(Error::Replay)
+    ));
+    assert_eq!(recover(&link, "review", Some(id), 12)?, q);
+    let receipt = call("accept", &answer, id, false)?;
+    assert!(matches!(
+        call("receipt", &answer, wrong, false),
+        Err(Error::Replay)
+    ));
+    assert_eq!(call("receipt", &answer, id, false)?, receipt);
+    assert_eq!(recover(&link, "review", Some(wrong), 12)?, other);
+    let state = crate::store::Store::open(link.receiver.root.path(), OWNER)?;
+    assert!(
+        state
+            .journal
+            .devices
+            .saved_status(uuid(id)?)?
+            .get("accepted_packet")
+            .is_none()
+    );
+    Ok(())
+}
+
+#[test]
 fn lost_answer_is_identical_and_can_be_consumed_only_once() {
     let link = Link::new();
     let question = link.ask();

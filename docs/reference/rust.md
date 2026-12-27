@@ -4550,15 +4550,21 @@ Replace **both example values**. Use a fresh private directory outside all works
 # Recipient: send the signed question to the source.
 umask 077
 bay peer request "$source" work --id "$target" > request.json
-# Source: return this signed answer to the recipient.
-bay peer answer "$target" work --id "$source" < request.json > answer.json
+# Keep body.nonce as $request. Give the source that ID independently.
+bay peer answer "$target" work --request "$request" --id "$source" < request.json > answer.json
 # Recipient: accept once. A retry of accept is rejected.
-bay peer accept "$source" work --id "$target" < answer.json
+bay peer accept "$source" work --request "$request" --id "$target" < answer.json
 # If terminal output was lost, recover the same receipt, not a new acceptance.
-bay peer receipt "$source" work --id "$target" < answer.json
+bay peer receipt "$source" work --request "$request" --id "$target" < answer.json
 ```
 
 A retry of `answer` returns identical signed bytes, even after the worktree changes. Ask a new question for a fresh observation. Different signed answers to the same question conflict: the second never replaces the first. The shorter TTL runs from question creation. Receipt lookup requires the original signed answer, current approval and unexpired request. Maximum eight new exchanges per workspace per minute, 512 retained requests per registry. A stale candidate, changed approval, expired request or backward journal clock blocks reuse.
+
+`--request` is optional but recommended, especially with concurrent
+questions. Supply the ID you expected, not one copied from an incoming
+answer. A different signed question cannot start a Git observation under
+that pin, and a mismatched answer cannot consume a request or return a
+receipt. Without a pin, the signed packet selects the request.
 
 **Lost the manual question file?** On the recipient, list pending
 questions for that exact source and channel. Match the original nonce

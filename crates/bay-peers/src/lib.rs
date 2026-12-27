@@ -55,7 +55,7 @@ pub enum Error {
     #[error("workspace approval is missing, stale or belongs to another owner")]
     Approval,
     #[error(
-        "peer identity | request OTHER_UUID CHANNEL [--resume UUID] | requests|answer|accept|receipt OTHER_UUID CHANNEL | prepare-poll|serve-status OTHER_UUID CHANNEL | poll OTHER_UUID CHANNEL [--request UUID] | poll-receipt|cancel-request OTHER_UUID CHANNEL REQUEST_UUID (answer, accept and receipt read signed JSON from stdin)"
+        "peer identity | request OTHER_UUID CHANNEL [--resume UUID] | requests OTHER_UUID CHANNEL | answer|accept|receipt OTHER_UUID CHANNEL [--request UUID] | prepare-poll|serve-status OTHER_UUID CHANNEL | poll OTHER_UUID CHANNEL [--request UUID] | poll-receipt|cancel-request OTHER_UUID CHANNEL REQUEST_UUID (answer, accept and receipt read signed JSON from stdin)"
     )]
     DeviceUsage,
     #[error(
@@ -66,6 +66,14 @@ pub enum Error {
         "Status question saved but output failed. Repeat peer request with the same target options and --resume {0} before expiry; do not create another question."
     )]
     RequestOutput(uuid::Uuid),
+    #[error(
+        "Status answer recorded but output failed. Repeat peer answer with the same signed question and --request {0} before expiry."
+    )]
+    AnswerOutput(uuid::Uuid),
+    #[error(
+        "Status accepted but output failed. Use peer receipt with the same signed answer and --request {0} before expiry. Do not accept again."
+    )]
+    AcceptOutput(uuid::Uuid),
     #[error("conflicting signed responses for the same request; no replacement accepted")]
     Conflict,
     #[error("peer communication paused; check bay peer pause-status at each endpoint")]
