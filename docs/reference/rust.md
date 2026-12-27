@@ -893,6 +893,19 @@ endpoints to be available. As with unresolved guest ownership, observing
 a held endpoint during a peer exchange revokes outstanding offers. After
 the transfer finishes, send a new offer and review it again.
 
+On a running Process, OCI or gVisor Bay a hold blocks new writers,
+reattaches, control requests and grants, scheduled saves, budget increases
+and ordinary Stop. You can still inspect terminals, watch, decline a
+request, detach or use emergency Stop without a checkpoint. Existing
+writers are **not** frozen by the hold. Drain them separately before
+moving data. A due timer can run after release; the idle countdown needs
+fresh work to rearm.
+If a handoff is refused, the current writer stays attached and can
+decline the request. If a running `exec` finishes under a hold, its
+edits remain but the automatic Stop checkpoint is refused. The adapter
+records `lost` rather than replaying the command. Inspect the project
+before deciding whether to run anything again.
+
 Finish a pending ownership transfer before refreshing settings or running `bay config recover`. A held follower is excluded from group approval. If that changes the recipient list after preview, Bay rejects the old group approval. Preview again and check the eligible UUIDs. A batch is not atomic: a hold that appears during activation can leave earlier recipients updated. Review the remaining recipients separately.
 
 `bay -i` refreshes the local inventory on focus and every five seconds. It keeps your search and selection by ID, freezes confirmation details during review and blocks actions on stale or missing selections. Use **R** to refresh manually.

@@ -510,7 +510,80 @@ def live_stop(bay, base, env, ident, run):
             current = census()['shutdown']
             assert current['reason'] == 'idle' and current['epoch'] == previous['epoch']
             assert current['remaining_seconds'] <= previous['remaining_seconds']
+            def blocked(command):
+                line = response(connect(command))
+                assert line.startswith(b'err ') and b'pending settings updates and transfers' in line, line
+
+            index = ws / 'history/index'
+            saved = index.read_bytes()
+            for marker in ('transfer.hold', 'updating'):
+                held = ws / marker
+                held.symlink_to('missing')
+                for command in (b'open', b'shell', b'start', b'checkpoint Manual', b'stop', b'checkpoint-stop'):
+                    blocked(command)
+                assert not census()['primary'] and index.read_bytes() == saved
+                held.unlink()
+            # A real interactive writer must remain attached after a refused
+            # grant, even if custody changed while the prompt was visible.
+            primary, tty = pty.openpty()
+            stack.callback(os.close, primary)
+            stack.callback(os.close, tty)
+            fcntl.ioctl(tty, termios.TIOCSWINSZ, struct.pack('HHHH', 30, 132, 0, 0))
+            client = subprocess.Popen([bay, 'open', ident], cwd=base, env=env,
+                                      stdin=tty, stdout=tty, stderr=tty)
+            stack.callback(client.wait, 5)
+            stack.callback(client.kill)
+
+            def writer_step(keys, expected):
+                if keys:
+                    os.write(primary, keys)
+                frame = bytearray()
+                until = time.monotonic() + 5
+                while expected not in frame:
+                    left = until - time.monotonic()
+                    assert left > 0 and select.select([primary], [], [], left)[0], (expected, frame[-500:])
+                    frame.extend(os.read(primary, 4096))
+
+            writer_step(b'', b'Ctrl-]')
+            occupied = response(connect(b'open'))
+            assert occupied.startswith(b'occupied ')
+            waiting = connect(b'request ' + occupied.split()[1])
+            assert census()['request_pending']
+            writer_step(b'\x1d', b'Hand control')
+            hold = ws / 'transfer.hold'
+            hold.write_text('pending')
+            writer_step(b'y', b'decision refused')
+            assert census()['writer'] and census()['request_pending']
+            writer_step(b'echo STILL=$((7*9))\r', b'STILL=63')
+            writer_step(b'\x1d', b'Hand control')
+            os.write(primary, b'\x1b')
+            assert b'request declined' in response(waiting)
+            assert census()['writer'] and not census()['request_pending']
+            os.write(primary, b'\x1d')
+            assert client.wait(5) == 0
+            assert not census()['writer']
+            blocked(b'open')
+            hold.unlink()
             writer, lease = attach(b'open')
+            spare, shell_id = attach(b'separate ' + lease)
+            assert response(connect(b'leaving ' + shell_id)) == b'detach\n'
+            spare.close()
+            for marker in ('transfer.hold', 'updating'):
+                pending = connect(b'request ' + lease)
+                assert census()['request_pending']
+                question = response(connect(b'leaving ' + lease)).strip()
+                assert question.startswith(b'host client ')
+                held = ws / marker
+                held.write_text('test')
+                blocked(b'grant ' + lease + b' ' + question)
+                assert census()['writer'] and census()['request_pending']
+                assert response(connect(b'decline ' + lease + b' ' + question)) == b'declined\n'
+                assert b'request declined' in response(pending)
+                for command in (b'attach ' + shell_id, b'separate ' + lease, b'request ' + lease):
+                    blocked(command)
+                assert not census()['shells'][0]['attached'] and index.read_bytes() == saved
+                held.unlink()
+            shell, _ = attach(b'attach ' + shell_id)
             master, slave = pty.openpty()
             stack.callback(os.close, master)
             stack.callback(os.close, slave)
@@ -564,8 +637,10 @@ def live_stop(bay, base, env, ident, run):
             viewer, _ = attach(b'watch')
             assert census()['viewers'] == 1
             stale()
-            review(b'S', b'Extra shells: 0')
-            shell, _ = attach(b'separate ' + lease)
+            review(b'S', b'Extra shells: 1 (1 attached)')
+            assert response(connect(b'leaving ' + shell_id)) == b'detach\n'
+            shell.close()
+            shell, _ = attach(b'attach ' + shell_id)
             stale()
             review(b'C', b'Extra shells: 1 (1 attached)', b'Pending handoff: none')
             pending = connect(b'request ' + lease)

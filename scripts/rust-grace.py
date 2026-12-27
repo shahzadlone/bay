@@ -149,10 +149,11 @@ def exercise(bay, base):
         hold.write_text('test')
         cp('budget', '1MiB', '--confirm', plan['plan_id'], refused=True)
         hold.unlink()
-        hold.symlink_to('missing')
-        cp('budget', '1MiB', '-n', refused=True)
-        cp('budget', '1MiB', '--confirm', plan['plan_id'], refused=True)
-        hold.unlink()
+        for marker in (hold, ws / 'updating'):
+            marker.symlink_to('missing')
+            cp('budget', '1MiB', '-n', refused=True)
+            cp('budget', '1MiB', '--confirm', plan['plan_id'], refused=True)
+            marker.unlink()
         lock = os.open(ws / 'history', os.O_RDONLY | os.O_DIRECTORY)
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)

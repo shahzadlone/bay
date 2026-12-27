@@ -1416,6 +1416,54 @@ fn observe_active_batch(host: &Host, scope: &std::path::Path) {
 }
 
 #[test]
+fn batch_completion_during_a_hold_keeps_work_without_advancing_history() {
+    let program = "touch running; for i in {1..250}; do if test -e release; then echo done >> work; exit; fi; sleep .02; done; exit 1";
+    for adapter in [false, true] {
+        let host = Host::new();
+        let ws = host.workspace();
+        let history = || host.cli(&["checkpoint", "list", "--id", "trial"]);
+        let before = history();
+        let pause = || {
+            active_scope(&ws);
+            std::os::unix::fs::symlink("missing", ws.join("transfer.hold")).unwrap();
+            fs::write(ws.join("project/release"), "").unwrap();
+        };
+        if adapter {
+            let mut pipe = host.connect();
+            let op = Uuid::new_v4();
+            let target = pipe.inspect(host.id);
+            let action = exec(&target, op, program, 5000);
+            let reader = std::thread::spawn(move || pipe.call(action, &[]).0);
+            pause();
+            let result = reader.join().unwrap();
+            assert_eq!(result.state, State::Lost);
+            assert!(result.receipt.unwrap().checkpoint.is_none());
+            fs::remove_file(ws.join("transfer.hold")).unwrap();
+            let replay = host.connect().call(exec(&target, op, program, 5000), &[]).0;
+            assert!(replay.replay && replay.state == State::Lost);
+        } else {
+            let child = host
+                .command()
+                .args(["exec", "trial", "--", "bash", "-ec", program])
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+            pause();
+            let reply = child.wait_with_output().unwrap();
+            assert!(!reply.status.success());
+            assert!(
+                String::from_utf8_lossy(&reply.stderr)
+                    .contains("pending settings updates and transfers")
+            );
+            fs::remove_file(ws.join("transfer.hold")).unwrap();
+        }
+        assert!(!ws.join("scope").exists());
+        assert_eq!(history(), before);
+        assert_eq!(fs::read(ws.join("project/work")).unwrap(), b"done\n");
+    }
+}
+
+#[test]
 fn emergency_batch_requires_owner_and_never_saves_on_stop() {
     let host = Host::new();
     let mut pipe = host.connect();

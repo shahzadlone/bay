@@ -68,12 +68,16 @@ pub(crate) fn finish(
     // Capture already fsyncs the project. Manual Draft stops have no capture;
     // a Live host folder without capture remains under the operator's control.
     persist(&dir, "home")?;
-    if !save && cfg.workspace.original().is_none() {
+    // A hold can arrive during a batch job. Treat a refused checkpoint
+    // like Manual for Draft durability, but still report the refusal.
+    let custody = super::require_custody(ws);
+    if (!save || custody.is_err()) && cfg.workspace.original().is_none() {
         persist(&dir, "project")?;
     }
     if !save {
         return Ok(None);
     }
+    custody?;
     let cause = if explicit { "explicit_stop" } else { "on_stop" };
     crate::sealed::automatic::save(ws, cfg, cause, reason, None).map(Some)
 }

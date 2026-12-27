@@ -155,6 +155,14 @@ pub(crate) fn leave(ws: &Path, lease: Uuid, on_detach: bool) -> Result<bool> {
     } else {
         "decline"
     };
-    let status = request(&mut decision, &format!("{verb} {lease} {reply}"))?;
-    Ok(status != "declined")
+    match request(&mut decision, &format!("{verb} {lease} {reply}")) {
+        Ok(status) => Ok(status != "declined"),
+        Err(Error::Refused(reason)) => {
+            // A negative decision reply is not a successful lease transfer.
+            // Keep the original PTY; the supervisor still owns its lifetime.
+            eprintln!("\r\nBay: decision refused: {}\r", reason.escape_default());
+            Ok(false)
+        }
+        Err(error) => Err(error),
+    }
 }

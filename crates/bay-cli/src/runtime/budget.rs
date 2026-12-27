@@ -25,9 +25,10 @@ pub(super) fn handle(ws: &Path, cfg: &Config, epoch: Uuid, query: &str) -> Resul
         return Err(Error::Refused("invalid budget request".into()));
     };
     require!(
-        pin == config::digest(cfg)? && !crate::workspace::present(&ws.join("transfer.hold"))?,
-        "workspace changed or held for transfer; review again"
+        pin == config::digest(cfg)?,
+        "workspace changed; review again"
     );
+    super::require_custody(ws)?;
     let max_storage = actions::budget_limit(amount)?;
     let review = bay_history::BudgetIncrease::review(ws, max_storage)?;
     let previous_limit = review.previous();

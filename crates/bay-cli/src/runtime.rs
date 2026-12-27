@@ -867,6 +867,7 @@ impl Run<'_> {
         Ok((master, child))
     }
     fn capture(&self, cause: &str, label: Option<&str>) -> Result<String> {
+        require_custody(self.ws)?;
         self.scope.freeze()?;
         let result = crate::sealed::automatic::save(self.ws, &self.cfg, cause, label, None);
         self.scope.thaw()?;
@@ -1005,6 +1006,9 @@ impl Run<'_> {
             )?,
             "start" => writeln!(s, "running")?,
             "stop" | "checkpoint-stop" | "emergency-stop" => {
+                if op != "emergency-stop" {
+                    require_custody(self.ws)?;
+                }
                 if let Some(mut pending) = self.pending.take() {
                     let _ = writeln!(pending.socket, "err request cancelled: workspace stopping");
                 }
@@ -1086,7 +1090,6 @@ impl Run<'_> {
                 self.writer(s)?;
             }
             _ if op.starts_with("checkpoint ") => {
-                require_custody(self.ws)?;
                 let label = &op["checkpoint ".len()..];
                 let point = self.capture("manual", (!label.is_empty()).then_some(label))?;
                 self.problem = None;
@@ -1192,6 +1195,14 @@ impl Run<'_> {
                         Some((_, action)) => Ok(action),
                         None => Ok(op.as_str()),
                     };
+                    // Refusing admission is not a failed entry launch. In
+                    // particular, leave an empty held supervisor running.
+                    let selected = selected.and_then(|action| {
+                        if matches!(action, "open" | "shell" | "start") {
+                            require_custody(self.ws)?;
+                        }
+                        Ok(action)
+                    });
                     let opening = matches!(selected, Ok("open" | "shell"));
                     match selected.and_then(|action| self.handle(&mut stream, action, census_ms)) {
                         Ok(true) => break,

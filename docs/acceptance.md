@@ -6,6 +6,16 @@
 
 ## Development checks outside the frozen kit
 
+**D5 · Running custody holds (Partial).** Debug host
+`a26d8562d7f8e05677f312f75c9ea0fbb1be10e26d535f9df3c15954dcdaa9b2`:
+six adapter and four runtime tests, `rust-console.py --stop-review`,
+`rust-grace.py` in normal and delegated scopes, CLI Clippy and Dylint
+passed. A real writer PTY retained input and declined a pending handoff
+after a hold blocked approval. CLI and adapter batch jobs kept visible
+edits without a Stop checkpoint; repeating the adapter operation returned
+the original `lost` receipt. This tested Process, not power loss, a due
+timer under hold, an OCI runtime or a VM.
+
 **D5 · Stopped history during transfer (Partial).** Debug host
 `1180cba58b638f575ac58ef6c450eff5ce48d2214a480abd308c0136bddb1a9b`:
 25 focused Draft tests, History Reset/Budget PTYs, `rust-approvals.py`,

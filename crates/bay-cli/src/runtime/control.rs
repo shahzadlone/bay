@@ -49,6 +49,9 @@ impl Run<'_> {
         let (token, answer) = rest.split_once(' ').unwrap_or((rest, ""));
         let id =
             Uuid::parse_str(token).map_err(|_| Error::Refused("invalid client request".into()))?;
+        if matches!(choice, "attach" | "separate" | "request" | "grant") {
+            super::require_custody(self.ws)?;
+        }
         if choice == "attach" {
             let shell = self
                 .shells
@@ -126,6 +129,7 @@ impl Run<'_> {
                 if let Some(p) = &self.pending {
                     writeln!(s, "host client {} request {}", p.pid, p.id)?;
                 } else if self.cfg.lifecycle.on_detach == "stop"
+                    && super::require_custody(self.ws).is_ok()
                     && self.watchers.is_empty()
                     && self.shells.is_empty()
                 {
@@ -183,6 +187,7 @@ impl Run<'_> {
             // A probe can precede Stop in the accept queue. Leave the deadline
             // due while servicing waiting clients, including disconnected ones.
             || terminal::ready(listener.as_raw_fd(), -1, 0)?.0
+            || super::require_custody(self.ws).is_err()
         {
             return Ok(());
         }
@@ -222,9 +227,7 @@ impl Run<'_> {
         if self.problem.is_some() || !self.empty.armed(&self.cfg.lifecycle) {
             return Ok(false);
         }
-        if !self.scope.verified_empty()
-            || crate::workspace::present(&self.ws.join("transfer.hold")).unwrap_or(true)
-        {
+        if !self.scope.verified_empty() || super::require_custody(self.ws).is_err() {
             self.empty.cancel();
             return Ok(false);
         }
@@ -239,7 +242,7 @@ impl Run<'_> {
         let root = self.ws.parent().unwrap().parent().unwrap();
         if !crate::config::load(root, self.ws).is_ok_and(|current| current == self.cfg)
             || !self.scope.verified_empty()
-            || crate::workspace::present(&self.ws.join("transfer.hold")).unwrap_or(true)
+            || super::require_custody(self.ws).is_err()
         {
             self.empty.cancel();
             return Ok(false);
