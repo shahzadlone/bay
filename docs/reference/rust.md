@@ -986,6 +986,8 @@ Only the listed file is restored, with mode `0400`. Seed files, links, unsafe fi
 
 **Lost the repair output?** With the Bay stopped, run `bay profile status --recovery --id "$id"`. `recovery.count` and `bytes` describe the remaining plaintext copies and their total logical size. `latest` is the highest numbered copy relative to `$BAY_HOME/workspaces/<UUID>/`, or `null` if none remain. The inventory reads metadata, not the preserved text. It cannot identify which target a copy belonged to or prove a repair finished. Check `bay profile status --files` separately. Never put recovery copies in a shared folder or assume a workspace export contains them.
 
+`bay trash list` and quarantine reviews show `profile_recovery` when that directory exists. Purge warns before permanently losing preserved copies. If `unavailable` is true, purge is blocked. Restore the Bay and inspect the private recovery directory before trying again. Quarantine and restoration move these files with the workspace record; neither copies them into the agent home.
+
 ### Import a curated directory
 
 Prepare a standalone directory containing only reviewed, nonsecret files. Never point this at your home or a login directory. Use `--to` for a destination prefix under the private home, or omit it to preserve paths. Overrides are exact source-relative files.

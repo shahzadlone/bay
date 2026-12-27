@@ -116,15 +116,21 @@ fn describe(root: &Path, ws: &Path, cfg: &config::Config) -> Result<Value> {
     let inv = inventory(ws)?;
     let points = bay_history::try_list(ws)?;
     let sealed = crate::sealed::inventory(root, cfg.id)?;
-    Ok(
-        json!({"id":cfg.id,"owner":cfg.owner,"name":cfg.name,"mode":cfg.workspace.label(),
+    let mut info = json!({"id":cfg.id,"owner":cfg.owner,"name":cfg.name,"mode":cfg.workspace.label(),
         "generation":cfg.generation,"checkpoints":points.len(),
         "sealed_revisions_retained_outside_trash":sealed.len(),
         "pinned":points.iter().filter(|p|p.pinned).count(),
         "protected":points.iter().filter(|p|p.protected).count(),
         "logical_bytes":inv.logical,"allocated_bytes":inv.allocated,
-        "inventory":format!("{:x}",inv.stamp.finalize())}),
-    )
+        "inventory":format!("{:x}",inv.stamp.finalize())});
+    if exists(&ws.join("profile-recovery"))? {
+        info["profile_recovery"] = match bay_profiles::repair_inventory(ws) {
+            Ok(copies) => serde_json::to_value(copies)?,
+            // A damaged inventory must not strand a quarantined workspace.
+            Err(_) => json!({"unavailable":true}),
+        };
+    }
+    Ok(info)
 }
 
 pub(crate) fn summary(root: &Path) -> Result<String> {
@@ -454,7 +460,16 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
     );
     let info = describe(root, ws, &cfg)?;
     let mut details = json!({"action":action,"workspace":info,"permanent":action=="purge","host_tree":"unchanged"});
-    if action != "purge" {
+    let copies = &details["workspace"]["profile_recovery"];
+    if action == "purge" {
+        require!(
+            copies["unavailable"] != true,
+            "Cannot inspect private repair copies. Restore the Bay and inspect profile-recovery before purging."
+        );
+        if copies["count"].as_u64().is_some_and(|n| n > 0) {
+            details["profile_recovery_effect"] = "Permanent loss of private profile edits. Workspace exports exclude these plaintext copies. Restore and preserve them separately before purging if needed.".into();
+        }
+    } else {
         details["opening"] = match crate::opening::retirement(
             root,
             &cfg,

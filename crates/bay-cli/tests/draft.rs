@@ -1946,6 +1946,62 @@ fn trash_review_tracks_stale_and_reactivated_folder_preferences() {
 }
 
 #[test]
+fn trash_purge_accounts_for_unexported_repair_copies() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let id = ws.file_name().unwrap().to_str().unwrap();
+    let dir = ws.join("profile-recovery");
+    fs::create_dir(&dir).unwrap();
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+    let copy = dir.join("9");
+    fs::write(&copy, "private-canary").unwrap();
+    fs::set_permissions(&copy, fs::Permissions::from_mode(0o600)).unwrap();
+    let put = f.json(&["trash", "put", id, "-n"]);
+    assert_eq!(put["review"]["workspace"]["profile_recovery"]["count"], 1);
+    f.ok(&[
+        "trash",
+        "put",
+        id,
+        "--confirm",
+        put["plan_id"].as_str().unwrap(),
+    ]);
+    let purge = ["trash", "purge", id, "-n"];
+    let plan = f.json(&purge);
+    assert_eq!(plan["review"]["workspace"]["profile_recovery"]["bytes"], 14);
+    assert!(
+        plan["review"]["profile_recovery_effect"]
+            .as_str()
+            .unwrap()
+            .contains("Permanent loss")
+    );
+    assert!(!plan.to_string().contains("private-canary"));
+    let cold = f.root.join("trash").join(id).join("profile-recovery");
+    fs::rename(cold.join("9"), cold.join("10")).unwrap();
+    f.bad(&[
+        "trash",
+        "purge",
+        id,
+        "--confirm",
+        plan["plan_id"].as_str().unwrap(),
+    ]);
+    fs::set_permissions(cold.join("10"), fs::Permissions::from_mode(0o644)).unwrap();
+    f.bad(&purge);
+    assert_eq!(
+        f.json(&["trash", "list"])[0]["profile_recovery"]["unavailable"],
+        true
+    );
+    let restore = f.json(&["trash", "restore", id, "-n"]);
+    f.ok(&[
+        "trash",
+        "restore",
+        id,
+        "--confirm",
+        restore["plan_id"].as_str().unwrap(),
+    ]);
+    assert_eq!(read(&dir.join("10")), "private-canary");
+}
+
+#[test]
 fn trash_keeps_private_history_and_never_changes_the_host() {
     let f = Fixture::new();
     let ws = f.enroll();

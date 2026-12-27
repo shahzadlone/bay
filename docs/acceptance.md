@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**W2/W5 · Private copies at purge (Partial).** Linux debug
+`8edbbb90f7c0e5c78c6eed020f0d24540744e049ef4ddc4a6260e0b762b6bc0e`.
+Draft and group filters `trash_ quarantin profile_repair` passed 13
+cases, as did CLI Clippy and Dylint. A numbered recovery file appeared
+in the count and loss warning, not as plaintext. Rename invalidated
+purge approval. Unsafe permissions blocked purge and left the file
+recoverable via Restore. This is not a backup or secure erasure.
+
 **W2 · Preserved edit discovery (Partial).** Linux debug
 `245caecbb59ced6ea1396423918f50364759a4f33ae1e6bdc7006a5ca7a03f9b`.
 `profile status --recovery` found a prior private edit without printing
