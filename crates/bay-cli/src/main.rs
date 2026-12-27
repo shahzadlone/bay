@@ -192,6 +192,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay profile repair PATH [-n | --confirm PLAN]  restore one approved managed file
   bay rename NEW_NAME                    keep workspace UUID and history
   bay remap DIR|--clear [-n | --confirm PLAN]  change or remove only the Draft shortcut
+  bay default --show                      which Bay would open from here? No launch
   bay default --id DRAFT|--clear {-n | --confirm PLAN}   choose only for opening here
   bay manifest                           inspect stopped portable Draft
   bay recipe [--install FILE --artifacts DIR [--manifest-sha256 PIN] {-n | --confirm PLAN}]

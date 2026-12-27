@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**W1 · Folder opening prediction (Partial).** Linux debug
+`c96d8ba681fcf0b47195aa4084e1f53b55baa191021ba5ce7648ed54b1ff507b`.
+`default --show` agreed with a 110×30 PTY for a renamed default and
+a nearer nested binding. A sibling ambiguity and a replaced directory
+refused implicit selection. A synthetic legacy-only binding selected
+its ID; two equally near legacy bindings returned `legacy_ambiguous`.
+Draft tests covered stale birth time, older default records, hidden
+parent choices and active versus retired legacy overlap. No VM boot.
+
 **W1/R3 · Unapplied barrier changes (Partial).** Linux debug
 `9601481a2dc45eb2c8cb37bc4e12dcabe328052c556e75e259250c9df009f2fd`.
 `rust-approvals.py` paired an uninstalled Container with a lower retention

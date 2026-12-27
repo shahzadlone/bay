@@ -39,12 +39,20 @@ struct Choice {
     owner: String,
     folder: PathBuf,
     directory: (u64, u64),
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    created: Option<std::time::SystemTime>,
     id: Uuid,
 }
 
-fn identity(path: &Path) -> Result<(u64, u64)> {
-    let stat = path.metadata()?;
-    Ok((stat.dev(), stat.ino()))
+impl Choice {
+    fn matches_folder(&self, owner: &str, path: &Path) -> bool {
+        self.owner == owner
+            && self.folder == path
+            && path.metadata().is_ok_and(|m| {
+                self.directory == (m.dev(), m.ino())
+                    && self.created.is_none_or(|t| m.created().ok() == Some(t))
+            })
+    }
 }
 
 /// Host clients can request a review in their own terminal, not a launch
@@ -96,7 +104,8 @@ pub(crate) fn pinned(root: &Path, args: &[String]) -> Result<()> {
     require!(answer == "open", "open cancelled");
     let unchanged = |file: &File, path: &Path| -> Result<bool> {
         let held = file.metadata()?;
-        Ok(identity(path)? == (held.dev(), held.ino()))
+        let current = path.metadata()?;
+        Ok((current.dev(), current.ino()) == (held.dev(), held.ino()))
     };
     require!(
         unchanged(&registry, root)? && unchanged(&directory, &ws)? && load()? == cfg,
@@ -228,9 +237,7 @@ fn remaining(
     // choice. Report that separately; do not require it to exist for --clear.
     let valid = if let (Some(choice), Some(nearest)) = (default, bindings.last()) {
         Some(
-            choice.owner == store::owner(root)?
-                && choice.folder == nearest.path
-                && identity(&nearest.path).is_ok_and(|id| id == choice.directory)
+            choice.matches_folder(&store::owner(root)?, &nearest.path)
                 && bindings
                     .iter()
                     .any(|b| b.path == nearest.path && b.id == choice.id && b.mode == "copy"),
@@ -247,31 +254,92 @@ fn remaining(
     }))
 }
 
-pub(crate) fn choose(root: &Path, matches: &mut Vec<(PathBuf, Config)>) -> Result<()> {
+enum Selection {
+    Implicit,
+    Default(usize),
+    ChangedFolder,
+    UnboundDefault,
+}
+
+fn selection(root: &Path, matches: &[(PathBuf, Config)]) -> Result<Selection> {
     let Some(folder) = matches
         .first()
         .and_then(|(_, cfg)| cfg.workspace.binding.as_deref())
     else {
-        return Ok(());
+        return Ok(Selection::Implicit);
     };
     let Some(choice) = record(root, folder)?.1 else {
-        return Ok(());
+        return Ok(Selection::Implicit);
     };
-    require!(
-        choice.owner == store::owner(root)?
-            && choice.folder == folder
-            && choice.directory == identity(folder)?,
-        "opening default belongs to another registry or directory; review bay default again"
-    );
-    matches.retain(|(_, cfg)| cfg.id == choice.id && cfg.workspace.original().is_none());
-    require!(
-        matches.len() == 1,
-        "opening default is no longer bound here; clear or replace it with bay default"
-    );
+    if !choice.matches_folder(&store::owner(root)?, folder) {
+        return Ok(Selection::ChangedFolder);
+    }
+    Ok(matches
+        .iter()
+        .position(|(_, cfg)| cfg.id == choice.id && cfg.workspace.original().is_none())
+        .map_or(Selection::UnboundDefault, Selection::Default))
+}
+
+pub(crate) fn choose(root: &Path, matches: &mut Vec<(PathBuf, Config)>) -> Result<()> {
+    match selection(root, matches)? {
+        Selection::Implicit => {}
+        Selection::Default(index) => {
+            matches.swap(0, index);
+            matches.truncate(1);
+        }
+        Selection::ChangedFolder => return Err(crate::Error::Refused(
+            "opening default belongs to another registry or directory; review bay default again"
+                .into(),
+        )),
+        Selection::UnboundDefault => {
+            return Err(crate::Error::Refused(
+                "opening default is no longer bound here; clear or replace it with bay default"
+                    .into(),
+            ));
+        }
+    }
     Ok(())
 }
 
+fn show(root: &Path) -> Result<()> {
+    use serde_json::{Value, json};
+
+    let registry = store::DirectoryLock::Shared.acquire(root)?;
+    let matches = crate::workspace::matching(root, None)?;
+    let mut rows = Vec::with_capacity(matches.len());
+    for (_, cfg) in &matches {
+        rows.push(
+            json!({"id":cfg.id, "name":cfg.name, "generation":cfg.generation,
+            "mode":cfg.workspace.mode,"barrier":cfg.barrier.kind,"entry":cfg.entry.kind}),
+        );
+    }
+    let (reason, selected) = match selection(root, &matches)? {
+        Selection::ChangedFolder => ("changed_folder", Value::Null),
+        Selection::UnboundDefault => ("unbound_default", Value::Null),
+        Selection::Implicit if rows.len() > 1 => ("ambiguous", Value::Null),
+        choice => match bay_core::resolve(root, None) {
+            Ok(_) if !rows.is_empty() => ("legacy_overlap", Value::Null),
+            Ok(vm) => ("legacy", json!(vm.id)),
+            Err(bay_core::Error::AmbiguousBinding) => ("legacy_ambiguous", Value::Null),
+            Err(bay_core::Error::Unbound) => match choice {
+                Selection::Default(index) => ("default", rows[index]["id"].clone()),
+                _ if rows.is_empty() => ("unbound", Value::Null),
+                _ => ("nearest", rows[0]["id"].clone()),
+            },
+            Err(error) => return Err(error.into()),
+        },
+    };
+    let folder = matches
+        .first()
+        .and_then(|(_, cfg)| cfg.workspace.binding.as_ref());
+    drop(registry);
+    actions::output(&json!({"reason":reason,"selected":selected,"folder":folder,"bindings":rows}))
+}
+
 pub(crate) fn run(root: &Path, owner: &str, args: &[String]) -> Result<()> {
+    if args == ["default", "--show"] {
+        return show(root);
+    }
     let args = Args::try_parse_from(args)?;
     let registry = store::lock(root)?;
     let folder = std::env::current_dir()?.canonicalize()?;
@@ -292,10 +360,12 @@ pub(crate) fn run(root: &Path, owner: &str, args: &[String]) -> Result<()> {
                 cfg.workspace.original().is_none(),
                 "only a Draft can be an opening default"
             );
+            let stat = folder.metadata()?;
             next = Some(Choice {
                 owner: owner.into(),
                 folder: folder.clone(),
-                directory: identity(&folder)?,
+                directory: (stat.dev(), stat.ino()),
+                created: stat.created().ok(),
                 id: cfg.id,
             });
         }
@@ -309,7 +379,9 @@ pub(crate) fn run(root: &Path, owner: &str, args: &[String]) -> Result<()> {
         require!(
             !bay_core::list_locked(&registry)?
                 .iter()
-                .any(|vm| !vm.binding.is_empty() && folder.starts_with(&vm.binding)),
+                .any(|vm| vm.phase != "retired"
+                    && !vm.binding.is_empty()
+                    && folder.starts_with(&vm.binding)),
             "binding overlaps a legacy VM"
         );
     }

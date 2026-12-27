@@ -140,6 +140,21 @@ Before approving OMP or Pi, check the `Checkpoints` line for conversation, attac
 
 The `Enrollment review:` value on stderr binds the proposed UUID, registry storage, source root and digest, resolved settings, their displayed origins and imported executable paths and digests. Repeat the same arguments, replacing `-n --inventory` with `--confirm VALUE`. Even moving an unchanged setting from built-ins to registry defaults can require another review. Regenerate earlier preview tokens. After a lost reply, check the UUID before the colon with `bay status --id UUID`; the approval cannot recreate a quarantined or purged registration. `--yes` skips review and does **not** bind an earlier preview.
 
+**Which Bay would open here?** `bay default --show` reports folder
+selection without starting a runtime or asking to create a Bay. `folder`
+and `bindings` show the nearest native shortcuts, including their approved
+barriers, entry kinds and modes. `selected` is a UUID for `nearest` or
+`default`, a legacy VM ID for `legacy`, or null if there is no choice.
+This is not a readiness check.
+
+- `unbound`: bare `bay` offers setup. `ambiguous`: choose a UUID.
+- `changed_folder` or `unbound_default`: the saved choice no longer
+  matches the directory or a bound Draft. Review it in `folder`.
+  New choices check directory creation time where available. Old choices
+  retain the device and inode check until renewed.
+- `legacy_overlap` or `legacy_ambiguous`: select explicitly. Retired
+  legacy VMs do not block new defaults.
+
 **Multiple Drafts in one folder.** Run `bay default --id demo -n` in the exact bound directory. Review the UUID and other bindings, then `bay default --id demo --confirm "$plan_id"`. Bare `bay` and `bay open` now select that Draft by UUID, even after a rename. An explicit selection wins, and a deeper binding wins in a subdirectory. Replacing the bound directory requires a fresh review. Use `bay default --clear -n` and confirm separately to remove the preference. This host-only choice never resolves an ambiguous Stop, checkpoint, Apply, Trial or other operation. Supply `--id` for those.
 
 **Rename a stopped workspace:** `bay rename new-name --id UUID` keeps its identity and history. An unchanged name does not rotate the generation. After an interruption, use `bay migrate receipts --id UUID` to settle the local journal and inspect the result. Before the new lock became durable, Bay keeps the old name; after it, Bay completes the new preferences and records the rename. Do not edit preferences during recovery. After a name change, withdraw the old routes and approve only the ones you still need.

@@ -902,6 +902,18 @@ pub(crate) fn select(
         }
         return Ok(None);
     }
+    let mut matches = matching(root, query)?;
+    if opening && query.is_none() {
+        crate::opening::choose(root, &mut matches)?;
+    }
+    require!(
+        matches.len() <= 1,
+        "ambiguous binding; select a workspace with --id"
+    );
+    Ok(matches.pop())
+}
+
+pub(crate) fn matching(root: &Path, query: Option<&str>) -> Result<Vec<(PathBuf, Config)>> {
     let cwd = std::env::current_dir()?.canonicalize()?;
     let mut matches = Vec::new();
     let mut depth = 0;
@@ -929,14 +941,7 @@ pub(crate) fn select(
             }
         }
     }
-    if opening && query.is_none() {
-        crate::opening::choose(root, &mut matches)?;
-    }
-    require!(
-        matches.len() <= 1,
-        "ambiguous binding; select a workspace with --id"
-    );
-    Ok(matches.pop())
+    Ok(matches)
 }
 
 fn proposal(root: &Path, ws: &Path, cfg: &Config) -> Result<Config> {

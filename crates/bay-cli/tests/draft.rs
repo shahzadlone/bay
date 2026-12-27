@@ -4667,6 +4667,70 @@ fn remapping_a_draft_never_redirects_exchange_or_replays_a_review() {
 }
 
 #[test]
+fn show_opening_choice_follows_nearest_binding_without_authorizing_writes() {
+    let f = Fixture::new();
+    let show = ["default", "--show"];
+    assert_eq!(f.json(&show)["reason"], "unbound");
+    let first = f.enroll();
+    let id = first.file_name().unwrap().to_str().unwrap();
+    assert_eq!(f.json(&show)["selected"], id);
+    let second = f.ok(&["enroll", "second", "--empty", "--bind", ".", "--yes"]);
+    let shared = f.json(&show);
+    assert_eq!(shared["reason"], "ambiguous");
+    assert!(shared["selected"].is_null());
+    assert!(!f.root.join("opening").exists());
+    let choice = f.json(&["default", "--id", "second", "-n"]);
+    f.ok(&[
+        "default",
+        "--id",
+        "second",
+        "--confirm",
+        choice["plan_id"].as_str().unwrap(),
+    ]);
+    f.ok(&["rename", "other", "--id", &second]);
+    assert_eq!(f.json(&show)["selected"], second);
+    f.bad(&["default", "--show", "--clear"]);
+    f.bad(&["checkpoint"]);
+    let nested = f.src.join("nested");
+    fs::create_dir(&nested).unwrap();
+    let inside = || {
+        let result = Command::new(env!("CARGO_BIN_EXE_bay"))
+            .env_clear()
+            .env("BAY_HOME", &f.root)
+            .current_dir(&nested)
+            .args(show)
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+        serde_json::from_slice::<Value>(&result.stdout).unwrap()
+    };
+    assert_eq!(inside()["selected"], second);
+    let child = f.ok(&["enroll", "child", "--empty", "--bind", "nested", "--yes"]);
+    assert_eq!(inside()["selected"], child);
+    assert_eq!(inside()["reason"], "nearest");
+    let file = fs::read_dir(f.root.join("opening"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let mut old: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    if old.get("created").is_some() {
+        old["created"]["secs_since_epoch"] = 0.into();
+        fs::write(&file, old.to_string()).unwrap();
+        assert_eq!(f.json(&show)["reason"], "changed_folder");
+        f.bad(&["open"]);
+    }
+    old.as_object_mut().unwrap().remove("created");
+    fs::write(&file, old.to_string()).unwrap();
+    assert_eq!(f.json(&show)["reason"], "default");
+    fs::rename(&f.src, f._dir.path().join("moved")).unwrap();
+    fs::create_dir(&f.src).unwrap();
+    assert_eq!(f.json(&show)["reason"], "changed_folder");
+    assert!(f.json(&show)["selected"].is_null());
+}
+
+#[test]
 fn clearing_a_shortcut_preserves_the_draft_and_reviews_remaining_bindings() {
     let f = Fixture::new();
     let ws = f.enroll();
@@ -4713,6 +4777,7 @@ fn clearing_a_shortcut_preserves_the_draft_and_reviews_remaining_bindings() {
     assert!(!approve(&fresh).status.success());
     f.bad(&preview);
     assert_eq!(f.json(&["status", "--json"])["id"], other);
+    assert_eq!(f.json(&["default", "--show"])["reason"], "unbound_default");
     let after = f.json(&["manifest", "--id", id]);
     assert_eq!(after["roots"], before["roots"]);
     assert_eq!(after["history"], before["history"]);
@@ -4875,12 +4940,16 @@ fn clearing_nested_shortcut_binds_parent_default_and_non_retired_guests() {
     fs::write(&file, guest.to_string()).unwrap();
     let active = preview();
     f.bad(&["remap", "destination", "--id", &inner, "-n"]);
+    assert_eq!(f.json(&["default", "--show"])["reason"], "legacy_overlap");
+    f.bad(&["default", "--id", "demo", "-n"]);
     assert_eq!(
         active["transition"]["opening"]["legacy_bindings"][0][1],
         "beta"
     );
     guest["phase"] = "retired".into();
     fs::write(&file, guest.to_string()).unwrap();
+    assert_eq!(f.json(&["default", "--show"])["reason"], "default");
+    f.ok(&["default", "--id", "demo", "-n"]);
     reject(&active);
     assert_eq!(second, preview());
     assert_eq!(moved, moving());
