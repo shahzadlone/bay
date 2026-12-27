@@ -301,6 +301,33 @@ def exercise(bay, base):
             if host is env:
                 gate.write_bytes(public)
     try:
+        global_start = gate
+        gate = root / f'{ident}.operator-start.pem'
+        gate.write_bytes(other)
+        preflight('unavailable', 'off', b'Cold open blocked')
+        assert 'Conflicting' in run(*batch, ok=False)
+        gate.write_bytes(public)
+        preflight('configured', 'off', fingerprint.encode())
+        global_start.unlink()
+        sibling = run('enroll', 'sibling', '--empty', '--network', 'off', '--yes')
+        assert json.loads(run('plan', sibling))['operator']['start']['state'] == 'off'
+        run('exec', '--id', sibling, '--', '/bin/true')
+        (root / 'workspaces' / sibling / 'project/hello').write_text('seed')
+        run('checkpoint', '--id', sibling)
+        trial = ['trial', 'create', '--id', sibling, '--path', 'hello']
+        review = json.loads(run(*trial, '-n'))
+        child = run(*trial, '--confirm', review['plan_id'])
+        parent_key = root / f'{sibling}.operator-start.pem'
+        parent_key.write_bytes(public)
+        operation = 'ca8327d2-e344-429a-94c1-3fb99fab1715'
+        task = ['trial', 'exec', child, '--operation', operation, '--', '/bin/sh', '-c', 'touch unauthorized']
+        assert 'PolicyDenied' in run(*task, ok=False)
+        parent_key.unlink()
+        assert 'already recorded' in run(*task, ok=False)
+        assert json.loads(run('trial', 'receipt', child, operation))['state'] == 'policy_denied'
+        assert not (root / 'trials' / child / 'project/unauthorized').exists()
+        assert run('trial', 'exec', child, '--', '/bin/sh', '-c', 'printf approved') == 'approved'
+        run(*batch, ok=False)
         interactive(batch, 'partial')
         interactive(['start', ident], 'partial')
         assert not (ws / 'project/marker').exists()
@@ -428,6 +455,11 @@ def exercise(bay, base):
         print('Signed migration: Process to Container and back, no unauthenticated backup passed')
         ident = run('enroll', 'grants', '--empty', '--network', 'balanced', '--yes')
         ws = root / 'workspaces' / ident
+        scoped = root / f'{ident}.operator-settings.pem'
+        gate.rename(scoped)
+        gate = scoped
+        assert json.loads(run('plan', sibling))['operator']['settings']['state'] == 'off'
+        assert json.loads(run('plan', ident))['operator']['settings']['sha256'] == fingerprint
         for action, options in [
                 ('grant-model', ['--url', 'http://127.0.0.1:9090/v1/chat/completions', '--model', 'demo']),
                 ('grant-git', ['--url', 'https://example.org/test.git', '--operation', 'fetch']),

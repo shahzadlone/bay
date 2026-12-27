@@ -21,7 +21,17 @@ const FILE: &str = "operator-start.pem";
 const SETTINGS: &str = "operator-settings.pem";
 const DENIED: &str = "Operator approval required. Use a trusted interactive host terminal.";
 
-fn key(root: &Path, file: &str) -> Result<Option<VerifyingKey>> {
+fn key(root: &Path, id: Uuid, file: &str) -> Result<Option<VerifyingKey>> {
+    let global = read_key(root, file)?;
+    let local = read_key(root, &format!("{id}.{file}"))?;
+    require!(
+        global.is_none() || local.is_none() || global == local,
+        "Conflicting registry and workspace {file} keys. Resolve on the trusted host."
+    );
+    Ok(global.or(local))
+}
+
+fn read_key(root: &Path, file: &str) -> Result<Option<VerifyingKey>> {
     let path = root.join(file);
     if !workspace::present(&path)? {
         return Ok(None);
@@ -42,9 +52,9 @@ enum Gate {
 }
 
 impl Gate {
-    fn inspect(root: &Path, file: &str) -> Self {
+    fn inspect(root: &Path, id: Uuid, file: &str) -> Self {
         use sha2::{Digest, Sha256};
-        match key(root, file) {
+        match key(root, id, file) {
             Ok(None) => Self::Off,
             Err(_) => Self::Unavailable,
             Ok(Some(public)) => Self::Configured {
@@ -64,8 +74,8 @@ pub(crate) struct Readiness {
 impl Readiness {
     pub(crate) fn inspect(root: &Path, cfg: &Config) -> Self {
         Self {
-            start: Gate::inspect(root, FILE),
-            settings: Gate::inspect(root, SETTINGS),
+            start: Gate::inspect(root, cfg.id, FILE),
+            settings: Gate::inspect(root, cfg.id, SETTINGS),
             vm: cfg.barrier.private_kernel(),
         }
     }
@@ -214,7 +224,7 @@ pub(crate) enum Start<'a> {
 
 pub(crate) fn admit(ws: &Path, cfg: &Config, start: Start<'_>) -> Result<()> {
     let root = ws.parent().unwrap().parent().unwrap();
-    let Some(public) = key(root, FILE)? else {
+    let Some(public) = key(root, cfg.id, FILE)? else {
         return Ok(());
     };
     let issued = now();
@@ -248,7 +258,7 @@ pub(crate) fn admit(ws: &Path, cfg: &Config, start: Start<'_>) -> Result<()> {
     };
     verify(&public, &challenge, &answer, issued, now())?;
     require!(
-        key(root, FILE)? == Some(public) && config::load(root, ws)? == *cfg,
+        key(root, cfg.id, FILE)? == Some(public) && config::load(root, ws)? == *cfg,
         "Start policy changed. Review again."
     );
     crate::runtime::require_custody(ws)
@@ -263,7 +273,7 @@ pub(crate) fn settings(
     action: &str,
     review: &str,
 ) -> Result<Option<[u8; 32]>> {
-    let Some(public) = key(root, SETTINGS)? else {
+    let Some(public) = key(root, cfg.id, SETTINGS)? else {
         return Ok(None);
     };
     require!(
@@ -287,7 +297,7 @@ pub(crate) fn settings(
     let answer = prompt(&text)?;
     verify(&public, &text, &answer, issued, now())?;
     require!(
-        key(root, SETTINGS)? == Some(public)
+        key(root, cfg.id, SETTINGS)? == Some(public)
             && config::load(root, ws)? == *cfg
             && !workspace::present(&ws.join("transfer.hold"))?,
         "Approval policy or workspace changed. Review again."
@@ -310,8 +320,8 @@ pub(crate) fn transition(ws: &Path, cfg: &Config, action: &str, plan: Option<&st
     Ok(())
 }
 
-pub(crate) fn settings_signer(root: &Path) -> Result<Option<[u8; 32]>> {
-    Ok(key(root, SETTINGS)?.map(|public| public.to_bytes()))
+pub(crate) fn settings_signer(root: &Path, id: Uuid) -> Result<Option<[u8; 32]>> {
+    Ok(key(root, id, SETTINGS)?.map(|public| public.to_bytes()))
 }
 
 pub(crate) fn grant(
@@ -322,7 +332,7 @@ pub(crate) fn grant(
 ) -> Result<()> {
     match approval {
         bay_broker::GrantApproval::Direct => require!(
-            key(root, SETTINGS)?.is_none(),
+            key(root, cfg.id, SETTINGS)?.is_none(),
             "Operator signatures require a reviewed service grant. Preview with -n, then use --confirm PLAN."
         ),
         bay_broker::GrantApproval::Reviewed(plan) => transition(ws, cfg, "grant", Some(plan))?,
@@ -330,9 +340,15 @@ pub(crate) fn grant(
     Ok(())
 }
 
-pub(crate) fn vm(root: &Path) -> Result<()> {
+// A Trial cannot turn a protected parent's start into an unattended run.
+// Unreadable or conflicting keys are not proof that the gate is disabled.
+pub(crate) fn unattended_parent(root: &Path, parent: Uuid) -> bool {
+    matches!(key(root, parent, FILE), Ok(None))
+}
+
+pub(crate) fn vm(root: &Path, id: Uuid) -> Result<()> {
     require!(
-        key(root, FILE)?.is_none(),
+        key(root, id, FILE)?.is_none(),
         "VM startup unavailable under operator start approval. Stop and recovery remain available."
     );
     Ok(())

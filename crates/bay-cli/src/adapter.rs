@@ -958,6 +958,14 @@ impl Job<'_> {
         record: &mut Receipt,
         response: &mut Response,
     ) -> Result<()> {
+        let root = self.ws.parent().unwrap().parent().unwrap();
+        if self
+            .access
+            .is_some_and(|access| !access.permits_start(root))
+        {
+            record.state = State::PolicyDenied;
+            return Ok(());
+        }
         let (scope, broker) =
             match runtime::prepare(self.ws, self.cfg, crate::operator::Start::Unattended) {
                 Err(crate::Error::OperatorRequired) => {
@@ -971,7 +979,7 @@ impl Job<'_> {
             scope.epoch.to_string().as_bytes(),
         )?;
         let broker = match self.access {
-            Some(access) => access.broker(self.ws.parent().unwrap().parent().unwrap())?,
+            Some(access) => access.broker(root)?,
             None => broker,
         };
         let policy = &self.cfg.checkpoints;

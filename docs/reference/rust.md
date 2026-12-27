@@ -58,6 +58,29 @@ public file while stopped. An absent file means no gate; a broken file
 refuses starts. Keep an independent copy and reinstall before opening
 restored work in another registry. No start signature is persisted.
 
+### Require signatures for just one workspace
+
+On the trusted host, with the workspace stopped, prefix either public-key
+filename with the canonical workspace UUID and a dot. For example:
+
+```sh
+install -m 600 operator.pub "$BAY_HOME/$workspace_uuid.operator-start.pem"
+install -m 600 approver.pub "$BAY_HOME/$workspace_uuid.operator-settings.pem"
+bay plan --id "$workspace_uuid"
+```
+
+The two controls are independent. A UUID key follows renames, **not**
+new forks. A Trial cannot run unattended if **either** its own UUID or
+the parent has a start requirement. This includes Trials created before
+the parent acquired a key. The denial receipt remains after the gate is
+removed; a new operation ID is required. A workspace-specific key cannot
+disable or override a registry-wide requirement.
+If both files exist for the same action they must identify the same key;
+a disagreement or unreadable file blocks that action. Stop, withdrawal
+and warm Process joins remain available. Back these public pins up
+separately, outside the project. Reinstall and check the effective
+fingerprints after restoring to a different host.
+
 ### Require a separate settings signature
 
 Install an Ed25519 public key in `$BAY_HOME/operator-settings.pem` with

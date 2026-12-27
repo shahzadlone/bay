@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**X1 · Workspace-scoped authorization (Partial).** Linux debug
+`abd4640d4081705a76d4fc7ad9ed003ea0c7b8cae984082758a222cbfce28ad7`.
+`scripts/rust-operator.py` checked conflicting and matching keys, an
+ungated sibling, scoped launches, grants and Git uploads. A parent key
+installed after Trial creation blocked execution. Removal did not replay
+the denial; a fresh operation succeeded. Eight VM preflight, unit and
+adapter cases passed. No physical signer or separate security principal.
+
 **X1 · Signed pairing (Partial).** Linux debug
 `3039ee0450281ab9b65247f44ab26bb766cccfa72db31190dd66db9d2ee7ef81`.
 `scripts/rust-operator.py` substituted each peer pin during approval and

@@ -561,8 +561,15 @@ struct Signer(Option<[u8; 32]>);
 
 impl Signer {
     fn current(dir: &Path) -> Result<Self> {
+        // Both the workspace and its recovery shelf are keyed by UUID.
+        let id = dir
+            .file_name()
+            .and_then(|name| name.to_str())
+            .and_then(|s| Uuid::parse_str(s).ok())
+            .ok_or_else(|| Error::Refused("Missing WIP workspace identity".into()))?;
         Ok(Self(crate::operator::settings_signer(
             dir.parent().unwrap().parent().unwrap(),
+            id,
         )?))
     }
 

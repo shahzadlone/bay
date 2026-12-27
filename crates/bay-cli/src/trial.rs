@@ -171,6 +171,10 @@ pub(crate) struct Access {
     parent: Uuid,
 }
 impl Access {
+    pub(crate) fn permits_start(&self, root: &Path) -> bool {
+        crate::operator::unattended_parent(root, self.parent)
+    }
+
     pub fn broker(&self, root: &Path) -> Result<Option<bay_broker::Broker>> {
         let Some(model) = &self.model else {
             return Ok(None);
