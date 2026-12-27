@@ -497,6 +497,13 @@ Repeat a key to show all. Filters replace each other. Protection can move after 
 
 **What was saved most recently?** Next open reports conversation coverage from the newest retained index entry, not the protected checkpoint or the journal that will resume. Older indexes can say unknown. On a stopped Bay, `bay checkpoint list --latest` reads only that entry's manifest and returns one list row with its event, label and coverage. A newer files-only save does not inherit an older conversation. A missing newest manifest or pending cleanup is an error, not a reason to substitute an older save. This shortcut does not check other manifests or file data; use `bay checkpoint verify --all` before relying on the history.
 
+**Missing Restore output?** Restore and its Undo each create a separate
+receipt when files change. If stdout fails after commit, stderr gives
+the new receipt and exact Undo preview. If both streams were lost, check
+`bay checkpoint receipts --id UUID` and verify the target before doing
+anything else. Do not replay the confirmation. Reopen a replaced Live
+folder first. No change means no new receipt.
+
 **Long histories.** `bay checkpoint list --limit 10` returns
 `{retained, points, next}` newest first. Add one filter after the limit,
 for example `bay checkpoint list --limit 10 --sessions`. Repeat it on each

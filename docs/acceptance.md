@@ -6,6 +6,16 @@
 
 ## Development checks outside the frozen kit
 
+**D2/D5 · Restore receipt loss (Partial).** Linux debug
+`e08821aaceed31a13a9c50120547facbf04e8febdd3f64022ff79c82f184105d`.
+`lost_restore_output` redirected selected Restore, unchanged Restore
+and Undo to `/dev/full` in Live and Draft. The diagnostic identified
+each committed receipt and its working Undo preview; no-op added none.
+Separately break at `bay::actions::restore_result` and move the disposable
+Live history directory aside. Bay identified the committed host write,
+warned to reopen and directed the operator to receipts without replay.
+Returning history and confirming Undo recovered the previous bytes.
+
 **R2 · Committed Trial results (Partial).** Linux debug
 `2f2d7f8669718a8daf7deb0c0e6884d5da14ccfdc4504a8c364f97241bf79fa9`.
 `scripts/rust-trials.py` under delegation lost stdout to `/dev/full`

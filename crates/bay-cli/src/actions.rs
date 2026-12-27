@@ -240,52 +240,79 @@ fn restore_result(
     path: Option<&str>,
     undo: bool,
 ) -> Result<()> {
+    use std::io::Write;
     let changed = plan.before_sha256 != plan.after_sha256;
-    if !changed {
-        println!("Already matches the checkpoint. No changes or new restore receipt.");
-    } else if undo {
-        println!("Undo complete.");
-    } else {
-        println!("Restore complete.");
-    }
-    match cfg.workspace.original() {
-        Some(host) => {
-            println!("Target: Live Mode — Original Workspace · {host:?}");
-            if changed {
-                println!("Reopen the replaced folder before continuing.");
-            }
+    let describe = |out: &mut std::io::StdoutLock<'_>| -> std::io::Result<()> {
+        if !changed {
+            writeln!(
+                out,
+                "Already matches the checkpoint. No changes or new restore receipt."
+            )?;
+        } else if undo {
+            writeln!(out, "Undo complete.")?;
+        } else {
+            writeln!(out, "Restore complete.")?;
         }
-        None => println!("Target: private Draft {:?}", cfg.name),
-    }
-    if let Some(path) = path {
-        println!("Path: {path:?}");
-    }
+        match cfg.workspace.original() {
+            Some(host) => {
+                writeln!(out, "Target: Live Mode — Original Workspace · {host:?}")?;
+                if changed {
+                    writeln!(out, "Reopen the replaced folder before continuing.")?;
+                }
+            }
+            None => writeln!(out, "Target: private Draft {:?}", cfg.name)?,
+        }
+        if let Some(path) = path {
+            writeln!(out, "Path: {path:?}")?;
+        }
+        Ok(())
+    };
     if !changed {
-        return Ok(());
+        let mut out = std::io::stdout().lock();
+        return describe(&mut out).and_then(|()| out.flush()).map_err(|_| {
+            Error::Refused(
+                "Already matches the checkpoint. No changes or new restore receipt. Output failed."
+                    .into(),
+            )
+        });
     }
+
+    let operation = if undo { "Undo" } else { "Restore" };
+    let target = if cfg.workspace.original().is_some() {
+        "Live original. Reopen the replaced folder before continuing."
+    } else {
+        "private Draft."
+    };
+    let missing = |reason: &str| {
+        Error::Refused(format!(
+            "{operation} committed to {target} {reason}. Do not repeat the confirmation. Check bay checkpoint receipts --id {}",
+            cfg.id
+        ))
+    };
 
     // The stopped workspace lock is still held. Only a changed tree appends
     // a receipt, and receipts() returns the newest first, including for Undo.
-    let receipts = bay_history::receipts(ws).map_err(|e| {
-        Error::Refused(format!(
-            "Files changed but the receipt could not be read: {e}. Check bay checkpoint receipts --id {}",
-            cfg.id
-        ))
-    })?;
-    let receipt = receipts.first().filter(|r| {
-        r.history_id == plan.history_id
-            && r.before_sha256 == plan.before_sha256
-            && r.after_sha256 == plan.after_sha256
-    }).ok_or_else(|| Error::Refused(format!(
-        "Files changed but the latest receipt does not match. Check bay checkpoint receipts --id {}",
-        cfg.id
-    )))?;
-    println!("Receipt: {}", receipt.id);
-    println!(
-        "Preview Undo: bay restore --undo {} -n --id {}",
-        receipt.id, cfg.id
-    );
-    Ok(())
+    let receipts =
+        bay_history::receipts(ws).map_err(|e| missing(&format!("Receipt unavailable: {e}")))?;
+    let receipt = receipts
+        .first()
+        .filter(|r| {
+            r.history_id == plan.history_id
+                && r.before_sha256 == plan.before_sha256
+                && r.after_sha256 == plan.after_sha256
+        })
+        .ok_or_else(|| missing("The latest receipt does not match"))?;
+    let mut out = std::io::stdout().lock();
+    describe(&mut out)
+        .and_then(|()| writeln!(out, "Receipt: {}", receipt.id))
+        .and_then(|()| writeln!(out, "Preview Undo: bay restore --undo {} -n --id {}", receipt.id, cfg.id))
+        .and_then(|()| out.flush())
+        .map_err(|_| {
+            Error::Refused(format!(
+                "{operation} committed to {target} Output failed. Do not repeat the confirmation. Receipt: {}. Preview Undo: bay restore --undo {} -n --id {}",
+                receipt.id, receipt.id, cfg.id
+            ))
+        })
 }
 
 fn restore(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {

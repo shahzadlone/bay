@@ -7542,6 +7542,84 @@ fn held_exchanges_preserve_recovery_markers_and_inspection() {
 }
 
 #[test]
+fn lost_restore_output_identifies_the_committed_tree_and_reversible_receipt() {
+    for live in [false, true] {
+        let f = Fixture::new();
+        let (id, project) = if live {
+            for path in [f._dir.path(), &f.src] {
+                fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+            }
+            (
+                f.ok(&[
+                    "enroll",
+                    "live",
+                    "--from",
+                    ".",
+                    "--quiesced",
+                    "--live",
+                    "--yes",
+                ]),
+                f.src.clone(),
+            )
+        } else {
+            let ws = f.enroll();
+            (
+                ws.file_name().unwrap().to_str().unwrap().to_owned(),
+                ws.join("project"),
+            )
+        };
+        let lose = |args: &[&str]| {
+            let plan = f.json(&[args, &["-n"]].concat());
+            let result = Command::new(env!("CARGO_BIN_EXE_bay"))
+                .env_clear()
+                .env("BAY_HOME", &f.root)
+                .current_dir(&f.src)
+                .args(args)
+                .args(["--confirm", plan["plan_id"].as_str().unwrap()])
+                .stdout(fs::File::options().write(true).open("/dev/full").unwrap())
+                .output()
+                .unwrap();
+            let error = String::from_utf8(result.stderr).unwrap();
+            assert_eq!(result.status.code(), Some(1), "{error}");
+            error
+        };
+        let file = project.join("hello");
+        fs::write(&file, "newer").unwrap();
+        let restore = ["restore", "origin", "--path", "hello"];
+        let error = lose(&restore);
+        assert_eq!(read(&file), "original");
+        let records = || f.json(&["checkpoint", "receipts"]);
+        let first = records();
+        let receipt = first[0]["id"].as_str().unwrap();
+        assert!(
+            error.contains(&format!("bay restore --undo {receipt} -n --id {id}")),
+            "{error}"
+        );
+        assert_eq!(error.contains("Reopen the replaced folder"), live);
+        let unchanged = lose(&restore);
+        assert!(
+            unchanged.contains("No changes or new restore receipt"),
+            "{unchanged}"
+        );
+        assert_eq!(records(), first);
+        let back = lose(&["restore", "--undo", receipt]);
+        assert_eq!(read(&file), "newer");
+        let latest = records();
+        let next = latest[0]["id"].as_str().unwrap();
+        assert_ne!(receipt, next);
+        assert!(
+            back.contains(&format!("bay restore --undo {next} -n --id {id}")),
+            "{back}"
+        );
+        assert_eq!(back.contains("Reopen the replaced folder"), live);
+        assert_eq!(
+            f.json(&["restore", "--undo", next, "-n", "--id", &id])["undo"],
+            next
+        );
+    }
+}
+
+#[test]
 fn lost_apply_receipt_never_replays_or_promotes_unreviewed_edits() {
     for changed in [false, true] {
         lost_receipt(changed);
