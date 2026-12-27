@@ -41,6 +41,8 @@ struct Options {
     #[arg(long, requires = "install")]
     artifacts: Option<PathBuf>,
     #[arg(long, requires = "install")]
+    manifest_sha256: Option<String>,
+    #[arg(long, requires = "install")]
     remove: Option<String>,
     #[arg(short = 'n', long, conflicts_with = "confirm")]
     dry_run: bool,
@@ -178,7 +180,7 @@ pub(crate) fn run(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
         return bundle(ws, cfg, &old, &out, opt.confirm.as_deref());
     }
     let next = match (&opt.install, &opt.replace, &opt.sha256) {
-        (Some(path), _, _) => toml::from_str(&store::read(path)?)?,
+        (Some(path), _, _) => read_recipe(path, opt.manifest_sha256.as_deref())?,
         (_, Some(name), Some(pin)) => replacement(&old, name, pin)?,
         _ => {
             require!(
@@ -229,10 +231,10 @@ pub(crate) fn run(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
         "recipe"
     };
     let prior = installation(ws)?;
-    let plan = actions::review_id(cfg, operation, (&old, &next, &prior))?;
+    let plan = actions::review_id(cfg, operation, (&old, &next, &prior, &opt.manifest_sha256))?;
     let Some(approval) = opt.confirm else {
         return actions::output(
-            &serde_json::json!({"plan_id":plan,"installed":old,"proposed":next,"remove":opt.remove,"replace":opt.replace,"effect":"Replace staged binaries. Check custom commands for dependencies. No change to startup, network or credentials."}),
+            &serde_json::json!({"plan_id":plan,"installed":old,"proposed":next,"remove":opt.remove,"replace":opt.replace,"manifest_sha256":opt.manifest_sha256,"effect":"Replace staged binaries. Check custom commands for dependencies. No change to startup, network or credentials."}),
         );
     };
     require!(approval == plan, "recipe review expired");
@@ -290,6 +292,17 @@ pub(crate) fn run(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
     actions::output(&next)
 }
 
+fn read_recipe(path: &Path, expected: Option<&str>) -> Result<Recipe> {
+    let text = store::read(path)?;
+    if let Some(expected) = expected {
+        require!(
+            bay_core::valid_digest(expected) && manifest_pin(&text) == expected,
+            "tool manifest pin mismatch"
+        );
+    }
+    Ok(toml::from_str(&text)?)
+}
+
 fn manifest_pin(text: &str) -> String {
     format!("{:x}", Sha256::digest(text.as_bytes()))
 }
@@ -310,12 +323,7 @@ pub(crate) fn verify_bundle(dir: &Path, expected: &str) -> Result<()> {
     let directory = stamp(dir)?;
     let manifest = dir.join("tools.toml");
     let original = stamp(&manifest)?;
-    let text = store::read(&manifest)?;
-    require!(
-        manifest_pin(&text) == expected,
-        "tool manifest pin mismatch"
-    );
-    let recipe: Recipe = toml::from_str(&text)?;
+    let recipe = read_recipe(&manifest, Some(expected))?;
     require!(
         recipe.version == 1
             && recipe.platform == "linux/amd64"

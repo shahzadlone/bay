@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**W2/R1 · Pinned tool installation (Partial).** Linux debug
+`a5eae85122c9bdc2df90de70275e6a3b4dd13dbe214c7e04239e1d101aca81d3`.
+`bay-cli --test draft recipe_bundle` refused both directions of approval
+reuse between pinned and unpinned installs. A whitespace-only manifest
+change after preview left the destination recipe unchanged. Restoring
+the exact approved bytes allowed installation into the other registry.
+The source pin must come from an independent trusted record.
+
+
 **W2/R1 · Registry-free bundle verification (Partial).** Linux debug
 `f77bd39db9c4c91315fba2fe5c727f58f16f5256f2ef0f381df51b26ffc596fe`.
 `bay-cli --test draft recipe_bundle` withheld the source registry and

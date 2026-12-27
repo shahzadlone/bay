@@ -5225,8 +5225,24 @@ fn recipe_bundle_rebuilds_without_original_store_and_checks_approval_and_destina
         "--artifacts",
         path,
     ];
+    let original_destination = other.ok(&["recipe"]);
+    let mut unchecked = install.clone();
+    let unchecked_plan = other.json(&unchecked);
+    install.extend(["--manifest-sha256", expected]);
     let install_plan = other.json(&install);
-    install.extend(["--confirm", install_plan["plan_id"].as_str().unwrap()]);
+    assert_eq!(install_plan["manifest_sha256"], expected);
+    let mut wrong_review = install.clone();
+    wrong_review.extend(["--confirm", unchecked_plan["plan_id"].as_str().unwrap()]);
+    other.bad(&wrong_review);
+    let approval = ["--confirm", install_plan["plan_id"].as_str().unwrap()];
+    unchecked.extend(approval);
+    other.bad(&unchecked);
+    install.extend(approval);
+    let source = fs::read_to_string(&manifest).unwrap();
+    fs::write(&manifest, format!("{source}\n")).unwrap();
+    other.bad(&install);
+    assert_eq!(other.ok(&["recipe"]), original_destination);
+    fs::write(&manifest, source).unwrap();
     other.ok(&install);
     assert_eq!(other.ok(&["recipe"]), original);
     assert_eq!(

@@ -2135,8 +2135,10 @@ bay recipe --id demo --bundle "$disk/toolkit" -n
 bay recipe --id demo --bundle "$disk/toolkit" --confirm "$bundle_plan"
 # Use manifest_sha256 from the original review, kept separately from the bundle.
 bay tool verify --bundle "$disk/toolkit" --sha256 "$manifest_pin"
-bay recipe --id recovered --install "$disk/toolkit/tools.toml" --artifacts "$disk/toolkit" -n
-bay recipe --id recovered --install "$disk/toolkit/tools.toml" --artifacts "$disk/toolkit" --confirm "$install_plan"
+bay recipe --id recovered --install "$disk/toolkit/tools.toml" --artifacts "$disk/toolkit" \
+  --manifest-sha256 "$manifest_pin" -n
+bay recipe --id recovered --install "$disk/toolkit/tools.toml" --artifacts "$disk/toolkit" \
+  --manifest-sha256 "$manifest_pin" --confirm "$install_plan"
 ```
 
 `bay tool verify --bundle` needs no registry. It checks the exact manifest
@@ -2146,6 +2148,10 @@ Unexpected entries, missing or changed artifacts and links fail verification.
 This does not establish who made the bundle, approve installation or prove
 the tools will run on the destination. Keep the source pin independently;
 a digest supplied by the same untrusted copy is not a trust anchor.
+Use `--manifest-sha256` on both installation commands. Bay checks the
+exact bytes it parses on each invocation. Omitting that flag cannot reuse
+a pinned approval. Installation verifies the named artifacts, not other
+files in the directory. Repeat bundle verification to check for extras.
 
 **Upgrade one tool.** Stop the Bay. Keep a verified offline bundle of the
 old tools for rollback. Obtain the new executable's SHA-256 from a trusted

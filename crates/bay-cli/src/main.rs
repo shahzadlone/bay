@@ -192,7 +192,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay remap DIR|--clear [-n | --confirm PLAN]  change or remove only the Draft shortcut
   bay default --id DRAFT|--clear {-n | --confirm PLAN}   choose only for opening here
   bay manifest                           inspect stopped portable Draft
-  bay recipe [--install FILE --artifacts DIR {-n | --confirm PLAN}]
+  bay recipe [--install FILE --artifacts DIR [--manifest-sha256 PIN] {-n | --confirm PLAN}]
   bay recipe --bundle NEW_DIRECTORY {-n | --confirm PLAN}
   bay recipe --replace TOOL --from FILE --sha256 PIN {-n | --confirm PLAN}
   bay tool list | tool verify [--all] | tool prune SHA256 {-n | --confirm PLAN}
