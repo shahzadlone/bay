@@ -428,15 +428,20 @@ fn keeps_entry(entry: &config::Entry, target: &str) -> bool {
         && (target != "fullvm" || entry.cwd == "project:/")
 }
 
-pub(crate) fn guidance(active: &Config, candidate: &Config) -> serde_json::Value {
+pub(crate) fn guidance(active: &Config, candidate: &Config) -> Result<serde_json::Value> {
     let target = &candidate.barrier;
     let args = target.migration_args();
-    serde_json::json!({
+    let losses = args
+        .as_ref()
+        .map(|_| removed(&active.barrier.kind, &target.kind))
+        .transpose()?;
+    Ok(serde_json::json!({
         "target_args": args,
+        "removed": losses,
         "needs_draft": active.workspace.original().is_some(),
         "local_edits": active.digest != candidate.digest,
         "needs_entry_override": args.is_some().then(|| !keeps_entry(&active.entry, &target.kind)),
-    })
+    }))
 }
 
 fn prepare_entry(updated: &mut Config, prefs: &mut toml::Table, opt: &Options) -> Result<()> {

@@ -274,6 +274,7 @@ max_ttl_seconds=300
             prefs.write_text(head + '\n[barrier]\n' + proposal + '\n' + boundary + tail)
             hint = json.loads(run(bay, 'config', 'explain', 'barrier', '--id', member))['migration']
             assert hint == dict(target_args=expected, needs_draft=member == live,
+                                removed=['image_toolchain'] if member == container else [],
                                 local_edits=True, needs_entry_override=member == nested)
         finally:
             prefs.write_bytes(approved)
@@ -287,7 +288,7 @@ max_ttl_seconds=300
         explanation = json.loads(run(bay, 'config', 'explain', 'barrier', '--id', source))
         hint = explanation['migration']
         assert hint == dict(target_args=['--barrier', 'container', '--oci', digest],
-                            needs_draft=False, local_edits=False, needs_entry_override=True)
+                            removed=[], needs_draft=False, local_edits=False, needs_entry_override=True)
         assert 'private-arg' not in str(explanation)
         assert 'migration' not in json.loads(run(bay, 'config', 'explain', 'entry', '--id', source))
         prefs = custom / 'bay.toml'

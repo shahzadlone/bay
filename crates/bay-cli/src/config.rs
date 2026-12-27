@@ -1134,7 +1134,7 @@ fn explain_section(
         "without_override":inherited,
     });
     if migration_required && section == "barrier" {
-        report["migration"] = crate::migration::guidance(active, &candidate);
+        report["migration"] = crate::migration::guidance(active, &candidate)?;
     }
     Ok(report)
 }

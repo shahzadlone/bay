@@ -1208,7 +1208,11 @@ by Refresh. Inspection does not verify the proposed image.
 For a changed barrier, `bay config explain barrier` also shows
 `migration.target_args`, for example `["--barrier","process"]`. Use
 these arguments with `bay migrate --id UUID --key KEY --out NEW_BACKUP -n`.
-A null target means the provider or digest format is unsupported. Check
+`migration.removed` names protections the switch would drop, even before
+you install the target image. For example, gVisor → Process drops
+`userspace_kernel` and `image_toolchain`. An empty array means no listed
+loss, not that the new image is trusted. An unsupported provider or
+digest format gives `null` for both `target_args` and `removed`. Check
 `needs_draft` before leaving Live and `local_edits` before replacing
 any preferences. `needs_entry_override: true` means the **approved**
 startup cannot carry over; add `--entry shell` or `--entry none` to both
