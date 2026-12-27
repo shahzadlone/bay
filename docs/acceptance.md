@@ -6,6 +6,8 @@
 
 ## Development checks outside the frozen kit
 
+**X4 · Worker reservation loss (Partial).** Linux lab `60c8de24679b47f8834dc5c8fc9e5d4a59c4c9187d42c1d7a328cddd4269a5c9`. Eight placement tests, build, Clippy and Dylint passed. Reopening a reserved slot in either epoch did not renew the start deadline. A delayed durable start left an interrupted job without a grade. These are local journal checks, not guest reboot or physical-device evidence.
+
 **D2/W3 · Checkpoint input references (Partial).** Linux debug `1dd8281853f6a776526a7f70fbf4697e6283d3ae08f4d919c591fe174114fba1`. Native age fixtures verified missing-record reporting without blocking checkpoint verification. Paired capture showed both selected IDs in a 128×42 History terminal and rejected host-only selection. Chunked and whole-file histories accepted 32 references, refused 33, rejected a downgraded index and retained the version 7 fence through Reset. This covers explicit selection, not automatic input association or portable key custody.
 
 **D3/W3 · Absolute account cutoff (Partial).** Linux debug `ca17fbfd46a9b94488779937065996ac69aaf09a0b690cc42f5fb5516a615e0e`. A disposable running Process lost route eligibility as time elapsed without a binding edit. A second preview could not be confirmed after expiry; withdrawal remained possible. A changed-tree WIP tick paused without a send reservation once the unchanged account could no longer cover 120 seconds. Broker tests checked equality and one nanosecond short; `rust-wip-publish.py` exercised both Git object formats against private loopback. No provider subscription or automatic renewal tested.

@@ -14,6 +14,7 @@ use crate::{CASES, Error, Grade, Job, LEASE, Lease, MAX_FRAME, Reply, Request, R
 #[derive(Clone, Copy, Serialize, Deserialize)]
 enum State {
     Free(u8),
+    Reserved(Lease),
     Running(Lease),
     Ready(Grade),
     Revoked,
@@ -26,7 +27,7 @@ impl State {
             // Free(1) exists only in memory. A stored free slot always
             // follows retirement, and Free(3) is permanently exhausted.
             Self::Free(next) => (2..=3).contains(&next),
-            Self::Running(lease) => issued(lease),
+            Self::Reserved(lease) | Self::Running(lease) => issued(lease),
             Self::Ready(grade) => {
                 issued(grade.lease)
                     && grade.passed == CASES.map(|(number, estimate)| number.isqrt() == estimate)
@@ -91,33 +92,44 @@ impl<'a> Slot<'a> {
         // The exclusive slot is the entire worker capacity. A lost process
         // loses permission to start, never an already-running epoch.
         if available_kib < 32 * 1024 {
-            if self.reserved_until.is_some() {
-                self.reserved_until = Some(now);
-            }
+            self.reserved_until = None;
             return Ok(Reply::Denied);
         }
         if reserve {
-            self.reserved_until.get_or_insert(now + LEASE);
-            return Ok(if self.reserved_until.is_some_and(|end| now < end) {
-                Reply::Reserved(lease)
-            } else {
-                Reply::Denied
-            });
+            if matches!(self.state, State::Free(_)) {
+                // Journal consumption before acknowledging. The local clock
+                // deadline deliberately cannot be reconstructed on restart.
+                self.store(State::Reserved(lease))?;
+                self.reserved_until = Some(now + LEASE);
+            }
+            return Ok(
+                if self
+                    .reserved_until
+                    .is_some_and(|end| now < end && Instant::now() < end)
+                {
+                    Reply::Reserved(lease)
+                } else {
+                    Reply::Denied
+                },
+            );
         }
         if self.reserved_until.is_none_or(|end| now >= end) {
             return Ok(Reply::Denied);
         }
-        self.reserved_until = None;
-        self.assign(lease)
+        let until = self.reserved_until.take().ok_or(Error::Protocol)?;
+        self.store(State::Running(lease))?;
+        self.assign(lease, until)
     }
 
-    fn assign(&mut self, lease: Lease) -> Result<Reply> {
-        let start = Instant::now();
-        self.store(State::Running(lease))?;
+    fn assign(&mut self, lease: Lease, until: Instant) -> Result<Reply> {
+        // The journal sync itself can consume the remaining reservation.
+        if Instant::now() >= until {
+            return Ok(Reply::Interrupted(lease));
+        }
         // No peer-supplied input or subprocess. Check integer square-root
         // predictions against a fixed data set, including one bad prediction.
         let passed = CASES.map(|(number, estimate)| number.isqrt() == estimate);
-        if start.elapsed() >= LEASE {
+        if Instant::now() >= until {
             return Ok(Reply::Interrupted(lease));
         }
         let grade = Grade { lease, passed };
@@ -133,7 +145,7 @@ impl<'a> Slot<'a> {
                 self.store(Revoked)?;
                 Ok(Reply::Revoked)
             }
-            (Free(next), Reserve(lease) | Assign(lease))
+            (Free(next) | Reserved(Lease { epoch: next, .. }), Reserve(lease) | Assign(lease))
                 if lease.job == self.job && lease.epoch == next && next <= 2 =>
             {
                 let info = std::fs::read_to_string("/proc/meminfo")?;
@@ -163,7 +175,10 @@ impl<'a> Slot<'a> {
                 Ok(Reply::Cached(grade))
             }
             (Running(lease), Inspect(id) | Assign(id)) if lease == id => Ok(Reply::Interrupted(id)),
-            (Running(lease) | Ready(Grade { lease, .. }), Retire(id)) if lease == id => {
+            (Reserved(lease) | Running(lease) | Ready(Grade { lease, .. }), Retire(id))
+                if lease == id =>
+            {
+                self.reserved_until = None;
                 self.store(Free(lease.epoch + 1))?;
                 Ok(Reply::Retired(lease))
             }
@@ -266,7 +281,7 @@ mod tests {
             slot.admit(lease, false, now + LEASE, plenty).unwrap(),
             Reply::Denied
         );
-        assert!(!dir.path().join("slot").exists());
+        assert!(matches!(slot.state,State::Reserved(saved) if saved==lease));
         assert_eq!(
             slot.handle(Request::Retire(lease)).unwrap(),
             Reply::Retired(lease)
@@ -279,6 +294,52 @@ mod tests {
         assert_eq!(slot.admit(next, false, now, 1).unwrap(), Reply::Denied);
         assert_eq!(slot.admit(next, true, now, plenty).unwrap(), Reply::Denied);
         assert_eq!(slot.admit(next, false, now, plenty).unwrap(), Reply::Denied);
+    }
+
+    #[test]
+    fn restart_never_renews_a_reservation_in_either_epoch() {
+        let dir = tempfile::tempdir().unwrap();
+        let job = [6; 32];
+        let mut slot = Slot::open(dir.path(), job, false).unwrap();
+        for epoch in 1..=2 {
+            let lease = Lease { job, epoch };
+            assert_eq!(
+                slot.handle(Request::Reserve(lease)).unwrap(),
+                Reply::Reserved(lease)
+            );
+            drop(slot);
+            assert!(Slot::open(dir.path(), job, false).is_err());
+            slot = Slot::open(dir.path(), job, true).unwrap();
+            for request in [Request::Reserve(lease), Request::Assign(lease)] {
+                assert_eq!(slot.handle(request).unwrap(), Reply::Denied);
+            }
+            assert_eq!(
+                slot.handle(Request::Retire(lease)).unwrap(),
+                Reply::Retired(lease)
+            );
+        }
+    }
+
+    #[test]
+    fn durable_start_after_deadline_never_publishes_a_result() {
+        let dir = tempfile::tempdir().unwrap();
+        let lease = Lease {
+            job: [5; 32],
+            epoch: 1,
+        };
+        let mut slot = Slot::open(dir.path(), lease.job, false).unwrap();
+        let deadline = Instant::now();
+        slot.store(State::Running(lease)).unwrap();
+        assert_eq!(
+            slot.assign(lease, deadline).unwrap(),
+            Reply::Interrupted(lease)
+        );
+        drop(slot);
+        let mut slot = Slot::open(dir.path(), lease.job, true).unwrap();
+        assert_eq!(
+            slot.handle(Request::Inspect(lease)).unwrap(),
+            Reply::Interrupted(lease)
+        );
     }
 
     #[test]

@@ -3780,6 +3780,12 @@ One guest offers a fixed arithmetic grade to the other over mutually pinned PINC
 
 The one worker slot requires a reservation for the exact pinned job and epoch. Reserving and starting both check guest `MemAvailable` (minimum 32 MiB for this fixed task). A duplicate reservation cannot extend the two-second start window. An expired reservation cannot start work, and a lost reply does not free a running slot. This checks guest headroom, not a physical RAM allocation guarantee; host admission remains separate.
 
+The worker records the reservation before acknowledging it. A restart
+loses the local deadline, not the claim on the slot. Repeating Reserve or
+Assign cannot reopen that epoch. The coordinator must retire it explicitly.
+If recording the start takes the rest of the lease, the worker reports
+interruption without producing a grade.
+
 A restarted worker checks the saved job, epoch and fixed result before returning a cached answer. The first free slot exists only in memory; a persisted free slot must reflect an explicit retirement. Corrupt records do not reset the worker. Both sides limit local evidence to 512 bytes and require a private, single-link regular file. These checks reject impossible records, not a rollback to an older valid record.
 
 Both journals are on disposable guest filesystems. The supervisors, PINC sessions and running kernels survive. Before enabling placement on real machines, use two independently administered devices with separate disks and verified identities. Test simultaneous disconnection, cold restart on both sides, late and conflicting receipts, lost acknowledgements, withdrawal and retirement of the original writer. Require recovery of one authorized decision without making two writable copies. A copy of a VM on the same host cannot demonstrate independent power loss or device custody.
