@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**W2/W4 · Partial tool inventory (Partial).** Debug
+`6002964d0753927bf5811c3243f9c57b21241c0800ebd8ea82f2849f935e4b45`.
+In `scripts/rust-palette.py` `tool_review`, a missing shared executable,
+standalone ELF and invalid descriptor were distinguishable together.
+Wrong replacement bytes showed an unverified expected hash. Returning
+the original recovered verified status without starting the Bay.
+No provenance or publisher verification.
+
 **W4 · Structured Git readings (Partial).** Debug
 `097a5ffd045206d54b9f6613f3a75974bcb9716581789ebe3febc77ac6dc3cbd`.
 Local tracked GitHub fixture, initially clean and one commit ahead, then

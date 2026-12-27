@@ -2182,6 +2182,14 @@ the full digests with your trusted records. This view does not inspect
 system tools or tools inside a guest image. Lowercase **v** still cycles
 the barrier filter; **V** inside History checks fork ancestry instead.
 
+Each shared tool shows its **expected** digest, even if the object is
+missing or unverified. A standalone executable has a measured hash, not
+a shared pin. A bad descriptor has no trustworthy digest; Bay still
+checks the other known slots. Unknown filenames or an unsafe tool directory
+block the inventory. For a missing shared object, compare the digest with
+your backup before reviewing `bay tool restore`. Never interpret a partial
+report as an installable recipe.
+
 **Upgrade one tool.** Stop the Bay. Keep a verified offline bundle of the
 old tools for rollback. Obtain the new executable's SHA-256 from a trusted
 source. For a tool already staged in this Bay, you need only the replacement

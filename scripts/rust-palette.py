@@ -1711,6 +1711,28 @@ def tool_review(bay, base, env, run, ids):
         ui.step(None, b'| q > ')
         frame = ui.step(b'tools' + ENTER, ident, digest, b'| q > ')
         assert ESC not in frame and str(base).encode() not in frame
+        obj = Path(env['BAY_HOME']) / 'tool-store' / digest.decode()
+        other = Path('/usr/bin/false')
+        other_digest = hashlib.sha256(other.read_bytes()).hexdigest().encode()
+        saved = ws / 'saved-object'
+        obj.rename(saved)
+        try:
+            shutil.copyfile(other, tools / 'pi')
+            (tools / 'pi').chmod(0o500)
+            (tools / 'gents').symlink_to(ws / 'private-name')
+            frame = ui.step(b'tools' + ENTER, 'omp · shared missing · expected SHA-256'.encode(),
+                            digest, b'standalone hash', other_digest, b'invalid or unreadable',
+                            b'Incomplete', b'| q > ')
+            assert b'private-name' not in frame and b'--replace' not in frame
+            shutil.copyfile(other, obj)
+            obj.chmod(0o500)
+            ui.step(b'tools' + ENTER, 'shared unverified · expected SHA-256'.encode(),
+                    digest, b'Incomplete', b'| q > ')
+        finally:
+            (tools / 'pi').unlink(missing_ok=True)
+            (tools / 'gents').unlink(missing_ok=True)
+            saved.replace(obj)
+        ui.step(b'tools' + ENTER, b'shared verified', digest, b'| q > ')
         ui.step(b'/' + ids[0] + ENTER, b'| q > ')
         ui.step(b'tools' + ENTER, b'No staged executables', b'| q > ')
     finally:

@@ -187,6 +187,85 @@ pub(crate) fn run(root: &Path, owner: &str, args: &[String]) -> Result<()> {
     actions::output(&json!({"removed":pin,"bytes":meta.len()}))
 }
 
+fn object_state(objects: &Path, store: &Result<bool>, digest: &str) -> &'static str {
+    match store {
+        Err(_) => "unverified",
+        Ok(false) => "missing",
+        Ok(true)
+            if objects
+                .join(digest)
+                .symlink_metadata()
+                .is_err_and(|error| error.kind() == ErrorKind::NotFound) =>
+        {
+            "missing"
+        }
+        Ok(true) if bay_sandbox::tools::verify_object(objects, digest).is_ok() => "verified",
+        Ok(true) => "unverified",
+    }
+}
+
+// The caller holds the selected workspace stopped. Don't walk sibling Bays or
+// use a partial diagnostic report as a recipe for installing or starting tools.
+pub(super) fn staged_summary(root: &Path, ws: &Path, summary: &mut String) -> Result<()> {
+    use bay_sandbox::tools;
+    use std::fmt::Write;
+    let dir = ws.join("tools");
+    let mut slots = BTreeMap::new();
+    if present(&dir)? {
+        for item in fs::read_dir(&dir)? {
+            let name = item?.file_name();
+            let slot = tools::NAMES
+                .into_iter()
+                .find(|&s| name == s)
+                .ok_or_else(|| Error::Refused("unknown tool slot".into()))?;
+            slots.insert(slot, tools::declared_digest(ws, slot));
+        }
+    }
+    if slots.is_empty() {
+        summary.push_str("\nNo staged executables. System tools not inspected.");
+        return Ok(());
+    }
+    let objects = root.join("tool-store");
+    let store = present(&objects);
+    let mut checked = BTreeMap::new();
+    let mut complete = true;
+    summary.push_str("\nLocal SHA-256 · no execution or publisher check");
+    for (&name, pin) in &slots {
+        match pin {
+            Ok(Some(digest)) => {
+                let state = *checked
+                    .entry(digest)
+                    .or_insert_with(|| object_state(&objects, &store, digest));
+                complete &= state == "verified";
+                write!(
+                    summary,
+                    "\n{name} · shared {state} · expected SHA-256\n{digest}"
+                )
+                .unwrap();
+            }
+            Ok(None) => match tools::installed_digest(ws, name) {
+                Ok(Some(digest)) => {
+                    write!(summary, "\n{name} · standalone hash\n{digest}").unwrap()
+                }
+                _ => {
+                    complete = false;
+                    write!(summary, "\n{name} · standalone unverified").unwrap();
+                }
+            },
+            Err(_) => {
+                complete = false;
+                write!(summary, "\n{name} · invalid or unreadable descriptor").unwrap();
+            }
+        }
+    }
+    summary.push_str(if complete {
+        "\nUse bay recipe --replace for a reviewed upgrade."
+    } else {
+        "\nIncomplete. Check bay tool verify. Only missing shared objects can use bay tool restore."
+    });
+    Ok(())
+}
+
 fn verify(root: &Path, all: bool) -> Result<()> {
     let _registry = store::lock(root)?;
     let mut inventory = Inventory::scan(root, true)?;
@@ -211,20 +290,7 @@ fn verify(root: &Path, all: bool) -> Result<()> {
     }
     for (digest, mut pins) in inventory.pins {
         pins.sort_unstable();
-        let state = match &store {
-            Err(_) => "unverified",
-            Ok(false) => "missing",
-            Ok(true)
-                if objects
-                    .join(&digest)
-                    .symlink_metadata()
-                    .is_err_and(|error| error.kind() == ErrorKind::NotFound) =>
-            {
-                "missing"
-            }
-            Ok(true) if bay_sandbox::tools::verify_object(&objects, &digest).is_ok() => "verified",
-            Ok(true) => "unverified",
-        };
+        let state = object_state(&objects, &store, &digest);
         complete &= state == "verified";
         rows.insert(digest, json!({"state":state,"pins":pins}));
     }

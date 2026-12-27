@@ -569,7 +569,6 @@ fn wip(root: &Path, row: &Value) -> Result<String> {
 }
 
 fn tools(root: &Path, row: &Value) -> Result<String> {
-    use std::fmt::Write as _;
     let ws = root.join("workspaces").join(text(row, "id"));
     let _guard = runtime::inspect_stopped(&ws).map_err(|_| {
         crate::Error::Refused("Stop the workspace and finish pending recovery first".into())
@@ -581,20 +580,11 @@ fn tools(root: &Path, row: &Value) -> Result<String> {
         summary.push_str("\nGuest tools belong to the image. Not inspected.");
         return Ok(summary);
     }
-    let recipe = crate::recipe::current(&ws, &cfg).map_err(|_| {
+    crate::tools::staged_summary(root, &ws, &mut summary).map_err(|_| {
         crate::Error::Refused(
             "Cannot verify staged tools. Check bay tool verify and bay recipe.".into(),
         )
     })?;
-    if recipe.tools.is_empty() {
-        summary.push_str("\nNo staged executables. System tools not inspected.");
-    } else {
-        summary.push_str("\nLocal SHA-256 · no execution or publisher check");
-        for (name, digest) in recipe.tools {
-            write!(summary, "\n{name}\n{digest}").unwrap();
-        }
-        summary.push_str("\nUse bay recipe --replace for a reviewed upgrade.");
-    }
     Ok(summary)
 }
 
