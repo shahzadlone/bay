@@ -184,6 +184,26 @@ fn pinned_transfer_rejects_changed_or_missing_receipt_and_preserves_publication(
 }
 
 #[test]
+fn cancellation_preview_counts_damaged_bytes_but_verifies_publication() -> Result<()> {
+    let f = Fixture::new(MIB + 1)?;
+    let pause = f.copy(None, "1")?;
+    let id = pause["transfer_id"].as_str().unwrap();
+    let args = ["--resume", id, "--cancel", "--dry-run"];
+    let path = f.stage(id).join("payload");
+    let tail = b"damaged";
+    fs::write(&path, tail)?;
+    assert_eq!(f.options(&args)?["staged_bytes"], tail.len());
+    assert_eq!(fs::read(&path)?, tail);
+    let complete = f.options(&["--resume", id, "--repair"])?;
+    assert_eq!(complete["phase"], "complete");
+    assert_eq!(f.options(&args)?, f.inspect(id)?);
+    fs::write(&f.out, tail)?;
+    assert!(f.options(&args).is_err());
+    assert_eq!(fs::read(&f.out)?, tail);
+    Ok(())
+}
+
+#[test]
 fn cancellation_is_terminal_even_across_a_cut_before_space_reclamation() -> Result<()> {
     for cut in [false, true] {
         let f = Fixture::new(MIB + 1)?;
@@ -223,11 +243,25 @@ fn cancellation_is_terminal_even_across_a_cut_before_space_reclamation() -> Resu
             assert_eq!(f.copy(Some(id), "1")?["phase"], "cancelling");
             assert_eq!(retired.metadata()?.len(), MIB as u64);
         }
+        let preview = [&cancel[..], &["-n"]].concat();
+        let name = if cut { &retired } else { &payload };
+        let before = fs::read(name)?;
+        let report = f.options(&preview)?;
+        assert_eq!(report["phase"], "cancel_preview");
+        assert_eq!(report["already_retired"], cut);
+        assert_eq!(report["staged_bytes"], MIB);
+        assert_eq!(report["allocated_bytes"], name.metadata()?.blocks() * 512);
+        assert_eq!(fs::read(name)?, before);
+        assert_eq!(retired.exists(), cut);
+        assert!(!f.out.exists());
         let receipt = f.options(&cancel)?;
         assert_eq!(receipt["phase"], "cancelled");
         assert_eq!(receipt["missing_bytes"], started["total_bytes"]);
         assert_eq!(retired.metadata()?.len(), 0);
         assert_eq!(f.options(&cancel)?, receipt);
+        let done = f.options(&preview)?;
+        assert_eq!(done["staged_bytes"], 0);
+        assert_eq!(done["already_retired"], true);
         assert_eq!(f.options(&["--begin", id])?, receipt);
         assert_eq!(f.copy(Some(id), "1")?, receipt);
         assert!(!f.out.exists());

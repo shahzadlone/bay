@@ -32,7 +32,7 @@ pub(super) struct Args {
     #[arg(long)]
     sha256: Option<String>,
     /// Preview a new copy or an existing Resume without writing or publishing.
-    #[arg(short = 'n', long, conflicts_with_all = ["begin", "cancel", "inspect"])]
+    #[arg(short = 'n', long, conflicts_with_all = ["begin", "inspect"])]
     dry_run: bool,
     /// Retire this unpublished copy and release its payload space.
     #[arg(long, requires = "resume", conflicts_with_all = ["inspect","repair","max_chunks","bytes_per_second"])]
@@ -757,6 +757,14 @@ impl Stage {
 #[serde(untagged)]
 pub(super) enum Outcome {
     Progress(Progress),
+    CancelPreview {
+        phase: &'static str,
+        transfer_id: Uuid,
+        total_bytes: u64,
+        staged_bytes: u64,
+        allocated_bytes: u64,
+        already_retired: bool,
+    },
     RepairPreview {
         phase: &'static str,
         transfer_id: Uuid,
@@ -842,6 +850,33 @@ fn preview_repair(
 
 fn preview_resume(plan: &Plan<'_>, args: &Args, key: &[u8; 32]) -> Result<Outcome> {
     let mut stage = Stage::resume(plan, key, true)?;
+    // Never route a cancellation preview through retire: an interrupted
+    // retirement may still own all its bytes, even after the rename.
+    if args.cancel {
+        if stage.published {
+            return stage.observe(plan, args, key).map(Outcome::Progress);
+        }
+        // An earlier Cancel may have exited just after rename or truncate.
+        // Acknowledge only durable retirement and durable payload length.
+        if stage.cancelled {
+            stage.dir.sync_all()?;
+        }
+        stage.payload.sync_all()?;
+        let before = stage.payload.metadata()?;
+        stage.recheck(plan, args, key)?;
+        stage.check_name(&before, plan)?;
+        if !stage.cancelled {
+            plan.out.require_new()?;
+        }
+        return Ok(Outcome::CancelPreview {
+            phase: "cancel_preview",
+            transfer_id: plan.id,
+            total_bytes: plan.size,
+            staged_bytes: before.len(),
+            allocated_bytes: before.blocks().checked_mul(512).ok_or(Error::Output)?,
+            already_retired: stage.cancelled,
+        });
+    }
     if stage.cancelled {
         return stage.retire(plan, args, key).map(Outcome::Progress);
     }

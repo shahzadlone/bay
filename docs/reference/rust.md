@@ -1671,12 +1671,23 @@ When you have a separately retained backup receipt, include `--sha256` **from th
 
 ```sh
 bay transfer --key "$lab/key" --out "$lab/copy.bay" --sha256 "$backup_sha256" --max-chunks 1 "$lab/demo.bay"
+bay transfer --key "$lab/key" --out "$lab/copy.bay" --sha256 "$backup_sha256" --resume TRANSFER_ID --cancel -n "$lab/demo.bay"
 bay transfer --key "$lab/key" --out "$lab/copy.bay" --sha256 "$backup_sha256" --resume TRANSFER_ID --cancel "$lab/demo.bay"
 ```
 
 **Cancel** retires an unpublished copy and frees its staged ciphertext. Wait for an active invocation to pause or exit first. The source and published backups stay intact. Keep the small private journal: a repeated Begin or Resume reports `cancelled` rather than restarting. Use a new ID to start over. If interrupted after retirement but before space is released, `cancelling` means repeat `--cancel` with the same inputs. Neither state counts retired bytes as verified progress. After publication, Cancel verifies and reports `complete` instead. Cancellation does not revoke ownership or stop a workspace.
 
 Ordinary Resume refuses corrupt chunks. To explicitly replace bad **staging** bytes, repeat Resume with `--repair` instead of `--max-chunks` or `--inspect`. Bay authenticates the pinned manifest, verifies replacement chunks against it and completes the copy. It never repairs a published destination. `repaired_bytes` counts rewritten bytes within `copied_bytes`; `reused_tail_bytes` counts a matching torn prefix within `reused_bytes` only after the whole chunk verifies. Both fields are omitted when zero. A changed source or damaged manifest requires independent recovery.
+
+**Check what Cancel would discard.** `--resume ID --cancel -n` reports
+`cancel_preview` without retiring or truncating the staging file.
+`staged_bytes` includes damaged and partial bytes, not verified progress.
+`allocated_bytes` measures the file's allocated blocks, not guaranteed
+free space after cancellation. `already_retired: true` means the retirement
+rename happened; nonzero staged bytes still need cleanup. Preview waits
+for pending writes and retirement to sync before reporting. A published
+archive is verified instead. A damaged publication fails. As with Cancel,
+keep the original source, paths, key and any digest pin available.
 
 **Estimate a repair first.** Add `-n` to `--resume ID --repair` with
 the original paths and pin. `repair_preview` authenticates replacement
