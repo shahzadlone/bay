@@ -72,8 +72,36 @@ pub(crate) fn inspect(path: &Path) -> Result<(File, String)> {
         io::copy(&mut f.by_ref().take((512 << 20) + 1), &mut hash)? == meta.len(),
         "artifact changed"
     );
+    let after = f.metadata()?;
+    require!(
+        meta.ctime() == after.ctime()
+            && meta.ctime_nsec() == after.ctime_nsec()
+            && meta.len() == after.len(),
+        "artifact changed"
+    );
     f.rewind()?;
     Ok((f, format!("{:x}", hash.finalize())))
+}
+
+// All callers validate the slot and pin before constructing the input path.
+// Don't put private source paths or untrusted artifact bytes in diagnostics.
+pub(super) fn artifact(path: &Path, name: &str, pin: &str) -> Result<File> {
+    let (input, digest) = inspect(path).map_err(|e| artifact_error(name, pin, e))?;
+    require!(
+        digest == pin,
+        "artifact pin mismatch for {name}; expected SHA-256 {pin}"
+    );
+    Ok(input)
+}
+
+fn artifact_error(name: &str, pin: &str, error: crate::Error) -> crate::Error {
+    let reason = match error {
+        crate::Error::Io(err) if err.kind() == io::ErrorKind::NotFound => "missing artifact",
+        _ => "unsafe or unreadable artifact",
+    };
+    crate::Error::Refused(format!(
+        "{reason} for {name}; expected SHA-256 {pin}. Check the approved offline copy."
+    ))
 }
 
 pub(crate) fn current(ws: &Path, cfg: &Config) -> Result<Recipe> {
@@ -223,14 +251,17 @@ pub(crate) fn run(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
             "expected a SHA-256 artifact pin"
         );
         let input = if let Some(dir) = &opt.artifacts {
-            inspect(&dir.join(pin))?
+            artifact(&dir.join(pin), name, pin)?
         } else if opt.replace.as_ref() == Some(name) {
-            inspect(opt.from.as_deref().expect("clap requires --from"))?
+            artifact(
+                opt.from.as_deref().expect("clap requires --from"),
+                name,
+                pin,
+            )?
         } else {
             continue;
         };
-        require!(&input.1 == pin, "artifact pin mismatch");
-        inputs.push((name, input.0));
+        inputs.push((name, input));
     }
     let operation = if opt.replace.is_some() {
         "recipe-replace"
@@ -349,23 +380,23 @@ pub(crate) fn verify_bundle(dir: &Path, expected: &str) -> Result<()> {
     );
     let mut files = BTreeMap::new();
     let mut bytes = 0;
-    for pin in recipe.tools.values() {
+    for (name, pin) in &recipe.tools {
         if files.contains_key(pin) {
             continue;
         }
         let path = dir.join(pin);
-        let before = stamp(&path)?;
-        let (file, hash) = inspect(&path)?;
+        let before = stamp(&path).map_err(|e| artifact_error(name, pin, e))?;
+        let file = artifact(&path, name, pin)?;
         let meta = file.metadata()?;
         require!(
-            hash == *pin
+            before == (meta.dev(), meta.ino(), meta.ctime(), meta.ctime_nsec())
                 && meta.nlink() == 1
                 && meta.mode() & 0o077 == 0
                 && meta.uid() == rustix::process::getuid().as_raw(),
-            "unsafe or mismatched bundle artifact"
+            "unsafe bundle artifact for {name}; expected private single-link file {pin}"
         );
         bytes += meta.len();
-        files.insert(pin, before);
+        files.insert(pin, (name, before));
     }
     for entry in fs::read_dir(dir)? {
         let name = entry?.file_name();
@@ -374,10 +405,10 @@ pub(crate) fn verify_bundle(dir: &Path, expected: &str) -> Result<()> {
             "unexpected tool bundle entry"
         );
     }
-    for (pin, before) in &files {
+    for (pin, (name, before)) in &files {
         require!(
-            stamp(&dir.join(pin))? == *before,
-            "bundle artifact changed during verification"
+            stamp(&dir.join(pin)).map_err(|e| artifact_error(name, pin, e))? == *before,
+            "bundle artifact changed during verification for {name}; expected SHA-256 {pin}"
         );
     }
     require!(

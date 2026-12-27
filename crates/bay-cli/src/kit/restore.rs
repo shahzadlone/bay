@@ -50,15 +50,8 @@ impl Manifest {
         require!(!tools.is_empty(), "kit does not request host executables");
         store::private(dir)?;
         tools
-            .values()
-            .map(|pin| {
-                let (input, digest) = recipe::inspect(&dir.join(pin))?;
-                require!(
-                    *pin == digest,
-                    "kit executable does not match the approved digest"
-                );
-                Ok(input)
-            })
+            .iter()
+            .map(|(name, pin)| recipe::artifact(&dir.join(pin), name, pin))
             .collect()
     }
 }

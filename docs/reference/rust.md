@@ -2190,6 +2190,9 @@ Unexpected entries, missing or changed artifacts and links fail verification.
 This does not establish who made the bundle, approve installation or prove
 the tools will run on the destination. Keep the source pin independently;
 a digest supplied by the same untrusted copy is not a trust anchor.
+If an executable is missing, unreadable or mismatched, Bay identifies
+the tool and expected SHA-256. Replace the input from trusted storage,
+not by changing the manifest to match the file you found.
 Use `--manifest-sha256` on both installation commands. Bay checks the
 exact bytes it parses on each invocation. Omitting that flag cannot reuse
 a pinned approval. Installation verifies the named artifacts, not other

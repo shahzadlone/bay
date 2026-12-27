@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**W2/R1 · Offline input diagnostics (Partial).** Debug
+`c202ffb0c5dca0c94f4ba4aad4c553567a7d8f43fc1fc12292fc844d2c655c92`.
+The cold Git drill now checks the affected slot and expected digest
+on missing-artifact refusal. Removing the verified file under GDB
+immediately before the final bundle stamp check also exited 1 with the
+expected SHA-256, not success or a private path. Bundle tests covered
+linked and mismatched objects separately.
+
 **R1 · Cold Git and tool reconstruction (Partial).** Linux debug
 `5b87b94cf443788ab263e2acc27cfe56410dd698c2a75fbe91c7575ea2f900af`.
 With a private delegated cgroup, run:

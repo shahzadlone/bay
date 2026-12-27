@@ -115,7 +115,7 @@ def drill(bay, base, live):
     plan = preview(*install)
     obj = bundle / review['review']['recipe']['tools']['omp']
     obj.rename(disk / 'held')
-    confirm(install, plan, refuse='os error 2')
+    confirm(install, plan, refuse=f'missing artifact for omp; expected SHA-256 {obj.name}')
     assert not (ws / 'tools/omp').exists()
     (disk / 'held').rename(obj)
     confirm(install, preview(*install))

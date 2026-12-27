@@ -5358,15 +5358,22 @@ fn recipe_bundle_rebuilds_without_original_store_and_checks_approval_and_destina
     check_barrier(&recipe, false);
     fs::write(&manifest, saved).unwrap();
     let object = out.join(pin);
+    let refused = |reason| {
+        let result = f.run(&verify);
+        let error = String::from_utf8(result.stderr).unwrap();
+        assert_eq!(result.status.code(), Some(1));
+        assert!(error.contains(&format!("{reason} for omp; expected SHA-256 {pin}")));
+        assert!(!error.contains(path) && result.stdout.is_empty());
+    };
     fs::rename(&object, &extra).unwrap();
-    f.bad(&verify);
+    refused("missing artifact");
     fs::remove_file(&extra).unwrap();
     std::os::unix::fs::symlink("/usr/bin/true", &object).unwrap();
-    f.bad(&verify);
+    refused("unsafe or unreadable artifact");
     fs::remove_file(&object).unwrap();
     fs::copy("/usr/bin/false", &object).unwrap();
     fs::set_permissions(&object, fs::Permissions::from_mode(0o600)).unwrap();
-    f.bad(&verify);
+    refused("artifact pin mismatch");
     fs::write(&object, &bytes).unwrap();
     assert_eq!(f.json(&verify), verified);
     assert!(!f.root.exists());
