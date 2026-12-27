@@ -1,5 +1,6 @@
 use super::*;
 use crate::device::transact;
+use serde_json::json;
 
 struct Link {
     sender: Pair,
@@ -150,6 +151,14 @@ fn a_direct_route_cannot_be_downgraded_to_manual_or_unpinned_transport() {
     );
     receiver.configure(receiver.a, 3, &config);
     assert!(matches!(
+        recover(&link, "review", None, 10),
+        Err(Error::Denied)
+    ));
+    assert!(matches!(
+        recover(&link, "review", Some(&Uuid::new_v4().to_string()), 10),
+        Err(Error::Denied)
+    ));
+    assert!(matches!(
         link.call("request", &Value::Null, 10, || unreachable!()),
         Err(Error::Denied)
     ));
@@ -222,6 +231,71 @@ fn local_pause_retires_outstanding_device_questions_and_receipts() -> Result<()>
         link.call("receipt", &accepted, 14, || unreachable!()),
         Err(Error::Replay)
     ));
+    Ok(())
+}
+
+fn recover(link: &Link, channel: &str, nonce: Option<&str>, now: u64) -> Result<Value> {
+    let mut args = vec![
+        if nonce.is_some() {
+            "request".into()
+        } else {
+            "requests".into()
+        },
+        link.sender.a.to_string(),
+        channel.into(),
+    ];
+    if let Some(id) = nonce {
+        args.extend(["--resume".into(), id.into()]);
+    }
+    let local = &link.receiver;
+    transact(
+        local.root.path(),
+        &local.ws(local.a),
+        &args,
+        &[],
+        || Ok(now),
+        || unreachable!(),
+    )
+}
+
+#[test]
+fn manual_recovery_keeps_nonce_deadline_and_quota() -> Result<()> {
+    let link = Link::new();
+    let first = link.ask();
+    let id = first["body"]["nonce"].as_str().unwrap();
+    let second = link.call("request", &Value::Null, 11, || unreachable!())?;
+    assert_eq!(
+        recover(&link, "review", None, 12)?,
+        json!({"pending":[{"request":id,"expires_at":70},{"request":second["body"]["nonce"],"expires_at":71}]})
+    );
+    assert!(recover(&link, "wrong", Some(id), 12).is_err());
+    assert!(recover(&link, "review", Some(&Uuid::new_v4().to_string()), 12).is_err());
+    for _ in 0..9 {
+        assert_eq!(recover(&link, "review", Some(id), 13)?, first);
+    }
+    let answer = link.call("answer", &first, 14, || Status::Clean)?;
+    link.accept(&answer, 15)?;
+    assert!(matches!(
+        recover(&link, "review", Some(id), 16),
+        Err(Error::Replay)
+    ));
+    assert_eq!(
+        recover(&link, "review", None, 70)?["pending"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(matches!(
+        recover(
+            &link,
+            "review",
+            Some(second["body"]["nonce"].as_str().unwrap()),
+            71
+        ),
+        Err(Error::Replay)
+    ));
+    assert_eq!(recover(&link, "review", None, 71)?, json!({"pending":[]}));
     Ok(())
 }
 
@@ -306,6 +380,10 @@ fn cancelled_request_rejects_delayed_answer_without_retiring_other_requests() ->
     let cancelled = cancel(&question, "review", 13)?;
     assert_eq!(cancelled["request"], question["body"]["nonce"]);
     assert_eq!(cancelled["state"], "cancelled");
+    assert!(matches!(
+        recover(&link, "review", question["body"]["nonce"].as_str(), 13),
+        Err(Error::Replay)
+    ));
     assert!(matches!(link.accept(&first, 14), Err(Error::Replay)));
     assert_eq!(cancel(&question, "review", 15)?, cancelled);
     let accepted = link.accept(&second, 16)?;
@@ -466,6 +544,37 @@ fn handoff_fences_clock_rollback_and_persists_expiry_before_release() -> Result<
         link.call("request", &Value::Null, 10, || unreachable!()),
         Err(Error::Rollback)
     ));
+    Ok(())
+}
+
+#[test]
+fn question_list_expires_during_publication_without_retiring_later_requests() -> Result<()> {
+    let link = Link::new();
+    link.ask();
+    let later = link.call("request", &Value::Null, 12, || unreachable!())?;
+    let times = std::cell::RefCell::new([68, 69, 70].into_iter());
+    let local = &link.receiver;
+    let result = transact(
+        local.root.path(),
+        &local.ws(local.a),
+        &[
+            "requests".into(),
+            link.sender.a.to_string(),
+            "review".into(),
+        ],
+        &[],
+        || Ok(times.borrow_mut().next().unwrap()),
+        || unreachable!(),
+    );
+    assert!(matches!(result, Err(Error::Replay)));
+    assert!(matches!(
+        recover(&link, "review", None, 69),
+        Err(Error::Rollback)
+    ));
+    assert_eq!(
+        recover(&link, "review", None, 70)?,
+        json!({"pending":[{"request":later["body"]["nonce"],"expires_at":72}]})
+    );
     Ok(())
 }
 

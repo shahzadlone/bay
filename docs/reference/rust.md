@@ -4560,6 +4560,23 @@ bay peer receipt "$source" work --id "$target" < answer.json
 
 A retry of `answer` returns identical signed bytes, even after the worktree changes. Ask a new question for a fresh observation. Different signed answers to the same question conflict: the second never replaces the first. The shorter TTL runs from question creation. Receipt lookup requires the original signed answer, current approval and unexpired request. Maximum eight new exchanges per workspace per minute, 512 retained requests per registry. A stale candidate, changed approval, expired request or backward journal clock blocks reuse.
 
+**Lost the manual question file?** On the recipient, list pending
+questions for that exact source and channel. Match the original nonce
+(`body.nonce`, also printed on output failure). Don't guess between
+several requests. Use a new private file for the recovered packet.
+
+```sh
+bay peer requests "$source" work --id "$target"
+bay peer request "$source" work --resume "$request" --id "$target" > recovered.json
+```
+
+`pending` lists only request IDs and Unix deadlines, earliest first.
+Recovery reproduces the same signed question without charging another
+request, extending its lifetime or contacting the source. It cannot
+reopen an accepted, cancelled, expired or superseded request. Both
+commands check local approvals and settle journal expiry. For direct
+PINC routes use `prepare-poll` instead.
+
 To abandon a pending manual or PINC question, run
 `bay peer cancel-request "$source" work "$request" --id "$target"`
 on the recipient. Use the manual question's `body.nonce` or the

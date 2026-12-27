@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**X1 · Recover manual status questions (Partial).** Linux debug
+`8c12889e62dee10c14a49dd65cadb4c593a9d99abeee7710183872fac993cb18`.
+Twenty device tests passed, including expiry during list publication,
+clock rollback, direct-channel refusal and unchanged quota. Two fresh
+registries on one host recovered a request lost to `/dev/full`, reproduced
+identical signed bytes, answered, accepted once and recovered the receipt.
+The consumed question disappeared and could not resume. No remote dial.
+
 **X1 · Local peer reservations (Partial).** Linux debug
 `d562aa91c37ddeff91bc3042c6965718f8ed6bc1bfa082c8064a876a19407f86`.
 Eight peer cases and two Live/Draft acceptance cases passed. Staged

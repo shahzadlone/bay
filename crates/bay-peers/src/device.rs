@@ -125,6 +125,38 @@ impl Devices {
         Ok(())
     }
 
+    fn manual_questions(&self, grant: &Grant<'_>, resume: Option<Uuid>) -> Result<Value> {
+        let mut pending = Vec::new();
+        for (nonce, slot) in &self.requests {
+            let q = &slot.question;
+            if slot.retired
+                || slot.answer.is_some()
+                || slot.revision != *grant.local
+                || q.source != grant.remote
+                || q.channel != grant.channel
+                || q.until <= grant.now
+            {
+                continue;
+            }
+            if let Some(request) = resume {
+                if request == *nonce {
+                    return grant.sign(q);
+                }
+            } else {
+                pending.push((q.until, *nonce));
+            }
+        }
+        if resume.is_some() {
+            return Err(Error::Replay);
+        }
+        pending.sort_unstable();
+        let rows: Vec<_> = pending
+            .into_iter()
+            .map(|(until, nonce)| json!({"request":nonce,"expires_at":until}))
+            .collect();
+        Ok(json!({"pending":rows}))
+    }
+
     fn cancel_request(
         &mut self,
         endpoint: &Endpoint,
@@ -397,6 +429,36 @@ fn process<'a>(
     state.journal.advance(start)?;
     let result = state.journal.observe(id, &endpoint).and_then(|()| {
         let endpoint = endpoint?;
+        let manual = match args {
+            [verb, other, channel] if verb == "requests" => Some((other, channel, None)),
+            [verb, other, channel, flag, request] if verb == "request" && flag == "--resume" => {
+                Some((other, channel, Some(uuid(request)?)))
+            }
+            _ => None,
+        };
+        if let Some((other, channel, resume)) = manual {
+            let peer = uuid(other)?;
+            if connection.is_some()
+                || endpoint
+                    .status_grant(peer, channel, false)?
+                    .direct
+                    .is_some()
+            {
+                return Err(Error::Denied);
+            }
+            let devices = &mut state.journal.devices;
+            let grant = Grant::new(
+                &endpoint,
+                devices.identity(id, false)?,
+                peer,
+                channel,
+                false,
+                start,
+            )?;
+            let packet = devices.manual_questions(&grant, resume)?;
+            state.journal.recheck(ws, &endpoint, &owner)?;
+            return Ok((packet, endpoint));
+        }
         if let [verb, other, channel, request] = args {
             if verb == "cancel-request" {
                 let receipt = state.journal.devices.cancel_request(
@@ -490,6 +552,7 @@ fn process<'a>(
     let expires = packet
         .pointer("/body/until")
         .or_else(|| packet.get("expires_at"))
+        .or_else(|| packet.pointer("/pending/0/expires_at"))
         .and_then(Value::as_u64);
     state.confirm_publication(root, &owner, std::iter::once(&endpoint), &clock, expires)?;
     Ok(Publication {
@@ -544,6 +607,11 @@ pub fn device(root: &Path, ws: &Path, args: &[String], probe: WorktreeProbe) -> 
     };
     let mut output = io::stdout().lock();
     let result = writeln!(output, "{packet}").and_then(|()| output.flush());
+    if result.is_err() && args[0] == "request" {
+        return Err(Error::RequestOutput(uuid(
+            packet["body"]["nonce"].as_str().ok_or(Error::Replay)?,
+        )?));
+    }
     if result.is_err() && args[0] == "poll" {
         return Err(Error::PollOutput(uuid(
             packet["request"].as_str().ok_or(Error::Replay)?,
