@@ -1795,6 +1795,7 @@ fn trash_keeps_private_history_and_never_changes_the_host() {
     fs::create_dir(&replacement).unwrap();
     fs::set_permissions(&replacement, fs::Permissions::from_mode(0o700)).unwrap();
     fs::write(replacement.join("untouched"), "independent").unwrap();
+    f.bad(&["trash", "list"]);
     f.bad(&["trash", "purge", id, "--confirm", &purge]);
     assert!(replacement.join("untouched").exists());
     assert_eq!(

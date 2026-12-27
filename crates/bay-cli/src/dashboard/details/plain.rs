@@ -38,7 +38,7 @@ fn list(inventory: &Inventory, selection: &Selection) {
         println!();
     }
     if inventory.items.is_empty() {
-        println!("No workspaces yet. Use bay enroll to create one.");
+        println!("No workspaces yet. Use bay enroll to create one or trash to inspect quarantine.");
     } else if hits.is_empty() {
         println!("No matching workspaces. Use / to clear the filter.");
     } else if selection.index.is_none() {
@@ -60,7 +60,7 @@ pub(in crate::dashboard) fn browse(
     let mut stdin = io::stdin().lock();
     loop {
         print!(
-            "list | /text | plan | history | git | wip | resources | storage | traffic | recovery | settings | transitions | trials | groups | channels | routes | audit | sealed | r | q > "
+            "list | /text | plan | history | git | wip | resources | storage | traffic | recovery | settings | transitions | trials | groups | channels | routes | audit | sealed | trash | r | q > "
         );
         io::stdout().flush()?;
         input.clear();
@@ -71,6 +71,13 @@ pub(in crate::dashboard) fn browse(
         match command {
             "q" | "quit" => return Ok(()),
             "list" | "" => (),
+            "trash" => {
+                match crate::trash::summary(root) {
+                    Ok(summary) => display(&summary),
+                    Err(_) => println!("Cannot inspect quarantine. Check bay trash list."),
+                }
+                continue;
+            }
             "r" => inventory.replace(Ok(Inventory::read(root)?), &mut selection, true),
             "f" | "m" | "v" => {
                 selection.filters.cycle(command.as_bytes()[0] as char);

@@ -147,7 +147,7 @@ max_ttl_seconds = 3600
         plain = subprocess.Popen([bay, '-i', '--plain', '--id', other], stdin=terminal,
                                  stdout=terminal, stderr=terminal, env=env, cwd=base)
         try:
-            prompt = 'routes | audit | sealed | r | q >'
+            prompt = '| q > '
             frame(b'', prompt, fd=reader)
             frame(b'plan\n', 'Managed files: conflict', 'bay status --id ' + other,
                   prompt, fd=reader)

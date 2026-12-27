@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**D5 · Quarantine discovery (Partial).** Debug host
+`547b60761615241770df42ab2afa3a007febf0f8fcd7a245e4001693d62e9ab7`:
+three trash tests, `rust-palette.py` trash PTYs, `rust-routes.py`,
+CLI Clippy and Dylint passed. With no active Bays, both consoles
+showed the retained UUID and a separate Restore preview instruction.
+A disposable purge killed at `bay::trash::finish` showed committed
+cleanup without leaking its retry confirmation or offering Restore.
+The CLI confirmation completed cleanup. Not a power-loss test.
+
 **D5 · Shared original review (Partial).** Debug host
 `04a66614d72c2200954a55c83db22ed6c335f3c02548a0e7dd9e8d10a7bcd242`:
 two client tests, one adapter test and execution/CLI Clippy and Dylint

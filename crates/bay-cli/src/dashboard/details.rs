@@ -20,6 +20,7 @@ H / F   Open or focus the registered pane. Choose one trusted target with --herd
 z   Show Resources. Space freezes only this view, not the workload.
 /   Search names, IDs and entry types. Enter keeps the filter. Esc cancels editing.
 f   Cycle running, detached, stopped, attention, retired and all.
+Z   List quarantined Bays and pending purge cleanup. Read only.
 m   Cycle Draft, Live and all. v cycles barriers. Filters combine with search.
 Esc   Clear all accepted filters. R refreshes local observations without fetching.
 n   Review a Draft or Live workspace from the current unbound folder.
@@ -621,6 +622,12 @@ pub(super) fn show(root: &Path, selected: Option<&Value>, action: &str) -> Resul
     let summary;
     let (title, content) = match (action, selected) {
         ("help", _) => ("Keys", HELP),
+        ("trash", _) => {
+            summary = crate::trash::summary(root).map_err(|_| {
+                crate::Error::Refused("Cannot inspect quarantine. Check bay trash list.".into())
+            })?;
+            ("Trash / Quarantine", summary.as_str())
+        }
         ("resources", Some(row)) => {
             let cfg = current(root, row)?;
             let ws = root.join("workspaces").join(cfg.id.to_string());

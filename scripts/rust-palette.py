@@ -1582,6 +1582,43 @@ ttl_seconds = 120
             assert receipt == accepted
 
 
+def trash_review(bay, base, env, run):
+    ident = run('enroll', 'paused-work', '--empty', '--yes')
+    def change(verb):
+        args = ('trash', verb, ident)
+        review = json.loads(run(*args, '-n'))
+        run(*args, '--confirm', review['plan_id'])
+    change('put')
+    before = run('trash', 'list')
+    for args in [(), ('--plain',)]:
+        ui = Console(bay, base, env, *args)
+        try:
+            if args:
+                ui.step(None, b'No workspaces yet', b'| q > ')
+                frame = ui.step(b'trash' + ENTER, ident, b'paused-work', b'quarantined', b'| q > ')
+            else:
+                ui.step(None, b'Welcome to Bay', b'Z trash', QUIT)
+                ui.palette(b':trash', b'List quarantined Bays')
+                frame = ui.step(ENTER, ident, b'paused-work', b'quarantined', BACK)
+                ui.step(ESC, QUIT)
+                ui.resize(60, 12)
+                ui.step(b'Z', b'bay trash restore UUID -n', ident, BACK)
+                ui.step(ESC, QUIT)
+            assert b'--confirm' not in frame and b'inventory' not in frame
+        finally:
+            ui.abort()
+    assert run('trash', 'list') == before
+    change('restore')
+    ui = Console(bay, base, env, '--id', ident)
+    try:
+        ui.step(None, QUIT)
+        ui.step(b'Z', b'No quarantined Bays', BACK)
+        ui.step(ESC, b'paused-work', QUIT)
+    finally:
+        ui.abort()
+    print('Trash: empty library, palette, plain, narrow, restored and read-only passed')
+
+
 def group_review(bay, base, env, run, ids):
     def create(name, *members):
         args = ('group', 'create', name, *members)
@@ -1780,7 +1817,19 @@ def profile_settings(bay, base, env, run):
     print('Managed repair: disclosure, cancellation, drift, hold, recovery, link and missing copy passed')
 
 
+def trash_test(bay, base):
+    env = dict(HOME=str(base), BAY_HOME=str(base / 'state'), PATH='/usr/bin:/bin',
+               TERM='xterm-256color', NO_COLOR='1')
+    def run(*args):
+        return subprocess.check_output([bay, *args], cwd=base, env=env, timeout=12,
+                                       stderr=subprocess.PIPE).strip()
+    run('init')
+    trash_review(bay, base, env, run)
+
+
 def exercise(bay, base):
+    with tempfile.TemporaryDirectory(dir=base) as tmp:
+        trash_test(bay, Path(tmp))
     state = base / 'state'
     env = dict(HOME=str(base), BAY_HOME=str(state), PATH='/usr/bin:/bin', TERM='xterm-256color')
 

@@ -733,6 +733,7 @@ fn snapshot(
         action,
         "plan"
             | "help"
+            | "trash"
             | "routes"
             | "audit"
             | "sealed"
@@ -956,6 +957,7 @@ pub(crate) fn browse(root: &Path, args: &[String]) -> Result<()> {
             action,
             "plan"
                 | "help"
+                | "trash"
                 | "routes"
                 | "audit"
                 | "sealed"
@@ -1244,6 +1246,9 @@ fn choose(
                 continue;
             }
             KeyCode::Char('?') => return Ok("help"),
+            KeyCode::Char('Z') if (key.modifiers - event::KeyModifiers::SHIFT).is_empty() => {
+                return Ok("trash");
+            }
             KeyCode::Char('!') if inventory.warning().is_some() || !notice.is_empty() => {
                 let text = inventory
                     .warning()

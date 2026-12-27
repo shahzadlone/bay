@@ -184,6 +184,12 @@ const ACTIONS: &[Action] = &[
         "Review a new name. Reapprove routes after a change.",
     ),
     action(
+        "Library",
+        "Z",
+        "Trash / Quarantine",
+        "List quarantined Bays and unfinished purges. Read only.",
+    ),
+    action(
         "Herdr",
         "H",
         "Open in Herdr",
@@ -333,7 +339,7 @@ impl Context<'_> {
         match key {
             "R" | "q" | "/" | "f" | "m" | "v" | "Esc" => return None,
             "!" if !warning && !self.notice => return Some("No recent notice"),
-            "?" | "!" => return (width < 40).then_some("Enlarge to 40 columns"),
+            "?" | "!" | "Z" => return (width < 40 || height < 7).then_some("Enlarge to 40x7"),
             _ if warning => return Some("Refresh with R"),
             "n" | "E" => return view.compact().then_some("Enlarge to 60x12"),
             _ => (),

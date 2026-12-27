@@ -425,6 +425,13 @@ bay trash restore UUID -n
 bay trash restore UUID --confirm RESTORE_PLAN
 ```
 
+Press **Z** in `bay -i` or type `trash` in the plain console, even if
+the active library is empty. This separate list shows quarantined names,
+modes and UUIDs without opening project files or starting a Bay. It does
+not check restore eligibility. A committed purge awaiting cleanup shows
+only the UUID and directions to `bay trash list`, never a confirmation
+value. Close and reopen the list to refresh it.
+
 Use the full UUID from the list. Resolve name collisions by renaming the active Bay first. Each review lists affected groups and their revisions. A membership change requires fresh approval. Quarantine blocks those group backups until restoration or a membership update. Purge leaves the missing UUID in the selection; a new workspace with the same name cannot replace it automatically. Live restoration rechecks original folder identity and ownership. To **destroy the quarantined copy including protected checkpoints and pins**, review `bay trash purge UUID -n` separately, then `bay trash purge UUID --confirm PURGE_PLAN`. Never automatic. Byte counts sum entry lengths and allocated blocks, not guaranteed reclaimable space. Shared executable objects are collected separately. If cleanup was interrupted after the purge decision, `bay trash list` shows `purging` and the confirmation for retry; that decision cannot be undone.
 
 In `bay -i`, select a Bay and press **h** for History. Press **f** to see only the selected event type, such as `manual`, `stop` or `apply-matched`. **R** refreshes the filtered list; **f** again shows all points. If the last matching point expires, History shows all points and explains why. The selected stop shows its reason, including whether the operator explicitly requested a checkpoint. The CLI `--cause` filter matches the exact cause, not a label, and returns an empty array when none match.

@@ -514,6 +514,11 @@ impl View {
             let mut empty = self.at(y + 4);
             empty.span(KEY, format_args!(" E empty Draft "));
             empty.span(PLAIN, format_args!("   Start without a folder."));
+            if y + 5 < bottom {
+                let mut trash = self.at(y + 5);
+                trash.span(KEY, format_args!(" Z trash       "));
+                trash.span(PLAIN, format_args!("   Inspect quarantine."));
+            }
             if y + 6 < bottom {
                 self.at(y + 6)
                     .span(BLUE, format_args!(" Review first. New Bays start stopped."));

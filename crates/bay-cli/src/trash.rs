@@ -39,11 +39,14 @@ fn receipt(root: &Path, key: &str) -> PathBuf {
 }
 
 pub(crate) fn purged(root: &Path, key: &str) -> Result<bool> {
-    let path = receipt(root, key);
-    if !exists(&path)? {
+    if !exists(&receipt(root, key))? {
         return Ok(false);
     }
-    let text = store::read(&path)?;
+    decision(root, key).map(|_| true)
+}
+
+fn decision(root: &Path, key: &str) -> Result<String> {
+    let text = store::read(&receipt(root, key))?;
     let (binding, proof) = text
         .rsplit_once(':')
         .ok_or_else(|| Error::Refused("invalid purge record".into()))?;
@@ -51,7 +54,7 @@ pub(crate) fn purged(root: &Path, key: &str) -> Result<bool> {
         proof == config::digest(&(store::owner(root)?, key, binding))?,
         "invalid purge record"
     );
-    Ok(true)
+    Ok(text)
 }
 
 fn mount(path: &Path) -> Result<u64> {
@@ -125,7 +128,35 @@ fn describe(root: &Path, ws: &Path) -> Result<Value> {
     )
 }
 
-fn list(root: &Path) -> Result<()> {
+pub(crate) fn summary(root: &Path) -> Result<String> {
+    use std::fmt::Write as _;
+    let _registry = store::DirectoryLock::Shared.acquire(root)?;
+    let rows = entries(root, false)?;
+    if rows.is_empty() {
+        return Ok("No quarantined Bays or pending purge cleanup.".into());
+    }
+    let mut body = String::from("Read only.");
+    if rows.iter().any(|row| row["phase"] == "quarantined") {
+        body.push_str(" Quarantined only: bay trash restore UUID -n");
+    }
+    for row in rows {
+        let id = row["id"].as_str().unwrap();
+        if row["phase"] == "purging" {
+            write!(body, "\n{id}\nPurge committed. Cleanup: bay trash list").unwrap();
+        } else {
+            write!(
+                body,
+                "\n{id}\n{} · {} · quarantined",
+                row["name"].as_str().unwrap().escape_debug(),
+                row["mode"].as_str().unwrap()
+            )
+            .unwrap();
+        }
+    }
+    Ok(body)
+}
+
+fn entries(root: &Path, detailed: bool) -> Result<Vec<Value>> {
     let mut rows = Vec::new();
     for dir in ["trash", "purging"] {
         let base = root.join(dir);
@@ -136,20 +167,42 @@ fn list(root: &Path) -> Result<()> {
         for item in fs::read_dir(base)? {
             let path = item?.path();
             store::private(&path)?;
-            let _lock = store::lock(&path)?;
-            let id = path.file_name().unwrap().to_string_lossy();
-            if dir == "purging" {
-                require!(purged(root, &id)?, "missing purge decision");
-                rows.push(json!({"id":id,"phase":"purging","retry_confirmation":store::read(&receipt(root,&id))?.split(':').next()}));
+            let _lock = if detailed {
+                store::lock(&path)?
             } else {
-                let mut row = describe(root, &path)?;
+                store::DirectoryLock::Shared.acquire(&path)?
+            };
+            let id = path.file_name().unwrap().to_string_lossy();
+            require!(
+                Uuid::parse_str(&id).is_ok_and(|key| key.to_string() == id),
+                "invalid trash identity"
+            );
+            if dir == "purging" {
+                let decision = decision(root, &id)?;
+                let hash = decision.split(':').next().unwrap();
+                require!(
+                    decision.starts_with(&format!("{}:", binding(&path, hash)?)),
+                    "purge directory changed"
+                );
+                let mut row = json!({"id":id,"phase":"purging"});
+                if detailed {
+                    row["retry_confirmation"] = hash.into();
+                }
+                rows.push(row);
+            } else {
+                let mut row = if detailed {
+                    describe(root, &path)?
+                } else {
+                    let cfg = config::load(root, &path)?;
+                    json!({"id":cfg.id,"name":cfg.name,"mode":cfg.workspace.label()})
+                };
                 row["phase"] = "quarantined".into();
                 rows.push(row);
             }
         }
     }
     rows.sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
-    actions::output(&rows)
+    Ok(rows)
 }
 
 fn relocate(ws: &Path, dest: &Path) -> Result<()> {
@@ -175,9 +228,9 @@ fn finish(root: &Path, key: &str, hash: &str) -> Result<()> {
     let dir = root.join("purging");
     store::private(&dir)?;
     let dest = dir.join(key);
-    let decision = store::read(&receipt(root, key))?;
+    let decision = decision(root, key)?;
     require!(
-        purged(root, key)? && decision.split(':').next() == Some(hash),
+        decision.split(':').next() == Some(hash),
         "purge confirmation changed"
     );
     if exists(&dest)? {
@@ -199,7 +252,7 @@ fn finish(root: &Path, key: &str, hash: &str) -> Result<()> {
 pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
     let _registry = store::lock(root)?;
     if matches!(args, [cmd] if cmd == "list") {
-        return list(root);
+        return actions::output(&entries(root, true)?);
     }
     let [action, id, flags @ ..] = args else {
         return Err(Error::Refused(
