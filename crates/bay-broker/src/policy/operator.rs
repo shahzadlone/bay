@@ -828,43 +828,71 @@ fn grant(ws: &Path, command: Command) -> Result<()> {
         .map_err(|_| Error::GrantAudit(correlation))
 }
 
-/// Dispatch operator arguments including `policy` but excluding the caller's
-/// workspace selector. Listing does not resolve credentials. Changes fence all
-/// current routes; only a fresh run can admit a new revision.
-pub fn run(ws: &Path, args: &[String]) -> Result<()> {
-    verify(
-        args.first().is_some_and(|arg| arg == "policy"),
-        "expected policy command",
-    )?;
-    let command = Command::try_parse_from(args).map_err(|_| Error::Invalid(
+/// Parse once so host authorization and execution see identical options,
+/// including clap's `--confirm=...` form. No credential reads while parsing.
+pub struct PolicyCommand(Command);
+
+pub enum GrantApproval<'a> {
+    Direct,
+    Reviewed(&'a str),
+}
+
+impl PolicyCommand {
+    pub fn parse(args: &[String]) -> Result<Self> {
+        verify(
+            args.first().is_some_and(|arg| arg == "policy"),
+            "expected policy command",
+        )?;
+        let command = Command::try_parse_from(args).map_err(|_| Error::Invalid(
         "policy list | audit [--unknown | --capacity | --correlation UUID] | revoke NAME|--account SLOT|--all | grant-package NAME --url URL --sha256 HEX --ttl DURATION {-n | --confirm PLAN} | grant-model NAME --model ID | grant-git NAME --operation fetch|push; model and Git require --ttl DURATION with --account NAME {-n | --confirm PLAN} or --url URL [--header Authorization|X-Api-Key --credential-ref PATH] [-n | --confirm PLAN]",
     ))?;
-    if let Command::Audit {
-        unknown,
-        capacity,
-        correlation,
-    } = command
-    {
-        return super::decisions::inspect(ws, unknown, capacity, correlation);
+        Ok(Self(command))
     }
-    if let Command::List = command {
-        let value = list(ws)?;
-        let mut out = io::stdout().lock();
-        serde_json::to_writer_pretty(&mut out, &value)
-            .map_err(|_| Error::Invalid("cannot write policy list"))?;
-        writeln!(out)?;
-        return Ok(());
+
+    pub fn grant_approval(&self) -> Option<GrantApproval<'_>> {
+        let options = match &self.0 {
+            Command::GrantModel { options, .. }
+            | Command::GrantGit { options, .. }
+            | Command::GrantPackage { options, .. } => options,
+            Command::List | Command::Audit { .. } | Command::Revoke { .. } => return None,
+        };
+        (!options.dry_run).then_some(match options.confirm.as_deref() {
+            None => GrantApproval::Direct,
+            Some(id) => GrantApproval::Reviewed(id),
+        })
     }
-    match command {
-        Command::Revoke { name, account, all } => {
-            let target = match (name.as_deref(), account.as_deref(), all) {
-                (Some(route), None, false) => Withdrawal::Name(route),
-                (None, Some(alias), false) => Withdrawal::Account(alias),
-                (None, None, true) => Withdrawal::All,
-                _ => return Err(Error::Denied),
-            };
-            revoke(ws, target, &lock(ws)?)
+
+    /// Only a fresh run can admit a new revision. Grant execution verifies the
+    /// supplied plan again against the active workspace and current policy.
+    pub fn run(self, ws: &Path) -> Result<()> {
+        let command = self.0;
+        if let Command::Audit {
+            unknown,
+            capacity,
+            correlation,
+        } = command
+        {
+            return super::decisions::inspect(ws, unknown, capacity, correlation);
         }
-        command => grant(ws, command),
+        if let Command::List = command {
+            let value = list(ws)?;
+            let mut out = io::stdout().lock();
+            serde_json::to_writer_pretty(&mut out, &value)
+                .map_err(|_| Error::Invalid("cannot write policy list"))?;
+            writeln!(out)?;
+            return Ok(());
+        }
+        match command {
+            Command::Revoke { name, account, all } => {
+                let target = match (name.as_deref(), account.as_deref(), all) {
+                    (Some(route), None, false) => Withdrawal::Name(route),
+                    (None, Some(alias), false) => Withdrawal::Account(alias),
+                    (None, None, true) => Withdrawal::All,
+                    _ => return Err(Error::Denied),
+                };
+                revoke(ws, target, &lock(ws)?)
+            }
+            command => grant(ws, command),
+        }
     }
 }

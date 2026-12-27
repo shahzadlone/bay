@@ -200,7 +200,7 @@ pub(crate) fn settings(
         bay_core::valid_digest(review)
             && matches!(
                 action,
-                "adopt" | "recover" | "mode" | "migrate" | "remap" | "exchange-enable"
+                "adopt" | "recover" | "mode" | "migrate" | "remap" | "exchange-enable" | "grant"
             ),
         "Invalid settings approval target"
     );
@@ -228,6 +228,22 @@ pub(crate) fn transition(ws: &Path, cfg: &Config, action: &str, plan: Option<&st
                 bay_reconcile::ensure_ready(ws)?;
             }
         }
+    }
+    Ok(())
+}
+
+pub(crate) fn grant(
+    root: &Path,
+    ws: &Path,
+    cfg: &Config,
+    approval: bay_broker::GrantApproval<'_>,
+) -> Result<()> {
+    match approval {
+        bay_broker::GrantApproval::Direct => require!(
+            key(root, SETTINGS)?.is_none(),
+            "Operator signatures require a reviewed service grant. Preview with -n, then use --confirm PLAN."
+        ),
+        bay_broker::GrantApproval::Reviewed(plan) => transition(ws, cfg, "grant", Some(plan))?,
     }
     Ok(())
 }

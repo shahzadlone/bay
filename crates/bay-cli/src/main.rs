@@ -843,7 +843,13 @@ fn dispatch(root: &Path, mut args: Vec<String>, bare: bool) -> Result<()> {
         "policy" if rest == ["runtime"] => {
             actions::output(&runtime::routes::Reading::read(&ws, &cfg)?)
         }
-        "policy" => Ok(bay_broker::run(&ws, &args)?),
+        "policy" => {
+            let command = bay_broker::PolicyCommand::parse(&args)?;
+            if let Some(grant) = command.grant_approval() {
+                operator::grant(root, &ws, &cfg, grant)?;
+            }
+            Ok(command.run(&ws)?)
+        }
         "status" if rest == ["--tab-label"] => {
             println!("{}", clients::tab_label(&cfg));
             Ok(())

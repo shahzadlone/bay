@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**X1/W3 · Signed service grants (Partial).** Linux debug
+`240674ee14b55525f85e43da90c23b2413533c4cc9a736827ff8a4d2bcc83736`.
+`scripts/rust-operator.py` exercised model, Git fetch and package
+confirmation and direct-grant refusal. Changing a synthetic account
+endpoint mid-signature blocked publication; fresh approval succeeded.
+Revocation still worked with an invalid operator key. Three broker
+and five CLI regressions passed. No live provider or upstream request.
+
 **X1/W6 · Signed transitions (Partial).** Linux debug
 `fbe86c4d1c5ca141be1ae7071826a888ef5396c399084801d54b14b8efeb824d`.
 `scripts/rust-operator.py` enabled exchange with a signature and

@@ -1,7 +1,8 @@
 //! A balanced run gets one private Unix stream socket. Bind only the socket
 //! into the sandbox and relay `127.0.0.1:48891` to it; do not mount its parent.
 //!
-//! In managed Bay workspaces, use [`run`] to approve routes bound to `bay.lock`.
+//! In managed Bay workspaces, parse a [`PolicyCommand`] and check
+//! [`PolicyCommand::grant_approval`] before executing the parsed command.
 //! Unbound version-1 records are withheld. Only standalone brokers without
 //! a workspace lock accept the following legacy `broker.json` format.
 //! Use a regular, single-link `0600` file owned by the operator. Example (replace
@@ -23,7 +24,7 @@
 //! explicit loopback IPs on unprivileged ports may use HTTP; HTTPS uses
 //! Mozilla roots. No proxy, redirects, inline credentials or login discovery.
 //!
-//! For operator-managed grants use [`run`]. Only those versioned approvals can
+//! For operator-managed grants use [`PolicyCommand::run`]. Only those versioned approvals can
 //! reference a complete header value in an operator-provided, private tmpfs
 //! file. The operator controls the file's lifetime; Bay never copies it to disk.
 //! Keep the file outside all inputs and exports. The endpoint (including any
@@ -44,8 +45,8 @@ mod server;
 pub use credential::ContentPin;
 pub use policy::decisions::{AuditCapacity, audit_capacity, policy_history, verify_policy_history};
 pub use policy::operator::{
-    AccountFilter, AccountWithdrawal, OrphanedApproval, RouteSummary, check_ungranted,
-    require_ungranted, revoke_all, routes, run,
+    AccountFilter, AccountWithdrawal, GrantApproval, OrphanedApproval, PolicyCommand, RouteSummary,
+    check_ungranted, require_ungranted, revoke_all, routes,
 };
 pub use policy::publication::Publication;
 pub use policy::{GitFetch, TrialModel};

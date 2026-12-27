@@ -1,4 +1,4 @@
-use bay_broker::{Broker, Error, require_ungranted, routes, run, start};
+use bay_broker::{Broker, Error, PolicyCommand, require_ungranted, routes, start};
 use serde_json::{Value, json};
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
@@ -629,13 +629,13 @@ fn ephemeral(value: &str) -> (TempDir, PathBuf) {
 }
 
 fn command(ws: &Path, args: &[&str]) -> bay_broker::Result<()> {
-    run(
-        ws,
+    PolicyCommand::parse(
         &std::iter::once("policy")
             .chain(args.iter().copied())
             .map(str::to_string)
             .collect::<Vec<_>>(),
-    )
+    )?
+    .run(ws)
 }
 
 fn grant_model(ws: &Path, listener: &TcpListener, reference: &Path) -> bay_broker::Result<()> {

@@ -68,14 +68,14 @@ def exercise(bay, base):
         try:
             if case != 'warm':
                 wait(b'Signature (hex)')
-                settings = args[0] in ('config', 'exchange', 'remap', 'mode', 'migrate')
+                settings = args[0] in ('config', 'exchange', 'remap', 'mode', 'migrate', 'policy')
                 prefix = b'bay-settings-v1:' if settings else b'bay-start-v1:'
                 text = next(line for line in data.splitlines() if line.startswith(prefix))
                 assert ident.encode() in text
                 if settings:
                     verb = {'config': 'recover' if args[1] == 'recover' else 'adopt',
-                            'exchange': 'exchange-enable'}.get(args[0], args[0])
-                    plan = args[args.index('--confirm') + 1]
+                            'exchange': 'exchange-enable', 'policy': 'grant'}.get(args[0], args[0])
+                    plan = args[args.index('--confirm') + 1] if '--confirm' in args else args[-1].split('=', 1)[1]
                     assert f':{verb}:{plan}:'.encode() in text
                 else:
                     assert (b':exec:' if args == batch else b':supervisor:') in text
@@ -89,6 +89,8 @@ def exercise(bay, base):
                         prefs.write('# changed during approval\n')
                 if case == 'exchange':
                     journal.write_text(pending)
+                if case == 'rotate':
+                    slot.write_text(slot.read_text().replace('api.example.org', 'other.example.org'))
                 if case == 'move':
                     shortcut.rename(base / 'previous')
                     shortcut.mkdir()
@@ -237,6 +239,42 @@ def exercise(bay, base):
             interactive(command, 'ok')
             assert archive.is_file()
         print('Signed migration: Process to Container and back, no unauthenticated backup passed')
+        ident = run('enroll', 'grants', '--empty', '--network', 'balanced', '--yes')
+        ws = root / 'workspaces' / ident
+        for action, options in [
+                ('grant-model', ['--url', 'http://127.0.0.1:9090/v1/chat/completions', '--model', 'demo']),
+                ('grant-git', ['--url', 'https://example.org/test.git', '--operation', 'fetch']),
+                ('grant-package', ['--url', 'https://example.org/tool.tgz', '--sha256', 'a' * 64])]:
+            args = ['policy', action, 'route', '--id', ident, '--ttl', '5m', *options]
+            listing = ['policy', 'list', '--id', ident]
+            run(*args, ok=False)
+            plan = json.loads(run(*args, '-n'))['plan_id']
+            signed = [*args, '--confirm=' + plan]
+            run(*signed, ok=False)
+            interactive(signed, 'wrong')
+            assert json.loads(run(*listing)) == []
+            interactive(signed, 'ok')
+            assert len(json.loads(run(*listing))) == 1
+            run('policy', 'revoke', '--all', '--id', ident)
+            assert json.loads(run(*listing)) == []
+        with tempfile.TemporaryDirectory(dir='/dev/shm') as directory:
+            secret = Path(directory) / 'fake'
+            secret.write_text('Bearer synthetic')
+            slot = root / 'accounts/work.toml'
+            slot.parent.mkdir(exist_ok=True)
+            slot.write_text(f"version=1\nheader='Authorization'\ncredential_ref='{secret}'\n"
+                            "max_ttl_seconds=300\noperation='model.chat'\nmodel='demo'\n"
+                            "url='https://api.example.org/v1/chat/completions'\n")
+            args = ['policy', 'grant-model', 'chat', '--id', ident, '--ttl', '5m',
+                    '--model', 'demo', '--account', 'work']
+            interactive(transition(args), 'rotate')
+            assert json.loads(run(*listing)) == []
+            interactive(transition(args), 'ok')
+            assert len(json.loads(run(*listing))) == 1
+            gate.write_bytes(b'broken')
+            run('policy', 'revoke', '--all', '--id', ident)
+            assert json.loads(run(*listing)) == []
+        print('Signed broker grants: model, Git and package. Direct refusal and unsigned withdrawal passed')
     finally:
         if (ws / 'control.sock').exists():
             run('emergency-stop', ident)

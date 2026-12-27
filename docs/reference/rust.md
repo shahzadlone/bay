@@ -73,9 +73,16 @@ before signing. The normal file and destination checks still run after
 signing. A changed target needs a new preview and signature. Live still
 requires `--approve-live`; a signature does not replace that choice.
 
-`exchange disable`, Stop and peer pause remain available without signing.
-Initial enrollment, rename, standalone grants and editing the host key
-files are **not** covered. The same trusted-account boundary applies.
+Under this settings gate, all `bay policy grant-model`, `grant-git` and
+`grant-package` commands require a preview and signed `grant` confirmation,
+including direct URLs on Balanced. Compare the ID against the exact endpoint,
+operation, scope and TTL in your own preview. The signature does not grant a
+running process access or reveal an account credential.
+
+`policy revoke`, `exchange disable`, Stop and peer pause remain available
+without signing. Initial enrollment, rename, separate WIP schedules and
+editing the host key files are **not** covered. The same trusted-account
+boundary applies.
 
 ### Which executable do I need?
 
@@ -2658,7 +2665,7 @@ A saved policy naming another Bay's UUID makes the workspace `unavailable`, even
 
 **Review a route without activating it.** Both `grant-model` and `grant-git` accept `--dry-run` (`-n`). Check the workspace ID, model or repository operation, upstream URL, header type and lifetime. Every process in a run can use its routes. A model can receive project data; a push grant is not branch-limited. Policy changes interrupt existing routes. Stop and reopen to use the new policy. A preview does not contact the upstream or publish an approval. If supplied, the private header file is checked locally; neither its path nor value is printed. The review binds the file reference and metadata, not the secret bytes. Confirmation pins the then-current value for runtime checks.
 
-Repeat the arguments with `--confirm PLAN_ID` instead of `-n`. Lifetime starts at approval, not preview. If the workspace revision, prior policy, reference or route changes, review again. Without either flag the grant is immediate. Inspect `bay policy list` before repeating a command after a lost response. `bay policy revoke --all` remains immediate, including during a running session.
+Repeat the arguments with `--confirm PLAN_ID` instead of `-n`. Lifetime starts at approval, not preview. If the workspace revision, prior policy, reference or route changes, review again. Only direct Balanced model and Git grants without the settings gate can be immediate without either flag. Inspect `bay policy list` before repeating a command after a lost response. `bay policy revoke --all` remains immediate, including during a running session.
 
 **Check scheduled uploads separately.** `wip_schedules` lists matching
 host authorizations by workspace UUID and state. `ready` means a timer
