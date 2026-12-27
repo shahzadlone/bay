@@ -1440,6 +1440,12 @@ fn managed_session_round_trip_keeps_files_selection_and_key_custody_separate() {
     // The files-only save occupied the third rolling slot, expiring first.
     assert_eq!(saved, serde_json::json!([rows[1], rows[2]]));
     assert_eq!(saved[1]["id"], second);
+    for (flag, expected) in [("--sessions", saved), ("--session-issues", problems)] {
+        assert_eq!(
+            f.json(&["checkpoint", "list", "--limit", "4", flag])["points"],
+            expected
+        );
+    }
     f.bad(&["checkpoint", "list", "--sessions", "--session-issues"]);
     assert!(!managed.exists());
     f.bad(&["checkpoint", "key", "recover", "--from", other_key, "-n"]);
@@ -6738,8 +6744,80 @@ fn checkpoint_pages_skip_expired_points_and_refuse_changed_history() {
     refuse(token);
     let pinned = page(&["2"]);
     assert_eq!(pinned["points"][1]["pinned"], true);
+    f.bad(&[
+        "checkpoint",
+        "list",
+        "--limit",
+        "1",
+        "--cause",
+        "--sessions",
+    ]);
+    f.bad(&[
+        "checkpoint",
+        "list",
+        "--limit",
+        "1",
+        "--pinned",
+        "--automatic",
+    ]);
+    let sparse = page(&["1", "--pinned"]);
+    assert_eq!(sparse["points"], serde_json::json!([]));
+    assert_eq!(sparse["retained"], 4);
+    let continuation = sparse["next"].as_str().unwrap();
+    assert_eq!(
+        page(&["1", "--pinned", "--cursor", continuation])["points"][0]["id"],
+        id
+    );
+    refuse(continuation);
+    f.bad(&[
+        "checkpoint",
+        "list",
+        "--limit",
+        "1",
+        "--cursor",
+        continuation,
+        "--protected",
+    ]);
+    let origin = page(&["3", "--cause", "beginning"]);
+    assert_eq!(origin["points"], serde_json::json!([]));
+    let next = origin["next"].as_str().unwrap();
+    assert_eq!(
+        page(&["2", "--cursor", next, "--cause", "beginning"])["points"][0]["id"],
+        "origin"
+    );
+    f.bad(&[
+        "checkpoint",
+        "list",
+        "--limit",
+        "2",
+        "--cursor",
+        next,
+        "--cause",
+        "manual",
+    ]);
+    for filter in [
+        "--sessions",
+        "--session-issues",
+        "--protected",
+        "--automatic",
+        "--pinned",
+    ] {
+        assert_eq!(
+            page(&["4", filter])["points"],
+            f.json(&["checkpoint", "list", filter])
+        );
+    }
     f.ok(&["checkpoint"]);
     refuse(pinned["next"].as_str().unwrap());
+    f.bad(&[
+        "checkpoint",
+        "list",
+        "--limit",
+        "1",
+        "--pinned",
+        "--cursor",
+        continuation,
+    ]);
 }
 
 #[test]
@@ -6761,6 +6839,15 @@ fn latest_summary_reads_only_the_newest_retained_manifest_and_never_substitutes(
     let page = ["checkpoint", "list", "--limit", "1"];
     let first = f.json(&page);
     assert_eq!(first["points"], one);
+    let sparse = f.json(&[&page[..], &["--protected"]].concat());
+    assert!(sparse["points"].as_array().unwrap().is_empty());
+    f.bad(
+        &[
+            &page[..],
+            &["--protected", "--cursor", sparse["next"].as_str().unwrap()],
+        ]
+        .concat(),
+    );
     f.bad(&[&page[..], &["--cursor", first["next"].as_str().unwrap()]].concat());
     assert_eq!(one[0]["id"], id);
     assert_eq!(one, serde_json::json!([all[0]]));

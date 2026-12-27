@@ -272,17 +272,19 @@ enum Filter {
 
 impl Filter {
     fn includes(self, candidate: &Point, selected: &Point) -> bool {
+        use bay_history::PointFilter as Match;
         match self {
-            Self::All => true,
-            Self::Cause => candidate.cause == selected.cause,
-            Self::Protected => candidate.protected,
-            Self::Pinned => candidate.pinned,
-            Self::Beginning => candidate.cause == "beginning",
-            Self::Manual => candidate.cause == "manual",
-            Self::Automatic => candidate.automatic(),
-            Self::Sessions => candidate.session,
-            Self::Issues => candidate.session_issue.is_some(),
+            Self::All => Match::All,
+            Self::Cause => Match::Cause(&selected.cause),
+            Self::Protected => Match::Protected,
+            Self::Pinned => Match::Pinned,
+            Self::Beginning => Match::Cause("beginning"),
+            Self::Manual => Match::Cause("manual"),
+            Self::Automatic => Match::Automatic,
+            Self::Sessions => Match::Sessions,
+            Self::Issues => Match::Issues,
         }
+        .includes(candidate)
     }
 }
 

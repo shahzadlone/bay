@@ -238,7 +238,39 @@ pub struct Page {
     pub next: Option<String>,
 }
 
-pub fn page(ws: &Path, limit: usize, cursor: Option<&str>) -> Result<Page> {
+#[derive(Clone, Copy, Serialize)]
+pub enum PointFilter<'a> {
+    All,
+    Cause(&'a str),
+    Protected,
+    Pinned,
+    Automatic,
+    Sessions,
+    Issues,
+}
+
+impl PointFilter<'_> {
+    pub fn includes(self, point: &Point) -> bool {
+        match self {
+            Self::All => true,
+            Self::Cause(cause) => point.cause == cause,
+            Self::Protected => point.protected,
+            Self::Pinned => point.pinned,
+            Self::Automatic => point.automatic(),
+            Self::Sessions => point.session,
+            Self::Issues => point.session_issue.is_some(),
+        }
+    }
+}
+
+/// Limit manifest reads, not matching rows. A sparse page may have no
+/// matches and still provide a cursor for the next window.
+pub fn page(
+    ws: &Path,
+    limit: usize,
+    cursor: Option<&str>,
+    filter: PointFilter<'_>,
+) -> Result<Page> {
     check(
         (1..=100).contains(&limit),
         "checkpoint page size must be 1..100",
@@ -253,7 +285,11 @@ pub fn page(ws: &Path, limit: usize, cursor: Option<&str>) -> Result<Page> {
         None
     };
     let token_for = |index: usize| -> Result<String> {
-        Ok(format!("{index}:{}", disk::digest(&(&revision, index))?))
+        let digest = match filter {
+            PointFilter::All => disk::digest(&(&revision, index))?,
+            _ => disk::digest(&(&revision, index, filter))?,
+        };
+        Ok(format!("{index}:{digest}"))
     };
     let before = if let Some(token) = cursor {
         let (position, _) = token
@@ -274,7 +310,10 @@ pub fn page(ws: &Path, limit: usize, cursor: Option<&str>) -> Result<Page> {
     let mut events = store.retained().rev().skip_while(|(i, _)| *i >= before);
     let mut last = 0;
     for (index, digest) in events.by_ref().take(limit) {
-        points.push(store.point(store.load(index)?, digest)?);
+        let point = store.point(store.load(index)?, digest)?;
+        if filter.includes(&point) {
+            points.push(point);
+        }
         last = index;
     }
     let next = events.next().map(|_| token_for(last)).transpose()?;

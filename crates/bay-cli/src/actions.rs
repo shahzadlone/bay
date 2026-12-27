@@ -1051,20 +1051,37 @@ fn compare_saved(root: &Path, ws: &Path, args: &[String], generation: Option<u64
     output(&diff)
 }
 
-fn history_page(ws: &Path, args: &[String]) -> Result<()> {
-    let (count, cursor) = match args {
-        [count] => (count, None),
-        [count, opt, token] if opt == "--cursor" => (count, Some(token.as_str())),
-        _ => {
-            return Err(Error::Refused(
-                "checkpoint list --limit N [--cursor TOKEN]".into(),
-            ));
+fn history_filter(args: &[String]) -> Result<bay_history::PointFilter<'_>> {
+    use bay_history::PointFilter as Filter;
+    Ok(match args {
+        [] => Filter::All,
+        [flag] if flag == "--protected" => Filter::Protected,
+        [flag] if flag == "--pinned" => Filter::Pinned,
+        [flag] if flag == "--automatic" => Filter::Automatic,
+        [flag] if flag == "--sessions" => Filter::Sessions,
+        [flag] if flag == "--session-issues" => Filter::Issues,
+        [flag, cause] if flag == "--cause" => {
+            require!(cause.split('-').all(|word| !word.is_empty() && word.bytes().all(|b| b.is_ascii_lowercase())), "expected a checkpoint cause");
+            Filter::Cause(cause)
         }
+        _ => return Err(Error::Refused("checkpoint list [--latest | --limit N [--cursor TOKEN] [FILTER] | FILTER]; use one of --cause CAUSE, --protected, --pinned, --automatic, --sessions, --session-issues".into())),
+    })
+}
+
+fn history_page(ws: &Path, args: &[String]) -> Result<()> {
+    let (count, rest) = args.split_first().ok_or_else(|| {
+        Error::Refused("checkpoint list --limit N [--cursor TOKEN] [FILTER]".into())
+    })?;
+    let (filter, cursor) = match rest {
+        [opt, token, flags @ ..] | [flags @ .., opt, token] if opt == "--cursor" => {
+            (history_filter(flags)?, Some(token.as_str()))
+        }
+        _ => (history_filter(rest)?, None),
     };
     let count = count
         .parse()
         .map_err(|_| Error::Refused("expected checkpoint page size 1..100".into()))?;
-    output(&bay_history::page(ws, count, cursor)?)
+    output(&bay_history::page(ws, count, cursor, filter)?)
 }
 
 fn checkpoint(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
@@ -1076,24 +1093,10 @@ fn checkpoint(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
         [cmd] if cmd=="list"=>return output(&bay_history::list(ws)?),
         [cmd,flag] if cmd=="list" && flag=="--latest"=>return output(&[bay_history::latest_point(ws)?]),
         [cmd,flag,rest @ ..] if cmd=="list" && flag=="--limit"=>return history_page(ws,rest),
-        [cmd,flag] if cmd=="list"=>{
-            type Matches = fn(&bay_history::Point) -> bool;
-            let matches: Matches = match flag.as_str() {
-                "--protected" => |p| p.protected,
-                "--pinned" => |p| p.pinned,
-                "--automatic" => bay_history::Point::automatic,
-                "--sessions" => |p| p.session,
-                "--session-issues" => |p| p.session_issue.is_some(),
-                _ => return Err(Error::Refused("checkpoint list [--latest | --limit N [--cursor TOKEN] | --cause CAUSE | --protected | --pinned | --automatic | --sessions | --session-issues]".into())),
-            };
+        [cmd,flags @ ..] if cmd=="list"=>{
+            let filter = history_filter(flags)?;
             let mut points = bay_history::list(ws)?;
-            points.retain(matches);
-            return output(&points)
-        }
-        [cmd,flag,cause] if cmd=="list" && flag=="--cause"=>{
-            require!(!cause.is_empty() && cause.bytes().all(|b|b.is_ascii_lowercase() || b==b'-'), "expected a checkpoint cause");
-            let mut points = bay_history::list(ws)?;
-            points.retain(|p| p.cause == *cause);
+            points.retain(|point| filter.includes(point));
             return output(&points)
         }
         [cmd] if cmd=="receipts"=>return output(&bay_history::receipts(ws)?),

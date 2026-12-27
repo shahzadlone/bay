@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**W4 · Filtered history windows (Partial).** Linux debug
+`352a482bd1b36877e29cf6ff8f53f80aa1976e483e58c7c5cab03c9c590201d3`.
+`checkpoint_pages`, `latest_summary` and `managed_session_round_trip`
+covered empty intermediate pages, a missing later manifest, changed
+filters or pins and actual conversation coverage. `rust-palette.py` PTY
+cases `protection_change` and `history_pages` passed. The CLI bounds
+manifest reads, not index size or the full console history.
+
 **R1 · Live incremental recovery (Partial).** Debug
 `31c36fdcbebbf8e27bcf1115081d650dcebf5014bc05675be499f2cdc17837b6`.
 `scripts/rust-cold-git.py` exercised all four combinations of Live/Draft
