@@ -6,6 +6,8 @@
 
 ## Development checks outside the frozen kit
 
+**D5 · Desktop capture contention (Partial).** Linux debug `4fcb735f827cbcef7ab8553da248f37afad089730c67be4f5789b8faa6694bc2`. With a 4 KiB pipe blocked on a 6,376-byte desktop snapshot, a second process enrolled an offline Draft. The original capture decoded with 20 rows; the next had 21. One inventory and two desktop Draft tests, CLI Clippy and Dylint passed. Registry membership and storage replacement are checked, not simultaneous row capture.
+
 **D5 · Marked Resolve (Partial).** Linux debug `b10e009e8bccd9e597cf2e9e46c7ee1249bfc215aa30a64934e93df42dde2d13`. 19 transfer and 13 focused Draft cases, `rust-palette.py` marked, narrow and guided exchange cases, `rust-workspaces.py --exchange-only`, CLI and reconcile Clippy and Dylint passed. Both directions combined ordinary changes, independent edits, skipped paths and an explicit deletion in one receipt and reversal. PTYs exercised marks across empty filters, a queued approval, drift, two saved files, an expired source and preview-only Resolve. Sibling and staged merge decisions remain single-file operations.
 
 **D5 · Emergency withdrawal (Partial).** Linux debug `7095f86bda080c9d28dc4a85da144e241a287c842beeb71537315d97549f7bb5`. Three Draft and two adapter cases plus CLI Clippy and Dylint passed. With a regular or dangling guest record, Process `emergency-stop ID --revoke` reported unverified shutdown and still removed the selected routes. The record and another workspace’s routes stayed intact.

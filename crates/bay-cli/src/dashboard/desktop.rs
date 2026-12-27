@@ -3,7 +3,11 @@
 use super::{current, git_observation, local, preference_state};
 use crate::{Error, Result, config, resource_view, resources::State, runtime, store};
 use bay_inspector_model::{MAX_ROWS, Row, Snapshot};
-use std::path::Path;
+use std::{
+    io::{self, Write},
+    os::unix::fs::MetadataExt,
+    path::{Path, PathBuf},
+};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
 fn unavailable(ws: &Path) -> Row {
@@ -92,8 +96,10 @@ fn usage(ws: &Path, cfg: &config::Config, row: &mut Row) {
     }
 }
 
-fn project(root: &Path, ws: &Path, git: bool) -> Result<Row> {
+fn project(root: &Path, ws: &Path, owner: &str, git: bool) -> Result<Row> {
+    store::private(ws)?;
     let cfg = config::load(root, ws)?;
+    require!(cfg.owner == owner, "registry changed; inspect again");
     let mut local = local(ws, &cfg, true);
     local["owner"] = cfg.owner.as_str().into();
     let mut row = unavailable(ws);
@@ -170,6 +176,42 @@ fn project(root: &Path, ws: &Path, git: bool) -> Result<Row> {
     Ok(row)
 }
 
+// Only enumerate under the registry lease. A slow Git check, supervisor or
+// output pipe must not keep unrelated enrollment or retirement from running.
+#[derive(PartialEq)]
+struct Inventory {
+    registry: (u64, u64),
+    owner: String,
+    directory: (u64, u64, i64, i64),
+    paths: Vec<PathBuf>,
+}
+
+impl Inventory {
+    fn read(root: &Path) -> Result<Self> {
+        let registry = store::DirectoryLock::Shared.acquire(root)?;
+        let identity = registry.metadata()?;
+        let owner = store::owner(root)?;
+        let directory = root.join("workspaces").symlink_metadata()?;
+        require!(directory.is_dir(), "workspace storage unavailable");
+        let paths = store::workspaces(root)?;
+        require!(
+            paths.len() <= MAX_ROWS,
+            "too many registrations for one desktop view"
+        );
+        Ok(Self {
+            registry: (identity.dev(), identity.ino()),
+            owner,
+            directory: (
+                directory.dev(),
+                directory.ino(),
+                directory.ctime(),
+                directory.ctime_nsec(),
+            ),
+            paths,
+        })
+    }
+}
+
 pub(crate) fn snapshot(root: &Path, args: &[String]) -> Result<()> {
     require!(
         args == ["snapshot"] || args == ["snapshot", "--git"],
@@ -178,19 +220,16 @@ pub(crate) fn snapshot(root: &Path, args: &[String]) -> Result<()> {
     let captured = OffsetDateTime::now_utc()
         .format(&Rfc3339)
         .map_err(|_| Error::Refused("cannot timestamp observation".into()))?;
-    let _registry = store::DirectoryLock::Shared.acquire(root)?;
-    let owner = store::owner(root)?;
-    let paths = store::workspaces(root)?;
-    require!(
-        paths.len() <= MAX_ROWS,
-        "too many registrations for one desktop view"
-    );
-    let mut rows = paths
+    let inventory = Inventory::read(root)?;
+    let mut rows = inventory
+        .paths
         .iter()
-        .map(|ws| project(root, ws, args.len() == 2).unwrap_or_else(|_| unavailable(ws)))
+        .map(|ws| {
+            project(root, ws, &inventory.owner, args.len() == 2).unwrap_or_else(|_| unavailable(ws))
+        })
         .collect::<Vec<_>>();
     require!(
-        store::owner(root)? == owner && store::workspaces(root)? == paths,
+        Inventory::read(root)? == inventory,
         "registry changed; inspect again"
     );
     rows.sort_unstable_by(|a, b| a.name.cmp(&b.name).then(a.id.cmp(&b.id)));
@@ -203,6 +242,40 @@ pub(crate) fn snapshot(root: &Path, args: &[String]) -> Result<()> {
         snapshot.validate().is_ok(),
         "cannot construct a safe display snapshot"
     );
-    println!("{}", serde_json::to_string(&snapshot)?);
-    Ok(())
+    let mut out = io::stdout().lock();
+    serde_json::to_writer(&mut out, &snapshot)?;
+    writeln!(out)?;
+    Ok(out.flush()?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn enrollment_and_storage_replacement_invalidate_an_inflight_observation() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().join("registry");
+        store::init(&root)?;
+        let empty = Inventory::read(&root)?;
+        let base = root.join("workspaces");
+        let id = uuid::Uuid::new_v4();
+        {
+            let _writer = store::lock(&root)?;
+            store::dir(&base.join(id.to_string()))?;
+            store::remember(&root, id)?;
+            assert!(Inventory::read(&root).is_err());
+        }
+        let one = Inventory::read(&root)?;
+        assert!(empty != one);
+        assert!(Inventory::read(&root)? == one);
+        // Identical names and owner are not enough when storage was swapped.
+        std::fs::rename(&base, root.join("old"))?;
+        store::dir(&base)?;
+        store::dir(&base.join(id.to_string()))?;
+        assert!(Inventory::read(&root)? != one);
+        std::fs::rename(&base, root.join("absent"))?;
+        assert!(Inventory::read(&root).is_err());
+        Ok(())
+    }
 }
