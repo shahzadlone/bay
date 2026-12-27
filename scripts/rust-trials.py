@@ -84,6 +84,9 @@ def exercise(bay, base):
             result = subprocess.run([bay, 'trial', *args, '--confirm', plan], cwd=source, env=env,
                                     stdout=blocked, stderr=subprocess.PIPE, timeout=12, text=True)
         assert result.returncode == 1 and f'{action} committed (' in result.stderr, result.stderr
+        if action == 'Trial import':
+            row = json.loads(run('checkpoint', 'receipts'))[0]
+            assert f"bay restore --undo {row['id']} -n --id {parent}" in result.stderr
         return str(uuid.UUID(result.stderr.split(' committed (')[1].split(')')[0]))
 
     def execute(ident, script, ok=True):
@@ -183,6 +186,16 @@ def exercise(bay, base):
         assert (ws / 'project/work').read_text() == 'start'
         hold.unlink()
         assert not json.loads(run('checkpoint', 'receipts'))
+    withheld = manifests / beginning['manifest_sha256']
+    withheld.rename(base / 'withheld')
+    try:
+        run('trial', *result, '-n', ok=False)
+        run('trial', *result, '--confirm', plan, ok=False)
+        assert not (ws / 'history/capture').exists()
+        assert not (ws / 'history/restore-stage').exists()
+        assert (ws / 'project/work').read_text() == 'start'
+    finally:
+        (base / 'withheld').rename(withheld)
     started = time.time_ns()
     assert lost_output('Trial import', *result) == parent
     assert started <= (ws / 'project/work').stat().st_mtime_ns <= time.time_ns()
@@ -199,12 +212,18 @@ def exercise(bay, base):
         if name == 'empty':
             (child / name).touch()
         existing = {r['id'] for r in json.loads(run('checkpoint', 'receipts'))}
-        approved('import', left, '--path', name)
+        args = ('import', left, '--path', name)
+        run('trial', *args, '--receipt', '-n', ok=False)
+        imported = json.loads(run('trial', *args, '--confirm', preview(*args), '--receipt'))
+        assert imported['parent'] == parent and imported['trial'] == left
+        assert imported['result']['path'] == name
         output = ws / 'project' / name
         assert output.read_bytes() == (child / name).read_bytes()
         assert output.stat().st_mode == (child / name).stat().st_mode
         record, = [r for r in json.loads(run('checkpoint', 'receipts'))
                    if r['source'] == 'trial:' + left and r['id'] not in existing]
+        assert imported['undo_receipt'] == record['id']
+        assert imported['undo_preview'] == f"bay restore --undo {record['id']} -n --id {parent}"
         revert = ('restore', '--undo', record['id'])
         run(*revert, '--confirm', json.loads(run(*revert, '-n'))['plan_id'])
         assert not output.exists()
@@ -378,7 +397,8 @@ def exercise(bay, base):
     (nested / 'empty').mkdir()
     for path, expected in [('src/bin', b'revised'), ('src/empty/new', b'new')]:
         previous = {r['id'] for r in json.loads(run('checkpoint', 'receipts'))}
-        approved('import', branch, '--path', path)
+        bundle = json.loads(approved('import', branch, '--path', path))
+        assert set(bundle) == {'path', 'entries'} and bundle['path'] == path
         assert (ws / 'project' / path).read_bytes() == expected
         assert compare(path)['state'] == 'matched'
         assert (nested / 'zero').read_bytes() == b'sibling'
@@ -412,6 +432,29 @@ def exercise(bay, base):
     run('trial', *origin, '--confirm', before, ok=False)
     assert json.loads(run('trial', 'list')) == []
     approved('discard', approved(*origin))
+
+    (state / 'defaults.toml').write_text("[checkpoints]\nbefore_write=['restore']\n")
+    seed = base / 'guarded'
+    seed.mkdir()
+    (seed / 'gone').write_text('only in Beginning')
+    guarded = run('enroll', 'guarded', '--from', seed, '--quiesced', '--yes')
+    draft = state / 'workspaces' / guarded
+    (draft / 'project/gone').unlink()
+    child_id = approved('create', '--id', guarded, '--path', 'gone')
+    (state / 'trials' / child_id / 'project/new').write_text('result')
+    returning = ('import', child_id, '--path', 'new')
+    receipt = preview(*returning)
+    obj, = (draft / 'history/objects').iterdir()
+    obj.rename(base / 'withheld')
+    try:
+        run('trial', *returning, '-n', ok=False)
+        run('trial', *returning, '--confirm', receipt, ok=False)
+        assert not (draft / 'project/new').exists() and not (draft / 'history/capture').exists()
+    finally:
+        (base / 'withheld').rename(obj)
+    accepted = json.loads(run('trial', *returning, '--confirm', receipt, '--receipt'))
+    run(*accepted['undo_preview'].split()[1:])
+    approved('discard', child_id)
     print('Trials: independent writes, cold recovery, expiry, stale review, nested import/undo, promotion and discard retries passed')
 
 

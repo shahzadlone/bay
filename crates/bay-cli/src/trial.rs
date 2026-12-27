@@ -82,6 +82,9 @@ enum Command {
         id: Uuid,
         #[arg(long)]
         path: String,
+        /// Wrap the result bundle with its exact parent Undo preview.
+        #[arg(long, requires = "confirm", conflicts_with = "dry_run")]
+        receipt: bool,
         #[command(flatten)]
         review: Approval,
     },
@@ -639,7 +642,14 @@ pub(crate) fn overview(root: &Path, parent: Uuid) -> Result<String> {
     Ok(out)
 }
 
-fn import(root: &Path, ws: &Path, trial: &Trial, path: String, request: Approval) -> Result<()> {
+fn import(
+    root: &Path,
+    ws: &Path,
+    trial: &Trial,
+    path: String,
+    request: Approval,
+    with_receipt: bool,
+) -> Result<()> {
     let base = result_base(trial, &path)?;
     let parent = root.join("workspaces").join(trial.parent.to_string());
     store::private(&parent)?;
@@ -649,6 +659,7 @@ fn import(root: &Path, ws: &Path, trial: &Trial, path: String, request: Approval
         config::digest(&cfg)? == trial.source_policy && cfg.workspace.original().is_none(),
         "parent policy changed or Live; promote instead"
     );
+    bay_history::check_restore_inputs(&parent, cfg.checkpoints.before("restore"))?;
     let project = parent.join("project");
     if let Some((dir, _)) = path.rsplit_once('/') {
         use rustix::fs::{Mode, OFlags, ResolveFlags, openat2};
@@ -685,15 +696,24 @@ fn import(root: &Path, ws: &Path, trial: &Trial, path: String, request: Approval
         before: &before,
         source: &format!("trial:{}", trial.id),
     };
-    bay_history::import_file(&parent, addition, *mode, || -> Result<()> {
+    let receipt = bay_history::import_file(&parent, addition, *mode, || -> Result<()> {
         require!(now()? < trial.expires, "expired Trial");
         Ok(())
     })?;
+    let preview = format!("bay restore --undo {receipt} -n --id {}", cfg.id);
+    let output = if with_receipt {
+        serde_json::to_string_pretty(&json!({
+            "result":bundle,"parent":cfg.id,"trial":trial.id,
+            "undo_receipt":receipt,"undo_preview":preview
+        }))?
+    } else {
+        serde_json::to_string_pretty(&bundle)?
+    };
     committed(
         cfg.id,
         "Trial import",
-        serde_json::to_string_pretty(&bundle)?,
-        "Inspect `bay checkpoint receipts --id UUID` in the parent before retrying.",
+        output,
+        &format!("Do not repeat. Check Undo: {preview}"),
     )
 }
 fn promote(root: &Path, ws: &Path, trial: &Trial, name: String, request: Approval) -> Result<()> {
@@ -839,9 +859,14 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
     match cmd {
         Command::Discard { review, .. } => discard(root, &ws, &trial, review),
         Command::Promote { name, review, .. } => promote(root, &ws, &trial, name, review),
-        Command::Import { path, review, .. } => {
+        Command::Import {
+            path,
+            review,
+            receipt,
+            ..
+        } => {
             require!(access(&ws, &cfg)?.remaining_ms > 0, "expired Trial");
-            import(root, &ws, &trial, path, review)
+            import(root, &ws, &trial, path, review, receipt)
         }
         _ => unreachable!(),
     }

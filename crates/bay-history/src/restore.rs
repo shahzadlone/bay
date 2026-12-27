@@ -267,17 +267,18 @@ pub fn add_file<E>(ws: &Path, addition: Addition<'_>, authorize: impl Authorize<
 where
     E: From<Error>,
 {
-    commit_file(ws, addition, None, authorize)
+    commit_file(ws, addition, None, authorize).map(drop)
 }
 
 /// The parent is a stopped private Draft. Only a reviewed Trial result
-/// may replace a shared input or preserve an executable bit.
+/// may replace a shared input or preserve an executable bit. Return the
+/// committed Undo ID under the same custody as the directory exchange.
 pub fn import_file<E>(
     ws: &Path,
     addition: Addition<'_>,
     mode: u32,
     authorize: impl Authorize<E>,
-) -> Result<(), E>
+) -> Result<String, E>
 where
     E: From<Error>,
 {
@@ -293,7 +294,7 @@ fn commit_file<E>(
     addition: Addition<'_>,
     trial_mode: Option<u32>,
     authorize: impl Authorize<E>,
-) -> Result<(), E>
+) -> Result<String, E>
 where
     E: From<Error>,
 {
@@ -335,8 +336,16 @@ where
         store.finish_capture()?;
         return Err(err);
     }
+    let id = store
+        .state
+        .pending
+        .as_ref()
+        .ok_or(Error::Invalid("missing file exchange"))?
+        .receipt
+        .id
+        .clone();
     store.publish_exchange(&project)?;
-    Ok(())
+    Ok(id)
 }
 
 fn undo_source<'a>(store: &'a Store, receipt: &str) -> Result<(&'a Receipt, Tree)> {

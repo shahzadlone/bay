@@ -6,6 +6,17 @@
 
 ## Development checks outside the frozen kit
 
+**W1/R2 · Shortcut and Trial recovery (Partial).** Linux debug
+`3d1c089f280b316b30200ae6b7ac0064793d46ba73fa673aec79880f63c8b8e8`.
+Nested quarantine and return agreed with `default --show`; a changed
+ancestor default invalidated approval. A redirected path withheld the
+prediction. A malformed legacy guest record did not block interrupted
+capture recovery by UUID. `rust-trials.py` matched file and lost-output
+Undo IDs to the parent journal, rejected a missing retained manifest
+and a missing protected object under pre-Restore capture, then previewed
+Undo after repair. `rust-peer-crash.py` passed ten Live and Draft cases.
+No physical disk failure or remote execution.
+
 **W1 · Folder opening prediction (Partial).** Linux debug
 `c96d8ba681fcf0b47195aa4084e1f53b55baa191021ba5ce7648ed54b1ff507b`.
 `default --show` agreed with a 110×30 PTY for a renamed default and
