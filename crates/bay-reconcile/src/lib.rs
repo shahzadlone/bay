@@ -1,6 +1,8 @@
 //! Reviewed, offline, one-way Draft file transfers on Linux. The controller
 //! owns the workspace lock and authorizes the operator, roots and direction.
 
+mod batch;
+pub use batch::{BatchApproval, BatchChoice, BatchFile, BatchReview};
 mod cli;
 mod diff;
 mod merge;
@@ -348,7 +350,7 @@ impl Source<'_> {
 }
 
 /// Suggestions only. Inventory skips protected names, including Git internals.
-/// Even in a Git tree the operator must select and review one exact path.
+/// Even in a Git tree the operator must select and review exact paths.
 pub fn changed_paths(
     ws: &Path,
     host: &Path,

@@ -144,7 +144,7 @@ fn sensitive(path: &str, source: &Option<Image>, dest: &Option<Image>) -> bool {
         || path.ends_with(".sh")
 }
 
-fn operation(source: &Option<Image>, before: &Option<Image>) -> Action {
+pub(crate) fn operation(source: &Option<Image>, before: &Option<Image>) -> Action {
     if source.is_none() {
         Action::Delete
     } else if before.is_none() {

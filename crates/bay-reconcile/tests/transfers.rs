@@ -335,6 +335,71 @@ fn resolve_conflict_requires_separate_direction_bound_confirmation() -> Result<(
 }
 
 #[test]
+fn marked_reviews_bind_every_file_before_issuing_one_approval() -> Result<()> {
+    use bay_reconcile::{BatchChoice::*, BatchReview};
+    let p = Project::new()?;
+    let begin = |paths: &[&str]| {
+        BatchReview::begin(
+            &p.ws,
+            &p.host,
+            Source::Draft,
+            paths.iter().map(|s| s.to_string()).collect(),
+            &p,
+        )
+    };
+    let pair = || begin(&["src/b", "src/a"]);
+    fs::write(p.draft.join("src/a"), "draft")?;
+    fs::write(p.host.join("src/a"), "independent")?;
+    fs::remove_file(p.draft.join("src/b"))?;
+    for paths in [
+        &[][..],
+        &["src/a"],
+        &["src/a", "src/a"],
+        &["src/", "src/b"],
+        &["src/a", "absent"],
+    ] {
+        assert!(begin(paths).is_err());
+    }
+    for choices in [
+        &[KeepDestination][..],
+        &[Copy, Delete],
+        &[UseSource, Copy],
+        &[UseSource, UseSource],
+    ] {
+        assert!(pair()?.finish(&p.ws, choices, &p).is_err());
+    }
+    let review = pair()?;
+    assert_eq!(
+        review.files().map(|f| f.path).collect::<Vec<_>>(),
+        ["src/a", "src/b"]
+    );
+    assert!(review.diff(&p.ws, 0, &p)?.contains("+draft"));
+    fs::write(p.host.join("src/a"), "later")?;
+    assert!(matches!(review.diff(&p.ws, 1, &p), Err(Error::Stale)));
+    assert!(matches!(
+        review.finish(&p.ws, &[KeepDestination, Delete], &p),
+        Err(Error::Stale)
+    ));
+    assert!(p.plans()?.is_empty());
+    fs::write(p.host.join("src/b"), "host")?;
+    assert!(
+        pair()?
+            .finish(&p.ws, &[KeepDestination, KeepDestination], &p)?
+            .is_none()
+    );
+    assert!(p.plans()?.is_empty());
+    let approval = pair()?
+        .finish(&p.ws, &[KeepDestination, Delete], &p)?
+        .unwrap();
+    assert_eq!(p.plans()?.len(), 1);
+    assert_eq!(fs::read(p.host.join("src/b"))?, b"host");
+    p.command(&["apply", "--confirm", &approval.id])?;
+    assert_eq!(fs::read(p.host.join("src/a"))?, b"later");
+    assert!(!p.host.join("src/b").exists());
+    Ok(())
+}
+
+#[test]
 fn batch_decisions_never_broaden_scope_or_advance_skipped_paths() -> Result<()> {
     for (direction, wrong) in [("apply", "absorb"), ("absorb", "apply")] {
         let p = Project::new()?;
