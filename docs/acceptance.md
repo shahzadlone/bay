@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**W3/W4 · Redacted deadline notifications (Partial).** Linux debug
+`102c2b4db5bca92cc5b89767a638f5bf0c947f91a6e24fe4cf70f4578f238ae0`.
+`BAY_TEST_PRIVATE_DBUS=1 python3 -IB scripts/rust-operator.py --bay target/debug/bay`
+checked exact fixed payloads for upcoming, expired and incomplete scans on
+isolated buses, silence for no matches, missing bus and stalled authentication
+with JSON preserved and the helper socket closed. Two Draft tracking tests
+passed. This checks notification delivery, not desktop rendering.
+
 **W3/X1 · Signed verification and record validation (Partial).** Linux debug
 `95589ef76fd117847d4ca32b976ea3f2cd0456c34bb47d803301f488025f6dc8`.
 Six unit and twelve sealed integration tests passed. The native age PTY

@@ -23,7 +23,7 @@ pub use home::{
     verify, verify_pins,
 };
 pub use model::valid_requirements;
-pub use tracking::source_notices;
+pub use tracking::{DesktopAlert, source_notices};
 
 /// Validate a locked profile reference without consulting the mutable catalog.
 /// Returns (channel, digest, follows channel) only for a matching pair.

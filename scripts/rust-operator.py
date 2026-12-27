@@ -201,6 +201,75 @@ def administer(bay, base, env, run, console, openssl, ident, races):
     print('Operator keys: concurrent changes excluded during Trial launch and grant publication')
 
 
+def grant_notice(bay, base, env, window, expected):
+    args = [bay, 'policy', 'inventory', '--expires-within', window, '--desktop']
+    result = subprocess.run(args, env=env, cwd=base, capture_output=True, timeout=6)
+    assert result.returncode == 1 and b'Desktop alert unavailable' in result.stderr
+    assert json.loads(result.stdout)['matches']
+    if not os.getenv('BAY_TEST_PRIVATE_DBUS'):
+        return
+    from gi.repository import Gio, GLib
+    if 'due to expire' in expected:
+        import socket
+        path = str(base / 'stalled-bus')
+        with socket.socket(socket.AF_UNIX) as listener:
+            listener.bind(path)
+            listener.listen()
+            listener.settimeout(2)
+            stalled = dict(env, DBUS_SESSION_BUS_ADDRESS='unix:path=' + path)
+            with subprocess.Popen(args, env=stalled, cwd=base, stdout=subprocess.PIPE,
+                                  stderr=subprocess.PIPE) as child:
+                try:
+                    conn, _ = listener.accept()
+                    with conn:
+                        conn.settimeout(1)
+                        assert conn.recv(1024)
+                        out, err = child.communicate(timeout=5)
+                        assert child.returncode == 1 and b'Desktop alert unavailable' in err
+                        assert json.loads(out)['matches']
+                        while conn.recv(1024):
+                            pass
+                finally:
+                    if child.poll() is None:
+                        child.kill()
+    # Start an isolated bus, never connect to the operator's session.
+    bus = Gio.TestDBus.new(Gio.TestDBusFlags.NONE)
+    bus.up()
+    address = bus.get_bus_address()
+    flags = Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION
+    conn = Gio.DBusConnection.new_for_address_sync(address, flags, None, None)
+    try:
+        name = 'org.freedesktop.Notifications'
+        reply = conn.call_sync('org.freedesktop.DBus', '/org/freedesktop/DBus', 'org.freedesktop.DBus',
+                               'RequestName', GLib.Variant('(su)', (name, 0)), None, 0, 2000, None)
+        assert reply.unpack() == (1,)
+        received = []
+        def notify(connection, sender, path, interface, method, params, invocation):
+            received.append(params.unpack())
+            invocation.return_value(GLib.Variant('(u)', (1,)))
+        spec = ''.join(f'<arg type="{t}" direction="in"/>' for t in ['s','u','s','s','s','as','a{sv}','i'])
+        obj = Gio.DBusNodeInfo.new_for_xml(f'<node><interface name="{name}"><method name="Notify">{spec}'
+                                           '<arg type="u" direction="out"/></method></interface></node>')
+        conn.register_object('/org/freedesktop/Notifications', obj.interfaces[0], notify, None, None)
+        ctx = GLib.MainContext.default()
+        with subprocess.Popen(args, env=dict(env, DBUS_SESSION_BUS_ADDRESS=address), cwd=base,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
+            end = time.monotonic() + 6
+            while child.poll() is None:
+                if time.monotonic() >= end:
+                    child.kill()
+                    raise TimeoutError('deadline alert')
+                ctx.iteration(False)
+                time.sleep(.005)
+            out, err = child.communicate()
+            assert json.loads(out)['matches'] and b'Desktop alert unavailable' not in err
+            assert child.returncode == int('incomplete' in expected)
+        assert received == [('Bay', 0, '', 'Bay access', expected + ' Review in the host terminal.', [], {}, 5000)]
+    finally:
+        conn.close_sync(None)
+        bus.down()
+
+
 def sealed_changes(base, run, interactive, transition, ident, gate, public, age_dir):
     age = age_dir / 'age'
     keygen = age_dir / 'age-keygen'
@@ -889,6 +958,7 @@ def exercise(bay, base, races):
             interactive(signed, 'ok')
             assert len(json.loads(run(*listing))) == 1
             if action == 'grant-model':
+                grant_notice(bay, base, env, '86400', 'Saved grants are due to expire.')
                 short = ['policy', action, 'brief', '--id', ident, '--ttl', '1s', *options]
                 interactive(transition(short), 'ok')
                 rows = json.loads(run(*listing))
@@ -901,6 +971,7 @@ def exercise(bay, base, races):
                 assert [row['expires'] for row in report['matches']] == sorted(row['expires'] for row in rows)
                 assert all(set(row) == {'id', 'operation', 'expires', 'expired'} for row in report['matches'])
                 time.sleep(max(0, deadline - time.time() + 0.05))
+                grant_notice(bay, base, env, '86400', 'Saved grants have expired.')
                 foreign = run('enroll', 'other-policy', '--empty', '--yes')
                 destination = root / 'workspaces' / foreign
                 pair = {name: (ws / name).read_bytes() for name in ('broker.json', 'broker.lock')}
@@ -910,6 +981,7 @@ def exercise(bay, base, races):
                 assert partial.returncode == 1
                 report = json.loads(partial.stdout)
                 assert report['unavailable'] == [foreign]
+                grant_notice(bay, base, env, '0', 'Grant deadline check incomplete.')
                 assert report['matches'] == [dict(id=ident, operation='model.chat', expires=deadline, expired=True)]
                 for selection in ('--expired', 'brief'):
                     assert 'unexpected policy identity' in run('policy', 'revoke', selection, '--id', foreign, ok=False)
@@ -923,6 +995,8 @@ def exercise(bay, base, races):
                 remaining, = json.loads(run(*listing))
                 assert remaining['name'] == 'route' and remaining['status'] == 'eligible'
                 assert not json.loads(run(*deadlines, '0'))['matches']
+                assert not json.loads(run(*deadlines, '0', '--desktop'))['matches']
+                run(*deadlines, '0', '--desktop', '--desktop', ok=False)
                 audit = json.loads(run('policy', 'audit', '--id', ident))
                 assert audit[-1]['outcome'] == 'revoked'
             run('policy', 'revoke', '--all', '--id', ident)

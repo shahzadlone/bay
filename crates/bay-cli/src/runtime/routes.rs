@@ -53,8 +53,9 @@ pub(crate) fn counts(
     Ok(sample)
 }
 
-pub(crate) fn deadlines(root: &Path, seconds: &str) -> Result<()> {
+pub(crate) fn deadlines(root: &Path, seconds: &str, desktop: bool) -> Result<()> {
     use crate::store;
+    use bay_profiles::DesktopAlert;
     use std::io::Write;
     use std::time::{SystemTime, UNIX_EPOCH};
     #[derive(Serialize)]
@@ -113,6 +114,26 @@ pub(crate) fn deadlines(root: &Path, seconds: &str) -> Result<()> {
     serde_json::to_writer_pretty(&mut out, &report)?;
     writeln!(out)?;
     out.flush()?;
+    drop(out);
+    if desktop {
+        let alert = if !report.unavailable.is_empty() {
+            Some(DesktopAlert::GrantsUnavailable)
+        } else {
+            report.matches.first().map(|first| {
+                if first.expired {
+                    DesktopAlert::GrantsExpired
+                } else {
+                    DesktopAlert::GrantsDue
+                }
+            })
+        };
+        if let Some(alert) = alert {
+            require!(
+                alert.send(),
+                "Desktop alert unavailable; review the deadline inventory including unavailable workspaces"
+            );
+        }
+    }
     require!(
         report.unavailable.is_empty(),
         "deadline inventory incomplete; check unavailable workspaces"

@@ -294,50 +294,95 @@ fn observe(root: &Path, name: &str, details: Option<&mut Vec<u8>>) -> Result<Sta
     Ok(State::Changed(revision))
 }
 
-// Only fixed strings cross the desktop boundary, including on failures.
-// Never let GLib discover or start a session bus on behalf of this command.
-fn desktop_alert(unavailable: bool) -> bool {
-    use std::process::{Command, Stdio};
-    let Ok(address) = std::env::var("DBUS_SESSION_BUS_ADDRESS") else {
-        return false;
-    };
-    if !address.starts_with("unix:path=/") || address.contains(';') {
-        return false;
+/// Only fixed strings cross the desktop boundary, including on failures.
+pub enum DesktopAlert {
+    ProfileChanged,
+    ProfileUnavailable,
+    GrantsDue,
+    GrantsExpired,
+    GrantsUnavailable,
+}
+
+impl DesktopAlert {
+    /// Never let GLib discover or start a session bus on behalf of this command.
+    pub fn send(self) -> bool {
+        use std::process::{Command, Stdio};
+        let Ok(address) = std::env::var("DBUS_SESSION_BUS_ADDRESS") else {
+            return false;
+        };
+        if !address.starts_with("unix:path=/") || address.contains(';') {
+            return false;
+        }
+        let (title, body) = match self {
+            Self::ProfileUnavailable => (
+                "Bay profile",
+                "A profile source is unavailable. Approved files are unchanged.",
+            ),
+            Self::ProfileChanged => (
+                "Bay profile",
+                "A profile source changed. Review it in the host terminal.",
+            ),
+            Self::GrantsDue => (
+                "Bay access",
+                "Saved grants are due to expire. Review in the host terminal.",
+            ),
+            Self::GrantsExpired => (
+                "Bay access",
+                "Saved grants have expired. Review in the host terminal.",
+            ),
+            Self::GrantsUnavailable => (
+                "Bay access",
+                "Grant deadline check incomplete. Review in the host terminal.",
+            ),
+        };
+        // gdbus --timeout covers the method, not bus authentication.
+        let Ok(mut child) = Command::new("/usr/bin/gdbus")
+            .current_dir("/")
+            .env_clear()
+            .env("DBUS_SESSION_BUS_ADDRESS", address)
+            .args([
+                "call",
+                "--session",
+                "--timeout",
+                "2",
+                "--dest",
+                "org.freedesktop.Notifications",
+                "--object-path",
+                "/org/freedesktop/Notifications",
+                "--method",
+                "org.freedesktop.Notifications.Notify",
+                "Bay",
+                "0",
+                "",
+                title,
+                body,
+                "[]",
+                "{}",
+                "5000",
+            ])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+        else {
+            return false;
+        };
+        use std::time::{Duration, Instant};
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            match child.try_wait() {
+                Ok(Some(status)) => return status.success(),
+                Ok(None) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(20))
+                }
+                _ => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return false;
+                }
+            }
+        }
     }
-    let body = if unavailable {
-        "A profile source is unavailable. Approved files are unchanged."
-    } else {
-        "A profile source changed. Review it in the host terminal."
-    };
-    Command::new("/usr/bin/gdbus")
-        .current_dir("/")
-        .env_clear()
-        .env("DBUS_SESSION_BUS_ADDRESS", address)
-        .args([
-            "call",
-            "--session",
-            "--timeout",
-            "2",
-            "--dest",
-            "org.freedesktop.Notifications",
-            "--object-path",
-            "/org/freedesktop/Notifications",
-            "--method",
-            "org.freedesktop.Notifications.Notify",
-            "Bay",
-            "0",
-            "",
-            "Bay profile",
-            body,
-            "[]",
-            "{}",
-            "5000",
-        ])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success())
 }
 
 /// Foreground, opt-in, redacted notifications. Release the catalog lock
@@ -387,7 +432,12 @@ pub(super) fn watch(
                     (&*previous, &state),
                     (Some(Some(State::Changed(_))), Some(State::Changed(_)))
                 )
-                && !desktop_alert(state.is_none())
+                && !if state.is_none() {
+                    DesktopAlert::ProfileUnavailable
+                } else {
+                    DesktopAlert::ProfileChanged
+                }
+                .send()
             {
                 writeln!(
                     out,

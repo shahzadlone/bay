@@ -2812,6 +2812,17 @@ not running leases, independent WIP schedules, Trials or trash.
 A nonzero exit with `unavailable` UUIDs means the report is partial.
 The scan is not atomic; check `bay policy list --id UUID` before acting.
 
+`bay policy inventory --expires-within 900 --desktop` requests at most
+one Linux desktop notification for this scan. An incomplete report takes
+priority over expired grants, then upcoming deadlines. A clean scan
+sends nothing. The notification contains no workspace, account, count,
+endpoint, operation or exact time. The terminal still receives the JSON
+report. If delivery fails, the command exits nonzero after printing it.
+Requires `/usr/bin/gdbus` and an existing session bus at a Unix path.
+Bay stops the notification helper after three seconds, including connection setup.
+No background service, automatic renewal or withdrawal. Repeating the
+command can repeat the alert.
+
 **Clear expired routes only.** Check `bay policy list --id UUID`, then
 use `bay policy revoke --expired --id UUID`. This withdraws all routes
 whose saved deadlines have passed at execution, not just those expired

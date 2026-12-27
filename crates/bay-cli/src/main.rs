@@ -171,7 +171,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay policy required [--id ID]         stopped: check required routes without endpoint details
   bay policy runtime                       this run's route counts, not saved approvals
   bay policy inventory --account SLOT        saved grants and separate WIP schedules
-  bay policy inventory --expires-within SECONDS   saved deadlines across Bays (0 = expired)
+  bay policy inventory --expires-within SECONDS [--desktop]   saved deadlines (0 = expired)
   bay policy withdraw --account SLOT UUID... {-n | --confirm PLAN}
   bay policy audit [--unknown | --capacity | --correlation UUID]  broker decisions or journal space
   bay policy grant-package NAME --url URL --sha256 HEX --ttl TTL {-n | --confirm PLAN}
@@ -463,11 +463,14 @@ fn run(mut args: Vec<String>) -> Result<()> {
         }
         "policy" if args.get(1).is_some_and(|verb| verb == "inventory") => match &args[2..] {
             [flag, alias] if flag == "--account" => runtime::account_inventory(&root, alias),
-            [flag, seconds] if flag == "--expires-within" => {
-                runtime::routes::deadlines(&root, seconds)
+            [flag, seconds, rest @ ..]
+                if flag == "--expires-within" && (rest.is_empty() || rest == ["--desktop"]) =>
+            {
+                runtime::routes::deadlines(&root, seconds, !rest.is_empty())
             }
             _ => Err(Error::Refused(
-                "usage: bay policy inventory --account SLOT | --expires-within SECONDS".into(),
+                "usage: bay policy inventory --account SLOT | --expires-within SECONDS [--desktop]"
+                    .into(),
             )),
         },
         "registry" if args[1..] == ["storage"] => actions::output(&serde_json::json!({
