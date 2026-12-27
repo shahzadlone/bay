@@ -790,7 +790,7 @@ fn invoke(root: &Path, row: &Value, action: &str, selection: &Selection) -> Resu
                 .as_ref()
                 .ok_or_else(|| crate::Error::Refused("Missing reviewed name".into()))?;
             args.push(label.clone());
-            return actions::stopped_at(root, &ws, &args, Some(cfg.generation), None);
+            return actions::stopped_at(root, &ws, &args, Some(cfg.generation));
         }
         if matches!(action, "checkpoint" | "stop" | "checkpoint-stop") {
             let hash = selection.save_review.as_deref().ok_or_else(|| {

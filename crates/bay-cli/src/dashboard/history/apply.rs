@@ -440,19 +440,17 @@ fn transfer(
             cfg.id
         ));
     }
-    actions::stopped_at(
+    let status = actions::exchange_at(
         root,
         ws,
         &[op.into(), "--confirm".into(), id.clone()],
         Some(cfg.generation),
         selected,
     )?;
-    let result = if absorb {
-        "Absorbed into Draft"
-    } else {
-        "Applied to host"
-    };
-    Ok(format!(" {result}. Receipt: {id}"))
+    if absorb {
+        return Ok(format!(" Absorbed into Draft. Receipt: {id}"));
+    }
+    Ok(format!(" {status}"))
 }
 
 fn details(

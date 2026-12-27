@@ -1168,7 +1168,7 @@ fn exchange_error(cfg: &Config, host: &Path, cmd: &str, error: bay_reconcile::Er
 
 // The receipt is already durable and printed. A separate comparison cannot
 // turn a committed transfer into a failed one, even if reporting also fails.
-fn protect_apply(ws: &Path, cfg: &Config, host: &Path, receipt: &str) {
+fn protect_apply(ws: &Path, cfg: &Config, host: &Path, receipt: &str, console: bool) -> String {
     use std::io::Write;
     let result = bay_reconcile::HostGuard::acquire(ws, host)
         .map_err(Error::from)
@@ -1182,6 +1182,49 @@ fn protect_apply(ws: &Path, cfg: &Config, host: &Path, receipt: &str) {
                 capture.view(),
             )?)
         });
+    // An index can be visible before its directory sync succeeds.
+    if let Err(Error::History(bay_history::Error::Io(_) | bay_history::Error::Filesystem(_))) =
+        &result
+    {
+        let notice = format!(
+            "Protection unconfirmed. Applied to host. Receipt: {receipt}. Check History before further changes. Do not repeat Apply."
+        );
+        if console {
+            return notice;
+        }
+        let _ = writeln!(
+            std::io::stderr().lock(),
+            "{notice} Inspect bay checkpoint list --id {}.",
+            cfg.id
+        );
+        return String::new();
+    }
+    if console {
+        return match result {
+            Ok(point) => {
+                format!("Matched. Applied to host. Receipt: {receipt}. Protected: {point}")
+            }
+            Err(Error::History(bay_history::Error::Cleanup(_))) => format!(
+                "Matched; cleanup pending. Applied to host. Receipt: {receipt}. Inspect History before retrying."
+            ),
+            Err(error) => {
+                let reason = match &error {
+                    Error::History(bay_history::Error::Invalid(reason)) => *reason,
+                    Error::History(bay_history::Error::Budget { .. }) => {
+                        "checkpoint budget insufficient"
+                    }
+                    Error::History(bay_history::Error::Unsupported(..)) => {
+                        "unsupported checkpoint entry"
+                    }
+                    Error::History(_) => "checkpoint failed; inspect History",
+                    _ => "host comparison unavailable",
+                };
+                format!(
+                    "Protection unchanged. Applied to host. Receipt: {receipt}. Reason: {reason}"
+                )
+            }
+        };
+    }
     let mut out = std::io::stderr().lock();
     let _ = match result {
         Ok(point) => writeln!(out, "Protected matched Apply: {point}"),
@@ -1198,6 +1241,7 @@ fn protect_apply(ws: &Path, cfg: &Config, host: &Path, receipt: &str) {
             exchange_guidance(cfg, "apply")
         ),
     };
+    String::new()
 }
 
 // Only fixed descriptions may cross the read-only preview boundary. In
@@ -1330,7 +1374,10 @@ fn entry_package(ws: &Path, cfg: &Config, journal: Journal<'_>) -> Result<serde_
 }
 
 pub(crate) fn stopped(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
-    stopped_at(root, ws, args, None, None)
+    if matches!(args[0].as_str(), "apply" | "absorb" | "resolve" | "undo") {
+        return exchange_at(root, ws, args, None, None).map(drop);
+    }
+    stopped_at(root, ws, args, None)
 }
 
 // Call under the workspace guard after interactive selection and again before
@@ -1343,12 +1390,69 @@ pub(crate) fn check_protection(ws: &Path, point: &bay_history::Point) -> Result<
     Ok(())
 }
 
-pub(crate) fn stopped_at(
+pub(crate) fn exchange_at(
     root: &Path,
     ws: &Path,
     args: &[String],
     generation: Option<u64>,
     selected: Option<&bay_history::Point>,
+) -> Result<String> {
+    let _lock = runtime::exchange(ws)?;
+    let cfg = config::load(root, ws)?;
+    require!(
+        generation.is_none_or(|g| g == cfg.generation),
+        "Workspace changed; review again"
+    );
+    if let Some(point) = selected {
+        check_protection(ws, point)?;
+    }
+    require!(
+        cfg.workspace.original().is_none(),
+        "Live edits already change the original. Apply and Absorb are for Drafts."
+    );
+    if !cfg.workspace.exchange {
+        if !cfg.barrier.private_kernel()
+            && cfg.workspace.source.is_some()
+            && ws.join("reconcile").try_exists()?
+        {
+            return Err(Error::Refused(format!(
+                "exchange is disabled for this Draft; review bay exchange enable --id {} -n",
+                cfg.id
+            )));
+        }
+        return Err(Error::Refused(
+            "no approved exchange: enroll a host Draft with --allow-exchange".into(),
+        ));
+    }
+    let host = cfg
+        .workspace
+        .source
+        .as_deref()
+        .ok_or_else(|| Error::Refused("no approved host destination".into()))?;
+    require!(host.canonicalize()? == host, "host destination moved");
+    let cmd = args[0].as_str();
+    // Reacquire the host lock for the independent full-tree comparison only
+    // after reconciliation has committed and released it.
+    let receipt = bay_reconcile::run_guarded(ws, host, args, &BeforeWrite { ws, cfg: &cfg })
+        .map_err(|error| exchange_error(&cfg, host, cmd, error))?;
+    if let Some(id) = receipt {
+        return Ok(protect_apply(ws, &cfg, host, &id, generation.is_some()));
+    }
+    if let [verb, flag, id] = args {
+        if generation.is_some() && verb == "apply" && flag == "--confirm" {
+            return Ok(format!(
+                "Already committed. Protection not rechecked. Receipt: {id}"
+            ));
+        }
+    }
+    Ok(String::new())
+}
+
+pub(crate) fn stopped_at(
+    root: &Path,
+    ws: &Path,
+    args: &[String],
+    generation: Option<u64>,
 ) -> Result<()> {
     if matches!(args,[cmd,sub,..] if cmd=="checkpoint" && sub=="browse") {
         return browse(root, ws, &args[1..], generation);
@@ -1364,9 +1468,7 @@ pub(crate) fn stopped_at(
     let saved_only = matches!(args,[cmd,sub,..] if cmd=="checkpoint" && matches!(sub.as_str(),"list"|"receipts"|"extract"));
     let managed = args == ["profile", "status", "--files"]
         || matches!(args, [cmd, op, ..] if cmd == "profile" && op == "repair");
-    let lock = if matches!(args[0].as_str(), "apply" | "absorb" | "resolve" | "undo") {
-        runtime::exchange(ws)
-    } else if inspecting || bounded_history || managed {
+    let lock = if inspecting || bounded_history || managed {
         runtime::inspect_stopped(ws)
     } else if saved_only {
         runtime::offline_history(ws)
@@ -1389,13 +1491,9 @@ pub(crate) fn stopped_at(
         generation.is_none_or(|g| g == cfg.generation),
         "Workspace changed; review again"
     );
-    if let Some(point) = selected {
-        check_protection(ws, point)?;
-    }
     let cmd = args[0].as_str();
     let rest = &args[1..];
     if cfg.workspace.exchange
-        && !matches!(cmd, "undo" | "resolve" | "apply" | "absorb")
         && !(cmd == "config" && rest.first().is_some_and(|sub| sub == "recover"))
     {
         bay_reconcile::ensure_ready(ws)?;
@@ -1525,40 +1623,6 @@ pub(crate) fn stopped_at(
                 ));
             }
         },
-        "apply" | "absorb" | "undo" | "resolve" => {
-            require!(
-                cfg.workspace.original().is_none(),
-                "Live edits already change the original. Apply and Absorb are for Drafts."
-            );
-            if !cfg.workspace.exchange {
-                if !cfg.barrier.private_kernel()
-                    && cfg.workspace.source.is_some()
-                    && ws.join("reconcile").try_exists()?
-                {
-                    return Err(Error::Refused(format!(
-                        "exchange is disabled for this Draft; review bay exchange enable --id {} -n",
-                        cfg.id
-                    )));
-                }
-                return Err(Error::Refused(
-                    "no approved exchange: enroll a host Draft with --allow-exchange".into(),
-                ));
-            }
-            let host = cfg
-                .workspace
-                .source
-                .as_deref()
-                .ok_or_else(|| Error::Refused("no approved host destination".into()))?;
-            require!(host.canonicalize()? == host, "host destination moved");
-            // Reconciliation holds its own host lock; reacquire for the
-            // independent, full-tree comparison only after it returns.
-            if let Some(receipt) =
-                bay_reconcile::run_guarded(ws, host, args, &BeforeWrite { ws, cfg: &cfg })
-                    .map_err(|error| exchange_error(&cfg, host, cmd, error))?
-            {
-                protect_apply(ws, &cfg, host, &receipt);
-            }
-        }
         "export" => {
             #[derive(clap::Parser)]
             #[command(name = "bay export")]

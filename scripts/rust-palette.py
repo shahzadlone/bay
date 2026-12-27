@@ -555,6 +555,13 @@ def guided_resolve(bay, base, env, run):
         run('checkpoint', '--id', ident)
         ui.step(b'A', b'checkpoint retention changed', QUIT)
         assert not (source / 'only-draft').exists()
+        (draft / 'other-private').write_text('not selected')
+        ui.resize(200, 35)
+        ui.step(b'aonly-draft\r', b'A confirm')
+        ui.step(b'A', b'Protection unchanged. Applied to host.', QUIT)
+        ui.step(b'!', b'host and current Draft differ')
+        ui.step(ESC, QUIT)
+        assert not (source / 'other-private').exists()
     finally:
         ui.abort()
     print('Guided Resolve: both directions, exact scope, inspection holds and separate confirmation passed')
@@ -648,10 +655,15 @@ def narrow_exchange(bay, base, env, run):
             screen(b'd', b'Local text diff', b'-before', b'+after', b'Esc cancels')
             screen(ENTER, b'Esc cancels')
             review(b'i', key.upper())
-            ui.step(key.upper(), message)
+            ui.step(key.upper(), b'Matched. Applied to host' if key == b'a' else message)
             assert item.read_text() == 'after\n'
             receipt = json.loads(run('exchange', 'receipts', '--id', ident))[0]['id'].encode()
-            ui.resize(132, 35)
+            ui.resize(200, 35)
+            if key == b'a':
+                point = json.loads(run('checkpoint', 'list', '--protected', '--id', ident))[0]['id'].encode()
+                assert point != b'origin'
+                ui.step(b'!', b'Protected: ' + point, receipt)
+                ui.step(ESC, QUIT)
             ui.step(b'e', b'Exchange receipts', b'Esc back', receipt)
             ui.step(b'uU', b'Cancelled')
             assert item.read_text() == 'after\n'

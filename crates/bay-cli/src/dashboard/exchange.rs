@@ -132,7 +132,7 @@ fn undo(root: &Path, row: &Value, ws: &Path, cfg: &Config, record: &Receipt) -> 
     if !approve(cfg, host, record, &plan)? {
         return Ok("Cancelled".into());
     }
-    actions::stopped_at(
+    actions::exchange_at(
         root,
         ws,
         &["undo".into(), "--confirm".into(), plan.id.clone()],

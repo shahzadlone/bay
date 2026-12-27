@@ -296,6 +296,10 @@ where
     )?;
     #[cfg(test)]
     crate::publication::interrupt("renamed");
+    #[cfg(test)]
+    if std::env::var("BAY_TEST_INDEX_STAGE").as_deref() == Ok("sync-error") {
+        return Err(std::io::Error::from_raw_os_error(libc::EIO).into());
+    }
     private_dir(dir)?.sync_all()?;
     #[cfg(test)]
     crate::publication::interrupt("published");

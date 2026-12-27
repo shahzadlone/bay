@@ -126,10 +126,19 @@ fn interrupted_promotion_keeps_exactly_one_verified_pair_on_retry() -> Result<()
     if let Some(path) = env::var_os("BAY_TEST_PROMOTION_WORKSPACE") {
         let ws = Path::new(&path);
         let host = ws.parent().unwrap().join("host");
-        crate::promote_matched(ws, &host, "approved", Some(1))?;
+        let result = crate::promote_matched(ws, &host, "approved", Some(1));
+        if env::var("BAY_TEST_INDEX_STAGE").as_deref() == Ok("sync-error") {
+            assert!(
+                matches!(result, Err(crate::Error::Io(e)) if e.raw_os_error() == Some(libc::EIO))
+            );
+            let summary = crate::index_summary(ws)?;
+            assert!(summary.interrupted && summary.protected != "origin");
+            return Ok(());
+        }
+        result?;
         panic!("promotion publication stage not reached");
     }
-    for stage in ["staged", "renamed", "published"] {
+    for stage in ["staged", "renamed", "published", "sync-error"] {
         let tmp = tempfile::tempdir()?;
         let root = tmp.path().canonicalize()?;
         let ws = root.join(Uuid::new_v4().to_string());
@@ -151,7 +160,11 @@ fn interrupted_promotion_keeps_exactly_one_verified_pair_on_retry() -> Result<()
             .env("BAY_TEST_INDEX_STAGE", stage)
             .env("BAY_TEST_PROMOTION_WORKSPACE", &ws)
             .status()?;
-        assert_eq!(status.signal(), Some(libc::SIGKILL));
+        if stage == "sync-error" {
+            assert!(status.success());
+        } else {
+            assert_eq!(status.signal(), Some(libc::SIGKILL));
+        }
         crate::reconcile(&ws)?;
         let points = list(&ws)?;
         assert_eq!(points.len(), if stage == "staged" { 1 } else { 2 });
