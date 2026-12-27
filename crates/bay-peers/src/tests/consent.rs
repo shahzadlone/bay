@@ -416,7 +416,7 @@ fn failed_inbox_publication_reports_the_committed_live_receipt() -> Result<()> {
     let saved = p.root.path().join("prior");
     let plan = review["plan_id"].as_str();
     let result = Host::lock(p.root.path(), &ws, p.a)?.execute(accept(plan), || {
-        if ws.join("history/restore-stage/share/report").exists() {
+        if !saved.exists() && ws.join("history/restore-stage/share/report").exists() {
             fs::rename(&authority, &saved)?;
             fs::create_dir(&authority)?;
         }
@@ -432,6 +432,45 @@ fn failed_inbox_publication_reports_the_committed_live_receipt() -> Result<()> {
     fs::rename(saved, authority)?;
     assert_eq!(p.act(p.b, accept(plan), now)?["already_committed"], true);
     assert_eq!(bay_history::receipts(&ws)?.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn live_peer_import_keeps_external_writes_in_the_original_during_consent() -> Result<()> {
+    let parent = tempfile::Builder::new()
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir()?;
+    let host = parent.path().join("host");
+    let (p, id, now) = staged_into(Some(&host))?;
+    let ws = p.ws(p.b);
+    let accept = |plan| {
+        Action::AcceptFile(
+            id,
+            plan,
+            Acceptance {
+                generation: 2,
+                save_before_restore: false,
+                before_save: None,
+                retain: Some(3),
+            },
+        )
+    };
+    let review = p.act(p.b, accept(None), now)?;
+    let stage = ws.join("history/restore-stage/share/report");
+    let edit = host.join("share/local");
+    let result =
+        Host::lock(p.root.path(), &ws, p.a)?.execute(accept(review["plan_id"].as_str()), || {
+            if stage.exists() && !edit.exists() {
+                fs::write(&edit, b"external edit")?;
+            }
+            Ok(now)
+        });
+    assert!(result.is_err());
+    assert_eq!(fs::read(edit)?, b"external edit");
+    assert!(!host.join("share/report").exists());
+    bay_history::original_directory(&ws, &host)?;
+    assert_eq!(fs::read(stage)?, b"result");
+    assert!(bay_history::reconcile(&ws).is_err());
     Ok(())
 }
 

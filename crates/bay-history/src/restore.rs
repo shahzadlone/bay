@@ -371,7 +371,7 @@ where
         staged.digest()? == tree.digest()?,
         "staged tree changed before addition",
     )?;
-    let (project, _replacement) = store.exchange_target(&tree)?;
+    let (project, _replacement) = store.lock_target(&tree)?;
     let mut check_authority = || -> Result<(), E> {
         if let Err(err) = authorize() {
             store.recover_pending()?;
@@ -383,27 +383,20 @@ where
     };
     // A full inventory, not watch coverage, fences the potentially slow
     // revalidation. Then check expiry again before publication.
-    let draft_watch = if project == ws.join("project") {
-        let mut watch = crate::tree::ChangeWatch::new();
-        let (current, inventory) = Tree::watched(&project, None, &mut watch)?;
-        check(
-            current.root == addition.before.root && current.digest()? == addition.before.digest,
-            "Draft changed during file staging; preserve both directories",
-        )?;
-        check_authority()?;
-        inventory.recheck(&project, &current)?;
-        Some(watch)
-    } else {
-        None
-    };
+    let mut watch = crate::tree::ChangeWatch::new();
+    let (current, inventory) = Tree::watched(&project, None, &mut watch)?;
+    check(
+        current.root == addition.before.root && current.digest()? == addition.before.digest,
+        "workspace changed during file staging; preserve both directories",
+    )?;
     check_authority()?;
-    if let Some(watch) = draft_watch {
-        watch.check()?;
-        check(
-            Identity::of(&project.symlink_metadata().map_err(Error::from)?) == addition.before.root,
-            "Draft root changed before publication",
-        )?;
-    }
+    inventory.recheck(&project, &current)?;
+    check_authority()?;
+    watch.check()?;
+    check(
+        Identity::of(&project.symlink_metadata().map_err(Error::from)?) == addition.before.root,
+        "workspace root changed before publication",
+    )?;
     let id = store
         .state
         .pending
@@ -565,6 +558,24 @@ impl Store {
     }
 
     fn exchange_target(&self, target: &Tree) -> Result<(std::path::PathBuf, fs::File)> {
+        let (project, replacement) = self.lock_target(target)?;
+        if project != self.ws.join("project") {
+            let pending = self
+                .state
+                .pending
+                .as_ref()
+                .ok_or(Error::Invalid("missing restore decision"))?;
+            check(
+                Tree::scan(&project, None)?.digest()? == pending.receipt.before_sha256,
+                "original changed during restore",
+            )?;
+        }
+        Ok((project, replacement))
+    }
+
+    // Both callers must compare the original content after locking the
+    // replacement. File imports also fence changes during final consent.
+    fn lock_target(&self, target: &Tree) -> Result<(std::path::PathBuf, fs::File)> {
         use rustix::fs::{FlockOperation, flock};
         let pending = self
             .state
@@ -591,7 +602,7 @@ impl Store {
             check(
                 pending.before_created.is_none_or(|stamp| {
                     project.symlink_metadata().and_then(|m| m.created()).ok() == Some(stamp)
-                }) && Tree::scan(&project, None)?.digest()? == pending.receipt.before_sha256,
+                }),
                 "original changed during restore",
             )?;
         }

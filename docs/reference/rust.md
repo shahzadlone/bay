@@ -3091,6 +3091,12 @@ do not use separate approvals to simulate an atomic rename.
 
 ### Offer a saved file to another Draft
 
+Bay rechecks the destination inventory during final peer approval
+in both Live and Draft. If a racing edit leaves conflicting trees,
+preserve the workspace and `history/restore-stage` for recovery.
+This check is not an exclusive lock on outside editors. Stop them
+before accepting a Live offer and keep them stopped through completion.
+
 A stopped Process **Live** Bay can also receive a file. In that case the recipient's `share` directory is on the host. Use `direction = "in"` on the receiver's `[peers]` and on **every** channel. Use only `files.v1` with `review = "each"` there. A Live Bay cannot send, receive notes or use device status. Ordinary Draft channels remain separate.
 
 Both stopped local Bays must approve the **same** exact `share/NAME` path on a `files.v1` channel. Use the other UUID on each side, `out` on the Draft sender and `in` on the recipient. Create the real `share` directory in each project first. Only the sender should have the named file. Save a checkpoint there before preparing the offer.
