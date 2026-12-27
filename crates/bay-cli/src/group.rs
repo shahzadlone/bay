@@ -39,6 +39,15 @@ enum Command {
         defra: bool,
     },
     Backup(backup::Backup),
+    /// Compare every current stopped Draft with a full group archive.
+    Compare {
+        group: String,
+        #[arg(long)]
+        key: std::path::PathBuf,
+        #[arg(long)]
+        sha256: String,
+        archive: std::path::PathBuf,
+    },
     /// Rebuild independent offline Drafts in a fresh registry.
     Fork(recovery::Options),
     /// Match a published fork against its reviewed plan and backup digest.
@@ -167,6 +176,18 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
                 "group":selected.id, "revision":selected.revision, "coverage":coverage
             }))
         }
+        Command::Compare {
+            group,
+            key,
+            sha256,
+            archive,
+        } => backup::compare(
+            root,
+            &registry.groups[registry.find(&group)?],
+            &key,
+            &archive,
+            &sha256,
+        ),
         Command::Backup(opts) => {
             let selected = &registry.groups[registry.find(&opts.group)?];
             backup::run(root, selected, opts)

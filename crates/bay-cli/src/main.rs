@@ -63,6 +63,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay group observations GROUP --max-age-ms MS [--defra]
   bay group writers GROUP                check overlaps with other approved host writers
   bay group backup GROUP --key KEY --out NEW_ARCHIVE -n
+  bay group compare GROUP --key KEY --sha256 DIGEST ARCHIVE   check current Drafts against a group kit
   bay group fork --key KEY --sha256 DIGEST --out NEW_REGISTRY ARCHIVE [--defer-images] [-n | --confirm PLAN]
   bay group receipt --plan-id PLAN --sha256 DIGEST [--compare ARCHIVE --key KEY]
   bay transfer --key KEY --out NEW_ARCHIVE [--sha256 DIGEST] [--dry-run | --begin ID | --resume ID [--dry-run | --inspect | --repair [-n] | --cancel [-n]]] [--max-chunks N | --through-chunk N] [--bytes-per-second N] ARCHIVE

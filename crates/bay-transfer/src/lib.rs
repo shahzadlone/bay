@@ -4,7 +4,8 @@
 
 mod group;
 pub use group::{
-    GroupKit, StagedGroup, compare_export, compare_fork, compare_group_fork, stage_group,
+    GroupKit, StagedGroup, compare_export, compare_fork, compare_group_export, compare_group_fork,
+    stage_group,
 };
 mod incremental;
 mod legacy;
@@ -87,6 +88,10 @@ pub enum Error {
         "Rotated archive published; destination or durability uncertain. Check the output with the new key before retrying."
     )]
     RotationPublished,
+    #[error(
+        "Group kit published but final verification failed. Keep the source and key; run bay verify --receipt before relying on this archive."
+    )]
+    GroupPublished,
     #[error(
         "backup rotation inputs or destination changed before publication; verify both keys and paths"
     )]

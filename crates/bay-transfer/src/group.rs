@@ -57,7 +57,15 @@ impl StagedGroup {
     /// Publish only after rechecking the whole selection under the same locks.
     pub fn publish(self) -> Result<(Inventory, String)> {
         self.pinned.check_path(self.file.path())?;
-        self.output.publish(self.file)?;
+        let dest = self.output.path().to_owned();
+        let file = self.output.publish_open(self.file)?;
+        crate::PublishedBackup::check_publication(
+            file,
+            &dest,
+            &self.pinned.revision,
+            Some(&self.digest),
+        )
+        .map_err(|_| Error::GroupPublished)?;
         Ok((self.verified, self.digest))
     }
 }
@@ -166,11 +174,41 @@ pub fn compare_group_fork(
     source: &GroupKit,
     destinations: &[Uuid],
 ) -> Result<()> {
-    use workspace::Sink;
-    source.validate()?;
     if source.members.len() != destinations.len() {
         return Err(Error::Inventory);
     }
+    compare_members(root, key, archive, digest, source, Some(destinations))
+}
+
+/// Replay every original member under the caller's registry and stopped
+/// Draft locks. The canonical header also binds the selection revision.
+pub fn compare_group_export(
+    root: &Path,
+    key: &Path,
+    archive: &Path,
+    digest: &str,
+    source: &GroupKit,
+) -> Result<()> {
+    let base = root.join("workspaces");
+    if base.canonicalize()? != base
+        || key.canonicalize()?.starts_with(root)
+        || archive.canonicalize()?.starts_with(root)
+    {
+        return Err(Error::Output);
+    }
+    compare_members(root, key, archive, digest, source, None)
+}
+
+fn compare_members(
+    root: &Path,
+    key: &Path,
+    archive: &Path,
+    digest: &str,
+    source: &GroupKit,
+    fork: Option<&[Uuid]>,
+) -> Result<()> {
+    use workspace::Sink;
+    source.validate()?;
     let mut wire = crate::pinned_wire(archive, digest)?;
     let mut reader = Reader::new(&mut wire, &*storage::key(key)?)?;
     if reader.version != Version::Group {
@@ -181,8 +219,16 @@ pub fn compare_group_fork(
     compare.write(&(header.len() as u32).to_be_bytes())?;
     compare.write(&header)?;
     let base = root.join("workspaces");
-    for (&old, id) in source.members.iter().zip(destinations) {
-        workspace::compare_fork(&base.join(id.to_string()), old, &mut compare)?;
+    for (&old, id) in source.members.iter().zip(fork.unwrap_or(&source.members)) {
+        let ws = base.join(id.to_string());
+        if ws.canonicalize()? != ws {
+            return Err(Error::Workspace);
+        }
+        if fork.is_some() {
+            workspace::compare_fork(&ws, old, &mut compare)?;
+        } else {
+            workspace::send(&ws, &mut compare, None)?;
+        }
     }
     reader.finish()?;
     wire.check_digest(digest)

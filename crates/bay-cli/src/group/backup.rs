@@ -119,12 +119,7 @@ fn review_backup(
     let mut members = Vec::with_capacity(group.members.len());
     for (id, lock) in group.members.iter().zip(locks) {
         let ws = root.join("workspaces").join(id.to_string());
-        let held = lock.metadata()?;
-        let current = ws.symlink_metadata()?;
-        require!(
-            current.is_dir() && current.dev() == held.dev() && current.ino() == held.ino(),
-            "group member changed during backup"
-        );
+        check_lock(&ws, lock)?;
         members.push(inspect(root, &ws, options)?);
     }
     let review = json!({"action":"group_backup","group":group,"members":members,"output":options.out,
@@ -145,6 +140,70 @@ fn review_backup(
     Ok((plan, review))
 }
 
+fn check_lock(ws: &Path, lock: &fs::File) -> Result<()> {
+    let held = lock.metadata()?;
+    let current = ws.symlink_metadata()?;
+    require!(
+        current.is_dir() && current.dev() == held.dev() && current.ino() == held.ino(),
+        "group member changed during backup"
+    );
+    Ok(())
+}
+
+fn kit(group: &Group) -> bay_transfer::GroupKit {
+    bay_transfer::GroupKit {
+        id: group.id,
+        name: group.name.clone(),
+        revision: group.revision,
+        members: group.members.clone(),
+    }
+}
+
+pub(super) fn compare(
+    root: &Path,
+    group: &Group,
+    key: &Path,
+    archive: &Path,
+    pin: &str,
+) -> Result<()> {
+    let locks = inventory::lock_members(root, &group.members)?;
+    let base = root.join("workspaces");
+    require!(
+        key.canonicalize()? == key && archive.canonicalize()? == archive,
+        "use canonical absolute paths for the key and group archive"
+    );
+    for (id, lock) in group.members.iter().zip(&locks) {
+        let ws = base.join(id.to_string());
+        check_lock(&ws, lock)?;
+        stopped(&ws)?;
+        let cfg = config::load(root, &ws)?;
+        require!(
+            cfg.workspace.original().is_none(),
+            "group comparison requires stopped Drafts"
+        );
+        draft_ready(&ws, &cfg)?;
+        for path in cfg.workspace.source.iter().chain(&cfg.workspace.binding) {
+            require!(
+                !key.starts_with(path) && !archive.starts_with(path),
+                "keep key and archive outside source and shortcut directories"
+            );
+        }
+        bay_history::verify_settled(&ws)?;
+        bay_profiles::verify_pins(&ws, &cfg.pins)?;
+    }
+    bay_transfer::compare_group_export(root,key,archive,pin,&kit(group)).map_err(|_|Error::Refused("Could not match the whole group. Check the kit with bay verify and review membership, revision and current Drafts.".into()))?;
+    for (id, lock) in group.members.iter().zip(&locks) {
+        check_lock(&base.join(id.to_string()), lock)?;
+    }
+    actions::committed(
+        &json!({
+            "comparison":"matched","group":group.id,"revision":group.revision,
+            "members":group.members.len(),"backup_sha256":pin,"writer_transfer":false
+        }),
+        "Group comparison output failed; repeat the check.",
+    )
+}
+
 pub(super) fn run(root: &Path, group: &Group, options: Backup) -> Result<()> {
     let locks = inventory::lock_members(root, &group.members)?;
     let (plan, review) = review_backup(root, group, &options, &locks)?;
@@ -155,13 +214,7 @@ pub(super) fn run(root: &Path, group: &Group, options: Backup) -> Result<()> {
         approval == &plan,
         "group, recovery key, destination or member changed; preview again"
     );
-    let kit = bay_transfer::GroupKit {
-        id: group.id,
-        name: group.name.clone(),
-        revision: group.revision,
-        members: group.members.clone(),
-    };
-    let stage = bay_transfer::stage_group(root, &kit, &options.key, &options.out)?;
+    let stage = bay_transfer::stage_group(root, &kit(group), &options.key, &options.out)?;
     let registry = super::Registry::load(root)?;
     let current = &registry.groups[registry.find(&options.group)?];
     require!(
@@ -170,7 +223,8 @@ pub(super) fn run(root: &Path, group: &Group, options: Backup) -> Result<()> {
         "group backup changed during capture; preview again"
     );
     let (verified, digest) = stage.publish()?;
-    actions::output(
+    actions::committed(
         &json!({"plan_id":plan,"verified":verified,"backup_sha256":digest,"output":options.out,"writer_transfer":false}),
+        "Group archive published but receipt output failed. Keep the key and use bay verify --receipt --key KEY ARCHIVE.",
     )
 }

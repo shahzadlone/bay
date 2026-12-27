@@ -364,6 +364,32 @@ fn cold_group_kit_recovers_every_member_or_publishes_nothing() {
     assert_eq!(result["verified"]["projects"].as_array().unwrap().len(), 2);
     use sha2::{Digest, Sha256};
     let pin = result["backup_sha256"].as_str().unwrap();
+    let compare = [
+        "group", "compare", "team", "--key", secret, "--sha256", pin, file,
+    ];
+    let comparison: Value = serde_json::from_str(&host.ok(&compare)).unwrap();
+    assert_eq!(comparison["comparison"], "matched");
+    assert_eq!(comparison["members"], 2);
+    assert_eq!(comparison["group"], group["id"]);
+    let mut wrong = compare;
+    let zeros = "0".repeat(64);
+    wrong[6] = &zeros;
+    host.reject(&wrong);
+    let held = fs::File::open(&a).unwrap();
+    rustix::fs::flock(&held, rustix::fs::FlockOperation::NonBlockingLockExclusive).unwrap();
+    host.reject(&compare);
+    drop(held);
+    for file in [project.join("ignored"), b.join("home/notes")] {
+        let handle = fs::File::open(&file).unwrap();
+        let stamp = handle.metadata().unwrap().modified().unwrap();
+        let old = fs::read(&file).unwrap();
+        fs::write(&file, vec![1; old.len()]).unwrap();
+        handle.set_modified(stamp).unwrap();
+        host.reject(&compare);
+        fs::write(&file, old).unwrap();
+        handle.set_modified(stamp).unwrap();
+        host.ok(&compare);
+    }
     assert_eq!(
         pin,
         format!("{:x}", Sha256::digest(fs::read(&archive).unwrap()))
@@ -644,6 +670,65 @@ fn group_check_requires_resolvable_tools_without_starting_or_repairing_them() {
     fs::copy("/usr/bin/false", &object).unwrap();
     fs::set_permissions(&object, fs::Permissions::from_mode(0o500)).unwrap();
     assert_eq!(check()["members"][0]["blocked"], "tool_unavailable");
+}
+
+#[test]
+fn lost_group_reply_recovers_exact_kit_and_rejects_revised_membership() {
+    let host = Host::new();
+    let id = host.enroll("first");
+    let next = host.enroll("second");
+    host.create(&id);
+    let key = host.dir.path().join("key");
+    let kit = host.dir.path().join("kit");
+    let key = key.to_str().unwrap();
+    let kit = kit.to_str().unwrap();
+    host.ok(&["keygen", key]);
+    let backup = ["backup", "space", "--key", key, "--out", kit];
+    let review = host.group(&[&backup[..], &["-n"]].concat());
+    let lost = Command::new(env!("CARGO_BIN_EXE_bay"))
+        .env_clear()
+        .env("BAY_HOME", &host.root)
+        .current_dir(host.dir.path())
+        .arg("group")
+        .args(backup)
+        .args(["--confirm", review["plan_id"].as_str().unwrap()])
+        .stdout(
+            fs::OpenOptions::new()
+                .write(true)
+                .open("/dev/full")
+                .unwrap(),
+        )
+        .output()
+        .unwrap();
+    assert!(!lost.status.success());
+    assert!(
+        String::from_utf8_lossy(&lost.stderr)
+            .contains("Group archive published but receipt output failed")
+    );
+    let recovered: Value =
+        serde_json::from_str(&host.ok(&["verify", "--key", key, "--receipt", kit])).unwrap();
+    let compare = [
+        "group",
+        "compare",
+        "space",
+        "--key",
+        key,
+        "--sha256",
+        recovered["backup_sha256"].as_str().unwrap(),
+        kit,
+    ];
+    host.ok(&compare);
+    for member in [&next, &id] {
+        let review = host.group(&["update", "space", member, "-n"]);
+        host.group(&[
+            "update",
+            "space",
+            member,
+            "--confirm",
+            review["plan_id"].as_str().unwrap(),
+        ]);
+        host.reject(&compare);
+    }
 }
 
 #[test]

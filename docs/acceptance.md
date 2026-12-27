@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**R1 · Whole-group source comparison (Partial).** Linux debug
+`aa8e03e96334ee16705dff438c88259a618d02ea216164f69be3496f65cc9534`.
+Nine group backup, rekey and fork tests and the published-byte regression
+passed. With two stopped Drafts, `group compare` rejected a busy member,
+wrong pin and same-size edits with restored mtime in either an ignored
+project file or private home. Recovered a lost group receipt after
+`/dev/full`; changing then reverting membership invalidated the comparison.
+No external device or concurrent host editing guarantee.
+
 **R1 · Current files versus full export (Partial).** Linux debug
 `eabf1793d8f8cc4a846cb6b0d3add13bbba3a04b66fe9fc7088d1fc9fd2fd492`.
 Six targeted Draft/Live and group tests plus all four local
