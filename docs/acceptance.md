@@ -6,6 +6,18 @@
 
 ## Development checks outside the frozen kit
 
+**D4 · Actual tmux status strip (Partial).** Linux debug
+`9a8a1ad685341365d23b6ef07ff9662719eb62477b8d51dcd63afe0fb46dc925`,
+tmux 3.8. Run `python3 -IB scripts/rust-tmux.py --bay target/debug/bay --tmux /absolute/path/to/tmux --strip`
+with `pyte` installed. In two isolated clients the active window showed
+`demo / Draft` at 122 columns and `direct / LIVE` at 72. All 14 sampled
+status rows matched: approval, startup, halfway through 40 shell title
+updates, idle, rejoin review, restored viewport and warm input. No private
+title marker or `/work` path appeared in those rows. A shell variable
+survived detach. The default drill also passed. This tests the stock tmux
+layout with `NO_COLOR=1` in the launch environment, not continuous
+visibility, custom status formats, or OMP's activity indicator.
+
 **W3/R1 · Checkpoint inputs in settings kits (Partial).** Linux debug
 `bbded73da14d25a6e8a32588000bdab5d6ca2126f7145d72b03c96b40afb52ea`.
 Six native age tests and two configuration-kit cases passed. Three

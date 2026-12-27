@@ -17,9 +17,13 @@ import time
 
 
 @contextlib.contextmanager
-def server(base, env, cmd):
+def server(base, env, cmd, screen=None):
     master, slave = pty.openpty()
-    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 32, 122, 0, 0))
+    width = screen.columns if screen is not None else 122
+    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 32, width, 0, 0))
+    if screen is not None:
+        import pyte
+        stream = pyte.ByteStream(screen)
     proc = subprocess.Popen([*cmd, '-f', '/dev/null', 'new-session', '-s', 'test', '-n', 'duplicate',
                              '/bin/cat', '-u'], cwd=base, env=env, stdin=slave, stdout=slave, stderr=slave)
     os.close(slave)
@@ -27,10 +31,18 @@ def server(base, env, cmd):
     def see(token):
         data = bytearray()
         deadline = time.monotonic() + 8
-        while token not in data:
+        def found():
+            if screen is None:
+                return token in data
+            return token.decode() in '\n'.join(screen.display)
+
+        while not found():
             if not select.select([master], [], [], max(0, deadline-time.monotonic()))[0]:
                 raise RuntimeError((token, data[-450:]))
-            data.extend(os.read(master, 65536))
+            chunk = os.read(master, 65536)
+            if screen is not None:
+                stream.feed(chunk)
+            data.extend(chunk)
 
     try:
         see(b'duplicate')
@@ -41,7 +53,7 @@ def server(base, env, cmd):
         proc.wait(5)
 
 
-def exercise(base, bay, tmux, env):
+def exercise(base, bay, tmux, env, strip=False):
     socket = base / 'private.sock'
     cmd = [tmux, '-S', socket]
 
@@ -65,6 +77,59 @@ def exercise(base, bay, tmux, env):
 
     def current():
         return mux('display-message', '-p', '-t', '$0:', '#{window_id}')
+
+    if strip:
+        import pyte
+
+        class ClientScreen(pyte.Screen):
+            def report_device_status(self, mode, private=False):
+                if not private:
+                    super().report_device_status(mode)
+
+        original = base / 'private-original-path'
+        original.mkdir()
+        live = run(bay, 'enroll', 'direct', '--from', original, '--live', '--quiesced',
+                   '--network', 'off', '--yes')
+        for width, ident, label in [(122, wid, 'demo / Draft'), (72, live, 'direct / LIVE')]:
+            screen = ClientScreen(width, 32)
+            args = options.copy()
+            args[7] = ident
+            with server(base, {**env, 'NO_COLOR': '1'}, cmd, screen) as (terminal, see):
+                def visible(stage, marker):
+                    see(marker)
+                    # Match the active window in the actual status line, not the pane title.
+                    active = f'1:{label}*'
+                    see(active.encode())
+                    row = screen.display[-1]
+                    assert active in row and 'private-' not in row and '/work' not in row, stage
+                    print(width, stage, active)
+
+                def detach():
+                    os.write(terminal, b'\x1d')
+                    see(b'0:duplicate*')
+                    assert 'detached' in run(bay, 'status', ident, '--compact')
+
+                action('new', args)
+                visible('approval', b'Type open')
+                os.write(terminal, b'open\r')
+                visible('startup', b'Ctrl-] to detach')
+                os.write(terminal, b"export BAY_TEST_STATE=119; i=0; while [ $i -lt 40 ]; do "
+                         b"printf '\\033]2;private-title-%s\\007row-%s\\n' $i $i; "
+                         b"i=$((i+1)); if [ $i = 20 ]; then read -r next; fi; done; "
+                         b"printf 'idle=%s\\n' $((5*9))\r")
+                visible('mid-output', b'row-19')
+                os.write(terminal, b'\r')
+                visible('idle', b'idle=45')
+                detach()
+                action('new', args)
+                visible('rejoin', b'Type open')
+                os.write(terminal, b'open\r')
+                visible('repaint', b'idle=45')
+                os.write(terminal, b"printf 'continued=%s\\n' \"$BAY_TEST_STATE\"\r")
+                visible('warm', b'continued=119')
+                detach()
+            run(bay, 'emergency-stop', '--all')
+        return
 
     review = runpy.run_path(str(Path(__file__).with_name('rust-palette.py')))['mux_review']
     flags = ['--tmux-socket', socket, '--tmux-session', '$0', '--mux-bin', tmux]
@@ -203,6 +268,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ('bay', 'tmux'):
         parser.add_argument('--' + name, required=True, type=lambda p: Path(p).resolve(strict=True))
+    parser.add_argument('--strip', action='store_true', help='check rendered Draft and LIVE labels with pyte')
     args = parser.parse_args()
     if not __debug__ or not os.getuid():
         parser.error('requires an unprivileged Linux user without -O')
@@ -211,7 +277,7 @@ if __name__ == '__main__':
         env = dict(HOME=lab, BAY_HOME=str(Path(lab) / "private 'registry' $HOME"), PATH='/usr/bin:/bin',
                    TERM='xterm-256color', LC_ALL='C', SHELL='/bin/sh')
         try:
-            exercise(Path(lab), args.bay, args.tmux, env)
+            exercise(Path(lab), args.bay, args.tmux, env, args.strip)
         finally:
             if (Path(env['BAY_HOME']) / 'owner').is_file():
                 subprocess.run([args.bay, 'emergency-stop', '--all'], env=env, cwd=lab, check=True, timeout=10)
