@@ -156,11 +156,15 @@ def exercise(base, bay, tmux, env, strip=False):
         assert current() == '@0'
         action('focus', refused=True)
         assert json.loads(run(bay, 'status', wid, '--json'))['phase'] == 'stopped'
+        action('inspect', refused=True)
         view = action('new')
         assert view['window'] != cancelled['window'] and view['window'] == current()
         see(b'Type open')
         mux('rename-window', '-t', view['window'], 'mine')
         mux('select-window', '-t', '$0:@0')
+        assert current() == '@0'
+        observed = json.loads(run(bay, 'tmux', 'inspect', *options))
+        assert observed == dict(workspace=wid, generation=1, window=view['window'], pane=view['pane'])
         assert current() == '@0'
         review(bay, base, env, wid, b'tmux', flags, focus=True)
         assert current() == view['window'] and action('focus') == view

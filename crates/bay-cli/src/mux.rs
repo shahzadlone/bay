@@ -12,6 +12,20 @@ use uuid::Uuid;
 pub(super) enum Action {
     New,
     Focus,
+    Inspect,
+}
+
+impl Action {
+    pub(super) fn report(self, result: serde_json::Value) -> Result<()> {
+        use std::io::Write;
+        let payload = serde_json::to_string_pretty(&result)?;
+        writeln!(std::io::stdout().lock(), "{payload}").map_err(|error| match self {
+            Self::Inspect => error.into(),
+            Self::New | Self::Focus => Error::Refused(
+                "Terminal focus confirmed but output failed. Use inspect with the same target options; do not repeat new.".into(),
+            ),
+        })
+    }
 }
 
 pub(super) fn socket(path: &Path) -> Result<File> {

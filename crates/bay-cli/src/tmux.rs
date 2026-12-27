@@ -1,7 +1,7 @@
 //! Explicit host-only integration. Never infer the server from TMUX, search
 //! pane contents, synthesize input, or pass the launch through a shell.
 use crate::{
-    Error, Result, actions, clients, config,
+    Error, Result, clients, config,
     mux::{self, Action},
     store,
 };
@@ -284,7 +284,8 @@ pub(crate) fn apply(
 }
 
 pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
-    actions::output(&execute(root, &Args::try_parse_from(args)?, None)?)
+    let args = Args::try_parse_from(args)?;
+    args.action.report(execute(root, &args, None)?)
 }
 
 fn execute(
@@ -342,7 +343,7 @@ fn execute(
             store::put(&path, &serde_json::to_vec(&receipt)?)?;
             receipt
         }
-        Action::Focus => {
+        Action::Focus | Action::Inspect => {
             store::private(&dir)?;
             let current: Registration = serde_json::from_str(&store::read(&path)?)?;
             if let Some((_, plan)) = review {
@@ -366,6 +367,12 @@ fn execute(
     );
     if let Some((target, _)) = review {
         target.check()?;
+    }
+    if matches!(args.action, Action::Inspect) {
+        let view = &registration.view;
+        return Ok(
+            serde_json::json!({"workspace":cfg.id,"generation":cfg.generation,"window":view.window,"pane":view.pane}),
+        );
     }
     server.focus(&registration.view)?;
     Ok(

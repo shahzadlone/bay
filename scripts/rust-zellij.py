@@ -88,7 +88,10 @@ def exercise(base, bay, binary):
     config = base / '.config/zellij'
     config.mkdir(parents=True)
     env['ZELLIJ_CONFIG_DIR'] = str(config)
-    (config / 'config.kdl').write_text('show_setup_screen false\nshow_startup_tips false\nshow_release_notes false\nweb_server false\nsession_serialization false\nmirror_session false\n')
+    (config / 'config.kdl').write_text(
+        'show_setup_screen false\nshow_startup_tips false\nshow_release_notes false\n'
+        'web_server false\nsession_serialization false\nmirror_session false\n'
+        'keybinds {\n    normal {\n        bind "Ctrl y" { BreakPane; }\n    }\n}\n')
     operator = dict(env, BAY_HOME=str(base / 'private registry'))
 
     def run(*cmd, refused=False):
@@ -136,12 +139,18 @@ def exercise(base, bay, binary):
             see('fixture>')
             action('focus', sock, True)
             assert json.loads(run(bay, 'status', wid, '--json'))['phase'] == 'stopped'
+            action('inspect', sock, True)
             view = action('new', sock)
             see('Type open', wid)
             control('rename-tab', 'Review later')
             control('go-to-tab-by-id', str(original))
             see('fixture>')
+            observed = action('inspect', sock)
+            assert observed == dict(workspace=wid, generation=1, registered_tab=view['tab'],
+                                    pane=view['pane'], pane_location='unverified')
+            assert json.loads(control('current-tab-info', '--json'))['tab_id'] == original
             control('toggle-active-sync-tab', '--tab-id', str(view['tab']))
+            action('inspect', sock, True)
             review(bay, base, operator, wid, b'Zellij', flags, focus=True, refuse=True)
             action('focus', sock, True)
             assert json.loads(control('current-tab-info', '--json'))['tab_id'] == original
@@ -210,6 +219,20 @@ os.execv({str(binary)!r}, [{str(binary)!r}, *sys.argv[1:]])
             see('single=34')
             control('new-pane', '--tab-id', str(final['tab']), '--no-focus', '--', '/bin/cat', '-u')
             action('focus', sock, True)
+            assert json.loads(control('current-tab-info', '--json'))['tab_id'] == original
+            # Break the presenter into a new tab; the old tab still has cat.
+            control('focus-pane-id', final['pane'])
+            see('Type open')
+            os.write(fd, b'\x19')
+            deadline = time.monotonic() + 5
+            while (moved := json.loads(control('current-tab-info', '--json'))['tab_id']) == final['tab']:
+                assert time.monotonic() < deadline, 'BreakPane did not move the terminal'
+            assert moved != original
+            control('go-to-tab-by-id', str(original))
+            see('fixture>')
+            observed = action('inspect', sock)
+            assert observed['registered_tab'] == final['tab'] and 'tab' not in observed
+            assert observed['pane_location'] == 'unverified' and observed['pane'] == final['pane']
             assert json.loads(control('current-tab-info', '--json'))['tab_id'] == original
         with server(base, env, binary) as (_, _, replacement):
             sock.unlink()

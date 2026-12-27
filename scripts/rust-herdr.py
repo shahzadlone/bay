@@ -179,11 +179,18 @@ def exercise(base, bay, herdr):
                 see('My notes', 'host-fixture>', absent=('Type open',))
                 action('focus', refused=True)
                 assert json.loads(run(bay, 'status', wid, '--json'))['phase'] == 'stopped'
-                active = action('new')
+                action('inspect', refused=True)
+                with open('/dev/full', 'wb') as sink:
+                    lost = subprocess.run([bay, 'herdr', 'new', *options], cwd=base, env=env,
+                                          stdout=sink, stderr=subprocess.PIPE, timeout=8)
+                assert lost.returncode == 1 and b'Use inspect' in lost.stderr
+                active = action('inspect')
                 assert active['pane'] != view['pane']
                 see('Type open', wid)
                 run(*herd, 'tab', 'focus', original)
                 see('host-fixture>', absent=('Type open',))
+                assert action('inspect') == active
+                assert json.loads(run(*herd, 'pane', 'get', first['pane_id']))['result']['pane']['focused']
                 ui.step(b'y', b'Herdr not confirmed')
                 assert json.loads(run(*herd, 'pane', 'get', first['pane_id']))['result']['pane']['focused']
                 run(*herd, 'tab', 'rename', active['tab'], 'Review later')

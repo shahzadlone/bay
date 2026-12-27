@@ -1,7 +1,7 @@
 //! Private Zellij 0.46.1 adapter. CLI discovery probes every sibling socket,
 //! so expose just a verified hard link inside a disposable socket directory.
 use crate::{
-    Error, Result, actions, clients, config,
+    Error, Result, clients, config,
     mux::{self, Action},
     opening, store,
 };
@@ -282,7 +282,8 @@ pub(crate) fn apply(root: &Path, target: &mux::External, plan: &mux::Review) -> 
 }
 
 pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
-    actions::output(&execute(root, &Args::try_parse_from(args)?, None)?)
+    let args = Args::try_parse_from(args)?;
+    args.action.report(execute(root, &args, None)?)
 }
 
 fn execute(
@@ -313,7 +314,7 @@ fn execute(
             store::put(&path, &serde_json::to_vec(&receipt)?)?;
             receipt
         }
-        Action::Focus => {
+        Action::Focus | Action::Inspect => {
             store::private(&dir)?;
             let current: Receipt = serde_json::from_str(&store::read(&path)?)?;
             if let Some((_, plan)) = review {
@@ -345,6 +346,11 @@ fn execute(
         target.check()?;
     }
     let pane = format!("terminal_{}", presenter.pane);
+    if matches!(args.action, Action::Inspect) {
+        return Ok(
+            json!({"workspace":cfg.id,"generation":cfg.generation,"registered_tab":receipt.tab,"pane":pane,"pane_location":"unverified"}),
+        );
+    }
     server.call(&["--session", "bay", "action", "focus-pane-id", &pane])?;
     require!(
         server.check_viewer(Some(receipt.tab))? == receipt.tab

@@ -1652,6 +1652,29 @@ label=$(bay status --id "$id" --tab-label) &&
 
 `--tab-label` prints only the name and mode, for example `amber / Draft`. It does not contact Herdr or change an existing label. Manual renames stay yours. Treat this as a snapshot: after a Bay rename or mode change recheck `--compact`. In an existing pane use that indicator rather than replacing a borrowed label.
 
+**Find a tab without switching to it.** Replace `new` or `focus` with
+`inspect` and keep all target options. After a lost reply, do this
+before opening anything else:
+
+```sh
+bay herdr inspect --socket "$HERDR_SOCKET_PATH" --workspace "$HERDR_WORKSPACE_ID" \
+  --id "$id" --expect "$owner" "$generation"
+bay tmux inspect --socket "$socket" --session '$0' --id "$id" --expect "$owner" "$generation"
+bay zellij inspect --socket "$socket" --id "$id" --expect "$owner" "$generation"
+```
+
+The result names the Bay UUID and generation, pane and Herdr tab or
+tmux window. Zellij reports **`registered_tab` only**: the tab at
+creation, not a verified location (`pane_location: "unverified"`).
+The presenter and original tab can both survive a pane move. Zellij’s
+pane listing includes other terminals’ titles and commands, so Bay does
+not request it. Check the layout yourself before focusing a moved pane.
+Bay checks the latest saved registration against that server
+without moving focus, sending keys or reading pane contents. This is
+not proof of which request created the tab, current control or a running
+agent. Missing or stale registration? Check the server manually: a tab
+can exist even if registration failed. `new` requests another.
+
 **tmux on Linux.** Opt in with an existing, trusted, ungrouped server session with one attached client. Use the absolute socket path in its private directory and numeric session ID (quote the `$`). In your intended tmux client, `tmux display-message -p '#{socket_path} #{session_id}'` shows both. Use a reviewed workspace UUID, registry owner and generation, not a window label.
 
 ```sh

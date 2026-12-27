@@ -1,7 +1,7 @@
 //! Herdr 0.9.5, protocol 22. layout.apply *without* tab_id creates a
 //! fresh argv terminal. Never use pane.run, which queues interactive input.
 use crate::{
-    Error, Result, actions, clients, config,
+    Error, Result, clients, config,
     mux::{self, Action},
     store,
 };
@@ -279,7 +279,7 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
     );
     mux::selection(root, args.id, &args.expect)?;
     let server = Server::connect(&args.socket)?;
-    actions::output(&execute(root, &args, &server, None)?)
+    args.action.report(execute(root, &args, &server, None)?)
 }
 
 fn execute(root: &Path, args: &Args, server: &Server, plan: Option<&Plan>) -> Result<Value> {
@@ -334,7 +334,7 @@ fn execute(root: &Path, args: &Args, server: &Server, plan: Option<&Plan>) -> Re
             store::put(&path, &serde_json::to_vec(&receipt)?)?;
             receipt
         }
-        Action::Focus => {
+        Action::Focus | Action::Inspect => {
             store::private(&dir)?;
             let current = serde_json::from_str(&store::read(&path)?)?;
             require!(
@@ -352,6 +352,16 @@ fn execute(root: &Path, args: &Args, server: &Server, plan: Option<&Plan>) -> Re
             && inspect(server, workspace, &r.tab, &r.pane, &command)? == r.terminal,
         "stale Herdr registration; review a new tab instead"
     );
+    let current: Registration = serde_json::from_str(&store::read(&path)?)?;
+    require!(
+        current == registration && load()?.1 == binding,
+        "Herdr selection changed"
+    );
+    if matches!(args.action, Action::Inspect) {
+        return Ok(
+            json!({"workspace":cfg.id,"generation":cfg.generation,"tab":r.tab,"pane":r.pane}),
+        );
+    }
     let result = server.call("pane.focus", json!({"pane_id":r.pane}))?;
     let info = &result["pane"];
     require!(

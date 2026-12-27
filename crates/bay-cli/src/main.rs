@@ -96,9 +96,9 @@ const HELP: &str = "Bay · Rust Linux preview
   bay --entry NAME [--id ID]             open an approved preset, shell, none or default
   bay open [ID] --entry NAME             use the same binding as bare bay
   bay open --id UUID --expect OWNER GENERATION    review a pinned host terminal launch
-  bay herdr new|focus --socket PATH --workspace w1 --id UUID --expect OWNER GENERATION
-  bay tmux new|focus --socket PATH --session '$0' --id UUID --expect OWNER GENERATION [--bin ABSOLUTE_TMUX]
-  bay zellij new|focus --socket PATH --id UUID --expect OWNER GENERATION [--bin ABSOLUTE_ZELLIJ]
+  bay herdr new|focus|inspect --socket PATH --workspace w1 --id UUID --expect OWNER GENERATION
+  bay tmux new|focus|inspect --socket PATH --session '$0' --id UUID --expect OWNER GENERATION [--bin ABSOLUTE_TMUX]
+  bay zellij new|focus|inspect --socket PATH --id UUID --expect OWNER GENERATION [--bin ABSOLUTE_ZELLIJ]
   bay start | stop | emergency-stop ID   supervise or end a run
   bay stop [ID] --checkpoint             save once before stopping, even under Manual
   bay emergency-stop --all               stop owned terminals, batches and Trials (not VMs)

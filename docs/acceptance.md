@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**W4d · Inspect registered terminals (Partial).** Linux debug
+`af64c65f0d9db86e8303ff7fd57aad0fde91936f1b8b1ec1494e09c744537238`.
+Private Herdr, tmux and Zellij PTYs retained focus on the original
+terminal during inspection and refused closed registrations. Herdr
+recovered the registered pane after `new` lost its reply to `/dev/full`.
+Zellij refused synchronized input. A real BreakPane left another pane
+in the old tab; Inspect reported only the historical tab and an
+unverified location. No atomic focus guarantee or live operator session.
+
 **D4 · Emergency shutdown with failed reporting (Partial).** Linux debug
 `19d972724e96f945563c0058e449e98830a5b483e68ed8c9b2b9fdea755bc3c0`.
 Four targeted CLI and adapter cases passed. `/dev/full` on either stream
