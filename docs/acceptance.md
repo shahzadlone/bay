@@ -6,6 +6,8 @@
 
 ## Development checks outside the frozen kit
 
+**D5 · Adapter admission (Partial).** Linux debug `0426174b0bb1550a1c5c15e2187212e27c38abfd237a7b757e5b5723105139ed`. `batch_refuses_unsettled_custody_before_read_or_mutation` and `bounded_binary_exit_receipt_is_not_authority_to_repeat` passed with CLI Clippy and Dylint. A regular or dangling transfer hold returned `cleanup_pending` without allocating a receipt or revealing the target. The same operation UUID executed after release.
+
 **D5 · Cold admission (Partial).** Linux debug `fa3a1fce22475b7f5c40530c5a7cc5684620f291658ebc0767a9ef0468b31d35`. Eleven focused Draft tests, one cold install test, `rust-routes.py`, CLI Clippy and Dylint passed. Pending settings and transfer markers (including broken links) blocked Process Start, Exec and export without clearing a capture marker. MicroVM and full VM configuration fixtures refused Start and allowed an already-stopped Stop without launching a guest.
 
 **D5 · Cross-command approvals (Partial).** Linux debug `005ceee04dee68d27de8be6c8a1ab08d2a3ec5e0e9d2dfa2d5ce2d5a2374e460`. `rust-approvals.py` checked explicit pinned-launch cancellation and both queued and fresh Apply, Absorb, Undo and Reset answers. `rust-storage.py` verified the low-space prompt on an isolated volume, including fresh refusal after a queued yes. `rust-routes.py`, `rust-workspaces.py --enrollment`, 21 Draft tests, 18 transfer tests, CLI/reconcile/terminal Clippy and Dylint passed. No live launcher session used.

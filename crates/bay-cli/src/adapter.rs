@@ -580,7 +580,8 @@ fn dispatch(root: &Path, action: Action, input: &[u8], response: &mut Response) 
         response.meta.state = State::Stale;
         return Ok(());
     }
-    if crate::workspace::present(&ws.join("original.json"))?
+    if runtime::require_custody(&ws).is_err()
+        || crate::workspace::present(&ws.join("original.json"))?
         || (current.workspace.exchange && bay_reconcile::ensure_ready(&ws).is_err())
     {
         response.meta.state = State::CleanupPending;

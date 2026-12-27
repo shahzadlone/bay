@@ -105,7 +105,9 @@ fn batch_refuses_unsettled_custody_before_read_or_mutation() {
     let ws = host.workspace();
     fs::write(ws.join("project/data"), "private").unwrap();
     let operation = Uuid::new_v4();
+    let job = || exec(&target, operation, "printf ok >> marker", 3000);
     for marker in [
+        "transfer.hold",
         "updating",
         "machine.json",
         "migrating",
@@ -123,6 +125,7 @@ fn batch_refuses_unsettled_custody_before_read_or_mutation() {
             }
             for request in [
                 Action::Inspect { workspace: id },
+                job(),
                 Action::Download {
                     target: target.clone(),
                     path: "data".into(),
@@ -151,6 +154,11 @@ fn batch_refuses_unsettled_custody_before_read_or_mutation() {
         }
     }
     assert_eq!(pipe.inspect(id), target);
+    assert!(!ws.join("project/marker").exists());
+    let (reply, _, _) = pipe.call(job(), &[]);
+    assert_eq!(reply.state, State::Exited);
+    assert!(!reply.replay);
+    assert_eq!(fs::read(ws.join("project/marker")).unwrap(), b"ok");
 }
 
 #[test]
