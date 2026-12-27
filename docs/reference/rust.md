@@ -863,6 +863,20 @@ For example, `bay config explain lifecycle.empty_grace_seconds` shows the delay 
 
 `migration_required` compares the **current proposal** to the approved barrier and image, not the hypothetical fallback. If true, the proposal is shown without validating it for launch. A shell at the project root uses `/bin/sh` on either VM and `/bin/bash -i` on Process, Container or gVisor. In a microVM, manual entry (`none`) and a shell configured with a subdirectory use `/bin/sh -i`. Removing only `[entry]` keeps the proposed barrier.
 
+**Changed the barrier in a settings file?** Settings shows **Barrier
+change not applied**. Refresh cannot switch providers or images, even
+if the target image is installed. Inspect the proposal privately with
+`bay config explain barrier`. Save any local edits separately and return
+`bay.toml` to its approved contents before reviewing `bay migrate`.
+For a compatible proposal, `bay config explain --sources` and field
+explanations still show other edits, such as retention and its expiry
+impact. `migration_required: true` means these values cannot be adopted
+by Refresh. Inspection does not verify the proposed image.
+On interactive cold open of a Process, Container or gVisor Bay with a
+terminal for stderr, type `open` to keep using the approved barrier;
+Enter cancels. `start`, `exec`, explicit `shell` and VM launches do not
+use this prompt. No new boundary is implied by an edit.
+
 `bay status` and `bay plan` compare the approved settings with the current defaults, profile revisions and workspace overrides. `settings_review` is `current`, `pending`, `unavailable` if Bay cannot evaluate the candidate, or `interrupted` during an incomplete adoption. Only `current` clears `settings_pending`. Entry and network still describe the approved lock. Run `bay config refresh -n` to inspect changes or diagnose an invalid candidate; checking status never installs profile files.
 
 **Which global file did I approve?** Enrollment and `bay -i` → Settings show its SHA-256. Compare `active.defaults_sha256` with `candidate.defaults_sha256` in `bay config explain --sources`. The lock keeps the resolved settings and a fingerprint of the exact global file, not its comments or overridden commands. A comment-only edit changes that fingerprint and expires a pending refresh approval. Use `bay config refresh -n` to compare, then confirm separately in each Bay that should adopt the revision. A null active fingerprint means no recorded file (including older locks); a null candidate means the file is absent. Keep the file separately to reuse the original defaults on another machine.

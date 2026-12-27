@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**W1/R3 · Unapplied barrier changes (Partial).** Linux debug
+`9601481a2dc45eb2c8cb37bc4e12dcabe328052c556e75e259250c9df009f2fd`.
+`rust-approvals.py` paired an uninstalled Container with a lower retention
+limit. Field inspection still showed the source and expiry impact.
+Refresh refused, queued `open` plus fresh Enter cancelled, and both
+`rust-palette.py` Settings views hid the image. A fresh typed `open`
+in a 122×28 terminal entered the approved Process, wrote only to the
+Draft and left its lock unchanged. No new image ran.
+
 **X · Local decision recovery (Partial).** Linux debug
 `ae2e2b713bc66b70b70ffaf15cbab9a3f6409e10bd54ad207b70b0cc6be50256`.
 `rust-palette.py` case `peer_queue` used `/dev/full` at offer, release,

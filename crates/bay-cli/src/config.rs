@@ -311,6 +311,10 @@ pub(crate) struct Config {
 }
 impl Barrier {
     pub(crate) fn valid_host_toolchain(&self) -> bool {
+        self.host_toolchain(false)
+    }
+
+    fn host_toolchain(&self, uninstalled: bool) -> bool {
         match self.kind.as_str() {
             "process" => self.image.is_none() && self.inventory.is_none(),
             "container" | "gvisor" => {
@@ -321,7 +325,7 @@ impl Barrier {
                     && self
                         .inventory
                         .as_deref()
-                        .is_some_and(bay_core::valid_digest)
+                        .map_or(uninstalled, bay_core::valid_digest)
             }
             _ => false,
         }
@@ -342,6 +346,11 @@ impl Config {
     }
 
     pub fn validate(&self) -> Result<()> {
+        self.validate_fields(false)
+    }
+
+    // Only read-only explanations may lack an inventory for a different image.
+    fn validate_fields(&self, uninstalled: bool) -> Result<()> {
         require!(
             self.schema == 1 && self.generation > 0,
             "unsupported workspace version"
@@ -394,7 +403,7 @@ impl Config {
                             && self.lifecycle.grace() == 0
                             && self.checkpoints.interval_minutes == 0
                             && !self.checkpoints.handoff(),
-                    _ => self.network.mode == "off" && self.barrier.valid_host_toolchain(),
+                    _ => self.network.mode == "off" && self.barrier.host_toolchain(uninstalled),
                 },
             "Live requires an offline process at the original. Container and gVisor need an offline OCI Draft. A microVM Draft needs an offline image, no exchange, timer or handoff policy, and keep on detach."
         );
@@ -586,6 +595,19 @@ pub(crate) fn isolated(root: &Path, id: Uuid, name: &str) -> Result<(String, Con
 
 pub(crate) fn resolve(root: &Path, text: &str, generation: u64) -> Result<Config> {
     resolve_source(root, text, generation, None)
+}
+
+fn needs_migration(active: &Config, candidate: &Config) -> bool {
+    candidate.barrier.kind != active.barrier.kind || candidate.barrier.image != active.barrier.image
+}
+
+pub(crate) fn refresh_candidate(root: &Path, ws: &Path, active: &Config) -> Result<Config> {
+    let text = store::read(&ws.join("bay.toml"))?;
+    let proposed = preferences(root, &text, active.generation + 1)?;
+    if needs_migration(active, &proposed) {
+        return Err(Error::MigrationRequired(active.id));
+    }
+    resolve_image(root, proposed, None)
 }
 
 fn preferences(root: &Path, text: &str, generation: u64) -> Result<Config> {
@@ -958,8 +980,7 @@ fn explain_section(
 ) -> Result<serde_json::Value> {
     let text = store::read(&ws.join("bay.toml"))?;
     let mut candidate = read_preferences(root, &text, active.generation, &mut trace)?;
-    let migration_required = candidate.barrier.kind != active.barrier.kind
-        || candidate.barrier.image != active.barrier.image;
+    let migration_required = needs_migration(active, &candidate);
     // A new provider may have no image on this host. Do not reuse inventory
     // from another image, or require the operator to install it to inspect it.
     if !migration_required {
@@ -1019,6 +1040,12 @@ pub(crate) fn explain_sources(
             .push(serde_json::json!({"source":"built-in","value":value}));
     }
     let mut candidate = candidate_settings(root, ws, active, &mut sources)?;
+    let migration_required = needs_migration(active, &candidate);
+    if migration_required {
+        candidate
+            .validate_fields(true)
+            .map_err(|_| Error::MigrationRequired(active.id))?;
+    }
     let pending = policy_changed(active, &mut candidate);
     let winners = candidate.origins.as_ref().unwrap();
     let saved = active.origins.as_ref();
@@ -1059,6 +1086,9 @@ pub(crate) fn explain_sources(
             "candidate": explained_value(&candidate, section, name),
             "source": source, "layers": sources.layers, "without_override": without_override,
         });
+        if migration_required {
+            report["migration_required"] = true.into();
+        }
         if key == "checkpoints.retain" {
             report["lower_retention_next_save"] = serde_json::json!({
                 "candidate": retention_impact(ws, active, &report["candidate"])?,
@@ -1069,6 +1099,9 @@ pub(crate) fn explain_sources(
         return Ok(report);
     }
     let mut review = approved_settings(active);
+    if migration_required {
+        review["migration_required"] = true.into();
+    }
     review["pending"] = pending.into();
     review["candidate"] = settings(&candidate);
     review["candidate_sources"] = display_sources(Some(winners));
@@ -1102,6 +1135,9 @@ pub(crate) fn approved_settings(active: &Config) -> serde_json::Value {
 /// Compare policy inputs without opening a runtime image or installing files.
 pub(crate) fn pending(root: &Path, ws: &Path, active: &Config) -> Result<bool> {
     let mut candidate = candidate_settings(root, ws, active, &mut Sources::default())?;
+    if needs_migration(active, &candidate) {
+        return Err(Error::MigrationRequired(active.id));
+    }
     Ok(policy_changed(active, &mut candidate))
 }
 
@@ -1130,11 +1166,13 @@ fn candidate_settings(
 ) -> Result<Config> {
     let text = store::read(&ws.join("bay.toml"))?;
     let mut candidate = read_preferences(root, &text, active.generation, trace)?;
-    candidate
-        .barrier
-        .inventory
-        .clone_from(&active.barrier.inventory);
-    candidate.validate()?;
+    if !needs_migration(active, &candidate) {
+        candidate
+            .barrier
+            .inventory
+            .clone_from(&active.barrier.inventory);
+        candidate.validate()?;
+    }
     Ok(candidate)
 }
 

@@ -57,6 +57,22 @@ def exercise(bay, base):
     private = ws / 'project'
     answer(['open', '--id', ident, '--expect', owner, '1'], b'open', b'Type open', refusal=b'open cancelled')
     assert not (ws / 'control.sock').exists()
+    global_settings = state / 'defaults.toml'
+    approved = (ws / 'bay.lock').read_bytes()
+    global_settings.write_text('[checkpoints]\nretain=1\n[barrier]\nkind="container"\nimage="sha256:' + 'a'*64 + '"\n')
+    try:
+        answer([], b'open', b'Approved barrier: process', refusal=b'open cancelled')
+        assert not (ws / 'control.sock').exists() and (ws / 'bay.lock').read_bytes() == approved
+        result = subprocess.run([bay, 'config', 'refresh', '-n'], cwd=host, env=env,
+                                capture_output=True, timeout=5)
+        assert result.returncode and b'bay config explain barrier --id ' + ident in result.stderr
+        assert b'a'*64 not in result.stderr
+        assert json.loads(run('config', 'explain', 'barrier'))['migration_required']
+        proposal = json.loads(run('config', 'explain', 'checkpoints.retain'))
+        assert proposal['migration_required'] and proposal['candidate'] == 1
+        assert proposal['source'] == 'defaults.toml' and proposal['lower_retention_next_save']['candidate']
+    finally:
+        global_settings.unlink()
     # Undo restores files, not the previous common base. Use independent paths.
     for direction, src, dst in [('apply', private, host), ('absorb', host, private)]:
         src, dst = src / direction, dst / direction

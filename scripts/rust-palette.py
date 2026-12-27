@@ -1920,6 +1920,16 @@ def profile_settings(bay, base, env, run):
     finally:
         lock.write_bytes(original)
     assert (Path(env['BAY_HOME']) / 'workspaces' / follower.decode() / 'home' / src.name).read_text() == 'old private rules'
+    prefs = lock.parent / 'bay.toml'
+    initial = prefs.read_bytes()
+    try:
+        prefs.write_bytes(initial + b'\n[barrier]\nkind="container"\nimage="sha256:' + b'a'*64 + b'"\n')
+        for plain in (True, False):
+            frame = inspect(follower, b'Barrier change not applied', b'Approved only: process',
+                            b'bay config explain barrier', plain=plain)
+            assert b'a'*64 not in frame and b'bay config refresh' not in frame
+    finally:
+        prefs.write_bytes(initial)
     ws = lock.parent
     private = ws / 'home' / src.name
     before = run('checkpoint', 'list', '--id', follower)

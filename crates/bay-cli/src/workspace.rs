@@ -940,11 +940,7 @@ pub(crate) fn select(
 }
 
 fn proposal(root: &Path, ws: &Path, cfg: &Config) -> Result<Config> {
-    let next = config::resolve(
-        root,
-        &store::read(&ws.join("bay.toml"))?,
-        cfg.generation + 1,
-    )?;
+    let next = config::refresh_candidate(root, ws, cfg)?;
     require!(
         cfg.id == next.id
             && cfg.workspace == next.workspace
@@ -1022,6 +1018,7 @@ pub(crate) fn offer(root: &Path, ws: &Path, cfg: &Config) -> Result<Option<Confi
     }
     match config::pending(root, ws, cfg) {
         Ok(false) => return Ok(None),
+        Err(error @ crate::Error::MigrationRequired(_)) => return Err(error),
         Err(_) => {
             eprintln!(
                 "Preferences unavailable · using approved settings. Inspect with bay config refresh -n."

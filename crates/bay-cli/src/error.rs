@@ -7,6 +7,10 @@ pub(crate) enum Error {
     #[error("{0}")]
     Refused(String),
     #[error(
+        "Barrier or image differs from approval. Refresh cannot switch it. Inspect privately: bay config explain barrier --id {0}. Restore any pending local edits before using bay migrate."
+    )]
+    MigrationRequired(uuid::Uuid),
+    #[error(
         "Stop unconfirmed. Check status and checkpoint history before retrying; Bay did not resend the request."
     )]
     StopUnconfirmed,

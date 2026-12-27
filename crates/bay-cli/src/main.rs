@@ -726,8 +726,21 @@ fn terminal_action(root: &Path, ws: &Path, cfg: &config::Config, cmd: &str) -> R
         );
     }
     if cmd == "open" {
-        if let Some(approved) = workspace::offer(root, ws, cfg)? {
-            return runtime::client(ws, &approved, cmd);
+        match workspace::offer(root, ws, cfg) {
+            Ok(Some(approved)) => return runtime::client(ws, &approved, cmd),
+            Err(error @ Error::MigrationRequired(_)) => {
+                eprintln!("{error}");
+                let answer = bay_terminal::approval(
+                    io::stderr(),
+                    &format!(
+                        "{} · Approved barrier: {}. Type open to use it unchanged or Enter to cancel: ",
+                        cfg.name, cfg.barrier.kind
+                    ),
+                )?;
+                require!(answer == "open", "open cancelled");
+            }
+            Err(error) => return Err(error),
+            Ok(None) => {}
         }
     }
     runtime::client(ws, cfg, cmd)

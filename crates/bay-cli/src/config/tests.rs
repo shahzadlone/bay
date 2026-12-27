@@ -219,6 +219,18 @@ fn entry_and_barrier_previews_follow_the_proposed_provider_without_loading_image
         };
         let local = format!("{text}[barrier]\nkind='{kind}'\nimage='{pin}'\n");
         store::put(&ws.join("bay.toml"), local.as_bytes())?;
+        assert!(matches!(
+            refresh_candidate(&root, &ws, &active),
+            Err(Error::MigrationRequired(_))
+        ));
+        assert!(matches!(
+            pending(&root, &ws, &active),
+            Err(Error::MigrationRequired(_))
+        ));
+        let sources = explain_sources(&root, &ws, &active, None)?;
+        assert_eq!(sources["migration_required"], true);
+        assert_eq!(sources["candidate"]["barrier"]["image"], pin);
+        assert_eq!(sources["candidate_sources"]["barrier.kind"], "bay.toml");
         let to = explain(&active, "barrier")?;
         assert_eq!(to["migration_required"], true);
         assert_eq!(to["candidate"]["kind"], kind);

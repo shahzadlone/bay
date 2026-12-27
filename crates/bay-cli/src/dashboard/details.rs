@@ -345,11 +345,18 @@ fn settings(root: &Path, row: &Value) -> Result<String> {
     let cfg = current(root, row).map_err(unavailable)?;
     let ws = root.join("workspaces").join(text(row, "id"));
     let interrupted = crate::workspace::present(&ws.join("updating"))?;
+    let mut migration = None;
     let report = if interrupted {
         crate::config::approved_settings(&cfg)
     } else {
-        crate::config::explain_sources(root, &ws, &cfg, None)
-            .unwrap_or_else(|_| crate::config::approved_settings(&cfg))
+        match crate::config::explain_sources(root, &ws, &cfg, None) {
+            Ok(report) if report["migration_required"] != true => report,
+            Err(crate::Error::MigrationRequired(_)) | Ok(_) => {
+                migration = Some(crate::Error::MigrationRequired(cfg.id));
+                crate::config::approved_settings(&cfg)
+            }
+            Err(_) => crate::config::approved_settings(&cfg),
+        }
     };
     current(root, row).map_err(unavailable)?;
     let pending = report["pending"].as_bool();
@@ -362,6 +369,7 @@ fn settings(root: &Path, row: &Value) -> Result<String> {
             Some(true) => "Pending changes",
             Some(false) => "No pending changes",
             None if interrupted => "Interrupted settings update",
+            None if migration.is_some() => "Barrier change not applied",
             None => "Proposed settings unavailable",
         }
     );
@@ -372,6 +380,8 @@ fn settings(root: &Path, row: &Value) -> Result<String> {
             cfg.id
         )
         .unwrap();
+    } else if let Some(error) = &migration {
+        writeln!(out, "Approved only: {}. {error}", cfg.barrier.kind).unwrap();
     } else if pending.is_some() {
         out.push_str("Approved -> proposed · source in brackets. No changes made.\n");
     } else {
@@ -503,7 +513,7 @@ fn settings(root: &Path, row: &Value) -> Result<String> {
         }
         out.push('\n');
     }
-    if interrupted {
+    if interrupted || migration.is_some() {
         return Ok(out);
     }
     if pending.is_none() {
