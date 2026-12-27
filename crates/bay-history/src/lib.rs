@@ -443,6 +443,7 @@ pub fn verify_settled(ws: &Path) -> Result<usize> {
 
 pub struct PortableHistory {
     pub points: usize,
+    pub sealed: BTreeMap<uuid::Uuid, String>,
     pub digest: String,
     pub retention: Retention,
 }
@@ -458,9 +459,27 @@ pub fn portable_history(ws: &Path, verify: bool) -> Result<PortableHistory> {
         store.points(&mut |_, _| Ok(()))?
     };
     store.state.receipts.reverse();
+    let digest = disk::digest(&(&points, &store.state.receipts))?;
+    let count = points.len();
+    let mut sealed = BTreeMap::new();
+    for record in points.into_iter().filter_map(|p| p.provenance) {
+        for input in record.sealed {
+            use std::collections::btree_map::Entry;
+            match sealed.entry(input.revision) {
+                Entry::Vacant(slot) => {
+                    slot.insert(input.ciphertext_sha256);
+                }
+                Entry::Occupied(slot) => check(
+                    slot.get() == &input.ciphertext_sha256,
+                    "conflicting sealed revision digests in retained history",
+                )?,
+            }
+        }
+    }
     Ok(PortableHistory {
-        points: points.len(),
-        digest: disk::digest(&(points, &store.state.receipts))?,
+        points: count,
+        sealed,
+        digest,
         retention: retention_in(&store)?,
     })
 }

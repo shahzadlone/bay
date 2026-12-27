@@ -2558,6 +2558,15 @@ recovery. Corrupt local records fail inspection; investigate with
 `bay sealed audit --inventory`. Restore never grants access, and withdrawal
 does not erase history. Back up eligible revisions separately.
 
+In `bay manifest`, migration previews (`transition.state.sealed`) and group backup
+member reviews, check `sealed.checkpoint_inputs`. Two points naming the
+same revision count once. `present` means matching local ciphertext,
+not a working recovery key. `missing` identifies dependencies with no
+local record, for example after transfer. A missing **audited local**
+record or a conflicting digest blocks the review instead. Withdrawal
+reduces `eligible_for_separate_export`, not `present`. No ciphertext is
+included in these backups.
+
 **Prove you still have the right key.** Stop the workspace. Use one native, unencrypted `age-keygen` identity (at most 16 KiB, same location and permission rules as capture) and a trusted, independently pinned `age` executable. No plugins, SSH keys or key bundles.
 
 ```sh

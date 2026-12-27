@@ -34,6 +34,35 @@ fn set_layout(ws: &Path, layout: &str) -> Result<()> {
 }
 
 #[test]
+fn portable_review_rejects_divergent_evidence_for_one_revision() -> Result<()> {
+    let (_tmp, ws) = workspace()?;
+    set_layout(&ws, "chunked")?;
+    save(&ws, "origin", None, None)?;
+    let revision = Uuid::new_v4();
+    for digit in ["a", "b"] {
+        let mut review = bay_history::review_session(&ws, None)?;
+        review.bind_sealed(vec![bay_history::SealedRef {
+            revision,
+            ciphertext_sha256: digit.repeat(64),
+        }])?;
+        bay_history::save_reviewed_with_session(
+            &ws,
+            None,
+            &review,
+            digit,
+            None,
+            None,
+            bay_history::SessionCapture::Files,
+        )?;
+    }
+    for verify in [false, true] {
+        assert!(bay_history::portable_history(&ws, verify).is_err());
+    }
+    assert_eq!(bay_history::verify_all(&ws)?, 3);
+    Ok(())
+}
+
+#[test]
 fn identical_tree_in_two_layouts_still_verifies_both_physical_representations() -> Result<()> {
     let (tmp, ws) = workspace()?;
     let data = vec![8; (1 << 20) + 37];

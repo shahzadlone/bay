@@ -387,6 +387,20 @@ fn native_age_inventory_detects_missing_publication_without_replaying_unknowns()
         assert!(String::from_utf8_lossy(&failed.stderr).contains("audit --inventory"));
     }
     assert_eq!(lab.audit(), original);
+    // A destination without host custody has neither the object nor a local audit.
+    let audit_dir = lab.root.join("sealed-audit").join(&lab.id);
+    let elsewhere = lab.dir.path().join("source-audit");
+    fs::rename(&audit_dir, &elsewhere).unwrap();
+    let raw = lab.ok(&["manifest", "--id", &lab.id]);
+    assert!(!raw.contains(rev) && !raw.contains(digest.as_str().unwrap()));
+    let manifest: Value = serde_json::from_str(&raw).unwrap();
+    assert_eq!(
+        manifest["sealed"]["checkpoint_inputs"],
+        serde_json::json!({
+            "distinct":1,"present":0,"missing":1,"eligible_for_separate_export":0
+        })
+    );
+    fs::rename(elsewhere, audit_dir).unwrap();
     fs::rename(withheld, &dir).unwrap();
     assert_eq!(lab.inventory(), report);
     let path = lab
@@ -1106,6 +1120,25 @@ fn native_age_verifies_binary_binding_history_and_tamper_refusal() {
     assert_ne!(rows[0]["ciphertext_sha256"], rows[1]["ciphertext_sha256"]);
     lab.ok(&["rename", "renamed", "--id", &lab.id]);
     assert_eq!(lab.list(), rows);
+    for n in [1, 2] {
+        let mut args = vec![
+            "checkpoint",
+            "create",
+            "--id",
+            &lab.id,
+            "--scope",
+            "workspace",
+        ];
+        for row in &rows[..n] {
+            args.extend(["--sealed", row["revision"].as_str().unwrap()]);
+        }
+        let preview: Value = serde_json::from_str(&lab.ok(&[&args[..], &["-n"]].concat())).unwrap();
+        lab.ok(&[
+            &args[..],
+            &["--confirm", preview["plan_id"].as_str().unwrap()],
+        ]
+        .concat());
+    }
     let manifest: Value = serde_json::from_str(&lab.ok(&["manifest", "--id", &lab.id])).unwrap();
     assert_eq!(manifest["sealed"]["local_revisions"], 2);
     assert_eq!(manifest["sealed"]["included_in_backup"], false);
@@ -1267,6 +1300,20 @@ fn native_age_verifies_binary_binding_history_and_tamper_refusal() {
         let after = &revised["review"]["members"][0]["sealed"];
         assert_eq!(before["local_only"], 1);
         assert_eq!(before["eligible_for_separate_export"], 1);
+        let counts = &before["checkpoint_inputs"];
+        assert_eq!(
+            counts,
+            &serde_json::json!({"distinct":2,"present":2,"missing":0,"eligible_for_separate_export":1})
+        );
+        assert_eq!(
+            &initial["review"]["members"][0]["sealed"]["checkpoint_inputs"],
+            counts
+        );
+        assert_eq!(after["checkpoint_inputs"]["present"], 2);
+        assert_eq!(
+            after["checkpoint_inputs"]["eligible_for_separate_export"],
+            0
+        );
         assert_eq!(after["local_only"], 1);
         assert_eq!(after["withdrawn"], 1);
         assert_eq!(after["eligible_for_separate_export"], 0);

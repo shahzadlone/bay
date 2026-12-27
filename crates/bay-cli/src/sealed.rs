@@ -181,14 +181,33 @@ fn point_status(root: &Path, ws: &Path, id: Uuid, point: &str) -> Result<()> {
 
 // The ciphertext stays byte-identical on withdrawal. Commit separately
 // to the host's current export decisions without listing private slot names.
-pub(crate) fn coverage(root: &Path, id: Uuid) -> Result<serde_json::Value> {
+pub(crate) fn coverage(
+    root: &Path,
+    id: Uuid,
+    references: &std::collections::BTreeMap<Uuid, String>,
+) -> Result<serde_json::Value> {
     let records = policy_records(root, id)?;
     let mut hashes = Vec::with_capacity(records.len());
     let mut pending = 0usize;
     let mut local_only = 0usize;
     let mut withdrawn = 0usize;
+    let mut present = 0usize;
+    let mut exportable = 0usize;
     for record in &records {
         hashes.push(&record.receipt.ciphertext_sha256);
+        if let Some(expected) = references.get(&record.receipt.revision) {
+            require!(
+                *expected == record.receipt.ciphertext_sha256,
+                "sealed revision conflicts with checkpoint history; verify local custody"
+            );
+            present += 1;
+            if record.receipt.portable
+                && record.export_withdrawn_unix.is_none()
+                && !record.withdrawal_pending
+            {
+                exportable += 1;
+            }
+        }
         if !record.receipt.portable {
             local_only += 1;
         } else if record.export_withdrawn_unix.is_some() {
@@ -199,6 +218,8 @@ pub(crate) fn coverage(root: &Path, id: Uuid) -> Result<serde_json::Value> {
     }
     hashes.sort_unstable();
     Ok(json!({
+        "checkpoint_inputs":{"distinct":references.len(),"present":present,
+            "missing":references.len()-present,"eligible_for_separate_export":exportable},
         "local_revisions":records.len(), "inventory_sha256":config::digest(&hashes)?,
         "included_in_backup":false, "local_only":local_only, "withdrawn":withdrawn,
         "withdrawal_pending":pending,

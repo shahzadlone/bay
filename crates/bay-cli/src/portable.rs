@@ -101,7 +101,7 @@ fn inventory(
         .parent()
         .and_then(Path::parent)
         .ok_or_else(|| crate::Error::Refused("workspace registry missing".into()))?;
-    let sealed = crate::sealed::coverage(registry, cfg.id)?;
+    let sealed = crate::sealed::coverage(registry, cfg.id, &history.sealed)?;
     let root = ws.join("project");
     let project = match inspect {
         Some(visitor) => bay_history::review_seed(&root, None, visitor)?.digest,
