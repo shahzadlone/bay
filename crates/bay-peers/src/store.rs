@@ -183,7 +183,7 @@ impl Store {
         Ok(store.journal)
     }
 
-    fn load(root: &Path, owner: &str) -> Result<(Self, String)> {
+    pub(super) fn load(root: &Path, owner: &str) -> Result<(Self, String)> {
         let path = root.join("peers");
         directory(&path)?;
         let authority = Zeroizing::new(read(&path.join("authority"), 64)?);

@@ -147,6 +147,7 @@ fn dense_sample() -> crate::Samples {
     let protected = uuid();
     let created_at = 1_700_000_000;
     crate::Samples {
+        staged: None,
         policy: Some(crate::Policy {
             generation: u64::MAX,
             lock_sha256: "a".repeat(64),
@@ -254,6 +255,7 @@ fn private_defra_scoped_projection() -> Result<()> {
             &id.to_string(),
             Some(2),
             crate::Samples {
+                staged: None,
                 git: Some(crate::Git::Repo {
                     dirty_paths: 3,
                     tracking: Some(crate::Tracking {
@@ -447,7 +449,28 @@ fn private_defra_scoped_projection() -> Result<()> {
         assert_eq!(member["freshness"], expected);
     }
     if !first {
+        let sender = Uuid::new_v4();
+        let staged = Uuid::new_v4().to_string();
+        crate::observe_draft(
+            root,
+            &sender.to_string(),
+            None,
+            crate::Samples {
+                staged: Some(staged.clone()),
+                ..Default::default()
+            },
+        )?;
+        let one = journal::read(root, true, Some(sender))?;
+        let preview = preview(root, &one)?;
+        assert_eq!((preview.missing, preview.missing_staged), (1, 1));
+        assert_eq!(rebuild(root, &one, Some(&preview.plan_id))?, 1);
+        let report = serde_json::to_value(crate::coverage(root, &[sender], u64::MAX, true)?)?;
+        assert_eq!(report["members"][0]["staged"], staged);
         crate::query::check_unprojected_tail(root, id)?;
+        assert!(matches!(
+            crate::coverage(root, &[sender], u64::MAX, true),
+            Err(Error::Stale)
+        ));
     }
     let denied_read = outsider.post(READ_PROBE, true)?;
     assert!(denial(&denied_read, READ_PROBE, NO_READ));

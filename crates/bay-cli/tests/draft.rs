@@ -2360,6 +2360,9 @@ ttl_seconds = 300
     assert_eq!(queue(&b)["pending"], serde_json::json!([]));
     let unrelated = f.ok(&["enroll", "other", "--empty", "--yes"]);
     assert_eq!(pending(a, &unrelated), serde_json::json!([]));
+    let stage = ["observe", "--id", a, "--staged", exchange];
+    f.bad(&stage);
+    f.bad(&["observe", "--id", &b, "--staged", exchange]);
     assert_eq!(pending(&b, a), serde_json::json!([]));
     f.bad(&accept);
     f.ok(&[
@@ -2375,6 +2378,33 @@ ttl_seconds = 300
     assert_eq!(pending(a, &b), serde_json::json!([]));
     let inbox = pending(&b, a);
     assert_eq!(inbox[0]["exchange_id"], exchange);
+    f.bad(&["observe", "--id", &b, "--staged", exchange]);
+    f.bad(&["observe", "--id", &unrelated, "--staged", exchange]);
+    f.bad(&["observe", "--id", a, "--staged", exchange, "--policy"]);
+    f.ok(&stage);
+    let timeline = [
+        "catalog",
+        "query",
+        "--id",
+        a,
+        "--timeline",
+        "--sample",
+        "staged",
+        "--json",
+    ];
+    let history = f.json(&timeline);
+    assert_eq!(history["observations"][0]["staged"], exchange);
+    assert_eq!(history["cursor"], 1);
+    for forbidden in [
+        &b[..],
+        "share/report",
+        "review",
+        "staged_receipt",
+        "payload",
+        "saved",
+    ] {
+        assert!(!history.to_string().contains(forbidden));
+    }
     assert_eq!(pending(&b, &unrelated), serde_json::json!([]));
     assert_eq!(queue(&b)["pending"], inbox);
     let lookup = ["checkpoint", "receipts", "--id", &b, "--exchange", exchange];
@@ -2461,11 +2491,17 @@ ttl_seconds = 300
     );
     let receipt = received["undo_receipt"].as_str().unwrap();
     let observe = ["observe", "--id", &b, "--restore-receipt", receipt];
+    f.ok(&stage);
+    f.ok(&["observe", "--id", a]);
+    let after = f.json(&timeline);
+    assert_eq!(after["observations"][1]["staged"], exchange);
+    assert!(!after.to_string().contains("received"));
+    assert!(!after.to_string().contains(receipt));
     if live {
         f.bad(&observe);
     } else {
         f.ok(&observe);
-        let report = f.json(&["catalog", "query", "--json"]);
+        let report = f.json(&["catalog", "query", "--id", &b, "--json"]);
         let evidence = &report["observations"][0]["verified_receipt"];
         assert_eq!(evidence["source"], serde_json::json!({"kind":"peer"}));
         assert!(!report.to_string().contains(exchange));

@@ -77,6 +77,8 @@ struct Row {
     verified_receipt: Option<journal::VerifiedReceipt>,
     #[serde(skip_serializing_if = "Option::is_none")]
     policy: Option<journal::Policy>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    staged: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -163,6 +165,7 @@ fn report(snapshot: Snapshot, options: &Options, after: u64, now: u64) -> Report
                 verified_point: observation.verified_point,
                 verified_receipt: observation.verified_receipt,
                 policy: observation.policy,
+                staged: observation.staged,
             })
         })
         .collect();
@@ -219,6 +222,8 @@ struct Member {
     verified_receipt: Option<journal::VerifiedReceipt>,
     #[serde(skip_serializing_if = "Option::is_none")]
     policy: Option<journal::Policy>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    staged: Option<String>,
 }
 
 /// Last-observed evidence only; it does not check registration or live state.
@@ -316,6 +321,7 @@ pub fn coverage(root: &Path, ids: &[Uuid], max_age_ms: u64, defra: bool) -> Resu
                 verified_point: entry.as_mut().and_then(|row| row.verified_point.take()),
                 verified_receipt: entry.as_mut().and_then(|row| row.verified_receipt.take()),
                 policy: entry.as_mut().and_then(|row| row.policy.take()),
+                staged: entry.as_mut().and_then(|row| row.staged.take()),
                 phase: entry.map(|row| row.phase),
             }
         })
@@ -519,6 +525,11 @@ pub(crate) fn run(root: &Path, options: Options) -> Result<()> {
                 "{} {:?} unapplied paths: {dirty} | observed {} (Unix ms), age {age}",
                 row.id, row.phase, row.observed_at_ms
             );
+            if let Some(exchange) = row.staged {
+                println!(
+                    "  Outgoing exchange {exchange} · staging verified, recipient decision private"
+                );
+            }
             if let Some(policy) = row.policy {
                 println!(
                     "  Approved generation {} · lock SHA-256 {}",

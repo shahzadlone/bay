@@ -2020,6 +2020,7 @@ pub(crate) fn stopped_at(
     let mut checkpoint_selection = None;
     let mut restore_receipt = None;
     let mut observe_policy = false;
+    let mut staged_exchange = None;
     if args[0] == "observe" {
         let mut flags = args[1..].iter();
         while let Some(flag) = flags.next() {
@@ -2029,6 +2030,12 @@ pub(crate) fn stopped_at(
                 "--recovery" if !observe_recovery => observe_recovery = true,
                 "--profiles" if !observe_profiles => observe_profiles = true,
                 "--policy" if !observe_policy => observe_policy = true,
+                "--staged" if args.len() == 3 => {
+                    staged_exchange =
+                        Some(flags.next().ok_or_else(|| {
+                            Error::Refused("expected outgoing exchange UUID".into())
+                        })?);
+                }
                 "--restore-receipt" if restore_receipt.is_none() => {
                     restore_receipt =
                         Some(flags.next().ok_or_else(|| {
@@ -2055,7 +2062,7 @@ pub(crate) fn stopped_at(
                 }
                 _ => {
                     return Err(Error::Refused(
-                        "usage: bay observe [--git] [--barrier] [--recovery] [--profiles] [--profile-revision SHA256] [--checkpoint HISTORY_UUID POINT] [--restore-receipt UUID] [--policy]".into(),
+                        "usage: bay observe [--git] [--barrier] [--recovery] [--profiles] [--profile-revision SHA256] [--checkpoint HISTORY_UUID POINT] [--restore-receipt UUID] [--policy] | bay observe --staged EXCHANGE_UUID".into(),
                     ));
                 }
             }
@@ -2068,7 +2075,8 @@ pub(crate) fn stopped_at(
         || observe_profiles
         || checkpoint_selection.is_some()
         || restore_receipt.is_some()
-        || observe_policy;
+        || observe_policy
+        || staged_exchange.is_some();
     let managed = inventory
         || args == ["profile", "status", "--files"]
         || matches!(args, [cmd, op, ..] if cmd == "profile" && op == "repair");
@@ -2375,7 +2383,7 @@ pub(crate) fn stopped_at(
                 !sampling
                     || (cfg.workspace.mode == "copy"
                         && !workspace::present(&ws.join("original.json"))?),
-                "Git, barrier, recovery, checkpoint and profile observations require a stopped Draft"
+                "Detailed observations require a stopped Draft"
             );
             let changed = if cfg.workspace.exchange {
                 Some(bay_reconcile::changed(ws)?)
@@ -2419,6 +2427,12 @@ pub(crate) fn stopped_at(
                     &cfg.id.to_string(),
                     changed,
                     bay_catalog::Samples {
+                        staged: staged_exchange
+                            .map(|exchange| {
+                                bay_peers::verified_staging(root, &cfg.id.to_string(), exchange)
+                                    .map(|v| v.to_string())
+                            })
+                            .transpose()?,
                         policy,
                         verified_receipt: restore_receipt
                             .map(|id| receipt_observation(ws, id))

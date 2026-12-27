@@ -4,6 +4,7 @@ pub use device::{Status, device};
 mod bridge;
 mod change;
 mod exchange;
+pub use exchange::verified_staging;
 mod files;
 pub use files::{Acceptance, accept_change, accept_file, import_receipt};
 mod pause;

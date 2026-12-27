@@ -4786,8 +4786,28 @@ first. Plain observation checks the original folder's identity for Live;
 all additional samples require a stopped Draft. The highest selected
 format wins: plain v1, Git v2, barrier v3, recovery v4, profile counts v5,
 one profile revision v6, verified checkpoint v7, Restore receipt v8 and
-approved policy v9. Upgrade readers first;
+approved policy v9. Standalone local staging uses v10. Upgrade readers first;
 older readers cannot replay journals that contain newer records.
+
+**Did I release the offer?** From a stopped sender Draft, use the exchange
+UUID from the local `peer release` review. This verifies the sealed local
+journal and its staging receipt, without opening the offered content.
+
+```sh
+bay observe --id "$sender" --staged "$exchange"
+bay catalog query --id "$sender" --timeline --sample staged
+bay catalog rebuild --defra --id "$sender" -n
+```
+
+Use this sample alone. A pending offer, wrong sender or missing proof
+cannot add an observation. A staged offer can later expire, be cancelled
+or receive a private decision. **Staging never proves delivery, acceptance
+or Apply.** The signed v10 observation adds only the outgoing exchange
+UUID to normal Draft metadata. Group observation reports include it if
+this is the latest sample. The ID can link activity across reports.
+Check `missing_staged` before replay to the private node; older catalog
+readers cannot read a journal containing v10. The catalog cannot release
+or retrieve an offer. No device status packets are included.
 
 **Which settings were approved?** `bay observe --policy` samples the
 generation and SHA-256 of the exact `bay.lock` bytes Bay validated. It
@@ -5046,7 +5066,7 @@ bay catalog query --timeline --id "$id" --since "$continuation" --json
 `bay catalog query --timeline --id "$id" --sample policy --json`.
 Compare the recorded generation and digest with the sequence of the
 incident. Other choices: `git`, `barrier`, `recovery`, `profiles`,
-`checkpoint` and `restore-receipt`. Only events containing the selected
+`checkpoint`, `restore-receipt` and `staged`. Only events containing the selected
 sample count toward the page limit. An explicit unknown is still a sample.
 You get the entire matching observation, not a redacted subset. Keep the
 same `--sample` when resuming. This filter never limits verification.

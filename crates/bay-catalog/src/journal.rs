@@ -219,6 +219,7 @@ pub struct Policy {
 
 #[derive(Default)]
 pub struct Samples {
+    pub staged: Option<String>,
     pub policy: Option<Policy>,
     pub verified_receipt: Option<VerifiedReceipt>,
     pub verified_point: Option<VerifiedPoint>,
@@ -287,20 +288,25 @@ pub(crate) struct Observation {
         skip_serializing_if = "Option::is_none"
     )]
     pub policy: Option<Policy>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub staged: Option<String>,
 }
 
 impl Observation {
     fn digest(&self) -> Result<[u8; 32]> {
         let mut digest = Sha256::new();
-        if (self.git.is_some()
+        let detailed = self.git.is_some()
             || self.barrier.is_some()
             || self.recovery.is_some()
             || self.profiles.is_some()
             || self.verified_point.is_some()
             || self.verified_receipt.is_some()
-            || self.policy.is_some())
-            && !matches!(self.phase, Phase::Stopped)
-        {
+            || self.policy.is_some();
+        if (detailed || self.staged.is_some()) && !matches!(self.phase, Phase::Stopped) {
             return Err(Error::Integrity);
         }
         if let Some(recovery) = &self.recovery {
@@ -342,6 +348,13 @@ impl Observation {
             {
                 return Err(Error::Integrity);
             }
+        }
+        if let Some(exchange) = &self.staged {
+            if detailed || parse_id(exchange).is_err() {
+                return Err(Error::Integrity);
+            }
+            digest.update(b"bay:operator:workspace-observation:v10\0");
+        } else if self.policy.is_some() {
             digest.update(b"bay:operator:workspace-observation:v9\0");
         } else if self.verified_receipt.is_some() {
             digest.update(b"bay:operator:workspace-observation:v8\0");
@@ -539,6 +552,7 @@ fn append_with_clock(
     clock: impl Clock,
 ) -> Result<()> {
     let Samples {
+        staged,
         git,
         barrier,
         recovery,
@@ -555,7 +569,8 @@ fn append_with_clock(
         "unknown" => Phase::Unknown,
         _ => return Err(Error::Observation),
     };
-    if (git.is_some()
+    if (staged.is_some()
+        || git.is_some()
         || barrier.is_some()
         || recovery.is_some()
         || profiles.is_some()
@@ -587,6 +602,7 @@ fn append_with_clock(
         dirty,
         observed_at_ms: clock()?,
         predecessor,
+        staged,
         git,
         barrier,
         recovery,
@@ -633,6 +649,7 @@ pub(crate) enum Sample {
     Checkpoint = 10,
     RestoreReceipt = 11,
     Policy = 12,
+    Staged = 13,
 }
 
 impl Sample {
@@ -645,6 +662,7 @@ impl Sample {
             Self::Checkpoint => event.verified_point.is_some(),
             Self::RestoreReceipt => event.verified_receipt.is_some(),
             Self::Policy => event.policy.is_some(),
+            Self::Staged => event.staged.is_some(),
         }
     }
 }

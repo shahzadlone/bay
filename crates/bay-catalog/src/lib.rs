@@ -175,7 +175,7 @@ pub enum Error {
     )]
     RebuildOutput,
     #[error(
-        "usage: catalog query [--id UUID] [--unapplied | --git-review | --recovery-review | --profile-review] [--at SEQUENCE | --at-ms UNIX_MS | --after SEQUENCE | --since TOKEN] [--max-age-ms MS] [--defra] [--json] | catalog query --timeline --id UUID [--sample git|barrier|recovery|profiles|checkpoint|restore-receipt|policy] [--limit 1..100] [--since TOKEN] [--defra] [--json] | catalog checkpoint HISTORY_UUID POINT --id WORKSPACE_UUID [--defra] | catalog receipt UUID --id WORKSPACE_UUID [--defra] | catalog anchor [--at SEQUENCE | --check] [--defra] | catalog rebuild --defra [--id UUID] [--dry-run | --confirm PLAN] [--json]"
+        "usage: catalog query [--id UUID] [--unapplied | --git-review | --recovery-review | --profile-review] [--at SEQUENCE | --at-ms UNIX_MS | --after SEQUENCE | --since TOKEN] [--max-age-ms MS] [--defra] [--json] | catalog query --timeline --id UUID [--sample git|barrier|recovery|profiles|checkpoint|restore-receipt|policy|staged] [--limit 1..100] [--since TOKEN] [--defra] [--json] | catalog checkpoint HISTORY_UUID POINT --id WORKSPACE_UUID [--defra] | catalog receipt UUID --id WORKSPACE_UUID [--defra] | catalog anchor [--at SEQUENCE | --check] [--defra] | catalog rebuild --defra [--id UUID] [--dry-run | --confirm PLAN] [--json]"
     )]
     Usage,
 }
@@ -342,7 +342,7 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
                     }
                     writeln!(
                         out,
-                        "DefraDB preview: {} missing of {} observations ({} include Git, {} include barrier, {} include recovery, {} include profiles, {} include profile digests, {} include verified checkpoints, {} include Restore receipts, {} include policy digests); no writes",
+                        "DefraDB preview: {} missing of {} observations ({} include Git, {} include barrier, {} include recovery, {} include profiles, {} include profile digests, {} include verified checkpoints, {} include Restore receipts, {} include policy digests, {} include staged exchange IDs); no writes",
                         preview.missing,
                         preview.selected,
                         preview.missing_git,
@@ -352,7 +352,8 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
                         preview.missing_profile_revisions,
                         preview.missing_verified_points,
                         preview.missing_verified_receipts,
-                        preview.missing_policy
+                        preview.missing_policy,
+                        preview.missing_staged
                     )?;
                     writeln!(
                         out,

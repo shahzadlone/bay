@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**X1/X2 · Local sender evidence (Partial).** Linux debug
+`a807dc8fcf3b591489df951cbe5ec06521eb3d8adb8f0aa368ecd5c8431c7963`.
+`bay-cli --test draft -- peer_file_ observation_`, peer previews and
+reservations, signed staging and Defra protocol controls passed. A sender
+could record an outgoing ID after staging and again after private import
+to Draft or Live. Wrong actor and unreleased offers failed. The native
+scoped node replayed that field alone; group coverage then refused an
+unrelated stale tail. No cross-device receipt or proof of recipient action.
+
 **X2 · Single-workspace DefraDB replay (Partial).** Linux debug
 `f7209afdff5fdaccb834e623259c54c0837192cb56324c71dc388084159c5ea3`.
 Ten protocol tests, the scoped private node fixture and a separate

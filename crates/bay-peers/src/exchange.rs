@@ -149,6 +149,25 @@ pub(crate) struct Envelope {
     pub payload_sha256: String,
 }
 
+/// Historical sender evidence only. Does not open payloads, advance
+/// deadlines, inspect recipient decisions or publish a new journal head.
+pub fn verified_staging(root: &Path, sender: &str, exchange: &str) -> Result<Uuid> {
+    let sender = crate::uuid(sender)?;
+    let id = crate::uuid(exchange)?;
+    let _lock = store::lock(root)?;
+    let (store, _) = Store::load(root, &store::owner(root)?)?;
+    let record = store.journal.items.get(&id).ok_or(Error::Replay)?;
+    let envelope = &record.envelope;
+    if envelope.source.id != sender || envelope.exchange_id != id || record.staged_receipt.is_none()
+    {
+        return Err(Error::Replay);
+    }
+    if record.staged_receipt.as_ref() != Some(&store.authenticate("staged", envelope)?) {
+        return Err(Error::Custody);
+    }
+    Ok(id)
+}
+
 impl Envelope {
     fn involves(&self, id: Uuid) -> bool {
         self.source.id == id || self.target.id == id

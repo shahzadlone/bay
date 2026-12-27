@@ -82,6 +82,35 @@ fn mixed_git_history_rejects_unsigned_changes_and_downgrades() -> Result<()> {
 }
 
 #[test]
+fn signed_staging_rejects_private_labels_and_replaced_exchange_ids() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let sender = Uuid::new_v4().to_string();
+    let record = |id: String| {
+        observe_draft(
+            root,
+            &sender,
+            None,
+            Samples {
+                staged: Some(id),
+                ..Default::default()
+            },
+        )
+    };
+    assert!(matches!(record("private".into()), Err(Error::Integrity)));
+    record(Uuid::new_v4().to_string())?;
+    let path = root.join("catalog/00000000000000000001");
+    let mut event: Value = serde_json::from_slice(&fs::read(&path)?)?;
+    event["observation"]["staged"] = Value::from(Uuid::new_v4().to_string());
+    fs::write(path, serde_json::to_vec(&event)?)?;
+    assert!(matches!(
+        journal::read(root, false, None),
+        Err(Error::Integrity)
+    ));
+    Ok(())
+}
+
+#[test]
 fn signed_profiles_reject_inconsistent_or_non_digest_revisions() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let id = Uuid::new_v4().to_string();
