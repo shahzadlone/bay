@@ -19,6 +19,9 @@ use std::{
 struct Options {
     #[arg(long)]
     barrier: String,
+    /// Replace startup with the target's default shell at project root.
+    #[arg(long, value_parser = ["shell"])]
+    entry: Option<String>,
     #[arg(long)]
     oci: Option<String>,
     #[arg(long, conflicts_with = "oci")]
@@ -287,6 +290,33 @@ pub(crate) fn overview(ws: &Path, cfg: &Config) -> Result<String> {
     Ok(out)
 }
 
+fn prepare_entry(updated: &mut Config, prefs: &mut toml::Table, opt: &Options) -> Result<()> {
+    if opt.entry.is_some() {
+        updated.entry = config::Entry {
+            kind: "shell".into(),
+            argv: Vec::new(),
+            cwd: "project:/".into(),
+        };
+        prefs.insert("entry".into(), toml::Value::try_from(&updated.entry)?);
+        if let Some(origins) = &mut updated.origins {
+            for field in ["entry.kind", "entry.argv", "entry.cwd"] {
+                origins.insert(field.into(), "bay.toml".into());
+            }
+        }
+    }
+    let entry = &updated.entry;
+    require!(
+        entry.argv.is_empty()
+            && match entry.kind.as_str() {
+                "shell" => opt.barrier != "fullvm" || entry.cwd == "project:/",
+                "none" => opt.barrier != "fullvm",
+                _ => false,
+            },
+        "use --entry shell to switch to a project-root terminal; Full VM requires the default shell at project root"
+    );
+    Ok(())
+}
+
 pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
     if args.get(1).is_some_and(|verb| verb == "receipts") {
         return receipts(ws, cfg, &args[2..]);
@@ -313,18 +343,16 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
         !prefs.contains_key("peers"),
         "remove peer channels and approve the change before migration"
     );
-    let manual = cfg.entry.kind == "none" && opt.barrier != "fullvm";
-    require!(
-        cfg.entry.argv.is_empty() && (cfg.entry.kind == "shell" || manual),
-        "select the default shell before switching toolchains; Full VM requires the default shell at project root"
-    );
-    let cwd = cfg.entry.path()?;
+    let mut updated = cfg.clone();
+    prepare_entry(&mut updated, &mut prefs, &opt)?;
+    let cwd = updated.entry.path()?;
     bay_sandbox::check_draft_cwd(ws, &cwd)?;
-    let resume = if opt.barrier == "microvm" && (manual || cwd != "/work/repo") {
-        bay_entry::guest_resume_directory(ws, &cfg.entry.kind, &cwd)?
-    } else {
-        None
-    };
+    let resume =
+        if opt.barrier == "microvm" && (updated.entry.kind == "none" || cwd != "/work/repo") {
+            bay_entry::guest_resume_directory(ws, &updated.entry.kind, &cwd)?
+        } else {
+            None
+        };
     if let Some(saved) = &resume {
         bay_sandbox::check_draft_cwd(ws, saved).map_err(|_| {
             Error::Refused("saved guest directory unavailable; restore it or review a different entry directory before migration".into())
@@ -332,8 +360,10 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
     }
     bay_profiles::verify_pins(ws, &cfg.pins)?;
     bay_history::verify_all(ws)?;
-    let mut updated = cfg.clone();
     updated.barrier = target(root, &opt)?;
+    if !updated.barrier.private_kernel() {
+        bay_entry::check_launch(ws, &updated.entry.kind, &cwd)?;
+    }
     require!(
         updated.barrier.kind != cfg.barrier.kind || updated.barrier.image != cfg.barrier.image,
         "already using this barrier and image"
@@ -359,9 +389,10 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
         // Different images of one provider may run different autoloaders.
         // Never carry startup consent across two such previews.
         let id = config::digest(&(
-            "migration.startup.v1",
+            "migration.startup.v2",
             &review["review_id"],
             &updated.barrier,
+            &updated.entry,
         ))?;
         review["review_id"] = id.into();
     }
@@ -372,7 +403,9 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
         "target":updated.barrier,"network":"off","exchange":false,"mode":"copy",
         "entry":updated.entry,
         "guest_resume_directory":resume,
-        "open_command":{"before":cfg.entry.projected_command(&cfg.barrier)?,
+        "entry_override":opt.entry,
+        "previous_entry_kind":cfg.entry.kind,
+        "open_command":{"before":if opt.entry.is_some(){None}else{Some(cfg.entry.projected_command(&cfg.barrier)?)},
                         "after":updated.entry.projected_command(&updated.barrier)?},
         "previous_access":{"network":cfg.network.mode,"exchange":cfg.workspace.exchange},
         "backup":opt.out,"key_path":opt.key,"state":tree,"startup_review":startup,

@@ -163,6 +163,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay migrate receipts [GENERATION]       list transitions or recover a committed receipt
   bay migrate --barrier process|container|gvisor [--oci DIGEST] --key KEY --out BACKUP -n
   bay migrate --barrier microvm|fullvm --image HEX --key KEY --out BACKUP -n
+    Add --entry shell to either preview and confirmation for a shell at project root instead of current startup.
   bay image add --qemu BOOT_DIR           pin Q35 guest and firmware
   bay image add [--sha256 HEX] TAR       register a VM shell image
   bay enroll --image HEX [--entry shell|none|exec|omp|pi] ID [-- COMMAND ...]

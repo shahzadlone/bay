@@ -6,6 +6,16 @@
 
 ## Development checks outside the frozen kit
 
+**R3 · Change startup at cutover (Partial).** Linux debug
+`a2445aa59f0cbff6e1dce0e640a4a86f6beb1154da649e11517e3c386b23b187`.
+Delegated `scripts/rust-restricted.py --bay target/debug/bay` exercised
+Process → Container. The inert backup kept the previous exec arguments;
+the new workspace chose a project-root shell. Different startup consent
+was required for manual and automatic entry. An unresolved Pi switch
+blocked preview without retiring the selection. A separate inherited
+Pi entry at `project:/nested` rejected stale approval after an edit and
+kept the inherited setting under the new override. No model or VM run.
+
 **D2/D5 · Everything and Undo (Partial).** Linux debug
 `83dfa62b95e7f834ab208dbbc4975c5353a1323afa1b1e78167aa6dac69f0278`.
 `rust-palette.py` case `mixed_history` confirmed no receipt for matching

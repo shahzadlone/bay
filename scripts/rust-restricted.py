@@ -234,6 +234,9 @@ max_ttl_seconds=300
     original.mkdir()
     draft = run(bay, 'enroll', 'saved', '--from', original, '--allow-exchange', '--quiesced', '--yes')
     convert = run(bay, 'enroll', 'convert', '--empty', '--yes')
+    source = run(bay, 'enroll', 'custom', '--empty', '--entry', 'exec', '--yes',
+                 '--', '/usr/bin/echo', 'private-arg')
+    manual = run(bay, 'enroll', 'manual', '--empty', '--entry', 'none', '--yes')
     (state / 'defaults.toml').write_text('[network]\nrequired = ["chat:model.chat"]\n')
     layout = base / 'oci'
     digest = runpy.run_path(str(Path(__file__).with_name('rust-workspaces.py')))['image'](layout)
@@ -253,6 +256,57 @@ max_ttl_seconds=300
         prefs = state / 'workspaces' / member / 'bay.toml'
         assert tomllib.loads(prefs.read_text())['network'] == {'mode': 'off', 'required': []}
         run(bay, 'config', 'explain', 'network.required', '--id', member)
+    archive = base / 'custom.bay'
+    custom = state / 'workspaces' / source
+    before = (custom / 'bay.lock').read_bytes()
+    change = [bay, 'migrate', '--id', source, '--barrier', 'container', '--oci', digest,
+              '--key', key, '--out', archive]
+    run(*change, '-n', denied=True)
+    run(*change, '--entry', 'exec', '-n', denied=True)
+    shell = [*change, '--entry', 'shell']
+    review = json.loads(run(*shell, '-n'))
+    assert not archive.exists() and (custom / 'bay.lock').read_bytes() == before
+    transition = review['transition']
+    assert transition['previous_entry_kind'] == 'exec' and 'private-arg' not in str(review)
+    assert transition['open_command'] == {'before': None, 'after': ['/bin/bash', '-i']}
+    run(*change, '--confirm', review['plan_id'], denied=True)
+    assert not archive.exists() and (custom / 'bay.lock').read_bytes() == before
+    receipt = json.loads(run(*shell, '--confirm', review['plan_id']))
+    assert receipt['entry_override'] == 'shell' and 'private-arg' not in str(receipt)
+    back = base / 'old-custom'
+    run(bay, 'import', '--key', key, '--sha256', receipt['backup_sha256'], '--out', back, archive)
+    previous = tomllib.loads((back / 'bay.lock').read_text())
+    assert previous['entry'] == tomllib.loads(before.decode())['entry']
+    assert previous['network'] == {'mode': 'off'} and previous['barrier']['kind'] == 'process'
+    activated = json.loads(run(bay, 'config', 'explain', 'entry', '--id', source))
+    # Unrelated defaults remain pending, not adopted by the migration.
+    assert activated['pending'] and activated['active'] == activated['candidate']
+    assert activated['active_sources'] == activated['candidate_sources']
+    assert activated['active']['kind'] == 'shell' and activated['active']['cwd'] == 'project:/'
+    member = state / 'workspaces' / manual
+    (member / 'home/.bashrc').write_text(':\n')
+    parked = (member / 'bay.lock').read_bytes()
+    convert = [bay, 'migrate', '--id', manual, '--barrier', 'container', '--oci', digest,
+               '--key', key, '--out', base / 'manual.bay']
+    prompt = json.loads(run(*convert, '-n'))
+    switch = [*convert, '--entry', 'shell']
+    immediate = json.loads(run(*switch, '-n'))
+    old = prompt['transition']['startup_review']['review_id']
+    new = immediate['transition']['startup_review']['review_id']
+    assert old != new
+    run(*switch, '--confirm', immediate['plan_id'], '--approve-startup', old, denied=True)
+    selected = dict(version=1, id='00000000-0000-4000-8000-000000000001',
+                    cwd='/work/repo', path=None, observing=True)
+    record = member / 'entry-pi.json'
+    record.write_text(json.dumps(selected))
+    pointer = member / 'home/.bay/pi-active'
+    pointer.parent.mkdir(exist_ok=True)
+    pointer.write_text('00000000-0000-4000-8000-000000000002')
+    run(*switch, '-n', denied=True)
+    assert json.loads(record.read_text()) == selected and pointer.read_text().endswith('002')
+    pointer.unlink()
+    run(*switch, '-n')
+    assert (member / 'bay.lock').read_bytes() == parked and not (base / 'manual.bay').exists()
     server.shutdown()
     print('Restricted Process: model, pinned package and Git clone passed; direct, wrong-model, redirect, push and revoked routes denied')
 

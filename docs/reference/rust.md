@@ -2408,6 +2408,21 @@ bay migrate --id demo --barrier container --oci "$digest" --key "$lab/key" --out
 
 Use a stopped Draft with the default shell or manual startup, no grants and no peer channels. Repeat with `--confirm PLAN_ID` instead of `-n` after review. The destination runs offline. The UUID, files and history stay together; live memory does not migrate. Return with `--barrier process`, omitting `--oci` and choosing a new backup path. A changed image or stale review is not approval.
 
+**Moving a Bay that starts an agent or custom command?** Add `--entry shell`
+to both preview and confirmation. This changes the destination, not the
+source. The old startup stays active until cutover. The new workspace
+override starts the target's default shell at the project root, even if
+you used a nested directory or inherited startup from a profile. No agent is
+launched by the migration. Review `transition.previous_entry_kind`,
+`entry_override`, `entry.cwd` and `open_command.after`. With the override,
+`open_command.before` is null so saved receipts don't copy private arguments.
+Keep the encrypted backup and your original settings. To run the agent again,
+check the target's tools and review a new `[entry]` with `bay config refresh`.
+Do not assume your old flags, session ID or account access were transferred.
+If a host shell would retire an unresolved agent switch, recover the
+missing journal before migrating. A startup approval for a manual entry
+does not authorize starting a shell. Use the matching review ID.
+
 To rebuild a Container or gVisor Draft, use its current barrier and a different imported image digest. Review the new toolchain and startup files; changing the image requires a new review. Returning to the previous image is another migration with a separate backup. An identical provider and image is not a rebuild. Process uses host tools, so use a [reviewed tool recipe](#rebuild-a-toolchain) and cold relaunch instead. Export a separate backup before changing a recipe; recipe changes do not advance the provider generation.
 
 The archive captures the reviewed history **before** a migration checkpoint can expire older points. If the backup fails, retention is unchanged. After interruption the approved lock determines which runtime resumes. Bay preserves conflicting manual edits and refuses to guess which preferences should win.
