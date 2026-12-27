@@ -2031,6 +2031,43 @@ def trial_review(bay, base, env, run):
         approve('discard', attempt)
 
 
+def named_settings(bay, base, env, run):
+    ident = run('enroll', 'named-review', '--empty', '--yes')
+    ws = Path(env['BAY_HOME']) / 'workspaces' / ident.decode()
+    prefs = ws / 'bay.toml'
+    original = prefs.read_bytes()
+    command = b'kind="exec"\nargv=["/bin/echo","secret-argument"]\n'
+    shared = original + b'\n[entries.job]\n' + command + b'[entries.defaults]\n' + command
+    prefs.write_bytes(shared + b'[entries.old]\nkind="none"\n[entries.edit]\n' + command)
+    args = ('config', 'refresh', '--id', ident)
+    plan = run(*args, '-n').split(b'Review ID: ')[1].split()[0]
+    run(*args, '--confirm', plan)
+    approved = (ws / 'bay.lock').read_bytes()
+    proposed = (shared.replace(b'[entries.defaults]', b'when="cold-open"\non_exit="hold-output"\n[entries.defaults]')
+                + b'when="once"\n[entries."new.task"]\nkind="shell"\n[entries.edit]\n'
+                + command.replace(b'secret-argument', b'secret-replacement') + b'cwd="project:/hidden-directory"\n')
+    for suffix, expected in [
+        (b'', [b'Add new.task: shell', b'Remove old: none', b'Change job:', b'cold-open',
+               b'hold-output', b'explicit defaults changed', b'Change edit:', b'argv changed', b'cwd changed']),
+        (b'\ninvalid=[', [b'Proposed settings unavailable']),
+        (b'\n[barrier]\nkind="container"\nimage="sha256:' + b'a'*64 + b'"\n', [b'Barrier change not applied']),
+    ]:
+        prefs.write_bytes(proposed + suffix)
+        for plain in (False, True):
+            flags = ['--plain'] if plain else []
+            ui = Console(bay, base, dict(env, NO_COLOR='1'), *flags, '--id', ident, size=(120, 55))
+            try:
+                ui.step(None, b'| q > ' if plain else QUIT)
+                frame = ui.step(b'settings\r' if plain else b'i', b'| q > ' if plain else BACK, *expected)
+                assert all(word not in frame for word in (b'secret-', b'hidden-directory', b'/bin/echo'))
+                if suffix:
+                    assert b'new.task' not in frame and b'Named entries changed' not in frame
+            finally:
+                ui.abort()
+    assert (ws / 'bay.lock').read_bytes() == approved
+    prefs.write_bytes(original)
+
+
 def profile_settings(bay, base, env, run):
     folder = base / 'curated-settings'
     folder.mkdir()
@@ -2410,6 +2447,7 @@ def exercise(bay, base):
     trial_review(bay, base, env, run)
     profile_settings(bay, base, env, run)
     peer_queue(bay, base, env, run)
+    named_settings(bay, base, env, run)
     print('Palette: keyboard, pointer, cancellation, resize, compact, stale row and read-only mixed History passed')
 
 

@@ -368,6 +368,59 @@ fn profile_revisions(out: &mut String, label: &str, settings: &Value) {
     }
 }
 
+fn named_changes(out: &mut String, report: &Value) {
+    use std::fmt::Write;
+    let (Some(active), Some(next)) = (
+        report["active"]["entries"].as_object(),
+        report["candidate"]["entries"].as_object(),
+    ) else {
+        return;
+    };
+    if active == next {
+        return;
+    }
+    out.push_str("Named entries changed (commands and directories hidden)\n");
+    let describe = |entry: &Value| {
+        if entry["kind"] == "exec" {
+            format!(
+                "exec · {} · exit: {}",
+                entry["when"].as_str().unwrap_or("once"),
+                entry["on_exit"].as_str().unwrap_or("close")
+            )
+        } else {
+            entry["kind"].as_str().unwrap().to_owned()
+        }
+    };
+    for (name, old) in active {
+        match next.get(name) {
+            None => writeln!(out, "  Remove {name}: {}", describe(old)).unwrap(),
+            Some(new) if old != new => {
+                let before = describe(old);
+                let after = describe(new);
+                write!(out, "  Change {name}: {before}").unwrap();
+                if before != after {
+                    write!(out, " -> {after}").unwrap();
+                } else if old["when"] != new["when"] || old["on_exit"] != new["on_exit"] {
+                    out.push_str(" · explicit defaults changed");
+                }
+                if old["argv"] != new["argv"] {
+                    out.push_str(" · argv changed");
+                }
+                if old["cwd"] != new["cwd"] {
+                    out.push_str(" · cwd changed");
+                }
+                out.push('\n');
+            }
+            _ => (),
+        }
+    }
+    for (name, new) in next {
+        if !active.contains_key(name) {
+            writeln!(out, "  Add {name}: {}", describe(new)).unwrap();
+        }
+    }
+}
+
 fn settings(root: &Path, row: &Value) -> Result<String> {
     use std::fmt::Write;
     let unavailable =
@@ -417,6 +470,7 @@ fn settings(root: &Path, row: &Value) -> Result<String> {
     } else {
         out.push_str("Approved only. Check host preferences and profiles. No changes made.\n");
     }
+    named_changes(&mut out, &report);
     if let Some(limit) = report["candidate"]["checkpoints"]["retain"]
         .as_u64()
         .and_then(|n| usize::try_from(n).ok())
@@ -568,9 +622,6 @@ fn settings(root: &Path, row: &Value) -> Result<String> {
             report["active_shutdown"]["preset"], report["candidate_shutdown"]["preset"]
         )
         .unwrap();
-    }
-    if report["active"]["entries"] != report["candidate"]["entries"] {
-        out.push_str("Named entries changed (commands hidden)\n");
     }
     for (section, field) in [("entry", "argv"), ("entry", "cwd"), ("barrier", "image")] {
         if report["active"][section][field] != report["candidate"][section][field] {

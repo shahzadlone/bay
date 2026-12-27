@@ -1171,11 +1171,16 @@ pub(crate) fn explain_sources(
         let (section, name) = key.split_once('.').ok_or_else(|| {
             Error::Refused("use section.field, for example checkpoints.retain".into())
         })?;
-        let source = policy_source(winners, key).ok_or_else(|| {
-            Error::Refused("unknown or unset policy field; see config explain --sources".into())
-        })?;
+        let source = policy_source(winners, key);
+        let removed = section == "entries"
+            && active.entries.contains_key(name)
+            && !candidate.entries.contains_key(name);
+        require!(
+            source.is_some() || removed,
+            "unknown or unset policy field; see config explain --sources"
+        );
         let mut without_override = serde_json::Value::Null;
-        if source == "bay.toml" && !matches!(section, "entry" | "barrier") {
+        if source == Some("bay.toml") && !matches!(section, "entry" | "barrier") {
             if let Some(previous) = sources.layers.iter().rev().nth(1) {
                 without_override = previous.clone();
             } else if key == "lifecycle.empty_grace_seconds" {

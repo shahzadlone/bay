@@ -336,6 +336,62 @@ fn unresolved_guest_record_keeps_host_files_out_of_service() {
 }
 
 #[test]
+fn removed_named_entry_explains_only_the_exact_approved_name() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let prefs = ws.join("bay.toml");
+    let original = read(&prefs);
+    fs::write(
+        &prefs,
+        format!(
+            "{original}\n[entries.'check.all']\nkind='exec'\nargv=['/usr/bin/echo','private']\n"
+        ),
+    )
+    .unwrap();
+    let args = ["config", "explain", "entries.check.all"];
+    let addition = f.json(&args);
+    assert!(addition["active"].is_null());
+    assert_eq!(addition["source"], "bay.toml");
+    let preview = f.ok(&["config", "refresh", "-n"]);
+    let approval = preview
+        .split_once("Review ID: ")
+        .unwrap()
+        .1
+        .split_whitespace()
+        .next()
+        .unwrap();
+    f.ok(&["config", "refresh", "--confirm", approval]);
+    let lock = read(&ws.join("bay.lock"));
+    fs::write(&prefs, original).unwrap();
+    let deleted = f.json(&args);
+    assert_eq!(deleted["active"], addition["candidate"]);
+    assert_eq!(deleted["active_source"], "bay.toml");
+    assert_eq!(deleted["pending"], true);
+    assert_eq!(deleted["candidate"], Value::Null);
+    assert_eq!(deleted["source"], Value::Null);
+    assert_eq!(deleted["layers"], serde_json::json!([]));
+    for invalid in [
+        "entries.check",
+        "entries.check.all.argv",
+        "entries.Check.all",
+        "entry.check.all",
+    ] {
+        f.bad(&["config", "explain", invalid]);
+    }
+    assert_eq!(read(&ws.join("bay.lock")), lock);
+    let preview = f.ok(&["config", "refresh", "-n"]);
+    let approval = preview
+        .split_once("Review ID: ")
+        .unwrap()
+        .1
+        .split_whitespace()
+        .next()
+        .unwrap();
+    f.ok(&["config", "refresh", "--confirm", approval]);
+    f.bad(&args);
+}
+
+#[test]
 fn git_counts_distinguish_dirty_from_unpushed_without_disclosing_refs() {
     let f = Fixture::new();
     let ws = f.enroll();

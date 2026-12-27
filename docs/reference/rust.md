@@ -406,6 +406,15 @@ Process, Container and gVisor can use these shortcuts. They stay inactive
 on VM barriers. Keep native OMP and Pi as the main entry for managed
 conversation recovery.
 
+In `bay -i`, **Settings** (`i`, or `settings` in plain mode) shows
+added, removed and changed names. Compare the command schedule and exit
+behavior there. An `argv changed` or `cwd changed` marker hides the actual
+arguments or directory. For a private review of a removed shortcut,
+`bay config explain entries.hello` shows its still-approved definition
+with `candidate` and `source` set to `null` until refresh. After approval
+the name is unknown. Quote dotted names in TOML (`[entries."check.all"]`)
+and use the full name in `bay config explain entries.check.all`.
+
 `bay entry list` also works while attached or detached. Its `when`
 is null for shells and headless presets. `bay terminals` reports
 `primary_preset` while a named terminal is live, otherwise null.
