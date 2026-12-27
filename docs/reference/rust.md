@@ -2563,8 +2563,24 @@ cannot be reused. This changes neither the startup command nor the private
 home. The replacement uses the shared tool store. A standalone sibling
 remains standalone. Other Bays and retained Trials keep their versions.
 If interrupted during replacement, inspect `bay recipe --id demo` before
-retrying. Even if the old version remains, start a new review. To add a
-tool or change several together, use a complete recipe with `--install`.
+retrying. Even if the old version remains, start a new review. Use a
+complete recipe with `--install` to change several tools together.
+
+**Add or reinstate a tool.** For a stopped Process, Container or gVisor
+Bay without Pi, withdraw service grants and review the executable against
+an independently approved digest. This also works for the first tool.
+
+```sh
+bay recipe --id demo --add pi --from "$lab/pi" --sha256 "$pin" -n
+read -r review
+bay recipe --id demo --add pi --from "$lab/pi" --sha256 "$pin" --confirm "$review"
+```
+
+Choose `omp`, `pi` or `gents`. An occupied slot requires `--replace`.
+Adding a tool does not make it the startup command or grant service
+access. To undo a removal, supply the previous digest and verified file
+from your bundle. This reinstalls it as a shared tool, even if it used to
+be standalone. Sibling installations stay in place.
 
 **Remove one tool.** Stop the Bay and withdraw service grants. Keep a
 verified bundle for rollback, especially for a standalone executable:

@@ -6140,6 +6140,71 @@ fn single_tool_replacement_preserves_other_pins_and_requires_new_rollback_consen
     assert!(!remove_with(&approved).status.success());
     assert!(!ws.join("tools/omp").exists() && old.exists());
     check_sibling();
+    let mut reinstall = rollback;
+    reinstall[3] = "--add";
+    let review = f.json(&reinstall);
+    assert_eq!(review["add"], "omp");
+    assert_eq!(review["proposed"]["tools"]["omp"], previous);
+    let add = [
+        &reinstall[..],
+        &["--confirm", review["plan_id"].as_str().unwrap()],
+    ]
+    .concat();
+    f.ok(&add);
+    assert_eq!(read(), original);
+    check_sibling();
+    f.bad(&add);
+    assert!(!remove_with(&approved).status.success());
+}
+
+#[test]
+fn adding_first_tool_requires_an_empty_slot_and_the_reviewed_bytes() {
+    use sha2::{Digest, Sha256};
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let pin = format!("{:x}", Sha256::digest(fs::read("/usr/bin/true").unwrap()));
+    let args = [
+        "recipe",
+        "--add",
+        "pi",
+        "--from",
+        "/usr/bin/true",
+        "--sha256",
+        &pin,
+    ];
+    for invalid in ["--remove", "--replace"] {
+        f.bad(&[&args[..], &[invalid, "omp"]].concat());
+    }
+    f.bad(&args[..5]);
+    f.bad(&["recipe", "--add", "pi", "--sha256", &pin]);
+    f.bad(&[
+        "recipe",
+        "--add",
+        "other",
+        "--from",
+        "/usr/bin/true",
+        "--sha256",
+        &pin,
+    ]);
+    let review = f.json(&[&args[..], &["-n"]].concat());
+    assert_eq!(review["proposed"]["tools"], serde_json::json!({"pi":pin}));
+    let mut confirm = [
+        &args[..],
+        &["--confirm", review["plan_id"].as_str().unwrap()],
+    ]
+    .concat();
+    confirm[4] = "/usr/bin/false";
+    f.bad(&confirm);
+    assert!(!ws.join("tools/pi").exists());
+    confirm[4] = "/usr/bin/true";
+    assert_eq!(f.json(&confirm)["tools"]["pi"], pin);
+    assert!(ws.join("tools/pi").is_file());
+    confirm[4] = "/usr/bin/false";
+    let different = format!("{:x}", Sha256::digest(fs::read("/usr/bin/false").unwrap()));
+    confirm[6] = &different;
+    f.bad(&confirm[..7]);
+    let installed: toml::Table = toml::from_str(&f.ok(&["recipe"])).unwrap();
+    assert_eq!(installed["tools"]["pi"].as_str(), Some(pin.as_str()));
 }
 
 #[test]

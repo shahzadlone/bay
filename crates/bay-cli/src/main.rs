@@ -209,6 +209,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay manifest                           inspect stopped portable Draft
   bay recipe [--install FILE --artifacts DIR [--manifest-sha256 PIN] {-n | --confirm PLAN}]
   bay recipe --bundle NEW_DIRECTORY {-n | --confirm PLAN}
+  bay recipe --add TOOL --from FILE --sha256 PIN {-n | --confirm PLAN}
   bay recipe --replace TOOL --from FILE --sha256 PIN {-n | --confirm PLAN}
   bay recipe --remove TOOL {-n | --confirm PLAN}  remove one staged tool, keep siblings
   bay tool list | tool verify [--all] | tool prune SHA256 {-n | --confirm PLAN}

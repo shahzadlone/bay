@@ -30,11 +30,13 @@ pub(crate) struct Recipe {
 struct Options {
     #[arg(long, conflicts_with = "install")]
     bundle: Option<PathBuf>,
-    #[arg(long, requires_all = ["from", "sha256"], conflicts_with_all = ["bundle", "install"])]
+    #[arg(long, group = "slot", requires_all = ["from", "sha256"], conflicts_with_all = ["bundle", "install"])]
     replace: Option<String>,
-    #[arg(long, requires = "replace")]
+    #[arg(long, group = "slot", requires_all = ["from", "sha256"], conflicts_with_all = ["bundle", "install"])]
+    add: Option<String>,
+    #[arg(long, requires = "slot")]
     from: Option<PathBuf>,
-    #[arg(long, requires = "replace")]
+    #[arg(long, requires = "slot")]
     sha256: Option<String>,
     #[arg(long, requires = "artifacts")]
     install: Option<PathBuf>,
@@ -42,7 +44,7 @@ struct Options {
     artifacts: Option<PathBuf>,
     #[arg(long, requires = "install")]
     manifest_sha256: Option<String>,
-    #[arg(long, conflicts_with_all = ["bundle", "replace"])]
+    #[arg(long, conflicts_with_all = ["bundle", "slot"])]
     remove: Option<String>,
     #[arg(short = 'n', long, conflicts_with = "confirm")]
     dry_run: bool,
@@ -178,11 +180,18 @@ fn directory_stamp(ws: &Path) -> Result<Option<(u64, u64, i64, i64)>> {
     Ok(Some(stamp(&path)?))
 }
 
-fn replacement(old: &Recipe, name: &str, pin: &str) -> Result<Recipe> {
-    require!(
-        old.tools.contains_key(name),
-        "replace requires a staged tool; use --install for a new tool"
-    );
+fn with_tool(old: &Recipe, name: &str, pin: &str, add: bool) -> Result<Recipe> {
+    if add {
+        require!(
+            !old.tools.contains_key(name),
+            "tool already staged; review --replace instead"
+        );
+    } else {
+        require!(
+            old.tools.contains_key(name),
+            "replace requires a staged tool; use --add for a new tool"
+        );
+    }
     require!(
         bay_core::valid_digest(pin),
         "expected a SHA-256 artifact pin"
@@ -221,9 +230,10 @@ pub(crate) fn run(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
         return bundle(ws, cfg, &old, &out, opt.confirm.as_deref());
     }
     let removal = opt.remove.as_deref().filter(|_| opt.install.is_none());
-    let next = match (&opt.install, &opt.replace, &opt.sha256, removal) {
+    let slot = opt.add.as_ref().or(opt.replace.as_ref());
+    let next = match (&opt.install, slot, &opt.sha256, removal) {
         (Some(path), _, _, _) => read_recipe(path, opt.manifest_sha256.as_deref())?,
-        (_, Some(name), Some(pin), _) => replacement(&old, name, pin)?,
+        (_, Some(name), Some(pin), _) => with_tool(&old, name, pin, opt.add.is_some())?,
         (_, _, _, Some(name)) => {
             let mut tools = old.tools.clone();
             require!(
@@ -240,7 +250,7 @@ pub(crate) fn run(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
         _ => {
             require!(
                 !opt.dry_run && opt.confirm.is_none(),
-                "select --install, --replace, --remove or --bundle"
+                "select --install, --add, --replace, --remove or --bundle"
             );
             print!("{}", toml::to_string_pretty(&old)?);
             return Ok(());
@@ -279,7 +289,7 @@ pub(crate) fn run(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
         );
         let input = if let Some(dir) = &opt.artifacts {
             artifact(&dir.join(pin), name, pin)?
-        } else if opt.replace.as_ref() == Some(name) {
+        } else if slot == Some(name) {
             artifact(
                 opt.from.as_deref().expect("clap requires --from"),
                 name,
@@ -292,6 +302,8 @@ pub(crate) fn run(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
     }
     let operation = if removal.is_some() {
         "recipe-remove"
+    } else if opt.add.is_some() {
+        "recipe-add"
     } else if opt.replace.is_some() {
         "recipe-replace"
     } else {
@@ -302,11 +314,13 @@ pub(crate) fn run(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
     let Some(approval) = opt.confirm else {
         let effect = if removal.is_some() {
             "Remove only the named installation. A standalone executable is deleted; shared store bytes remain. Back up separately and check scripts for dependencies. Startup and network settings stay unchanged."
+        } else if opt.add.is_some() {
+            "Add one executable to the shared store and pin it here. Other tools, startup and network settings stay unchanged. Review grants before use."
         } else {
             "Replace staged binaries. Check custom commands for dependencies. Startup and network settings stay unchanged. Review service grants again before use; every process can use an approved route."
         };
         return actions::output(
-            &serde_json::json!({"plan_id":plan,"installed":old,"proposed":next,"remove":opt.remove,"replace":opt.replace,"manifest_sha256":opt.manifest_sha256,"effect":effect}),
+            &serde_json::json!({"plan_id":plan,"installed":old,"proposed":next,"remove":opt.remove,"replace":opt.replace,"add":opt.add,"manifest_sha256":opt.manifest_sha256,"effect":effect}),
         );
     };
     require!(approval == plan, "recipe review expired");
@@ -345,16 +359,15 @@ pub(crate) fn run(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
         RenameFlags::NOREPLACE
     };
     advance_revision(ws, &prior)?;
-    if let Some(name) = opt.replace {
+    if let Some(name) = slot.filter(|_| prior.directory.is_some()) {
         // Leave existing siblings in place, including legacy standalone
         // executables that must not acquire a shared-store dependency.
-        renameat_with(
-            CWD,
-            stage.path().join(&name),
-            CWD,
-            target.join(&name),
-            RenameFlags::EXCHANGE,
-        )?;
+        let action = if opt.add.is_some() {
+            RenameFlags::NOREPLACE
+        } else {
+            RenameFlags::EXCHANGE
+        };
+        renameat_with(CWD, stage.path().join(name), CWD, target.join(name), action)?;
         File::open(&target)?.sync_all()?;
         File::open(stage.path())?.sync_all()?;
     } else {
