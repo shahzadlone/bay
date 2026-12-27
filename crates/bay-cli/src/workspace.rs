@@ -1007,7 +1007,7 @@ fn preview(root: &Path, ws: &Path, cfg: &Config, next: &Config, hash: &str) -> R
 
 pub(crate) fn offer(root: &Path, ws: &Path, cfg: &Config) -> Result<Option<Config>> {
     require!(
-        !ws.join("updating").try_exists()?,
+        !present(&ws.join("updating"))?,
         "configuration update incomplete; keep stopped and review bay config recover -n"
     );
     if !io::stderr().is_terminal() || crate::runtime::state(ws) != "stopped" {
@@ -1036,7 +1036,7 @@ pub(crate) fn offer(root: &Path, ws: &Path, cfg: &Config) -> Result<Option<Confi
         "review" => {}
         _ => return Err(crate::Error::Refused("open cancelled".into())),
     }
-    let _guard = crate::runtime::offline(ws)?;
+    let _guard = crate::runtime::settings(ws, false)?;
     require!(config::load(root, ws)? == *cfg, "workspace changed; reopen");
     if cfg.workspace.exchange {
         bay_reconcile::ensure_ready(ws)?;
@@ -1055,8 +1055,15 @@ pub(crate) fn offer(root: &Path, ws: &Path, cfg: &Config) -> Result<Option<Confi
 }
 
 pub(crate) fn review(root: &Path, ws: &Path, cfg: &Config, confirm: Option<&str>) -> Result<()> {
+    if confirm.is_some() {
+        // Interactive adoption may have waited at the approval prompt.
+        require!(
+            !present(&ws.join("transfer.hold"))?,
+            "finish the pending transfer before changing settings"
+        );
+    }
     require!(
-        !ws.join("updating").try_exists()?,
+        !present(&ws.join("updating"))?,
         "configuration update incomplete; keep stopped and review bay config recover -n"
     );
     let next = proposal(root, ws, cfg)?;

@@ -14,6 +14,15 @@ struct Recipient {
     review: String,
 }
 
+fn follower_lock(ws: &Path) -> Result<runtime::Locks> {
+    let guard = runtime::exchange(ws)?;
+    require!(
+        !workspace::present(&ws.join("control.sock"))?,
+        "requires stopped and reconciled workspace"
+    );
+    Ok(guard)
+}
+
 fn eligible(
     root: &Path,
     ws: &Path,
@@ -32,22 +41,13 @@ fn eligible(
         cfg.workspace.original().is_none() && !cfg.barrier.private_kernel(),
         "requires individual provider review"
     );
-    let _lock = store::lock(ws)?;
+    let _lock = follower_lock(ws)?;
     require!(
         config::load(root, ws)? == cfg,
         "settings changed during review"
     );
-    for name in [
-        "machine.json",
-        "updating",
-        "migrating",
-        "scope",
-        "control.sock",
-    ] {
-        require!(
-            !ws.join(name).try_exists()?,
-            "requires stopped and reconciled workspace"
-        );
+    if cfg.workspace.exchange {
+        bay_reconcile::ensure_ready(ws)?;
     }
     bay_profiles::verify_pins(ws, &cfg.pins)?;
     let active = config::digest(&cfg)?;
@@ -84,10 +84,10 @@ fn eligible(
 fn activate(root: &Path, recipient: &Recipient) -> Result<()> {
     let ws = root.join("workspaces").join(recipient.id.to_string());
     store::private(&ws)?;
-    let _guard = runtime::offline(&ws)?;
+    let _guard = follower_lock(&ws)?;
     let cfg = config::load(root, &ws)?;
     require!(
-        config::digest(&cfg)? == recipient.active && !ws.join("updating").try_exists()?,
+        config::digest(&cfg)? == recipient.active,
         "recipient changed"
     );
     if cfg.workspace.exchange {

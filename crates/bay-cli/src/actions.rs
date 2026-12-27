@@ -1468,7 +1468,12 @@ pub(crate) fn stopped_at(
     let saved_only = matches!(args,[cmd,sub,..] if cmd=="checkpoint" && matches!(sub.as_str(),"list"|"receipts"|"extract"));
     let managed = args == ["profile", "status", "--files"]
         || matches!(args, [cmd, op, ..] if cmd == "profile" && op == "repair");
-    let lock = if inspecting || bounded_history || managed {
+    let recovering_settings = matches!(args, [cmd, op, ..] if cmd == "config" && op == "recover");
+    let refreshing = matches!(args, [cmd, op, tail @ ..] if matches!(cmd.as_str(), "config" | "profile")
+        && (op == "refresh" || (op == "status" && tail.is_empty())));
+    let lock = if recovering_settings || refreshing {
+        runtime::settings(ws, recovering_settings)
+    } else if inspecting || bounded_history || managed {
         runtime::inspect_stopped(ws)
     } else if saved_only {
         runtime::offline_history(ws)
@@ -1493,9 +1498,7 @@ pub(crate) fn stopped_at(
     );
     let cmd = args[0].as_str();
     let rest = &args[1..];
-    if cfg.workspace.exchange
-        && !(cmd == "config" && rest.first().is_some_and(|sub| sub == "recover"))
-    {
+    if cfg.workspace.exchange && !recovering_settings {
         bay_reconcile::ensure_ready(ws)?;
     }
     match cmd {

@@ -239,6 +239,21 @@ fn offline_guard(ws: &Path, saved_only: bool, reconcile: Reconcile) -> Result<Lo
     settle_offline(ws, store::lock(ws)?, saved_only, reconcile)
 }
 
+/// Only settings recovery may enter with an unfinished adoption. Check
+/// ownership before settling a stale runtime or touching either home ledger.
+pub(crate) fn settings(ws: &Path, recovering: bool) -> Result<Locks> {
+    let lock = store::lock(ws)?;
+    require!(
+        !crate::workspace::present(&ws.join("transfer.hold"))?,
+        "finish the pending transfer before changing settings"
+    );
+    require!(
+        recovering || !crate::workspace::present(&ws.join("updating"))?,
+        "configuration update incomplete; keep stopped and review bay config recover -n"
+    );
+    settle_offline(ws, lock, false, bay_history::reconcile)
+}
+
 /// New transitions must not settle unrelated recovery while another operation
 /// holds custody. Keep this same lock through Live source admission and commit.
 pub(crate) fn transition(ws: &Path) -> Result<Locks> {

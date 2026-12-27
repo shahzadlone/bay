@@ -2734,6 +2734,28 @@ fn group_review_covers_only_the_exact_approved_data_revision_and_recipients() {
     let stale = review();
     assert!(preview().contains("2 eligible"));
     assert_eq!(read(&left.join("home/notes.txt")), "old");
+    for marker in [
+        "transfer.hold",
+        "updating",
+        "control.sock",
+        "history/capture",
+    ] {
+        let path = right.join(marker);
+        std::os::unix::fs::symlink("unresolved", &path).unwrap();
+        assert!(preview().contains("1 eligible"));
+        f.bad(&[
+            "profile",
+            "refresh",
+            "--followers",
+            "team",
+            "--confirm",
+            &stale,
+        ]);
+        assert_eq!(read(&left.join("home/notes.txt")), "old");
+        assert_eq!(read(&right.join("home/notes.txt")), "old");
+        assert!(path.is_symlink());
+        fs::remove_file(path).unwrap();
+    }
     publish("newer", "notes.txt");
     f.bad(&[
         "profile",
@@ -3157,6 +3179,35 @@ fn profile_repair_does_not_export_excluded_private_edits() {
 }
 
 #[test]
+fn held_settings_do_not_settle_history_or_activate_preferences() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let prefs = ws.join("bay.toml");
+    fs::write(&prefs, format!("{}\n[network]\nmode='off'\n", read(&prefs))).unwrap();
+    let review = f.ok(&["config", "refresh", "-n"]);
+    let id = review.split_once("Review ID: ").unwrap().1;
+    let lock = ws.join("bay.lock");
+    let old = read(&lock);
+    let interrupted = ws.join("history/capture");
+    fs::write(&interrupted, "").unwrap();
+    for marker in ["transfer.hold", "updating"] {
+        let path = ws.join(marker);
+        std::os::unix::fs::symlink("unresolved", &path).unwrap();
+        for cmd in ["config", "profile"] {
+            f.bad(&[cmd, "status"]);
+            f.bad(&[cmd, "refresh", "-n"]);
+            f.bad(&[cmd, "refresh", "--confirm", id]);
+        }
+        assert!(interrupted.exists() && path.is_symlink());
+        assert_eq!(read(&lock), old);
+        fs::remove_file(path).unwrap();
+    }
+    fs::remove_file(interrupted).unwrap();
+    f.ok(&["config", "refresh", "--confirm", id]);
+    assert_eq!(f.json(&["plan"])["network"], "off");
+}
+
+#[test]
 fn config_recovery_binds_the_private_marker_and_never_adopts_newer_preferences() {
     use std::os::unix::fs::OpenOptionsExt;
     let f = Fixture::new();
@@ -3181,6 +3232,14 @@ fn config_recovery_binds_the_private_marker_and_never_adopts_newer_preferences()
         .unwrap();
     fs::write(&marker, id).unwrap();
     let preview = ["config", "recover", "-n"];
+    let hold = ws.join("transfer.hold");
+    let interrupted = ws.join("history/capture");
+    fs::write(&interrupted, "").unwrap();
+    fs::write(&hold, "held").unwrap();
+    f.bad(&preview);
+    assert!(interrupted.exists());
+    fs::remove_file(&interrupted).unwrap();
+    fs::remove_file(&hold).unwrap();
     let first = f.json(&preview);
     assert!(marker.exists());
     assert_eq!(
@@ -3205,6 +3264,11 @@ fn config_recovery_binds_the_private_marker_and_never_adopts_newer_preferences()
         "--confirm",
         plan["plan_id"].as_str().unwrap(),
     ];
+    std::os::unix::fs::symlink("unresolved", &hold).unwrap();
+    f.bad(&approve);
+    assert!(marker.exists() && hold.is_symlink());
+    assert_eq!(read(&ws.join("bay.lock")), old);
+    fs::remove_file(&hold).unwrap();
     f.ok(&approve);
     assert!(!marker.exists());
     assert_eq!(read(&ws.join("bay.lock")), old);

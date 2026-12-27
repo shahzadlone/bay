@@ -867,6 +867,8 @@ Press **i** in the library or type `settings` in the plain console to compare ap
 
 An unresolved transfer hold also cancels the countdown. Clearing the hold alone does not restart it. After the transfer is resolved, start fresh work or request an explicit Stop. A hold or unfinished settings update blocks new mode and barrier changes, renaming, changing the folder shortcut and changing exchange permissions. Bay treats a broken link at a hold location as unresolved, not as permission to proceed.
 
+Finish a pending ownership transfer before refreshing settings or running `bay config recover`. A held follower is excluded from group approval. If that changes the recipient list after preview, Bay rejects the old group approval. Preview again and check the eligible UUIDs. A batch is not atomic: a hold that appears during activation can leave earlier recipients updated. Review the remaining recipients separately.
+
 `bay -i` refreshes the local inventory on focus and every five seconds. It keeps your search and selection by ID, freezes confirmation details during review and blocks actions on stale or missing selections. Use **R** to refresh manually.
 
 In the dashboard and History, a reported focus loss, resize or bracketed paste cancels a pending confirmation. Return to the terminal and review again. Bay also rechecks the terminal size when you press the confirmation key. Terminals that don't report focus changes or mark pasted text cannot distinguish those events from ordinary typing.

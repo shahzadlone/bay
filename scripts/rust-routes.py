@@ -100,7 +100,9 @@ max_ttl_seconds = 3600
         assert json.loads(run('plan', '--id', ident))['required_routes'] == 'eligible'
         frame(b'p', 'BAY / Next open', 'eligible for launch checks', 'Provider not verified.')
         library(b'q', ident)
-        frame(b'?', 'Review model, Git and package routes', 'Esc back')
+        help_page = frame(b'?', 'Select a workspace', 'Esc back')
+        if b'Review model, Git and package routes' not in help_page:
+            frame(b'\x1b[6~', 'Review model, Git and package routes', 'Esc back')
         library(b'q', ident)
         ready = ('Pi staged', 'model route eligible on next run', 'Provider not verified.', 'skips Pi') if pi else ()
         page = frame(b'r', 'BAY / Service routes', ident, 'not live access', 'model.chat · eligible',
@@ -145,12 +147,13 @@ max_ttl_seconds = 3600
         plain = subprocess.Popen([bay, '-i', '--plain', '--id', other], stdin=terminal,
                                  stdout=terminal, stderr=terminal, env=env, cwd=base)
         try:
-            frame(b'', 'routes | r | q >', fd=reader)
+            prompt = 'routes | audit | sealed | r | q >'
+            frame(b'', prompt, fd=reader)
             frame(b'plan\n', 'Managed files: conflict', 'bay status --id ' + other,
-                  'routes | r | q >', fd=reader)
-            frame(f'/{ident}\n'.encode(), 'routes | r | q >', fd=reader)
-            frame(b'plan\n', 'Type routes to review', 'routes | r | q >', fd=reader)
-            frame(b'routes\n', 'model.chat', 'withheld', 'routes | r | q >', fd=reader)
+                  prompt, fd=reader)
+            frame(f'/{ident}\n'.encode(), prompt, fd=reader)
+            frame(b'plan\n', 'Type routes to review', prompt, fd=reader)
+            frame(b'routes\n', 'model.chat', 'withheld', prompt, fd=reader)
             os.write(reader, b'q\n')
             assert plain.wait(5) == 0
         finally:
@@ -213,6 +216,15 @@ max_ttl_seconds = 3600
         prefs.write_text(approved + "\n[checkpoints]\nretain=18\n")
         frame(b'adopt\r', 'review expired', other)
         assert lock.read_bytes() == prior
+        frame(b'u', 'Type review')
+        frame(b'review\r', 'Proposed:', 'retain = 18', 'Type adopt')
+        hold = prefs.with_name('transfer.hold')
+        hold.symlink_to('unresolved')
+        try:
+            frame(b'adopt\r', 'pending transfer', other)
+            assert lock.read_bytes() == prior and hold.is_symlink()
+        finally:
+            hold.unlink()
         frame(b'u', 'Type review')
         frame(b'review\r', 'Proposed:', 'retain = 18', 'Type adopt')
         frame(b'adopt\r', 'Preferences adopted', 'still stopped', other)
