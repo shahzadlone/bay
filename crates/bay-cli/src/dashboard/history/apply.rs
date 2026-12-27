@@ -2,7 +2,7 @@ mod picker;
 
 use super::{current, recovery};
 use crate::{Error, Result, actions, runtime};
-use bay_reconcile::Source;
+use bay_reconcile::{Resolution, Source};
 use crossterm::{
     cursor,
     event::KeyCode,
@@ -17,11 +17,11 @@ use std::{
 
 enum Decision {
     Confirm,
-    ChooseSibling,
+    Resolve(char),
     Cancel,
 }
 
-fn show_diff(size: (u16, u16), absorb: bool, text: &str) -> Result<bool> {
+fn show_diff(size: (u16, u16), absorb: bool, merged: bool, text: &str) -> Result<bool> {
     let (width, height) = size;
     require!(text.is_ascii(), "Cannot render diff safely");
     let rows: Vec<_> = text
@@ -52,7 +52,8 @@ fn show_diff(size: (u16, u16), absorb: bool, text: &str) -> Result<bool> {
         } else {
             "HOST (original folder)"
         };
-        writeln!(out, " - destination: {destination} / + incoming\r")?;
+        let proposed = if merged { "merge result" } else { "incoming" };
+        writeln!(out, " - destination: {destination} / + {proposed}\r")?;
         for &(part, line) in pages.clone().nth(page).unwrap() {
             let gutter = if part == 0 { "|" } else { ">" };
             writeln!(out, " {gutter} {}\r", std::str::from_utf8(line).unwrap())?;
@@ -91,7 +92,7 @@ fn approve(
         let visible = lines
             .iter()
             .map(|s| {
-                let metadata = ["Base: ", "Host: ", "Draft: ", "Saved: "]
+                let metadata = ["Base: ", "Host: ", "Draft: ", "Saved: ", "Merge result: "]
                     .iter()
                     .any(|p| s.starts_with(p));
                 if expanded || !metadata {
@@ -132,7 +133,9 @@ fn approve(
                 "A confirm Apply to HOST"
             }
         } else if plan.can_keep_both {
-            "No write. k Keep both under a new name"
+            "No write. k Keep both / r Resolve"
+        } else if plan.can_resolve {
+            "No write. r Resolve"
         } else {
             "No write. Resolve edits separately."
         };
@@ -154,12 +157,15 @@ fn approve(
                 page = 0;
             }
             Some(KeyCode::Char('d')) => {
-                if !show_diff(size, absorb, &diff()?)? {
+                if !show_diff(size, absorb, plan.merged.is_some(), &diff()?)? {
                     return Ok(Decision::Cancel);
                 }
             }
             Some(KeyCode::Char('k')) if last && plan.can_keep_both => {
-                return Ok(Decision::ChooseSibling);
+                return Ok(Decision::Resolve('k'));
+            }
+            Some(KeyCode::Char('r')) if last && plan.can_resolve => {
+                return resolve(size, plan, absorb);
             }
             Some(KeyCode::Char(key))
                 if last && plan.plan_id.is_some() && key == if absorb { 'B' } else { 'A' } =>
@@ -169,6 +175,45 @@ fn approve(
             _ => return Ok(Decision::Cancel),
         }
     }
+}
+
+fn resolve(size: (u16, u16), plan: &bay_reconcile::FileReview, absorb: bool) -> Result<Decision> {
+    let side = if absorb { "DRAFT" } else { "HOST" };
+    let deleting = plan.deletes_destination;
+    let merge = plan.can_merge;
+    let mut out = io::stdout().lock();
+    execute!(out, cursor::MoveTo(0, 0), Clear(ClearType::All))?;
+    writeln!(out, " BAY / Resolve / destination: {side}\r")?;
+    writeln!(out, " p Keep destination. Neither side changes.\r")?;
+    if deleting {
+        writeln!(out, " D Delete destination. Source is absent.\r")?;
+    } else {
+        let from = if absorb {
+            "HOST"
+        } else {
+            "selected Draft version"
+        };
+        writeln!(out, " s Use source. Write {from} to {side}.\r")?;
+    }
+    if plan.can_keep_both {
+        writeln!(out, " k Keep both. Add a sibling; builds may see it.\r")?;
+    }
+    if merge {
+        writeln!(out, " m Merge. Use a private staged text result.\r")?;
+    }
+    write!(
+        out,
+        " Esc decide later / Writes require separate confirmation"
+    )?;
+    out.flush()?;
+    Ok(match super::review_key(size)? {
+        Some(KeyCode::Char('p')) => Decision::Resolve('p'),
+        Some(KeyCode::Char('D')) if deleting => Decision::Resolve('D'),
+        Some(KeyCode::Char('s')) if !deleting => Decision::Resolve('s'),
+        Some(KeyCode::Char('k')) if plan.can_keep_both => Decision::Resolve('k'),
+        Some(KeyCode::Char('m')) if merge => Decision::Resolve('m'),
+        _ => Decision::Cancel,
+    })
 }
 
 pub(in crate::dashboard) fn review(
@@ -229,16 +274,9 @@ pub(in crate::dashboard) fn review(
     let Some(path) = picker::choose(title, effect, paths)? else {
         return Ok(" Cancelled".into());
     };
-    let preview = |sibling: Option<&str>| -> Result<bay_reconcile::FileReview> {
+    let mut plan = {
         let _guard = guard()?;
-        Ok(bay_reconcile::review_file(
-            ws,
-            host,
-            source,
-            path.clone(),
-            sibling,
-            &policy,
-        )?)
+        bay_reconcile::review_file(ws, host, source, path.clone(), &policy)?
     };
     let decide = |lines: &[String], plan: &bay_reconcile::FileReview| {
         approve(lines, plan, absorb, &|| {
@@ -246,39 +284,59 @@ pub(in crate::dashboard) fn review(
             Ok(plan.diff(ws, &policy)?)
         })
     };
-    let mut plan = preview(None)?;
     let mut lines = details(cfg.id, source, host, &path, &plan);
     let shared = actions::shared_source_warning(root, &cfg);
     if let Some(warning) = &shared {
         lines.push(warning.clone());
     }
     if plan.plan_id.is_none() {
-        if !matches!(decide(&lines, &plan)?, Decision::ChooseSibling) {
-            return Ok(" No changes applied".into());
-        }
-        let Some(sibling) = recovery::prompt(
-            "Keep both - leave the original unchanged",
-            effect,
-            "Unused project-relative sibling path",
-        )?
-        else {
-            return Ok(" Cancelled".into());
+        let side = if absorb { "DRAFT" } else { "HOST" };
+        let (choice, explanation) = match decide(&lines, &plan)? {
+            Decision::Resolve('p') => return Ok(" Kept destination. No changes applied".into()),
+            Decision::Resolve('k') => {
+                let Some(name) = recovery::prompt(
+                    "Keep both - leave the original unchanged",
+                    effect,
+                    "Unused project-relative sibling path",
+                )?
+                else {
+                    return Ok(" Cancelled".into());
+                };
+                let note = format!(
+                    "Keep original. Add incoming file to {side}: {}",
+                    name.escape_default()
+                );
+                (Resolution::Both(name), note)
+            }
+            Decision::Resolve('m') => {
+                let Some(dir) = recovery::prompt(
+                    "Manual merge - private directory (0700)",
+                    "Outside both trees: base and result files",
+                    "Absolute directory path",
+                )?
+                else {
+                    return Ok(" Cancelled".into());
+                };
+                let note = format!("Use staged result on {side} only: {}", dir.escape_default());
+                (Resolution::Merge(dir.into()), note)
+            }
+            Decision::Resolve('D') => (
+                Resolution::Source,
+                format!("DELETE independent file on {side}. Source absent."),
+            ),
+            Decision::Resolve('s') => (
+                Resolution::Source,
+                format!("Use source. Discard independent changes on {side}."),
+            ),
+            _ => return Ok(" No changes applied".into()),
         };
-        let next = preview(Some(&sibling))?;
-        require!(
-            next.incoming == plan.incoming
-                && next.destination == plan.destination
-                && next.base == plan.base,
-            "Conflict changed; preview again"
-        );
-        plan = next;
+        {
+            let _guard = guard()?;
+            plan = plan.resolve(ws, choice, &policy)?;
+        }
         lines = details(cfg.id, source, host, &path, &plan);
         lines.extend(shared);
-        let side = if absorb { "DRAFT" } else { "HOST" };
-        lines.push(format!(
-            "Keep original. Add incoming file to {side}: {}",
-            sibling.escape_default()
-        ));
+        lines.push(explanation);
     }
     if cfg.checkpoints.before(op) {
         lines.push(format!(
@@ -337,6 +395,9 @@ fn details(
     } else {
         lines.push("Writes the original folder. No Draft changes, Git staging or push.".into());
         lines.push("Stop host writers and watchers. Matching Apply may move protection.".into());
+    }
+    if let Some(result) = &plan.merged {
+        lines.push(format!("Merge result: {result}"));
     }
     if plan.sensitive {
         lines.push("WARNING: automation or executable path.".into());

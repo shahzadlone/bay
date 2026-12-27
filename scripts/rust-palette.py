@@ -579,13 +579,95 @@ def narrow_exchange(bay, base, env, run):
             screen(key, b'> example')
             for i in range(12):
                 frame = screen(ENTER if not i else b'\x1b[6~', b'Esc cancels')
-                if b'No write. Resolve edits separately.' in frame:
+                if b'No write. r Resolve' in frame:
                     break
                 assert b'Page Down' in frame
             else:
                 raise AssertionError('missing delete-versus-edit conflict')
             ui.step(key.upper(), b'No changes applied')
             assert item.read_text() == 'independent edit\n' and not (incoming / 'example').exists()
+            ui.resize(132, 35)
+            def resolve(option):
+                ui.step(key + b'example\r', b'No write.', b'r Resolve')
+                return ui.step(b'r', b'BAY / Resolve', destination, option, b'Esc decide later')
+            confirm = key.upper() + b' confirm'
+            gone = resolve(b'D Delete destination')
+            assert b'Use source' not in gone and b'Keep both' not in gone
+            ui.step(b's', b'No changes applied')
+            resolve(b'D Delete destination')
+            ui.step(b'p', b'Kept destination')
+            resolve(b'D Delete destination')
+            ui.step(b'D' + key.upper(), b'Cancelled')
+            assert item.read_text() == 'independent edit\n'
+            resolve(b'D Delete destination')
+            ui.step(b'D', b'DELETE independent file', confirm)
+            ui.step(key.upper(), message)
+            assert not item.exists()
+            ui.step(b'e', b'Exchange receipts', b'Esc back')
+            ui.step(b'u', b'U confirm')
+            ui.step(b'U', b'Undo committed')
+            assert item.read_text() == 'independent edit\n'
+            (incoming / 'example').write_text('use this\n')
+            resolve(b's Use source')
+            ui.step(b's', b'Discard independent changes', confirm)
+            ui.step(key.upper(), message)
+            assert item.read_text() == 'use this\n'
+            item.write_text('local\n')
+            (incoming / 'example').write_text('incoming\n')
+            original_mode = item.stat().st_mode & 0o777
+            item.chmod(0o755)
+            assert b'm Merge' not in resolve(b's Use source')
+            ui.step(ESC, b'No changes applied')
+            item.chmod(original_mode)
+            item.write_bytes(b'x' * (256 * 1024 + 1))
+            assert b'm Merge' not in resolve(b's Use source')
+            ui.step(ESC, b'No changes applied')
+            item.write_text('local\n')
+            stage = base / ('merge-' + key.decode())
+            stage.mkdir(mode=0o700)
+            (stage / 'base').write_text('use this\n')
+            result = stage / 'result'
+            result.write_text('combined\n')
+            ui.resize(60, 12)
+            screen(key, b'> example')
+            keys = ENTER
+            for _ in range(15):
+                if b'r Resolve' in screen(keys, b'Esc cancels'):
+                    break
+                keys = b'\x1b[6~'
+            else:
+                raise AssertionError('missing Resolve menu')
+            screen(b'r', b'm Merge', b'Esc decide later')
+            screen(b'm', b'Absolute directory path')
+            for toggle in (False, True):
+                keys = b'i' if toggle else bytes(stage) + ENTER
+                frames = []
+                for _ in range(15):
+                    frame = screen(keys, b'Destination: ' + destination, b'Esc cancels')
+                    frames.append(frame)
+                    if confirm in frame:
+                        break
+                    keys = b'\x1b[6~'
+                assert confirm in frame, frames
+                assert any(b'Merge result: 9 bytes' in page for page in frames), frames
+                assert any(b'sha256:' in page for page in frames) == toggle
+            ui.step(ESC, b'Cancelled')
+            ui.resize(132, 35)
+            for stale in (True, False):
+                resolve(b'm Merge')
+                ui.step(b'm', b'Absolute directory path')
+                ui.step(bytes(stage) + ENTER, b'Merge result:', b'Use staged result', confirm)
+                ui.step(b'd', b'+ merge result', b'-local', b'+combined')
+                ui.step(ENTER, confirm)
+                if stale:
+                    result.write_text('changed\n')
+                    ui.step(key.upper(), b'failed:')
+                    assert item.read_text() == 'local\n'
+                    result.write_text('combined\n')
+                else:
+                    ui.step(key.upper(), message)
+                    assert item.read_text() == 'combined\n'
+                assert (incoming / 'example').read_text() == 'incoming\n'
         finally:
             ui.abort()
 

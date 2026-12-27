@@ -290,7 +290,12 @@ In `bay -i`, select a stopped Draft with approved host exchange. Press **a** to 
 
 **Two Drafts, one destination.** Look for the selected name and UUID and warnings about shared or nested originals. An incomplete inventory is not proof of exclusivity. For machine readers, `selected_draft.shared_source_with` is advisory: `null` means unknown. Bay excludes overlapping exchanges during the write. If another writer wins, check `bay exchange receipts --id NAME` and preview again. An old confirmation doesn't authorize the new file. A committed receipt with a protection or cleanup warning means the file transfer already happened. Check History separately; do not repeat Apply.
 
-**Keep both in the console.** When both versions exist and the destination has its own edits, press **k** at the conflict review instead of replacing either file. For `src/parser.rs`, enter an unused sibling such as `src/parser.incoming.rs`. Check the incoming hash and destination again. **A** adds the Draft or selected checkpoint version on the host; **B** adds the host version inside the Draft. Neither changes the originals. A collision or changed review blocks the copy. Keep the receipt for `bay undo`. For a deletion or a manual merge, use `bay resolve` instead.
+**Resolve in the console.** On the last page of a conflict or destination-only edit, press **r**. Apply changes the **host**; Absorb changes the **Draft**. A decision is not approval: check the new preview and separately press **A** or **B**. A stale review or occupied sibling blocks the write. Keep the receipt for `bay undo`.
+
+- **p** keeps the destination and **Esc** defers. Neither changes the files or marks them agreed.
+- **s** uses the source, replacing independent destination edits or bringing back a missing file. If the source is absent, only **D** selects deletion. Check which side loses its file.
+- **k** keeps both when both files exist. For `src/parser.rs`, enter an unused sibling like `src/parser.incoming.rs`. Bay adds the incoming file there and leaves both originals alone. A new file can affect builds. **k** also works directly from the conflict review.
+- **m** previews a manual text merge for conflicting edits with a known base. Give the absolute path of the private directory described under **Manual text merge** below. **d** now compares the destination to `result`, not the unmerged source. Only the destination receives that result. Review a separate transfer if you want the two sides to agree.
 
 **Review the right Draft.** The `Review reversal` line on a committed Apply or Absorb includes the workspace UUID. Keep `--id UUID` when copying the Undo preview, especially if another Draft shares the original. The same applies to Resolve instructions after a conflict.
 

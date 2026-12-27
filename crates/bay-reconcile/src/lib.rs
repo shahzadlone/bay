@@ -375,12 +375,23 @@ pub fn changed_paths(
     Ok(paths)
 }
 
+/// Keeping the destination or deferring a decision requires no plan.
+pub enum Resolution {
+    Source,
+    Both(String),
+    Merge(PathBuf),
+}
+
 /// One exact file. Confirmation reuses the ordinary Apply or Absorb plan.
 pub struct FileReview {
     plan: review::Plan,
     pub plan_id: Option<String>,
     pub action: String,
     pub can_keep_both: bool,
+    pub can_resolve: bool,
+    pub can_merge: bool,
+    pub deletes_destination: bool,
+    pub merged: Option<String>,
     pub sensitive: bool,
     pub base: String,
     pub incoming: String,
@@ -388,6 +399,47 @@ pub struct FileReview {
 }
 
 impl FileReview {
+    /// Bind the choice to the same physical conflict, including the original
+    /// checkpoint and policy. Never issue a replacement for a changed review.
+    pub fn resolve(self, ws: &Path, choice: Resolution, policy: &dyn BeforeWrite) -> Result<Self> {
+        if !self.can_resolve {
+            return Err(Error::Unsafe("expected an unresolved file conflict"));
+        }
+        let old = self.plan;
+        let (pair, store, state) = review_pair(ws, &old.host, &old.request, policy)?;
+        let mut request = old.request.clone();
+        request.choice = Some(match choice {
+            Resolution::Source => review::Choice::Source,
+            Resolution::Both(name) => {
+                request.save_as = Some(name);
+                review::Choice::Both
+            }
+            Resolution::Merge(dir) => {
+                request.merge_dir = Some(dir);
+                review::Choice::Merge
+            }
+        });
+        let plan = review::Plan::build(&pair, &state, &store, request, cli::now()?)?;
+        let entry = plan.entries.last().ok_or(Error::Stale)?;
+        let initial = &old.entries[0];
+        if plan.workspace != old.workspace
+            || plan.generation != old.generation
+            || plan.host_identity != old.host_identity
+            || plan.draft_identity != old.draft_identity
+            || plan.checkpoint_sha256 != old.checkpoint_sha256
+            || plan.policy != old.policy
+            || entry.parent != initial.parent
+            || entry.path != initial.path
+            || entry.base != initial.base
+            || entry.before != initial.before
+            || plan.incoming.as_ref().or(entry.source.as_ref()) != initial.source.as_ref()
+            || !plan.executable()
+        {
+            return Err(Error::Stale);
+        }
+        file_review(plan, &store)
+    }
+
     /// Show only the bytes bound to this review. Never issue a new approval
     /// when the operator asks to inspect an existing one.
     pub fn diff(&self, ws: &Path, policy: &dyn BeforeWrite) -> Result<String> {
@@ -406,17 +458,18 @@ pub fn review_file(
     host: &Path,
     source: Source<'_>,
     path: String,
-    sibling: Option<&str>,
     policy: &dyn BeforeWrite,
 ) -> Result<FileReview> {
     tree::validate(&path)?;
     let (pair, store, state, mut request) = source.open(ws, host, policy)?;
     request.paths.push(path);
-    request.choice = sibling.map(|_| review::Choice::Both);
-    request.save_as = sibling.map(str::to_owned);
     let plan = review::Plan::build(&pair, &state, &store, request, cli::now()?)?;
+    file_review(plan, &store)
+}
+
+fn file_review(plan: review::Plan, store: &Store) -> Result<FileReview> {
     use review::Action;
-    let (entry, action) = match (sibling, plan.entries.as_slice()) {
+    let (entry, action) = match (plan.request.save_as.as_deref(), plan.entries.as_slice()) {
         (None, [entry]) => (entry, entry.action),
         (Some(name), [copy, original])
             if copy.path == name
@@ -438,7 +491,14 @@ pub fn review_file(
             && entry.source.is_some(),
         sensitive: plan.entries.iter().any(|e| e.automation_or_executable),
         base: cli::describe(entry.base.as_ref()),
-        incoming: cli::describe(entry.source.as_ref()),
+        can_resolve: matches!(action, Action::Conflict | Action::DestinationOnly),
+        can_merge: merge::eligible(entry),
+        deletes_destination: entry.source.is_none(),
+        merged: plan
+            .incoming
+            .as_ref()
+            .map(|_| cli::describe(entry.source.as_ref())),
+        incoming: cli::describe(plan.incoming.as_ref().or(entry.source.as_ref())),
         destination: cli::describe(entry.before.as_ref()),
         plan,
     })

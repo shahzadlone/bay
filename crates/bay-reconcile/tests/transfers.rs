@@ -4,8 +4,8 @@ use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::PathBuf;
 
 use bay_reconcile::{
-    BeforeWrite, Error, Result, Source, changed, changed_paths, ensure_ready, review_file, run,
-    seed,
+    BeforeWrite, Error, Resolution, Result, Source, changed, changed_paths, ensure_ready,
+    review_file, run, seed,
 };
 use tempfile::TempDir;
 
@@ -105,7 +105,7 @@ fn review_escapes_text_without_changing_approved_bytes_or_persisting_it() -> Res
     let path = ".hooks.sh";
     let text = "run\x1b[2J\t\\literal\r\n\u{202e}secret";
     fs::write(p.draft.join(path), text)?;
-    let plan = review_file(&p.ws, &p.host, Source::Draft, path.into(), None, &p)?;
+    let plan = review_file(&p.ws, &p.host, Source::Draft, path.into(), &p)?;
     assert!(plan.sensitive);
     let diff = plan.diff(&p.ws, &p)?;
     assert!(diff.contains("+run\\u{1b}[2J\\t\\\\literal\\r\n+\\u{202e}secret\n\\ No newline"));
@@ -123,7 +123,7 @@ fn diff_requires_dry_run_and_refuses_drift_before_display_or_confirmation() -> R
     let p = Project::new()?;
     fs::write(p.host.join("src/a"), "upstream\n")?;
     assert!(p.command(&["absorb", "--diff", "--path", "src/a"]).is_err());
-    let plan = review_file(&p.ws, &p.host, Source::Host, "src/a".into(), None, &p)?;
+    let plan = review_file(&p.ws, &p.host, Source::Host, "src/a".into(), &p)?;
     let diff = plan.diff(&p.ws, &p)?;
     assert!(diff.contains("-initial\n\\ No newline at end of file\n+upstream\n"));
     let id = plan.plan_id.as_deref().unwrap();
@@ -147,7 +147,7 @@ fn diff_finds_a_small_change_beyond_the_display_budget() -> Result<()> {
         format!("{context}marker\r\n{context}"),
     )?;
     fs::write(p.draft.join("src/a"), format!("{context}marker\n{context}"))?;
-    let review = review_file(&p.ws, &p.host, Source::Draft, "src/a".into(), None, &p)?;
+    let review = review_file(&p.ws, &p.host, Source::Draft, "src/a".into(), &p)?;
     let diff = review.diff(&p.ws, &p)?;
     assert!(diff.contains("-marker\\r\n+marker\n") && !diff.contains("unchanged"));
     assert!(review.plan_id.is_none() && diff.contains("No write"));
@@ -159,7 +159,7 @@ fn diff_labels_binary_oversize_and_partial_output_without_leaking_tail() -> Resu
     let p = Project::new()?;
     let preview = |bytes: &[u8]| -> Result<String> {
         fs::write(p.draft.join("src/a"), bytes)?;
-        review_file(&p.ws, &p.host, Source::Draft, "src/a".into(), None, &p)?.diff(&p.ws, &p)
+        review_file(&p.ws, &p.host, Source::Draft, "src/a".into(), &p)?.diff(&p.ws, &p)
     };
     for binary in [b"private\0", b"private\xff"] {
         let diff = preview(binary)?;
@@ -180,12 +180,9 @@ fn keep_both_diff_previews_a_new_file_not_replacement() -> Result<()> {
     let p = Project::new()?;
     fs::write(p.host.join("src/a"), "retained")?;
     fs::write(p.draft.join("src/a"), "incoming")?;
-    let plan = review_file(
+    let plan = review_file(&p.ws, &p.host, Source::Draft, "src/a".into(), &p)?.resolve(
         &p.ws,
-        &p.host,
-        Source::Draft,
-        "src/a".into(),
-        Some("src/copy"),
+        Resolution::Both("src/copy".into()),
         &p,
     )?;
     let diff = plan.diff(&p.ws, &p)?;
@@ -193,6 +190,31 @@ fn keep_both_diff_previews_a_new_file_not_replacement() -> Result<()> {
     p.command(&["apply", "--confirm", &plan.plan_id.unwrap()])?;
     assert_eq!(fs::read(p.host.join("src/copy"))?, b"incoming");
     assert_eq!(fs::read(p.host.join("src/a"))?, b"retained");
+    Ok(())
+}
+
+#[test]
+fn resolving_requires_the_same_conflict_before_and_after_the_choice() -> Result<()> {
+    let p = Project::new()?;
+    let src = p.draft.join("src/a");
+    let dst = p.host.join("src/a");
+    fs::write(&src, "incoming")?;
+    fs::write(&dst, "independent")?;
+    let review = || review_file(&p.ws, &p.host, Source::Draft, "src/a".into(), &p);
+    let stale = review()?;
+    fs::write(&dst, "later")?;
+    assert!(matches!(
+        stale.resolve(&p.ws, Resolution::Source, &p),
+        Err(Error::Stale)
+    ));
+    let chosen = review()?.resolve(&p.ws, Resolution::Source, &p)?;
+    assert!(chosen.diff(&p.ws, &p)?.contains("-later"));
+    fs::remove_file(src)?;
+    assert!(matches!(
+        p.command(&["apply", "--confirm", &chosen.plan_id.unwrap()]),
+        Err(Error::Stale)
+    ));
+    assert_eq!(fs::read(dst)?, b"later");
     Ok(())
 }
 

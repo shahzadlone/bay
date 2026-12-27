@@ -52,6 +52,19 @@ pub(crate) fn result(plan: &Plan) -> Result<File> {
     input(&dir, "result")
 }
 
+pub(crate) fn eligible(entry: &crate::review::Entry) -> bool {
+    let (Some(base), Some(source), Some(before)) = (&entry.base, &entry.source, &entry.before)
+    else {
+        return false;
+    };
+    entry.action == Action::Conflict
+        && source.mode == before.mode
+        && source.mode == base.mode
+        && [base, source, before]
+            .iter()
+            .all(|file| file.bytes <= LIMIT)
+}
+
 pub(crate) fn prepare(plan: &mut Plan, src: &File, dst: &File) -> Result<()> {
     let dir = directory(plan)?;
     let [entry] = plan.entries.as_mut_slice() else {
@@ -61,9 +74,9 @@ pub(crate) fn prepare(plan: &mut Plan, src: &File, dst: &File) -> Result<()> {
     else {
         return Err(Error::Unsafe("merge requires a known base and two files"));
     };
-    if entry.action != Action::Conflict || source.mode != before.mode || source.mode != base.mode {
+    if !eligible(entry) {
         return Err(Error::Unsafe(
-            "merge requires divergent content and unchanged modes",
+            "merge requires divergent content, unchanged modes and inputs up to 256 KiB",
         ));
     }
     let base_file = input(&dir, "base")?;
