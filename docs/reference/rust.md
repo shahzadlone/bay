@@ -1067,6 +1067,15 @@ review the policy before accepting it. A lost receipt with a surviving
 claim marker blocks both schedules. This check cannot detect losing the
 whole registry or rolling the registry back to an older backup.
 
+**Can this command run again?** For a stopped host-managed `exec` entry,
+`bay plan` and `bay status --json` include `entry_command.receipt` and
+`entry_command.eligible`. The latter checks only the command's replay
+rule, not directory, profile or network readiness. A corrupt receipt is
+`null` and never eligible. An absent `entry_command` means not inspected,
+not permission to run. For `inspect_command_before_open`, review
+`bay entry status` and the actual files before repeating work. A manual
+`bay shell` does not reset the command.
+
 **Stay inside after the agent exits.** On Process, Container and gVisor,
 set `on_exit` in the same entry as the command. For example:
 

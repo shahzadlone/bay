@@ -2103,6 +2103,18 @@ pub(crate) struct CommandReceipt {
 }
 
 impl CommandReceipt {
+    pub(crate) fn inspect(ws: &Path, entry: &config::Entry) -> Result<Self> {
+        let receipt = bay_entry::one_shot(ws, &entry.argv, &entry.path()?).ok();
+        let eligible = receipt
+            .as_ref()
+            .is_some_and(|r| r.require_available(entry.cold_exec()).is_ok());
+        Ok(Self { receipt, eligible })
+    }
+
+    pub(crate) fn blocked(&self) -> bool {
+        !self.eligible
+    }
+
     pub(crate) fn label(&self) -> &'static str {
         use bay_entry::OneShot;
         match self.receipt {
@@ -2135,11 +2147,7 @@ pub(crate) fn preset_receipts<'a>(
     let mut reports = std::collections::BTreeMap::new();
     for (name, entry) in &cfg.entries {
         if entry.kind == "exec" {
-            let receipt = bay_entry::one_shot(ws, &entry.argv, &entry.path()?).ok();
-            let eligible = receipt
-                .as_ref()
-                .is_some_and(|r| r.require_available(entry.cold_exec()).is_ok());
-            reports.insert(name.as_str(), CommandReceipt { receipt, eligible });
+            reports.insert(name.as_str(), CommandReceipt::inspect(ws, entry)?);
         }
     }
     Ok(reports)

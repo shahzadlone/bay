@@ -312,6 +312,10 @@ def exercise(bay, base, runsc):
             if (ws / 'control.sock').exists():
                 run('stop', ident)
             receipt = json.loads(run('entry', 'status', '--id', ident))['one_shot']
+            stopped = json.loads(run('plan', ident))
+            assert stopped['entry_command'] == dict(receipt=receipt, eligible=False), stopped
+            assert stopped['decision'] == 'inspect_command_before_open', stopped
+            assert 'Review bay entry status' in run('status', ident)
             if name == 'missing-claim' or missing:
                 assert receipt == {'state': 'claimed'}, receipt
             else:
@@ -342,7 +346,9 @@ def exercise(bay, base, runsc):
         ident = run('enroll', 'recurring', '--empty', '--network', 'off', '--yes')
         ws = state / 'workspaces' / ident
         count = ws / 'project/count'
-        assert json.loads(run('plan', ident))['entry_when'] == 'cold-open'
+        fresh = json.loads(run('plan', ident))
+        assert fresh['entry_when'] == 'cold-open'
+        assert fresh['entry_command'] == dict(receipt=dict(state='unclaimed'), eligible=True)
         assert json.loads(run('config', 'explain', 'entry.when', '--id', ident))['active'] == 'cold-open'
 
         def session(command, marker, answer, follow=False):
@@ -378,6 +384,19 @@ def exercise(bay, base, runsc):
             points = json.loads(run('checkpoint', 'list', '--id', ident))
             assert sum(p['cause'] == 'open' for p in points) == 3, points
             assert sum(p['cause'] == 'reattach' for p in points) == 1, points
+            claim, = ws.glob('entry-exec-*')
+            saved = claim.read_bytes()
+            try:
+                claim.write_bytes(b'{')
+                blocked = json.loads(run('plan', ident))
+                assert blocked['entry_command'] == dict(receipt=None, eligible=False), blocked
+                assert blocked['decision'] == 'inspect_command_before_open'
+                assert claim.read_bytes() == b'{'
+            finally:
+                claim.write_bytes(saved)
+            ready = json.loads(run('status', ident, '--json'))
+            assert ready['entry_command'] == dict(receipt=dict(state='exited', code=0), eligible=True)
+            assert ready['decision'] == 'verify_before_cold_open'
             session('open', b'waiting', b'\x1d')
             assert count.read_text() == 'ran\nran\n'
             run('emergency-stop', ident)
@@ -826,6 +845,7 @@ def exercise(bay, base, runsc):
             try:
                 pending = json.loads(run('status', ident, '--json'))
                 assert pending['entry_directory'] == 'unknown', pending
+                assert 'entry_command' not in pending
                 assert pending['decision'] != 'verify_before_cold_open', pending
                 assert marker.read_bytes() == b'interrupted'
             finally:
@@ -850,7 +870,8 @@ def exercise(bay, base, runsc):
             finally:
                 ui.abort()
             assert not cwd.exists() and saved.is_dir()
-            assert json.loads(run('plan', ident))['entry_directory'] == 'not_checked'
+            warm = json.loads(run('plan', ident))
+            assert warm['entry_directory'] == 'not_checked' and 'entry_command' not in warm
             ui = launch()
             try:
                 expect(ui, b'moved-ready')

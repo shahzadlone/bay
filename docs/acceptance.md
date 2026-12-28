@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**W4 · Cold command eligibility (Partial).** Debug host `bbc496914a96…`.
+Checked one-shot success, nonzero exit, lost exit and missing executable;
+none permitted a repeat. A recurring command allowed its first launch
+and a later run after recorded success. A broken receipt blocked that
+repeat without modifying the receipt. Warm and interrupted readings
+omitted cold eligibility. Dashboard, focused Draft, Process and Container
+entry PTYs, Clippy and code-shape checks passed.
+
 **W4 · Cold entry previews (Partial).** Debug host `61667f66f712…`.
 Process Draft and Live: Plan, Status and the plain console identified
 missing and linked directories. An interrupted capture left the marker

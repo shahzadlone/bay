@@ -230,9 +230,12 @@ pub(crate) fn describe(root: &Path, ws: &Path, cfg: &Config, json: bool, git: bo
     let routes = config::RouteCheck::inspect(ws, cfg, phase);
     let operator = crate::operator::Readiness::inspect(root, cfg);
     let recovery = guest_recovery(ws, cfg, phase);
-    let cwd = entry_directory(ws, cfg, phase);
-    let next = decision(phase, block.is_some(), &managed, &routes, &operator, cwd);
-    value["entry_directory"] = cwd.into();
+    let entry = cold_entry(root, ws, cfg, phase)?;
+    let next = decision(phase, block.is_some(), &managed, &routes, &operator, &entry);
+    value["entry_directory"] = entry.directory.into();
+    if let Some(command) = &entry.command {
+        value["entry_command"] = json!(command);
+    }
     value["decision"] = if next == "verify_guest_before_reentry" {
         recovery.unwrap_or(next)
     } else {
@@ -272,8 +275,17 @@ pub(crate) fn describe(root: &Path, ws: &Path, cfg: &Config, json: bool, git: bo
     if let Some(code) = recovery {
         println!("{}", guest_guidance(cfg, code));
     }
-    if let Some(message) = directory_guidance(cwd) {
+    if let Some(message) = directory_guidance(entry.directory) {
         println!("{message}");
+    }
+    if let Some(command) = entry.command {
+        println!("Command: {}", command.label());
+        if command.blocked() {
+            println!(
+                "Review bay entry status --id {} before repeating any work.",
+                cfg.id
+            );
+        }
     }
     println!("{operator}");
     println!("{}", cfg.checkpoints);
@@ -365,18 +377,35 @@ fn guest_guidance(cfg: &Config, code: &str) -> String {
     }
 }
 
-fn entry_directory(ws: &Path, cfg: &Config, phase: &str) -> &'static str {
-    if phase != "stopped" || cfg.barrier.private_kernel() || cfg.entry.kind == "none" {
-        return "not_checked";
-    }
-    let Ok(_guard) = runtime::history_reader(ws) else {
-        return "unknown";
+struct ColdEntry {
+    directory: &'static str,
+    command: Option<actions::CommandReceipt>,
+}
+
+fn cold_entry(root: &Path, ws: &Path, cfg: &Config, phase: &str) -> Result<ColdEntry> {
+    let mut preview = ColdEntry {
+        directory: "not_checked",
+        command: None,
     };
-    if runtime::check_entry_directory(ws, cfg, &cfg.entry).is_ok() {
+    if phase != "stopped" || cfg.barrier.private_kernel() || cfg.entry.kind == "none" {
+        return Ok(preview);
+    }
+    preview.directory = "unknown";
+    let Ok(_guard) = runtime::history_reader(ws) else {
+        return Ok(preview);
+    };
+    if runtime::require_custody(ws).is_err() || config::load(root, ws)? != *cfg {
+        return Ok(preview);
+    }
+    preview.directory = if runtime::check_entry_directory(ws, cfg, &cfg.entry).is_ok() {
         "available"
     } else {
         "unavailable"
+    };
+    if cfg.entry.kind == "exec" {
+        preview.command = Some(actions::CommandReceipt::inspect(ws, &cfg.entry)?);
     }
+    Ok(preview)
 }
 
 fn directory_guidance(cwd: &str) -> Option<&'static str> {
@@ -397,7 +426,7 @@ fn decision(
     managed: &Managed,
     routes: &config::RouteCheck,
     operator: &crate::operator::Readiness,
-    cwd: &str,
+    entry: &ColdEntry,
 ) -> &'static str {
     match phase {
         _ if exchange_blocked => "reconcile_before_open",
@@ -406,7 +435,17 @@ fn decision(
         "running" | "detached" => "attach_or_start_entry",
         "stopped" | "VM custody" if operator.blocks_cold_open() => "inspect_operator_before_open",
         "VM custody" => "verify_guest_before_reentry",
-        "stopped" if directory_guidance(cwd).is_some() => "inspect_directory_before_open",
+        "stopped" if directory_guidance(entry.directory).is_some() => {
+            "inspect_directory_before_open"
+        }
+        "stopped"
+            if entry
+                .command
+                .as_ref()
+                .is_some_and(actions::CommandReceipt::blocked) =>
+        {
+            "inspect_command_before_open"
+        }
         "stopped" => "verify_before_cold_open",
         _ => "reconcile_before_open",
     }

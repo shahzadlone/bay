@@ -113,18 +113,29 @@ fn conversation(
     ws: &Path,
     cfg: &crate::config::Config,
     phase: &str,
+    entry: &super::ColdEntry,
 ) -> Result<(String, Option<String>)> {
     use bay_entry::{Conversation, OneShot};
     if cfg.entry.kind == "exec" && !cfg.barrier.private_kernel() {
-        let result = match bay_entry::one_shot(ws, &cfg.entry.argv, &cfg.entry.path()?) {
-            Ok(OneShot::Exited { code: 0 }) if cfg.entry.cold_exec() => {
+        let warm;
+        let receipt = if phase == "stopped" {
+            entry
+                .command
+                .as_ref()
+                .and_then(|command| command.receipt.as_ref())
+        } else {
+            warm = bay_entry::one_shot(ws, &cfg.entry.argv, &cfg.entry.path()?).ok();
+            warm.as_ref()
+        };
+        let result = match receipt {
+            Some(OneShot::Exited { code: 0 }) if cfg.entry.cold_exec() => {
                 "Exited 0 - eligible on first Open in a new run".into()
             }
-            Ok(OneShot::Unclaimed) => "Unclaimed - eligible on next entry launch".into(),
-            Ok(OneShot::Claimed) => "Claimed - no exit observed; no automatic replay".into(),
-            Ok(OneShot::Exited { code }) => format!("Exited {code} - no automatic replay"),
-            Ok(OneShot::Signaled { signal }) => format!("Signal {signal} - no automatic replay"),
-            Err(_) => "Cannot verify claim - inspect before opening".into(),
+            Some(OneShot::Unclaimed) => "Unclaimed - eligible on next entry launch".into(),
+            Some(OneShot::Claimed) => "Claimed - no exit observed; no automatic replay".into(),
+            Some(OneShot::Exited { code }) => format!("Exited {code} - no automatic replay"),
+            Some(OneShot::Signaled { signal }) => format!("Signal {signal} - no automatic replay"),
+            None => "Cannot verify claim - inspect before opening".into(),
         };
         let label = if cfg.entry.cold_exec() {
             "Cold-open command"
@@ -204,12 +215,20 @@ fn plan(root: &Path, row: &Value, route_help: &str) -> Result<(String, Option<St
     let guidance;
     let routes = crate::config::RouteCheck::inspect(&ws, &cfg, &phase);
     let operator = crate::operator::Readiness::inspect(root, &cfg);
-    let cwd = super::entry_directory(&ws, &cfg, &phase);
+    let entry = super::cold_entry(root, &ws, &cfg, &phase)?;
     let next: &str = if let Some(code) = super::guest_recovery(&ws, &cfg, &phase) {
         guidance = super::guest_guidance(&cfg, code);
         &guidance
     } else {
-        match decision(&phase, block.is_some(), &managed, &routes, &operator, cwd) {
+        match decision(
+            &phase,
+            block.is_some(),
+            &managed,
+            &routes,
+            &operator,
+            &entry,
+        ) {
+            "inspect_command_before_open" => "Review bay entry status before repeating any work.",
             "inspect_directory_before_open" => {
                 "Check the configured working directory before opening."
             }
@@ -237,7 +256,7 @@ fn plan(root: &Path, row: &Value, route_help: &str) -> Result<(String, Option<St
         next.push('\n');
         next.push_str(message);
     }
-    if let Some(message) = super::directory_guidance(cwd) {
+    if let Some(message) = super::directory_guidance(entry.directory) {
         write!(next, "\n{message}").unwrap();
     }
     write!(next, "\n{operator}").unwrap();
@@ -250,7 +269,7 @@ fn plan(root: &Path, row: &Value, route_help: &str) -> Result<(String, Option<St
     }
     let terminal = occupancy(&ws, &cfg, &phase);
     let history = history(&ws);
-    let (conversation, journal) = conversation(&ws, &cfg, &phase)?;
+    let (conversation, journal) = conversation(&ws, &cfg, &phase, &entry)?;
     current(root, row)?;
     let policy = &cfg.lifecycle;
     let empty = if cfg.barrier.private_kernel() {
