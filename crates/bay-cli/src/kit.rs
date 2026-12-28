@@ -46,6 +46,8 @@ struct Export {
     point: Option<String>,
     #[arg(long)]
     include_entries: bool,
+    #[arg(long)]
+    include_tags: bool,
     #[command(flatten)]
     approval: Approval,
 }
@@ -131,6 +133,8 @@ struct Manifest {
     lifecycle: config::Lifecycle,
     max_storage: Option<u64>,
     pins: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    tags: Vec<String>,
     policy_bytes: usize,
     policy_sha256: String,
     sealed: Vec<custody::Object>,
@@ -242,6 +246,7 @@ impl Manifest {
         cfg.network.required.clone_from(&self.required_routes);
         cfg.lifecycle = self.lifecycle.clone();
         cfg.checkpoints = self.checkpoints.clone();
+        cfg.tags.clone_from(&self.tags);
         if let Some(startup) = startup {
             require!(
                 startup.entry.kind == self.entry_kind,
@@ -345,6 +350,10 @@ fn prepare_export(root: &Path, ws: &Path, cfg: &Config, opts: Export) -> Result<
         Some(history) => custody::Selection::from_history(root, cfg, &history.revisions)?,
         None => custody::Selection::review(root, cfg, &opts.sealed)?,
     };
+    require!(
+        !opts.include_tags || !cfg.tags.is_empty(),
+        "no approved workspace tags to include"
+    );
     let policy = bay_broker::policy_history(ws, cfg.id)?;
     let kit = Kit {
         inventory: Manifest {
@@ -360,6 +369,11 @@ fn prepare_export(root: &Path, ws: &Path, cfg: &Config, opts: Export) -> Result<
             lifecycle: cfg.lifecycle.clone(),
             max_storage: bay_history::retention(ws)?.max_storage,
             pins: cfg.pins.clone(),
+            tags: if opts.include_tags {
+                cfg.tags.clone()
+            } else {
+                Vec::new()
+            },
             policy_sha256: hash(&policy),
             policy_bytes: policy.len(),
             sealed: std::mem::take(&mut selection.objects),

@@ -9447,6 +9447,7 @@ fn kit_entries_stay_private_and_inert_across_registry_loss() {
         "{}\n[entries.\"hidden.Name\"]\nkind='exec'\nargv=['/bin/echo','privateArg', '', \"\\n[network]\\nmode='off'\\u001B\\u202E\", '文𐐀\\\"']\ncwd='project:/privateDir'\nwhen='cold-open'\non_exit='hold-output'\n",
         read(&prefs)
     );
+    let saved = format!("tags=['Team-B','review']\n{saved}");
     fs::write(&prefs, &saved).unwrap();
     let refresh = source.ok(&["config", "refresh", "-n"]);
     source.ok(&[
@@ -9455,7 +9456,13 @@ fn kit_entries_stay_private_and_inert_across_registry_loss() {
         "--confirm",
         refresh.split_whitespace().last().unwrap(),
     ]);
-    fs::write(&prefs, saved.replace("privateArg", "pendingArg")).unwrap();
+    fs::write(
+        &prefs,
+        saved
+            .replace("privateArg", "pendingArg")
+            .replace("Team-B", "unapproved-label"),
+    )
+    .unwrap();
     let export = [
         "kit",
         "export",
@@ -9467,7 +9474,17 @@ fn kit_entries_stay_private_and_inert_across_registry_loss() {
         file,
     ];
     let standard = source.json(&[&export[..], &["-n"]].concat());
-    let archived = [&export[..], &["--include-entries"]].concat();
+    assert!(standard["review"]["inventory"].get("tags").is_none());
+    let entries = [&export[..], &["--include-entries"]].concat();
+    let entries_only = source.json(&[&entries[..], &["-n"]].concat());
+    let archived = [&entries[..], &["--include-tags"]].concat();
+    source.bad(
+        &[
+            &archived[..],
+            &["--confirm", entries_only["plan_id"].as_str().unwrap()],
+        ]
+        .concat(),
+    );
     source.bad(
         &[
             &archived[..],
@@ -9476,6 +9493,8 @@ fn kit_entries_stay_private_and_inert_across_registry_loss() {
         .concat(),
     );
     let preview = source.json(&[&archived[..], &["-n"]].concat());
+    let tags = serde_json::json!(["Team-B", "review"]);
+    assert_eq!(preview["review"]["inventory"]["tags"], tags);
     let plan = preview["plan_id"].as_str().unwrap();
     source.bad(&[&export[..], &["--confirm", plan]].concat());
     let private = |text: &str| {
@@ -9485,6 +9504,7 @@ fn kit_entries_stay_private_and_inert_across_registry_loss() {
             "privateArg",
             "privateDir",
             "pendingArg",
+            "unapproved-label",
             "profile-default",
         ] {
             assert!(!text.contains(canary), "unexpected {canary}");
@@ -9493,9 +9513,26 @@ fn kit_entries_stay_private_and_inert_across_registry_loss() {
     private(&preview.to_string());
     private(&source.ok(&[&archived[..], &["--confirm", plan]].concat()));
     private(&String::from_utf8_lossy(&fs::read(file).unwrap()));
+    let labels = base.join("labels.kit");
+    let labels = labels.to_str().unwrap();
+    let tags_only = [&export[..export.len() - 1], &[labels, "--include-tags"]].concat();
+    let tags_plan = source.json(&[&tags_only[..], &["-n"]].concat());
+    source.ok(&[
+        &tags_only[..],
+        &["--confirm", tags_plan["plan_id"].as_str().unwrap()],
+    ]
+    .concat());
     drop(source);
     fs::remove_file(sign).unwrap();
     let fresh = Fixture::new();
+    let labels_verify = ["kit", "verify", labels, "--key", key, "--signer", &signer];
+    let labels_report = fresh.json(&labels_verify);
+    assert_eq!(labels_report["inventory"]["tags"], tags);
+    private(&labels_report.to_string());
+    for flag in ["--show-entries", "--entries-toml"] {
+        let reply = fresh.run(&[&labels_verify[..], &[flag]].concat());
+        assert!(!reply.status.success() && reply.stdout.is_empty());
+    }
     let pin = preview["review"]["inventory_and_policy_sha256"]
         .as_str()
         .unwrap();
@@ -9584,6 +9621,9 @@ fn kit_entries_stay_private_and_inert_across_registry_loss() {
     for part in ["bay.toml", "bay.lock", "kit-records/inventory.json"] {
         private(&read(&recovered.join(part)));
     }
+    let approved = fresh.json(&["config", "explain", "--sources", "--id", &new]);
+    assert_eq!(approved["active"]["tags"], tags);
+    fresh.ok(&[&verify[..], &["--records", &new, "--check-installed"]].concat());
     let menu = fresh.json(&["entry", "list", "--id", &new]);
     assert_eq!(menu["default"], "shell");
     assert_eq!(menu["entries"], serde_json::json!([]));
@@ -9822,7 +9862,10 @@ fn configuration_kit_rebuilds_only_approved_settings_on_a_clean_host() {
             history,
         )
     });
+    let mut duplicate_tags = header();
+    duplicate_tags["inventory"]["tags"] = serde_json::json!(["team", "TEAM"]);
     let cases = settings
+        .chain([(duplicate_tags, history)])
         .chain(policies)
         .chain(definitions)
         .map(|(invalid, policy)| (invalid.to_string(), policy));

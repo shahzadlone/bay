@@ -22,6 +22,9 @@ impl Manifest {
         };
         prefs.insert("id".into(), id.to_string().into());
         prefs.insert("name".into(), name.into());
+        if !self.tags.is_empty() {
+            prefs.insert("tags".into(), toml::Value::try_from(&self.tags)?);
+        }
         config::freeze_policy(
             &mut prefs,
             &self.recipe.barrier,
