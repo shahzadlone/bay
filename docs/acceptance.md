@@ -6,6 +6,16 @@
 
 ## Development checks outside the frozen kit
 
+**D4 · BAY-11/21 · Herdr tab loss (Partial).** Linux debug `77c2bb4e0a3d…`,
+`python3 -IB scripts/rust-herdr.py --bay target/debug/bay --herdr /absolute/path/to/herdr`
+with pyte and a private Herdr 0.9.5 server. Closing the registered Draft
+tab mid-line at 160×42 left the shell detached. Inspect and Focus failed;
+the neighboring host pane retained its terminal ID and focus. A new pane
+required approval, displayed the pending text and produced two distinct
+expected replies with the old shell variable. Explicit detach, Stop,
+stale-view controls and private server cleanup passed. Not a model turn
+or a cold recovery test.
+
 **D4 · BAY-11/21 · Lost tmux window during input (Partial).** Linux
 debug `77c2bb4e0a3d…`, tmux 3.8. `scripts/rust-tmux.py` passed with
 and without `--strip` on disposable sockets. At 122×32 Draft and

@@ -214,6 +214,35 @@ def exercise(base, bay, herdr):
             see('Ctrl-] to detach')
             os.write(terminal, b"printf 'proof=%s:%s\\n' $((7*13)) \"$PWD\"\r")
             see('proof=91:/work/repo')
+            # Lose the pane, not the supervised shell. A fresh view must
+            # not submit either its approval or the unfinished line.
+            os.write(terminal, b"marker=87; printf 'ready=<%s>\\n' \"$marker\"; read -r first; "
+                     b"printf 'first=<%s:%s>\\n' \"$marker\" \"$first\"; read -r second; "
+                     b"printf 'second=<%s>\\n' \"$second\"\r")
+            see('ready=<87>')
+            os.write(terminal, b'pending-')
+            see('pending-')
+            assert active['tab'] != original
+            run(*herd, 'tab', 'close', active['tab'])
+            see('My notes', 'host-fixture>', absent=('pending-', 'ready=<87>'))
+            deadline = time.monotonic() + 5
+            while 'detached' not in run(bay, 'status', wid, '--compact'):
+                if time.monotonic() >= deadline:
+                    raise RuntimeError('lost Herdr client did not detach')
+                time.sleep(0.05)
+            action('focus', refused=True)
+            action('inspect', refused=True)
+            neighbor = json.loads(run(*herd, 'pane', 'get', first['pane_id']))['result']['pane']
+            assert neighbor['terminal_id'] == first['terminal_id'] and neighbor['focused']
+            resumed = action('new')
+            assert resumed['pane'] != active['pane']
+            see('demo / Draft', 'Type open', wid, absent=('pending-',))
+            os.write(terminal, b'open\r')
+            see('demo / Draft', 'ready=<87>', 'pending-', absent=('first=<87:',))
+            os.write(terminal, b'line\r')
+            see('first=<87:pending-line>')
+            os.write(terminal, b'next-line\r')
+            see('first=<87:pending-line>', 'second=<next-line>', 'demo / Draft')
             os.write(terminal, b'\x1d')
             see('My notes', 'host-fixture>', absent=('Type open',))
             action('focus', refused=True)
@@ -273,7 +302,7 @@ def exercise(base, bay, herdr):
             proc.terminate()
         proc.wait(6)
         run(bay, 'emergency-stop', '--all')
-    print('Herdr: private argv tab, review, cancel, operator label, focus, detach, split and stale refusal passed')
+    print('Herdr: private argv tab, review, cancel, operator label, focus, tab loss, pending input, detach, split and stale refusal passed')
 
 
 if __name__ == '__main__':

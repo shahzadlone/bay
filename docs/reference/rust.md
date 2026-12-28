@@ -2440,6 +2440,12 @@ bay herdr focus --socket "$HERDR_SOCKET_PATH" --workspace "$HERDR_WORKSPACE_ID" 
 
 `new` creates a fresh **tab** with a mode label. Inside it, check the Bay, mode, network and entry, then type `open` or press Enter to cancel. This is the same review as pinned `bay open`. No existing tab is replaced. `focus` selects the last registered **pane** for this workspace and Bay, even after a manual tab rename. Bay checks the server, launch arguments, tab, pane and terminal. A closed, moved, split or stale view can require another `new`; focus does not create a replacement. The [socket API](https://herdr.dev/tui/docs/socket-api/) does not offer an atomic compare-and-focus. Avoid rearranging tabs during focus; if the result is ambiguous, check the visible selection before typing.
 
+**Closed the Herdr tab by mistake?** Check the selected pane first:
+it may now be an unconfined host shell. If `bay status --compact --id "$id"`
+says `detached`, use `bay herdr new` above. Review the new tab and type
+`open` there. Inspect any unfinished input before continuing. Do not
+start a second agent just because the old tab disappeared.
+
 Only opt in on a trusted local server with a private socket directory. No ambient session lookup, pane output inspection or command typing. No automatic server startup. Herdr controls the terminal and may persist its layout; a launch request or a focused tab does not prove that the user accepted or started a Bay. The [isolated rehearsal](../../scripts/rust-herdr.py) uses `pyte`, a disposable registry and a private Herdr server.
 
 **Label-only alternative.** For a new Herdr tab, supply a name once at creation. This opens a labeled host tab, **not** a confined shell. Run `bay open --id UUID` there before starting an agent.
