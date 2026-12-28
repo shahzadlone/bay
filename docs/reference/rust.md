@@ -6860,6 +6860,14 @@ to reveal the cached result, retire the slot, reserve it or execute again.
 The lab checks these decisions independently of the surviving connection.
 It does not infer success from a disconnect.
 
+After reconnection, the late-result check, denial probes, retirement
+and its read-back share one two-second recovery window. After the local
+grade is verified, the duplicate check, revocation, read-back and denial
+probes share another. Neither window extends a computation lease. A
+missing reply ends the run without replay. Losing retirement evidence
+cannot authorize epoch two; losing revocation evidence does not erase a
+committed grade or prove revocation.
+
 The worker records the reservation before acknowledging it. A restart
 loses the local deadline, not the claim on the slot. Repeating Reserve or
 Assign cannot reopen that epoch. The coordinator must retire it explicitly.

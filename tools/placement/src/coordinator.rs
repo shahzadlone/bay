@@ -74,7 +74,7 @@ impl Assignment {
 
 // Abort the whole stream on timeout: cancellation can leave a partial
 // frame. Never restart the clock between reservation, heartbeat and grade.
-async fn within_lease<F>(until: Instant, exchange: F) -> Result<Reply>
+async fn before_deadline<F>(until: Instant, exchange: F) -> Result<Reply>
 where
     F: Future<Output = Result<Reply>>,
 {
@@ -131,21 +131,86 @@ impl Assignment {
     {
         let lease = self.lease;
         if self.dispatched
-            || within_lease(self.until, ask(Request::Reserve(lease))).await?
+            || before_deadline(self.until, ask(Request::Reserve(lease))).await?
                 != Reply::Reserved(lease)
         {
             return Err(Error::Protocol);
         }
-        let pulse = within_lease(self.until, ask(Request::Inspect(lease))).await?;
+        let pulse = before_deadline(self.until, ask(Request::Inspect(lease))).await?;
         let dispatch = self.dispatch(pulse, Instant::now())?;
-        within_lease(self.until, ask(dispatch)).await
+        before_deadline(self.until, ask(dispatch)).await
+    }
+
+    // The computation lease has expired. This separate deadline only
+    // bounds recovery of the old slot; it cannot admit a late grade.
+    async fn retire<F>(&mut self, mut ask: F, until: Instant) -> Result<Grade>
+    where
+        F: Exchange,
+    {
+        let first = self.lease;
+        let next = Lease {
+            job: first.job,
+            epoch: 2,
+        };
+        if first.epoch != 1 || Instant::now() < self.until || self.result.is_some() {
+            return Err(Error::Protocol);
+        }
+        let Reply::Cached(late) = before_deadline(until, ask(Request::Inspect(first))).await?
+        else {
+            return Err(Error::Protocol);
+        };
+        if late.lease != first || self.accept(late, Instant::now()) != Decision::Fenced {
+            return Err(Error::Protocol);
+        }
+        for (request, expected) in [
+            (Request::Reserve(next), Reply::Denied),
+            (Request::Assign(next), Reply::Denied),
+            (Request::Retire(first), Reply::Interrupted(first)),
+        ] {
+            if before_deadline(until, ask(request)).await? != expected {
+                return Err(Error::Protocol);
+            }
+        }
+        let retirement = before_deadline(until, ask(Request::Reconcile(first))).await?;
+        self.reissue(retirement, Instant::now())?;
+        Ok(late)
+    }
+
+    async fn revoke<F>(&mut self, mut ask: F, until: Instant) -> Result<()>
+    where
+        F: Exchange,
+    {
+        let next = self.lease;
+        if next.epoch != 2 || self.result.is_none() {
+            return Err(Error::Protocol);
+        }
+        let Reply::Cached(replay) = before_deadline(until, ask(Request::Assign(next))).await?
+        else {
+            return Err(Error::Protocol);
+        };
+        if self.accept(replay, Instant::now()) != Decision::Duplicate {
+            return Err(Error::Protocol);
+        }
+        for (request, expected) in [
+            (Request::Revoke(next), Reply::Interrupted(next)),
+            (Request::Reconcile(next), Reply::Revoked),
+            (Request::Inspect(next), Reply::Denied),
+            (Request::Retire(next), Reply::Denied),
+            (Request::Reserve(next), Reply::Denied),
+            (Request::Assign(next), Reply::Denied),
+        ] {
+            if before_deadline(until, ask(request)).await? != expected {
+                return Err(Error::Protocol);
+            }
+        }
+        Ok(())
     }
 }
 
 pub(super) async fn run(wire: &mut Wire<impl Hosted>, job: Job) -> Result<()> {
     let mut assignment = Assignment::start(job, Instant::now());
     let first = assignment.lease;
-    if within_lease(assignment.until, wire.ask(Request::Assign(first))).await? != Reply::Denied
+    if before_deadline(assignment.until, wire.ask(Request::Assign(first))).await? != Reply::Denied
         || assignment
             .dispatch_once(async |request| wire.ask(request).await)
             .await?
@@ -154,24 +219,15 @@ pub(super) async fn run(wire: &mut Wire<impl Hosted>, job: Job) -> Result<()> {
         return Err(Error::Protocol);
     }
     interrupt(assignment.until).await?;
-    let Reply::Cached(late) = wire.ask(Request::Inspect(first)).await? else {
-        return Err(Error::Protocol);
-    };
-    let next = Lease { job, epoch: 2 };
-    if late.lease != first
-        || assignment.accept(late, Instant::now()) != Decision::Fenced
-        || wire.ask(Request::Reserve(next)).await? != Reply::Denied
-        || wire.ask(Request::Assign(next)).await? != Reply::Denied
-    {
-        return Err(Error::Protocol);
-    }
-    if wire.ask(Request::Retire(first)).await? != Reply::Interrupted(first) {
-        return Err(Error::Protocol);
-    }
-    let retirement = wire.ask(Request::Reconcile(first)).await?;
-    assignment.reissue(retirement, Instant::now())?;
+    let late = assignment
+        .retire(
+            async |request| wire.ask(request).await,
+            Instant::now() + LEASE,
+        )
+        .await?;
     if assignment.accept(late, Instant::now()) != Decision::Fenced
-        || within_lease(assignment.until, wire.ask(Request::Assign(first))).await? != Reply::Denied
+        || before_deadline(assignment.until, wire.ask(Request::Assign(first))).await?
+            != Reply::Denied
     {
         return Err(Error::Protocol);
     }
@@ -191,20 +247,12 @@ pub(super) async fn run(wire: &mut Wire<impl Hosted>, job: Job) -> Result<()> {
     assignment.result = Some(crate::decision::interrupt(job, expected).await?);
     // This checks the worker's durable cache after the decision. No
     // additional reserve or heartbeat may admit a fresh execution.
-    let dispatch = Request::Assign(next);
-    let Reply::Cached(replay) = wire.ask(dispatch).await? else {
-        return Err(Error::Protocol);
-    };
-    if assignment.accept(replay, Instant::now()) != Decision::Duplicate
-        || wire.ask(Request::Revoke(next)).await? != Reply::Interrupted(next)
-        || wire.ask(Request::Reconcile(next)).await? != Reply::Revoked
-        || wire.ask(Request::Inspect(next)).await? != Reply::Denied
-        || wire.ask(Request::Retire(next)).await? != Reply::Denied
-        || wire.ask(Request::Reserve(next)).await? != Reply::Denied
-        || wire.ask(dispatch).await? != Reply::Denied
-    {
-        return Err(Error::Protocol);
-    }
+    assignment
+        .revoke(
+            async |request| wire.ask(request).await,
+            Instant::now() + LEASE,
+        )
+        .await?;
     let result = assignment.result.ok_or(Error::Protocol)?;
     let passed = result.passed.iter().filter(|&&value| value).count();
     println!(
@@ -226,7 +274,8 @@ mod tests {
             .unwrap();
         runtime.block_on(async {
             let expired = Instant::now();
-            let refused = within_lease(expired, async { panic!("polled an expired send") }).await;
+            let refused =
+                before_deadline(expired, async { panic!("polled an expired send") }).await;
             assert!(matches!(refused, Err(Error::Protocol)));
 
             for stalled in 1..=3 {
@@ -260,6 +309,95 @@ mod tests {
                         .await
                         .is_err()
                 );
+            }
+        });
+    }
+
+    #[test]
+    fn lost_control_replies_neither_reissue_nor_erase_a_committed_result() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            for stalled in 1..=6 {
+                let mut slot = Assignment::start([4; 32], Instant::now() - LEASE);
+                let first = slot.lease;
+                slot.dispatched = true;
+                let grade = Grade {
+                    lease: first,
+                    passed: [true, true, false, true],
+                };
+                let mut sent = 0;
+                let retirement = slot.retire(
+                    async |request| {
+                        sent += 1;
+                        if sent == stalled {
+                            return std::future::pending().await;
+                        }
+                        Ok(match request {
+                            Request::Inspect(id) if id == first => Reply::Cached(grade),
+                            Request::Reserve(id) | Request::Assign(id) if id.epoch == 2 => {
+                                Reply::Denied
+                            }
+                            Request::Retire(id) if id == first => Reply::Interrupted(first),
+                            Request::Reconcile(id) if id == first => Reply::Retired(first),
+                            _ => panic!("unexpected retirement request"),
+                        })
+                    },
+                    Instant::now() + Duration::from_millis(50),
+                );
+                let result = tokio::time::timeout(Duration::from_secs(1), retirement)
+                    .await
+                    .expect("retirement deadline not enforced");
+                assert!(slot.result.is_none());
+                if stalled <= 5 {
+                    assert!(matches!(result, Err(Error::Timeout(_))));
+                    assert_eq!(sent, stalled);
+                    assert_eq!(slot.lease, first);
+                    continue;
+                }
+                assert_eq!(result.unwrap(), grade);
+                let next = slot.lease;
+                assert_eq!(next.epoch, 2);
+                let committed = Grade {
+                    lease: next,
+                    ..grade
+                };
+                slot.dispatch(Reply::Reserved(next), Instant::now())
+                    .unwrap();
+                assert_eq!(slot.accept(committed, Instant::now()), Decision::Committed);
+                for lost in 1..=8 {
+                    let mut replies = 0;
+                    let revocation = slot.revoke(
+                        async |request| {
+                            replies += 1;
+                            if replies == lost {
+                                return std::future::pending().await;
+                            }
+                            Ok(match request {
+                                Request::Assign(id) if id == next && replies == 1 => {
+                                    Reply::Cached(committed)
+                                }
+                                Request::Revoke(id) if id == next => Reply::Interrupted(next),
+                                Request::Reconcile(id) if id == next => Reply::Revoked,
+                                _ => Reply::Denied,
+                            })
+                        },
+                        Instant::now() + Duration::from_millis(50),
+                    );
+                    let outcome = tokio::time::timeout(Duration::from_secs(1), revocation)
+                        .await
+                        .expect("revocation deadline not enforced");
+                    assert_eq!(slot.result, Some(committed));
+                    if lost <= 7 {
+                        assert!(matches!(outcome, Err(Error::Timeout(_))));
+                        assert_eq!(replies, lost);
+                    } else {
+                        outcome.unwrap();
+                        assert_eq!(replies, 7);
+                    }
+                }
             }
         });
     }

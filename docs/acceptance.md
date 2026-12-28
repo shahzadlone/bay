@@ -6,6 +6,13 @@
 
 ## Development checks outside the frozen kit
 
+**X4 · Control deadlines (Partial).** Linux placement lab
+`e83a62d04050…`. Withhold each of five retirement replies or seven
+revocation replies in turn. Each exchange timed out without advancing
+the epoch or losing the accepted grade. Independent watchdogs bounded
+the drill. All 16 tests, Clippy, Dylint and the lab build passed. No new
+PINC or independent-device run.
+
 **X2 · Historical evidence by sequence (Partial).** Linux debug
 `3c79706ec7a6…`. Twelve catalog tests and four CLI tests covered
 cutoffs, absent evidence, later conflicts and unbounded replies.
