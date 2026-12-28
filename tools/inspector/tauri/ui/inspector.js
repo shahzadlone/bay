@@ -59,15 +59,11 @@ const commands = byId("commands");
 const guide = byId("guide");
 const find = byId("find-command");
 const examples = byId("examples");
+let reference = [];
 function showGuide(row) {
   byId("target").textContent = `${row.name} · ${row.id}`;
-  const help = [
-    ["Git and run status", `bay status ${row.id} --compact --git`, "Inspect local changes and known upstream state without fetching."],
-    ["Next open", `bay plan ${row.id}`, "Check the barrier and network. Output may expose host paths and entry arguments."],
-    ["Memory and processes", `bay resources ${row.id}`, "Check scope readings without starting work. No guest metrics for VM barriers."],
-    ["Checkpoint history", `bay checkpoint list --id ${row.id}`, "List retained points. Requires a stopped workspace and may complete pending recovery."],
-    ["Configuration", `bay config explain --id ${row.id}`, "Requires a stopped workspace and may complete pending recovery. Output may expose paths and arguments."],
-  ];
+  const help = reference.map(([title, template, description]) =>
+    [title, template.replace("{id}", row.id), description]);
   function filterExamples() {
     const words = find.value.trim().toLowerCase().split(/\s+/);
     const matches = help.filter(parts => {
@@ -242,7 +238,8 @@ async function refresh() {
   const status = byId("feed");
   try {
     const previous = byId("captured").dateTime || null;
-    const [label, active, frame] = await window.__TAURI__.core.invoke("snapshot", { previous });
+    const [label, active, frame, guideRows] = await window.__TAURI__.core.invoke("snapshot", { previous });
+    if (guideRows) reference = guideRows;
     if (status.textContent !== label) status.textContent = label;
     status.classList.toggle("warning", label.includes("last snapshot"));
     if (frame) inspect(frame);

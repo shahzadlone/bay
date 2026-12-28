@@ -4,7 +4,7 @@ use iced::widget::{
 };
 use iced::{Border, Center, Color, Element, Fill, Font, Right, color, font};
 
-use crate::{DETAILS, Inspector, LIST, Message, PICKED, SEARCH};
+use crate::{DETAILS, EXAMPLES, GUIDE, Inspector, LIST, Message, PICKED, SEARCH};
 
 const CANVAS: Color = color!(0x0b1320);
 const NAV: Color = color!(0x101d2e);
@@ -25,6 +25,9 @@ type View<'a> = Element<'a, Message>;
 impl Inspector {
     pub fn view(&self) -> View<'_> {
         let content = match self.visible.get(self.position) {
+            Some(&index) if self.guide.is_some() => {
+                return self.commands(&self.snapshot.rows[index]);
+            }
             Some(&index) => details(&self.snapshot.rows[index]),
             None if self.missing => empty("Selection no longer available. Choose a workspace."),
             None if self.snapshot.rows.is_empty() => empty("No workspaces in this snapshot"),
@@ -48,6 +51,78 @@ impl Inspector {
         .width(Fill);
 
         container(row![self.sidebar(), main].height(Fill))
+            .style(|_| container::Style::default().background(CANVAS))
+            .into()
+    }
+
+    fn commands(&self, target: &Row) -> View<'_> {
+        let query = self.guide.as_deref().unwrap_or_default();
+        let needle = query.to_ascii_lowercase();
+        let mut cards = column![].spacing(12).width(Fill);
+        let mut count = 0;
+        for &(title, template, description) in bay_inspector_model::COMMANDS {
+            let command = template.replace("{id}", &target.id);
+            if !needle.split_whitespace().all(|word| {
+                [title, &command, description]
+                    .iter()
+                    .any(|part| super::contains(part, word))
+            }) {
+                continue;
+            }
+            count += 1;
+            cards = cards.push(panel(
+                title,
+                column![
+                    text(command)
+                        .size(15)
+                        .font(Font::MONOSPACE)
+                        .color(MINT)
+                        .wrapping(text::Wrapping::WordOrGlyph),
+                    copy(description, 14).color(MUTED),
+                ],
+            ));
+        }
+        let summary = if count == 0 {
+            "No matching commands".to_owned()
+        } else {
+            format!(
+                "{count} of {} commands",
+                bay_inspector_model::COMMANDS.len()
+            )
+        };
+        let header = row![
+            copy("Host command reference", 21).font(BOLD).width(Fill),
+            button("Back   Esc").on_press(Message::Escape),
+        ]
+        .align_y(Center);
+        let body = column![
+            header,
+            text(format!("{}  ·  {}", target.name, target.id))
+                .font(Font::MONOSPACE)
+                .size(14)
+                .color(CYAN)
+                .wrapping(text::Wrapping::WordOrGlyph),
+            text(format!(
+                "{}  ·  Examples only. Verify the registry before use.",
+                self.status.label()
+            ))
+            .size(14)
+            .color(AMBER),
+            text_input("Filter commands", query)
+                .id(GUIDE)
+                .on_input(Message::SearchCommands)
+                .padding(10),
+            text(summary).size(13).color(MUTED),
+            scrollable(cards.padding([0, 12]))
+                .id(EXAMPLES)
+                .width(Fill)
+                .height(Fill),
+        ]
+        .padding(20)
+        .spacing(10);
+        container(body)
+            .width(Fill)
+            .height(Fill)
             .style(|_| container::Style::default().background(CANVAS))
             .into()
     }
@@ -251,6 +326,7 @@ fn details(workspace: &Row) -> View<'_> {
     }
     column![
         title,
+        button("Commands   Ctrl+K").on_press(Message::Commands),
         panel("WORKSPACE", overview),
         panel("RESOURCES", resources),
         panel("CHECKPOINT HISTORY", history),

@@ -1,4 +1,4 @@
-use bay_inspector_model::{Feed, Snapshot};
+use bay_inspector_model::{COMMANDS, Example, Feed, Snapshot};
 use tauri::{State, WebviewUrl, WebviewWindowBuilder, webview::NewWindowResponse};
 
 // Tauri loads the bundled index at the root of its internal origin.
@@ -11,13 +11,19 @@ const INDEX: &str = "tauri://localhost/";
 fn snapshot(
     state: State<'_, Feed>,
     previous: Option<String>,
-) -> (&'static str, bool, Option<Snapshot>) {
+) -> (
+    &'static str,
+    bool,
+    Option<Snapshot>,
+    Option<&'static [Example]>,
+) {
     let (status, frame) = state.latest();
     let changed = previous.as_deref() != Some(frame.captured.as_str());
     (
         status.label(),
         status.active(),
         changed.then(|| frame.as_ref().clone()),
+        previous.is_none().then_some(COMMANDS),
     )
 }
 

@@ -12,6 +12,8 @@ const SEARCH: &str = "search";
 const LIST: &str = "workspaces";
 const PICKED: &str = "picked";
 const DETAILS: &str = "details";
+const GUIDE: &str = "guide";
+const EXAMPLES: &str = "examples";
 
 fn main() -> iced::Result {
     let feed = Feed::open().unwrap_or_else(|error| {
@@ -52,6 +54,7 @@ struct Inspector {
     feed: Feed,
     missing: bool,
     query: String,
+    guide: Option<String>,
     visible: Vec<usize>,
     duplicate_names: Vec<bool>,
     position: usize,
@@ -60,6 +63,9 @@ struct Inspector {
 
 #[derive(Debug, Clone)]
 enum Message {
+    Commands,
+    SearchCommands(String),
+    Escape,
     Find,
     Filter(String),
     Move(isize),
@@ -75,11 +81,14 @@ fn shortcut(event: Event) -> Option<Message> {
     };
     match key.as_ref() {
         Key::Character("f") if modifiers.control() || modifiers.command() => Some(Message::Find),
-        Key::Named(Named::Escape) => Some(Message::Filter(String::new())),
+        Key::Character("k") if modifiers.control() || modifiers.command() => {
+            Some(Message::Commands)
+        }
+        Key::Named(Named::Escape) => Some(Message::Escape),
         Key::Named(Named::ArrowUp) => Some(Message::Move(-1)),
         Key::Named(Named::ArrowDown) => Some(Message::Move(1)),
-        Key::Named(Named::PageUp) => Some(Message::Page(-240.0)),
-        Key::Named(Named::PageDown) => Some(Message::Page(240.0)),
+        Key::Named(Named::PageUp) => Some(Message::Page(-1.0)),
+        Key::Named(Named::PageDown) => Some(Message::Page(1.0)),
         _ => None,
     }
 }
@@ -110,11 +119,30 @@ impl Inspector {
             selected: (!snapshot.rows.is_empty()).then_some(0),
             snapshot,
             query: String::new(),
+            guide: None,
             position: 0,
         }
     }
 
     fn update(&mut self, mut message: Message) -> Task<Message> {
+        if self.guide.is_some() {
+            match message {
+                Message::Escape => {
+                    self.guide = None;
+                    return reveal::selection();
+                }
+                Message::Commands | Message::Find => {
+                    return operation::focus(GUIDE).chain(operation::select_all(GUIDE));
+                }
+                Message::SearchCommands(value) => {
+                    self.guide = Some(value);
+                    return operation::snap_to(EXAMPLES, operation::RelativeOffset::START);
+                }
+                Message::Page(direction) => return reveal::page(EXAMPLES, direction),
+                Message::Refresh => {}
+                _ => return Task::none(),
+            }
+        }
         let refreshing = matches!(message, Message::Refresh);
         if refreshing {
             let (status, next) = self.feed.latest();
@@ -123,13 +151,19 @@ impl Inspector {
                 return Task::none();
             }
             if let Some(index) = self.selected {
-                let id = &self.snapshot.rows[index].id;
-                self.selected = next.rows.iter().position(|row| &row.id == id);
+                let old = &self.snapshot.rows[index];
+                self.selected = next.rows.iter().position(|row| row.id == old.id);
                 self.missing = self.selected.is_none();
+                if self.selected.is_none_or(|i| next.rows[i].name != old.name) {
+                    self.guide = None;
+                }
             }
             self.duplicate_names = duplicate_names(&next);
             self.snapshot = next;
             message = Message::Filter(std::mem::take(&mut self.query));
+        }
+        if matches!(message, Message::Escape) {
+            message = Message::Filter(String::new());
         }
         let previous = if refreshing {
             self.selected
@@ -137,7 +171,12 @@ impl Inspector {
             self.visible.get(self.position).copied()
         };
         match message {
-            Message::Refresh => unreachable!(),
+            Message::Refresh | Message::Escape => unreachable!(),
+            Message::Commands if self.visible.get(self.position).is_some() => {
+                self.guide = Some(String::new());
+                return operation::focus(GUIDE);
+            }
+            Message::Commands | Message::SearchCommands(_) => return Task::none(),
             Message::Find => {
                 return operation::focus(SEARCH).chain(operation::select_all(SEARCH));
             }
@@ -191,9 +230,7 @@ impl Inspector {
                 };
                 self.position = position;
             }
-            Message::Page(y) => {
-                return operation::scroll_by(DETAILS, operation::AbsoluteOffset { x: 0.0, y });
-            }
+            Message::Page(direction) => return reveal::page(DETAILS, direction),
         }
 
         if let Some(&index) = self.visible.get(self.position) {

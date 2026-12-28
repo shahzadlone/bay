@@ -5,13 +5,26 @@ use iced::{Rectangle, Task, Vector};
 use crate::{LIST, Message, PICKED};
 
 pub fn selection() -> Task<Message> {
-    operate(Reveal::default())
+    operate(Reveal {
+        pane: LIST,
+        ..Reveal::default()
+    })
+}
+
+pub fn page(pane: &'static str, direction: f32) -> Task<Message> {
+    operate(Reveal {
+        pane,
+        direction,
+        ..Reveal::default()
+    })
 }
 
 // Wrapped names give rows different heights. Use the laid-out row bounds
 // instead of guessing an offset from the selected index.
 #[derive(Default)]
 struct Reveal {
+    pane: &'static str,
+    direction: f32,
     viewport: Option<(Rectangle, f32)>,
     target: Option<f32>,
 }
@@ -29,8 +42,14 @@ impl Operation<Message> for Reveal {
         translation: Vector,
         _state: &mut dyn Scrollable,
     ) {
-        if id == Some(&Id::new(LIST)) {
+        if id != Some(&Id::new(self.pane)) {
+            return;
+        }
+        if self.pane == LIST {
             self.viewport = Some((bounds, translation.y));
+        } else {
+            // Retain context even in a short window with wrapped warnings.
+            self.target = Some((translation.y + bounds.height * 0.8 * self.direction).max(0.0));
         }
     }
 
@@ -51,7 +70,7 @@ impl Operation<Message> for Reveal {
     fn finish(&self) -> Outcome<Message> {
         match self.target {
             Some(y) => Outcome::Chain(Box::new(scrollable::scroll_to(
-                Id::new(LIST),
+                Id::new(self.pane),
                 scrollable::AbsoluteOffset {
                     x: None,
                     y: Some(y),

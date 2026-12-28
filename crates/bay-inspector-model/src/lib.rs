@@ -13,6 +13,37 @@ use uuid::Uuid;
 const LIMIT: u64 = 2 << 20;
 pub const MAX_ROWS: usize = 512;
 
+/// Built into both desktop clients, never accepted from the observation feed.
+/// Only substitute the canonical workspace UUID. These examples are inert.
+pub type Example = (&'static str, &'static str, &'static str);
+pub const COMMANDS: &[Example] = &[
+    (
+        "Git and run status",
+        "bay status {id} --compact --git",
+        "Inspect local changes and known upstream state without fetching.",
+    ),
+    (
+        "Next open",
+        "bay plan {id}",
+        "Check the barrier and network. Output may expose host paths and entry arguments.",
+    ),
+    (
+        "Memory and processes",
+        "bay resources {id}",
+        "Check scope readings without starting work. No guest metrics for VM barriers.",
+    ),
+    (
+        "Checkpoint history",
+        "bay checkpoint list --id {id}",
+        "List retained points. Requires a stopped workspace and may complete pending recovery.",
+    ),
+    (
+        "Configuration",
+        "bay config explain --id {id}",
+        "Requires a stopped workspace and may complete pending recovery. Output may expose paths and arguments.",
+    ),
+];
+
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("expected no arguments or --watch")]
