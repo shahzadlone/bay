@@ -6,6 +6,7 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+bay-sparse = { path = "../bay-sparse" }
 thiserror.workspace = true
 fastcdc = "3.2"
 libc.workspace = true

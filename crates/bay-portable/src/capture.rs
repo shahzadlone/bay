@@ -26,7 +26,8 @@ struct Volume {
 }
 
 /// Bound the regular-file payload before streaming each new inode. The
-/// receiver writes sparse holes as bytes. Metadata and block rounding can
+/// stream carries every byte, even if a receiver can skip allocating zeroes.
+/// Metadata and block rounding can
 /// still exhaust a smaller filesystem; only the destination can confirm fit.
 pub fn send_to_volume(
     project: &Path,

@@ -1367,8 +1367,10 @@ In `bay -i`, press **h**, select a checkpoint, then press **a** and type one exa
 
 For a stopped workspace, `bay checkpoint extract POINT --out NEW_DIRECTORY` writes a separate verified project tree without changing your current work. Append `--host` for a point that captured a host component. Use an absolute new path under a private directory outside the registry and original workspace. Never execute extracted code without review. This is not an export of the private home or conversation history.
 
-**Sparse recovery.** Extract, Restore and Undo can leave large runs of
-zeroes unallocated on filesystems that support sparse files. Bay verifies
+**Sparse recovery.** Extract, Restore, Undo, encrypted Draft recovery
+and cold guest transfers can leave large runs of zeroes unallocated
+on filesystems that support sparse files. The transfer still carries
+the logical bytes, including zeroes. Bay verifies
 the resulting bytes, length and hard links, not the original allocation
 map. An originally preallocated file may need more space on a later
 write. Free-space checks still budget the full logical size before

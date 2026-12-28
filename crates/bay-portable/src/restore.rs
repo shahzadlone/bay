@@ -163,8 +163,11 @@ where
         }
     }
 
-    fn file(&mut self, root: &Root<'_>, path: &Path, node: Node, mut file: File) -> Result<()> {
-        if io::copy(&mut self.take(node.size), &mut file)? != node.size {
+    fn file(&mut self, root: &Root<'_>, path: &Path, node: Node, file: File) -> Result<()> {
+        let size = bay_sparse::write_new(&file, |out: &mut dyn io::Write| {
+            io::copy(&mut self.take(node.size), out)
+        })?;
+        if size != node.size {
             return Err(Error::Invalid);
         }
         apply(root, path, node.attributes, Some(&file))

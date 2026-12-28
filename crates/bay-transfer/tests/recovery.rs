@@ -240,6 +240,30 @@ fn rotation_needs_no_registry_and_preserves_the_original() -> Result<()> {
 }
 
 #[test]
+fn encrypted_recovery_preserves_sparse_payloads_across_frames() -> Result<()> {
+    use std::os::unix::fs::FileExt;
+    let f = Fixture::new()?;
+    let image = f.ws.join("project/image");
+    let size = (2 << 20) + 123;
+    let file = File::create(&image)?;
+    file.set_len(size)?;
+    file.write_all_at(b"marker", (1 << 20) - 2)?;
+    drop(file);
+    fs::hard_link(&image, f.ws.join("project/alias"))?;
+    File::create(f.ws.join("home/blank"))?.set_len(131073)?;
+    f.backup()?;
+    f.recover()?;
+    let copy = f.dest.join("project/image");
+    assert_eq!(fs::read(&copy)?, fs::read(&image)?);
+    assert_eq!(copy.metadata()?.nlink(), 2);
+    assert_eq!(fs::read(f.dest.join("home/blank"))?, vec![0; 131073]);
+    if image.metadata()?.blocks() * 512 < size / 2 {
+        assert!(copy.metadata()?.blocks() * 512 < size / 2);
+    }
+    Ok(())
+}
+
+#[test]
 fn recovers_without_source_registry_and_never_enrolls() -> Result<()> {
     let f = Fixture::new()?;
     let work = f.ws.join("project");

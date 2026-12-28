@@ -203,8 +203,10 @@ impl Restore<'_> {
                         f.write_all(&bytes)?;
                     }
                     Sha256::digest(&bytes).into()
-                } else if let Some(f) = &mut file {
-                    reader.file(node.size, f)?
+                } else if let Some(f) = &file {
+                    bay_sparse::write_new(f, |output: &mut dyn Write| {
+                        reader.file(node.size, output)
+                    })?
                 } else {
                     (self.visit)(reader, node.size)?
                 };

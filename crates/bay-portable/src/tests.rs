@@ -118,6 +118,36 @@ fn volume_counts_each_regular_inode_once_across_both_roots() -> Result<()> {
 }
 
 #[test]
+fn sparse_guest_payload_preserves_the_wire_digest_and_linked_file_length() -> Result<()> {
+    let (src, user, dst, home) = (private()?, private()?, private()?, private()?);
+    let (src, user, dst, home) = (src.path(), user.path(), dst.path(), home.path());
+    let image = src.join("image");
+    fs::write(&image, b"header")?;
+    File::options().write(true).open(&image)?.set_len(262145)?;
+    fs::hard_link(&image, src.join("second"))?;
+    File::create(user.join("blank"))?.set_len(131075)?;
+    let mut wire = Vec::new();
+    let sent = send(src, user, &mut wire)?;
+    struct Short<'a>(&'a [u8]);
+    impl Read for Short<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            let len = buf.len().min(1023);
+            self.0.read(&mut buf[..len])
+        }
+    }
+    assert_eq!(receive(dst, home, Short(&wire))?, sent);
+    assert_eq!(send(dst, home, io::sink())?, sent);
+    let copy = dst.join("image");
+    assert_eq!(fs::read(&image)?, fs::read(&copy)?);
+    assert_eq!(copy.metadata()?.nlink(), 2);
+    assert_eq!(home.join("blank").metadata()?.len(), 131075);
+    if image.metadata()?.blocks() * 512 < 131072 {
+        assert!(copy.metadata()?.blocks() * 512 < 131072);
+    }
+    Ok(())
+}
+
+#[test]
 fn both_roots_are_reproducible_across_fresh_destinations() -> Result<()> {
     let (src, user, dst, home) = (private()?, private()?, private()?, private()?);
     let (src, user, dst, home) = (src.path(), user.path(), dst.path(), home.path());

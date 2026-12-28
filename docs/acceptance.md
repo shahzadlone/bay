@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**R1/R3 · Sparse staging (Partial).** Two history, five portable,
+four encrypted recovery and two microVM staging tests passed. The
+portable reader returned at most 1,023 bytes per call; the receiver
+preserved the sender’s digest, hard links and sparse allocation.
+Encrypted recovery covered a marker spanning a MiB boundary. The
+four affected crates passed Clippy and Dylint. Local files only;
+no live guest, transport throughput or independent-device claim.
+
 **W5 · Sparse recovery (Partial).** Linux debug `5a5377ae279f…`.
 A 4,194,441-byte synthetic file with two short nonzero regions in `/tmp`
 used 4,198,400 allocated bytes before capture and 135,168 after extraction

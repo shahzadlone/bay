@@ -8,6 +8,7 @@ publish.workspace = true
 [dependencies]
 aes-gcm = { version = "0.10", default-features = false, features = ["aes", "zeroize"] }
 bay-core = { path = "../bay-core" }
+bay-sparse = { path = "../bay-sparse" }
 clap.workspace = true
 ed25519-dalek = { version = "2.2", features = ["digest", "pem", "pkcs8"] }
 getrandom = { version = "0.3", features = ["std"] }
