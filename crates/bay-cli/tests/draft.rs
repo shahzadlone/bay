@@ -14946,6 +14946,58 @@ fn older_workspace_markers_need_explicit_inventory_bound_approval() {
 }
 
 #[test]
+fn trial_discard_requires_recovered_promotion_and_current_history() {
+    let f = Fixture::new();
+    f.enroll();
+    let commit = |args: &[&str]| {
+        let preview = f.json(&[args, &["-n"]].concat());
+        f.ok(&[args, &["--confirm", preview["plan_id"].as_str().unwrap()]].concat())
+    };
+    let child = commit(&["trial", "create", "--path", "hello"]);
+    let id = commit(&["trial", "promote", &child, "--name", "alternative"]);
+    let discard = ["trial", "discard", &child];
+    let before = f.json(&[&discard[..], &["-n"]].concat());
+    f.bad(&["trash", "put", &id, "-n"]);
+    // A restored registry may have recovered the Trial and its Draft
+    // from different points in time. Do not strand either registration.
+    let archived = f.root.join("trash");
+    fs::create_dir_all(&archived).unwrap();
+    fs::set_permissions(&archived, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::rename(f.root.join("workspaces").join(&id), archived.join(&id)).unwrap();
+    f.bad(&[&discard[..], &["-n"]].concat());
+    f.bad(&["trash", "purge", &id, "-n"]);
+    commit(&["trash", "restore", &id]);
+    let dest = f.root.join("workspaces").join(&id);
+    fs::rename(&dest, archived.join(&id)).unwrap();
+    let capture = archived.join(&id).join("history/capture");
+    fs::write(&capture, "1").unwrap();
+    fs::set_permissions(&capture, fs::Permissions::from_mode(0o400)).unwrap();
+    f.bad(&["trash", "restore", &id, "-n"]);
+    commit(&["trash", "recover", &id]);
+    f.bad(&[&discard[..], &["-n"]].concat());
+    assert!(dest.join("history/capture").exists());
+    f.ok(&["checkpoint", "list", "--id", &id]);
+    let reset = f.ok(&["checkpoint", "reset", "--id", &id, "-n"]);
+    let token = reset.split_once("Review ID: ").unwrap().1;
+    f.ok(&["checkpoint", "reset", "--id", &id, "--confirm", token]);
+    f.bad(
+        &[
+            &discard[..],
+            &["--confirm", before["plan_id"].as_str().unwrap()],
+        ]
+        .concat(),
+    );
+    let after = f.json(&[&discard[..], &["-n"]].concat());
+    assert_eq!(after["review"]["promotion"]["protected"], "origin");
+    assert_ne!(
+        before["review"]["promotion"]["history"],
+        after["review"]["promotion"]["history"]
+    );
+    assert_eq!(commit(&discard), child);
+    commit(&["trash", "put", &id]);
+}
+
+#[test]
 fn trial_marker_failure_recovers_only_the_original_promotion() {
     let f = Fixture::new();
     f.enroll();
@@ -14956,6 +15008,8 @@ fn trial_marker_failure_recovers_only_the_original_promotion() {
         &["--confirm", plan["plan_id"].as_str().unwrap()],
     ]
     .concat());
+    let discard = ["trial", "discard", &trial];
+    let original = f.json(&[&discard[..], &["-n"]].concat());
     let promote = ["trial", "promote", &trial, "--name", "alternative"];
     let plan = f.json(&[&promote[..], &["-n"]].concat());
     let id = plan["review"]["workspace"].as_str().unwrap();
@@ -14968,7 +15022,18 @@ fn trial_marker_failure_recovers_only_the_original_promotion() {
     // Exercise the same receipt repair path as a publication interrupted
     // immediately after registration.
     assert_eq!(f.ok(&args), id);
+    let stale = original["plan_id"].as_str().unwrap();
+    f.bad(&[&discard[..], &["--confirm", stale]].concat());
+    let retired = f.json(&[&discard[..], &["-n"]].concat());
+    assert_eq!(retired["review"]["promotion"]["workspace"], id);
+    assert_eq!(retired["review"]["promotion"]["protected"], "origin");
+    let reviewed = [
+        &discard[..],
+        &["--confirm", retired["plan_id"].as_str().unwrap()],
+    ]
+    .concat();
     fs::remove_file(&marker).unwrap();
+    f.bad(&reviewed);
     fs::create_dir(&marker).unwrap();
     let result = f.run(&args);
     let diagnostic = String::from_utf8(result.stderr).unwrap();
@@ -15010,6 +15075,22 @@ fn trial_marker_failure_recovers_only_the_original_promotion() {
     assert_eq!(read(&dest.join("project/hello")), "new work");
     assert_eq!(read(&marker), id);
     assert_eq!(f.json(&["plan", "alternative"])["id"], id);
+    let locked = fs::File::open(&dest).unwrap();
+    rustix::fs::flock(
+        &locked,
+        rustix::fs::FlockOperation::NonBlockingLockExclusive,
+    )
+    .unwrap();
+    f.bad(&reviewed);
+    drop(locked);
+    let index = dest.join("history/index");
+    let held = dest.join("history/held");
+    fs::rename(&index, &held).unwrap();
+    f.bad(&reviewed);
+    fs::rename(held, index).unwrap();
+    assert_eq!(f.ok(&reviewed), trial);
+    assert_eq!(f.ok(&reviewed), trial);
+    assert_eq!(read(&dest.join("project/hello")), "new work");
 }
 
 #[test]

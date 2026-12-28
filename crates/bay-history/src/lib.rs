@@ -35,7 +35,7 @@ pub use store::{
 pub use store::{
     Point, RetentionRecord, SessionCapture, latest_session, lookup, retained_point,
     review_running_pin, running_pin, session_bytes, session_issue, try_latest_session,
-    verified_point, verify_sessions,
+    verified_point, verified_protected_point, verify_sessions,
 };
 
 use rustix::fs::{CWD, RenameFlags, renameat_with};

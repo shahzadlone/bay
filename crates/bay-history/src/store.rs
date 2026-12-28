@@ -473,6 +473,13 @@ pub fn retained_point(ws: &Path, id: &str) -> Result<Point> {
     store.point(store.load(index)?, &store.state.events[index].digest)
 }
 
+/// Resolve protection and verify its data under one nonblocking history lease.
+pub fn verified_protected_point(ws: &Path) -> Result<Point> {
+    let store = crate::cold_history(ws)?;
+    let index = store.state.locate(&store.state.protected)?;
+    store.point(store.verified_at(index)?, &store.state.events[index].digest)
+}
+
 /// Bind a verification receipt to one history epoch, including reusable `origin`.
 /// Keep the index lock through object checks and the pin/protection lookup.
 pub fn verified_point(ws: &Path, history: &str, id: &str) -> Result<Point> {

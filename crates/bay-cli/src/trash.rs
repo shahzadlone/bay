@@ -665,9 +665,12 @@ fn transact(
         }
     }
     require!(
-        !trial::rows(root)?
-            .iter()
-            .any(|row| row["trial"]["parent"] == key || row["trial"]["promotion"] == key),
+        !trial::rows(root)?.iter().any(|row| {
+            // Restoring the original promotion lets the host verify
+            // its protected point before discarding a retained child.
+            row["trial"]["parent"] == key
+                || (row["trial"]["promotion"] == key && !matches!(action, "restore" | "recover"))
+        }),
         "resolve dependent Trials first"
     );
     let info = describe(root, ws, &cfg)?;

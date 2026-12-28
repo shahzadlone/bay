@@ -3028,6 +3028,24 @@ fn host_trial_creation_recovers_a_lost_reply_without_renewing_or_reseeding() {
         pipe.call(dispose(automated, token), &[]).0.state,
         State::Collected
     );
+    let kept = Uuid::new_v4();
+    assert_eq!(pipe.call(provision(kept, token), &[]).0.state, State::Ready);
+    let child_id = kept.to_string();
+    let promote = ["trial", "promote", &child_id, "--name", "alternative"];
+    let plan: serde_json::Value =
+        serde_json::from_str(&h.cli(&[&promote[..], &["-n"]].concat())).unwrap();
+    h.cli(
+        &[
+            &promote[..],
+            &["--confirm", plan["plan_id"].as_str().unwrap()],
+        ]
+        .concat(),
+    );
+    assert_eq!(
+        pipe.call(dispose(kept, token), &[]).0.state,
+        State::SetupFailed
+    );
+    assert!(h.dir.path().join("state/trials").join(child_id).exists());
     fs::write(child.join("project/input"), "child edits").unwrap();
     fs::write(&input, "new source").unwrap();
     h.cli(&["checkpoint", "--id", "trial"]);

@@ -1165,20 +1165,7 @@ fn promote(
         );
         // A surviving confirmation file alone is not a recoverable Draft.
         // Check the durable identity, not the mutable name or current files.
-        let incomplete = || Error::WorkspacePublished {
-            id,
-            issue: "cannot verify promotion identity, ancestry or protected checkpoint; recover the original Draft before retrying",
-        };
-        config::load(root, &published).map_err(|_| incomplete())?;
-        let ancestry =
-            store::read(&published.join("trial-ancestry.json")).map_err(|_| incomplete())?;
-        if ancestry != serde_json::to_string(trial)? {
-            return Err(incomplete());
-        }
-        bay_history::try_verify_protected(&published).map_err(|_| Error::WorkspacePublished {
-            id,
-            issue: "protected checkpoint busy or unverifiable; verify the Draft before retrying",
-        })?;
+        promotion_checkpoint(root, &published, trial)?;
         File::open(&dest)
             .and_then(|dir| dir.sync_all())
             .map_err(|_| Error::WorkspacePublished {
@@ -1241,6 +1228,63 @@ fn finish_promotion(ws: &Path, id: Uuid) -> Result<()> {
         ))
     })
 }
+fn promotion_checkpoint(
+    root: &Path,
+    published: &Path,
+    trial: &Trial,
+) -> Result<bay_history::Point> {
+    let id = trial.promotion;
+    let incomplete = || Error::WorkspacePublished {
+        id,
+        issue: "cannot verify promotion identity or ancestry; recover the original Draft before retrying",
+    };
+    config::load(root, published).map_err(|_| incomplete())?;
+    let ancestry = store::read(&published.join("trial-ancestry.json")).map_err(|_| incomplete())?;
+    if ancestry != serde_json::to_string(trial)? {
+        return Err(incomplete());
+    }
+    bay_history::verified_protected_point(published).map_err(|_| Error::WorkspacePublished {
+        id,
+        issue: "protected checkpoint busy or unverifiable; verify the Draft before retrying",
+    })
+}
+
+// Keep the destination stable until retirement. A prior discard approval must
+// not outlive promotion or replacement of Beginning.
+fn discard_promotion(
+    root: &Path,
+    ws: &Path,
+    trial: &Trial,
+) -> Result<(Value, Option<runtime::Locks>)> {
+    if !promotion_fenced(root, ws, trial)? {
+        return Ok((Value::Null, None));
+    }
+    let id = trial.promotion.to_string();
+    let dest = root.join("workspaces").join(&id);
+    require!(
+        store::read(&ws.join("promoted")).is_ok_and(|marker| marker == id),
+        "unfinished promotion to {id}; repair its receipt before discarding the Trial"
+    );
+    require!(
+        workspace::present(&dest)?,
+        "recover the promoted Bay {id} before discarding the Trial"
+    );
+    store::private(&dest)?;
+    let guard = runtime::inspect_stopped(&dest).map_err(|_| {
+        Error::Refused(format!(
+            "stop and check the promoted Bay {id} before discarding the Trial"
+        ))
+    })?;
+    store::private(&root.join("registrations").join(&id))?;
+    let point = promotion_checkpoint(root, &dest, trial)?;
+    Ok((
+        json!({"workspace":id, "history":point.history_id,
+        "protected":point.id, "manifest_sha256":point.manifest_sha256,
+        "coverage":"Verified protected checkpoint only. Later changes may differ from this Trial."}),
+        Some(guard),
+    ))
+}
+
 fn discard(
     root: &Path,
     ws: &Path,
@@ -1255,12 +1299,13 @@ fn discard(
         .try_exists()?
         .then(|| bay_history::fingerprint(&journal))
         .transpose()?;
+    let (promotion, destination) = discard_promotion(root, ws, trial)?;
     let details = json!({"action":"discard","trial":trial.id,"parent":trial.parent,
-        "operations":attempts,
+        "operations":attempts,"promotion":promotion,
         "project":bay_history::fingerprint(&ws.join("project")).ok(),
         "home":bay_history::fingerprint(&ws.join("home")).ok(),
         "effect":"Remove this attempt including unreadable data (null digest) and local history, not the parent or promoted Draft."});
-    let Some((hash, guard)) = review(&request, details, child)? else {
+    let Some((hash, guard)) = review(&request, details, (child, destination))? else {
         return Ok(());
     };
     retire(root, ws, trial, &hash)?;
@@ -1592,6 +1637,10 @@ pub(crate) fn dispose(root: &Path, op: Uuid, approval: String) -> Result<()> {
     require!(
         store::read(&ws.join("disposal"))? == proof,
         "not an approved automated Trial"
+    );
+    require!(
+        !promotion_fenced(root, &ws, &trial)?,
+        "promoted Trial requires a host discard review"
     );
     retire(root, &ws, &trial, &proof)
 }

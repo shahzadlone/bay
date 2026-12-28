@@ -4658,6 +4658,18 @@ currently protected checkpoint before restoring a missing receipt. A busy
 or damaged checkpoint blocks the retry. This does not compare or overwrite
 later edits in the promoted project, or verify every other retained save.
 
+**Discard after promotion.** Preview again on the host. The original
+discard approval and an adapter's `dispose` no longer authorize removal.
+Stop the promoted Bay first. The new review identifies the verified
+protected point, its history and manifest digest. A missing receipt,
+quarantined destination or damaged protected point blocks discard:
+repair the receipt or recover the Bay first. You can restore a quarantined
+promotion, but cannot quarantine or purge it while its Trial exists.
+If it has unfinished work, use `bay trash recover UUID -n` instead of
+Restore and finish recovery in the active library before trying again.
+Resetting its history invalidates the discard review even when both
+protected points are called `origin`.
+
 **How much storage is left behind?** In `bay -i`, select the parent,
 press **t** then **s**. In the line console type `trials storage`.
 The scan includes retained attempts, even after promotion or expiry.
