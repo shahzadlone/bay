@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**W4 · Read-only preset inventory (Partial).** Linux debug
+`a59463d78adb…`: six focused tests and `rust-entry-exit.py`'s
+`preset_picker` passed with `entry list --receipts`, Next open and
+plain `plan`. Identical commands with different schedules had the same
+outcome and opposite replay eligibility. Damage returned an incomplete
+report, not an unclaimed command. Separate checks covered no presets,
+a dotted name, hidden arguments, writer contention, pending transfer,
+active Process and synthetic VM configurations. No proof of task effects.
+
 **W4 · Named command receipts (Partial).** Linux Process debug
 `8b8a2f51d671…`: six focused Rust tests, Clippy, Dylint and the
 `preset_picker` PTY in `scripts/rust-entry-exit.py` passed. A consumed

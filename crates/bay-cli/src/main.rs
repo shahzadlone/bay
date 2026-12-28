@@ -178,6 +178,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay restore --undo RECEIPT [-n | --confirm PLAN]
   bay entry status | reset | select UUID  changes accept -n or --confirm PLAN
   bay entry list                         list approved presets without arguments
+  bay entry list --receipts              stopped: named command outcomes and cold replay policy
   bay entry status|reset --entry NAME     inspect a stopped preset or clear its exec claim
   bay entry verify                        check selected OMP/Pi package without saving
   bay entry inspect UUID                  check one journal without selecting it
@@ -785,6 +786,18 @@ fn selected_action(
 ) -> Result<()> {
     let cmd = args[0].as_str();
     let rest = &args[1..];
+    if cmd == "entry" && rest == ["list", "--receipts"] {
+        let reports = actions::preset_receipts(root, &ws, &cfg)?;
+        let complete = reports.values().all(|row| row.receipt.is_some());
+        actions::output(&serde_json::json!({
+            "workspace":cfg.id,"generation":cfg.generation,"commands":reports,"complete":complete
+        }))?;
+        require!(
+            complete,
+            "Some command receipts could not be verified. Inspect before opening."
+        );
+        return Ok(());
+    }
     if cmd == "entry" && rest == ["list"] {
         let entries = cfg.entries.iter().map(|(name, entry)| serde_json::json!({
             "name":name,"kind":entry.kind,"when":entry.when_or_default(),"on_exit":entry.on_exit.unwrap_or_default()

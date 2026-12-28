@@ -100,12 +100,33 @@ def preset_picker(bay, base, env, run):
         assert b'Confirm preset?' not in frame and not (ws / 'control.sock').exists()
         receipt, = ws.glob('entry-exec-*')
         prior = receipt.read_bytes()
+        inspect = ['entry', 'list', '--receipts', '--id', ident]
+        report = json.loads(run(*inspect))
+        assert report['complete'] and report['workspace'] == ident
+        assert report['commands'] == {
+            name: dict(receipt=dict(state='exited', code=0), eligible=name == 'work28')
+            for name in ('build', 'work28')
+        }
+        plain = Console(bay, base, env, '--plain', '--id', ident)
+        clients.append(plain)
+        plain.step(None, b'| q > ')
+        frame = plain.step(b'plan\r', b'exit 0; already used', b'exit 0; repeats on cold open', b'| q > ')
+        assert b'read hidden' not in frame and b'/bin/bash' not in frame
+        detail = client()
+        frame = detail.step(b'p', b'exit 0; already used')
+        assert b'read hidden' not in frame
         try:
             for raw, reason in [(b'{', b'Cannot verify claim'), (b'', b'Already claimed'),
                                 (b'{"state":"exited","code":2}', b'Already claimed'),
                                 (b'{"state":"signaled","signal":9}', b'Already claimed')]:
                 receipt.write_bytes(raw)
                 ui = choose()
+                if raw == b'{':
+                    partial = subprocess.run([bay, *inspect], cwd=base, env=env, capture_output=True, timeout=5)
+                    result = json.loads(partial.stdout)
+                    assert partial.returncode == 1 and not result['complete']
+                    assert result['commands']['work28'] == dict(receipt=None, eligible=False)
+                    plain.step(b'plan\r', b'receipt unavailable', b'| q > ')
                 ui.step(b'\x1b[F', b'> work28')
                 frame = ui.step(b'\r', reason, b'Workspaces')
                 assert b'Confirm preset?' not in frame and not (ws / 'control.sock').exists()

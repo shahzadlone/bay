@@ -2093,6 +2093,55 @@ pub(crate) fn conversation_issue(
     }
 }
 
+#[derive(Serialize)]
+pub(crate) struct CommandReceipt {
+    pub receipt: Option<bay_entry::OneShot>,
+    eligible: bool,
+}
+
+impl CommandReceipt {
+    pub(crate) fn label(&self) -> &'static str {
+        use bay_entry::OneShot;
+        match self.receipt {
+            None => "receipt unavailable",
+            Some(OneShot::Unclaimed) => "no prior claim",
+            Some(OneShot::Exited { code: 0 }) if self.eligible => "exit 0; repeats on cold open",
+            Some(OneShot::Exited { code: 0 }) => "exit 0; already used",
+            Some(OneShot::Exited { .. }) => "failed; no replay",
+            Some(OneShot::Claimed) => "exit unknown; no replay",
+            Some(OneShot::Signaled { .. }) => "signaled; no replay",
+        }
+    }
+}
+
+pub(crate) fn preset_receipts<'a>(
+    root: &Path,
+    ws: &Path,
+    cfg: &'a Config,
+) -> Result<std::collections::BTreeMap<&'a str, CommandReceipt>> {
+    let _guard = runtime::inspect_stopped(ws)?;
+    runtime::require_custody(ws)?;
+    require!(
+        !cfg.barrier.private_kernel(),
+        "Named entries are inactive on VM barriers"
+    );
+    require!(
+        config::load(root, ws)? == *cfg,
+        "Entry settings changed; refresh before inspection"
+    );
+    let mut reports = std::collections::BTreeMap::new();
+    for (name, entry) in &cfg.entries {
+        if entry.kind == "exec" {
+            let receipt = bay_entry::one_shot(ws, &entry.argv, &entry.path()?).ok();
+            let eligible = receipt
+                .as_ref()
+                .is_some_and(|r| r.require_available(entry.cold_exec()).is_ok());
+            reports.insert(name.as_str(), CommandReceipt { receipt, eligible });
+        }
+    }
+    Ok(reports)
+}
+
 fn entry_record(ws: &Path, entry: &config::Entry, cwd: &str) -> Result<serde_json::Value> {
     use serde_json::json;
     let unavailable = json!({"state":"unverified"});

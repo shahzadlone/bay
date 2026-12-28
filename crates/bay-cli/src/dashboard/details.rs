@@ -265,10 +265,25 @@ fn plan(root: &Path, row: &Value, route_help: &str) -> Result<(String, Option<St
         crate::config::OnExit::Close => "",
     };
     let mut presets = String::new();
+    let receipts = if phase == "stopped"
+        && !cfg.barrier.private_kernel()
+        && cfg.entries.values().any(|e| e.kind == "exec")
+    {
+        crate::actions::preset_receipts(root, &ws, &cfg).ok()
+    } else {
+        None
+    };
     for (name, entry) in &cfg.entries {
         write!(presets, "\n  --entry {name} · {}", entry.kind).unwrap();
         if cfg.barrier.private_kernel() {
             presets.push_str(" · inactive on VM");
+        } else if entry.kind == "exec" {
+            let label = match &receipts {
+                Some(rows) => rows[name.as_str()].label(),
+                None if phase == "stopped" => "receipt unavailable",
+                None => "receipt not checked",
+            };
+            write!(presets, " · {label}").unwrap();
         }
     }
     let impact = if cfg.workspace.original().is_some() {

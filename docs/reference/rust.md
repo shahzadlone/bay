@@ -954,6 +954,16 @@ the command. Different names with identical arguments and directory
 share the same receipt. If a reset changes the result during review,
 choose the preset again. The supervisor checks eligibility at launch.
 
+To compare **all named commands** after Stop without printing their
+arguments or directories, run `bay entry list --receipts`. **Next open**
+(`p`, or `plan` in the plain library) shows the same replay distinctions.
+`commands` excludes shell, headless and default entries. `eligible` only
+checks the receipt against the command schedule, not all launch conditions.
+Aliases can share a receipt yet have different schedules. A damaged
+receipt is `null` and ineligible, with `complete: false` and a nonzero
+exit. A recorded failure is a complete result, not permission to retry.
+This inspection never resets a command.
+
 `bay entry list` also works while attached or detached. Its `when`
 is null for shells and headless presets. `bay terminals` reports
 `primary_preset` while a named terminal is live, otherwise null.
