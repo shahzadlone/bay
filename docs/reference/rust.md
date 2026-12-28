@@ -4614,6 +4614,53 @@ bay peer --id "$receiver" receive "$sender" "$exchange" --confirm "$receiver_pla
 
 The first review produces an exchange ID and release plan. The receiver independently reviews the staged note. Receipt does not write a project file or execute text. The default is local custody with no external service.
 
+### Share a Git review flag without sharing the journal
+
+To tell one local Draft that another needed a Git review, add this row
+to the sender’s approved outbound channels. On the receiver, use the
+sender’s UUID and `direction = "in"`. Enable the corresponding ceilings,
+keep `local_only = true` and approve both revisions.
+
+```toml
+[[peers.channels]]
+peer = "7fe52cde-0919-45e6-9220-3c1c38a7d122"
+channel = "check"
+direction = "out"
+type = "git-review.v1"
+review = "each"
+max_bytes = 128
+ttl_seconds = 300
+```
+
+```sh
+bay observe --id "$sender" --git --policy
+bay peer --id "$sender" git-review "$receiver" check
+# Read needs_review in the private offer. Use its exchange_id and plan_id.
+bay peer --id "$sender" release "$receiver" "$exchange" --confirm "$release_plan"
+bay peer --id "$receiver" receive "$sender" "$exchange" -n
+bay peer --id "$receiver" receive "$sender" "$exchange" --confirm "$receive_plan"
+```
+
+`needs_review: true` means dirty paths, commits ahead or behind, or
+no reliable upstream comparison. `false` means clean and even with the
+**local** upstream ref at observation, not necessarily pushed. No fetch.
+Missing Git data, a failed probe and a non-repository cannot produce an
+offer. Nothing accepts a caller-supplied result.
+
+Bay checks the sender’s last signed observation in the journal prefix
+it reads. Both samples must be in that event, under the current approved
+lock. Prepare within 60 seconds (deadline rounded down to whole seconds).
+A newer plain observation for that Bay requires a new sample. Add `--defra`
+to `git-review` to require a matching private workspace projection as well;
+it does not publish the observation or give the recipient database access.
+
+Only the flag and ordinary exchange metadata cross the channel. Git
+counts, references, lock fingerprint, journal position and sample time
+stay private. The offer is historical once prepared: later edits or
+observations do not update it. Cancel rather than release an obsolete
+result. The channel TTL and approvals still apply. This isn't a live
+monitor, independent attestation, or authorization to publish work.
+
 ### Return a Trial verdict
 
 A stopped microVM sends a note to a Process Draft. To let the Draft report a check back without allowing a text reply, set both ceilings to `both` but leave the original note rows one-way. Before creating the Trial, add this separate row on the Process side. On the VM side use the Process UUID and `direction = "in"`. Review and activate both configurations.

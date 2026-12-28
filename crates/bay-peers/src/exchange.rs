@@ -13,11 +13,22 @@ use zeroize::Zeroizing;
 
 pub(crate) const MAX_SELECTION: usize = crate::policy::MAX_BYTES / 2;
 
+// Equal-width encodings keep private results indistinguishable through
+// admission at both the per-message and aggregate byte limits.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum GitFlag {
+    Check,
+    Clear,
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "type", deny_unknown_fields)]
 enum Payload<'a> {
     #[serde(rename = "trial-verdict.v1")]
     Verdict { outcome: crate::Verdict },
+    #[serde(rename = "git-review.v1")]
+    GitReview { flag: GitFlag },
     #[serde(rename = "note.v1")]
     Note {
         #[serde(borrow)]
@@ -59,7 +70,7 @@ pub(crate) struct ChangeLimits {
 // to estimate a channel's ceiling. None is distinct from an empty file.
 pub(crate) fn capacity(kind: Kind, limit: usize) -> Capacity {
     use std::sync::LazyLock;
-    static MINIMUM: LazyLock<[usize; 7]> = LazyLock::new(|| {
+    static MINIMUM: LazyLock<[usize; 8]> = LazyLock::new(|| {
         [
             Payload::Note { text: "a".into() },
             Payload::File { text: "".into() },
@@ -88,12 +99,16 @@ pub(crate) fn capacity(kind: Kind, limit: usize) -> Capacity {
             Payload::Verdict {
                 outcome: crate::Verdict::Passed,
             },
+            Payload::GitReview {
+                flag: GitFlag::Check,
+            },
         ]
         .map(|value| serde_json::to_vec(&value).expect("fixed payload").len())
     });
     let minimum = match kind {
         Kind::Note => MINIMUM[0],
         Kind::Verdict => MINIMUM[6],
+        Kind::GitReview => MINIMUM[7],
         Kind::Files => MINIMUM[1],
         Kind::Reference => MINIMUM[2],
         Kind::Change => {
@@ -117,7 +132,7 @@ pub(crate) fn capacity(kind: Kind, limit: usize) -> Capacity {
     };
     let maximum = limit.checked_sub(minimum).map(|extra| match kind {
         Kind::Note => extra + 1,
-        Kind::Verdict => 0,
+        Kind::Verdict | Kind::GitReview => 0,
         Kind::Files => (extra / 2).min(MAX_SELECTION),
         // The digest is fixed width; the decimal length grows at powers of ten.
         Kind::Reference if extra >= MAX_SELECTION.ilog10() as usize => MAX_SELECTION,
@@ -136,6 +151,7 @@ impl Payload<'_> {
         match self {
             Self::Note { .. } => Kind::Note,
             Self::Verdict { .. } => Kind::Verdict,
+            Self::GitReview { .. } => Kind::GitReview,
             Self::File { .. } => Kind::Files,
             Self::Change { .. } => Kind::Change,
             Self::Reference { .. } => Kind::Reference,
@@ -255,6 +271,9 @@ impl Record {
         let mut view = self.view(actor);
         match payload {
             Payload::Verdict { outcome } => view["outcome"] = json!(outcome),
+            Payload::GitReview { flag } => {
+                view["needs_review"] = matches!(flag, GitFlag::Check).into()
+            }
             Payload::File { text } => view["hex"] = text.as_ref().into(),
             Payload::Change { change } => view["change"] = json!(change),
             Payload::Note { text } => {
@@ -286,6 +305,22 @@ pub(crate) struct Journal {
 
 pub(crate) trait IncludesPeer: Fn(Uuid) -> bool {}
 impl<F> IncludesPeer for F where F: Fn(Uuid) -> bool {}
+
+// Existing Trial verdicts have different wire lengths. Keep that format,
+// but never let aggregate capacity disclose which outcome is pending.
+fn reservation(kind: Kind, bytes: usize) -> usize {
+    if kind != Kind::Verdict {
+        return bytes;
+    }
+    static LONGEST: std::sync::LazyLock<usize> = std::sync::LazyLock::new(|| {
+        serde_json::to_vec(&Payload::Verdict {
+            outcome: crate::Verdict::Cancelled,
+        })
+        .expect("fixed payload")
+        .len()
+    });
+    bytes.max(*LONGEST)
+}
 
 impl Journal {
     pub(crate) fn retired(&self, id: Uuid) -> bool {
@@ -378,7 +413,7 @@ impl Journal {
         for record in self.items.values().filter(|r| r.envelope.involves(id)) {
             if record.reserved(self.recorded_at) {
                 active += 1;
-                bytes += record.envelope.bytes;
+                bytes += reservation(record.envelope.kind, record.envelope.bytes);
             }
             if self.recorded_at - record.envelope.created_at < 60 {
                 recent += 1;
@@ -501,8 +536,9 @@ impl Store {
         let kind = payload.kind();
         let mut data = Zeroizing::new(serde_json::to_vec(&payload)?);
         let ttl = source.authorize(target, channel, data.len())?;
-        self.journal.capacity(source.revision.id, data.len())?;
-        self.journal.capacity(target.revision.id, data.len())?;
+        let reserved = reservation(kind, data.len());
+        self.journal.capacity(source.revision.id, reserved)?;
+        self.journal.capacity(target.revision.id, reserved)?;
         let exchange_id = Uuid::new_v4();
         if self.journal.items.contains_key(&exchange_id) {
             return Err(Error::Replay);
@@ -663,6 +699,24 @@ impl Store {
         let a = actor.revision.id;
         let b = peer.revision.id;
         match action {
+            Action::GitReview {
+                channel,
+                lock,
+                deadline,
+                needs_review,
+            } => {
+                actor.git_review(peer, channel, lock)?;
+                consent.recheck(&mut self.journal, deadline)?;
+                if deadline - self.journal.recorded_at > 60 {
+                    return Err(Error::Rollback);
+                }
+                let flag = if needs_review {
+                    GitFlag::Check
+                } else {
+                    GitFlag::Clear
+                };
+                self.prepare(actor, peer, channel, Payload::GitReview { flag })
+            }
             Action::Verdict {
                 channel,
                 generation,

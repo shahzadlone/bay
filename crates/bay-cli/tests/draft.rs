@@ -2257,6 +2257,102 @@ fn managed_session_round_trip_keeps_files_selection_and_key_custody_separate() {
 }
 
 #[test]
+fn git_signal_requires_same_event_and_reveals_only_a_historical_flag() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let a = ws.file_name().unwrap().to_str().unwrap();
+    let b = f.ok(&["enroll", "reviewer", "--empty", "--yes"]);
+    for (id, peer, dir) in [(a, b.as_str(), "out"), (b.as_str(), a, "in")] {
+        let path = f.root.join("workspaces").join(id).join("bay.toml");
+        fs::write(&path, format!("{}\n[peers]\ndirection='{dir}'\nlocal_only=true\n[[peers.channels]]\npeer='{peer}'\nchannel='check'\ndirection='{dir}'\ntype='git-review.v1'\nreview='each'\nmax_bytes=128\nttl_seconds=300\n",read(&path))).unwrap();
+        let review = f.ok(&["config", "refresh", "--id", id, "-n"]);
+        let plan = review
+            .split_once("Review ID: ")
+            .unwrap()
+            .1
+            .split_whitespace()
+            .next()
+            .unwrap();
+        f.ok(&["config", "refresh", "--id", id, "--confirm", plan]);
+    }
+    let offer = ["peer", "--id", a, "git-review", &b, "check"];
+    let observe = ["observe", "--git", "--policy"];
+    f.bad(&offer);
+    f.ok(&observe);
+    f.bad(&offer);
+    let project = ws.join("project");
+    let git = |args: &[&str]| {
+        assert!(
+            Command::new("/usr/bin/git")
+                .env_clear()
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .current_dir(&project)
+                .args(["-c", "user.name=Test", "-c", "user.email=t@example.invalid"])
+                .args(args)
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+    };
+    git(&["init", "-q", "--template=", "-b", "private-ref"]);
+    git(&["add", "."]);
+    git(&["commit", "--allow-empty", "-qm", "base"]);
+    f.ok(&["observe", "--git"]);
+    f.bad(&offer);
+    f.ok(&observe);
+    f.ok(&["observe"]);
+    f.bad(&offer);
+    f.ok(&observe);
+    f.bad(&[&offer[..], &["--defra"]].concat());
+    f.bad(&[&offer[..], &["false"]].concat());
+    assert_eq!(f.json(&offer)["needs_review"], true);
+    git(&["remote", "add", "origin", "https://example.org/private-url"]);
+    git(&["update-ref", "refs/remotes/origin/private-ref", "HEAD"]);
+    git(&["branch", "-u", "origin/private-ref"]);
+    f.ok(&observe);
+    f.ok(&["observe", "--id", &b]);
+    let sealed = f.json(&offer);
+    assert_eq!(sealed["needs_review"], false);
+    let id = sealed["exchange_id"].as_str().unwrap();
+    let receive = ["peer", "--id", &b, "receive", a, id];
+    f.bad(&receive);
+    fs::write(project.join("private-change"), "local").unwrap();
+    f.ok(&observe);
+    assert_eq!(f.json(&offer)["needs_review"], true);
+    f.ok(&[
+        "peer",
+        "--id",
+        a,
+        "release",
+        &b,
+        id,
+        "--confirm",
+        sealed["plan_id"].as_str().unwrap(),
+    ]);
+    let view = f.json(&receive);
+    assert_eq!(view["needs_review"], false);
+    for private in [
+        "private-",
+        "dirty_paths",
+        "lock_sha256",
+        "sequence",
+        "observed_at_ms",
+        "ahead",
+        "behind",
+        "escaped_text",
+    ] {
+        assert!(!view.to_string().contains(private));
+    }
+    f.ok(&[
+        &receive[..],
+        &["--confirm", view["plan_id"].as_str().unwrap()],
+    ]
+    .concat());
+    f.bad(&receive);
+}
+
+#[test]
 fn peer_file_uses_a_saved_selection_and_reversible_private_acceptance() {
     exercise_peer_file(false);
 }

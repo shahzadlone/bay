@@ -386,10 +386,15 @@ fn private_defra_scoped_projection() -> Result<()> {
             verify(root, &changed, Some(id)),
             Err(Error::Stale)
         ));
+        let signal = |project| crate::git_signal(root, &id.to_string(), 3, project);
+        assert!(matches!(signal(true), Err(Error::Stale)));
         let all = journal::read(root, true, None)?;
         assert_eq!(rebuild(root, &all, &preview(root, &all)?.plan_id)?, 1);
         assert_eq!(lookup(false)?, lookup(true)?);
         assert_eq!(historical(false)?, historical(true)?);
+        let verified = signal(true)?;
+        assert_eq!(verified, signal(false)?);
+        assert!(verified.2);
         let (next, position) = crate::query::projected_since(root, id, Some(token))?;
         assert_eq!(position, Some((PAGE + 2) as u64));
         fs::write("continuation", next)?;

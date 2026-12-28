@@ -678,6 +678,103 @@ fn private_pair_requires_real_vera_and_pinc() -> Result<()> {
 }
 
 #[test]
+fn historical_git_signal_binds_lock_type_deadline_and_quota() -> Result<()> {
+    let p = Pair::new();
+    let send = |lock, deadline, needs_review| {
+        p.act(
+            p.a,
+            Action::GitReview {
+                channel: "review",
+                lock,
+                deadline,
+                needs_review,
+            },
+            100,
+        )
+    };
+    let lock = || digest(&fs::read(p.ws(p.a).join("bay.lock")).unwrap());
+    let original = lock();
+    assert!(send(&original, 101, true).is_err());
+    let row =
+        |peer, dir, size| policy(peer, dir, dir, size, 60).replace("note.v1", "git-review.v1");
+    p.configure(p.a, 2, &row(p.b, "out", 128));
+    let current = lock();
+    assert!(send(&current, 101, true).is_err());
+    let limit = exchange::capacity(policy::Kind::GitReview, 128).minimum_encoded_bytes;
+    p.configure(p.b, 2, &row(p.a, "in", limit));
+    assert!(send(&original, 101, true).is_err());
+    assert!(p.note("true").is_err());
+    assert!(matches!(send(&current, 100, true), Err(Error::Replay)));
+    assert!(matches!(send(&current, 161, false), Err(Error::Rollback)));
+    assert_eq!(p.act(p.a, Action::List, 100)?, serde_json::json!([]));
+    let offer = send(&current, 101, true)?;
+    assert_eq!(offer["needs_review"], true);
+    assert_eq!(offer["bytes"], limit);
+    let clear = send(&current, 160, false)?;
+    assert_eq!(clear["needs_review"], false);
+    assert_eq!(clear["bytes"], limit);
+    Ok(())
+}
+
+#[test]
+fn private_git_outcomes_reserve_identical_receiver_capacity() -> Result<()> {
+    let max = policy::MAX_BYTES;
+    let limit = exchange::capacity(policy::Kind::GitReview, max).minimum_encoded_bytes;
+    let content = exchange::capacity(policy::Kind::Note, max)
+        .max_content_bytes
+        .unwrap();
+    for needs_review in [true, false] {
+        let p = Pair::new();
+        for (id, peer, dir) in [(p.a, p.b, "out"), (p.b, p.a, "in")] {
+            let mut rows = policy(peer, "both", dir, max, 300).replace("note.v1", "git-review.v1");
+            let reverse = policy(
+                peer,
+                "both",
+                if dir == "in" { "out" } else { "in" },
+                max,
+                300,
+            );
+            rows.push_str("\n[[peers.channels]]");
+            rows.push_str(
+                &reverse
+                    .split_once("[[peers.channels]]")
+                    .unwrap()
+                    .1
+                    .replace("\"review\"", "\"reply\""),
+            );
+            p.configure(id, 2, &rows);
+        }
+        let lock = digest(&fs::read(p.ws(p.a).join("bay.lock"))?);
+        p.act(
+            p.a,
+            Action::GitReview {
+                channel: "review",
+                lock: &lock,
+                deadline: 160,
+                needs_review,
+            },
+            100,
+        )?;
+        let reply = |n| {
+            p.act(
+                p.b,
+                Action::Note {
+                    channel: "reply",
+                    text: zeroize::Zeroizing::new("x".repeat(n)),
+                },
+                100,
+            )
+        };
+        for _ in 0..3 {
+            reply(content)?;
+        }
+        assert!(matches!(reply(content - limit + 1), Err(Error::Quota)));
+        reply(content - limit)?;
+    }
+    Ok(())
+}
+
+#[test]
 fn verdict_requires_matched_typed_consent_and_exact_encoded_budget() -> Result<()> {
     let pair = Pair::new();
     let send = |generation, outcome| {

@@ -700,6 +700,7 @@ pub(crate) enum Lookup<'a> {
     Profile(&'a str, Option<u64>),
     Identity(u64),
     Policy(u64),
+    GitSignal(u64),
     Receipt(&'a str),
     Point(&'a str, &'a str),
     Staged(&'a str),
@@ -772,6 +773,7 @@ pub(crate) fn replay(
     };
     let mut predecessor = None;
     let mut previous_ms = 0;
+    let mut superseded = false;
     for sequence in 1..=cursor {
         let (record, digest) = verified(&path, sequence, &key)?;
         if record.observation.predecessor != predecessor {
@@ -889,7 +891,10 @@ pub(crate) fn replay(
                 return Err(Error::IdentityConflict);
             }
         }
-        if let Some(Lookup::Policy(generation)) = lookup {
+        if let Some(Lookup::Policy(generation) | Lookup::GitSignal(generation)) = lookup {
+            // Keep the previous matching policy for conflict detection, but
+            // never fall back to it for disclosure after a newer observation.
+            superseded = matches!(lookup, Some(Lookup::GitSignal(_)));
             let Some(found) = record
                 .observation
                 .policy
@@ -905,6 +910,7 @@ pub(crate) fn replay(
             {
                 return Err(Error::PolicyConflict);
             }
+            superseded = false;
         }
         if let Some(Lookup::Staged(exchange)) = lookup {
             if record.observation.staged.as_deref() != Some(exchange) {
@@ -958,6 +964,9 @@ pub(crate) fn replay(
         {
             snapshot.latest.insert(workspace, record.observation);
         }
+    }
+    if superseded {
+        return Err(Error::GitSignal);
     }
     Ok(snapshot)
 }

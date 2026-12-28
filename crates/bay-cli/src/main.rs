@@ -183,6 +183,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay peer unpause [--id ID]                  only with approved direction none and no channels
   bay peer note|release|receive|cancel|reject
   bay peer verdict PEER_UUID CHANNEL TRIAL_UUID OPERATION_UUID   review a Trial exit without logs
+  bay peer git-review PEER_UUID CHANNEL [--defra]   offer a historical Git review flag
   bay peer list PEER_UUID [--pending | --exchange EXCHANGE_ID]   inspect visible local decisions
   bay peer pending [--id ID]                  reviews across enabled local peers, plus gaps
   bay peer file PEER_UUID CHANNEL CHECKPOINT   review one approved saved file
@@ -806,6 +807,32 @@ fn dispatch(root: &Path, mut args: Vec<String>, bare: bool) -> Result<()> {
             };
             let result = bay_peers::accept(root, &ws, rest, policy, peer_gate)?;
             actions::peer_file_result(&cfg, result)
+        }
+        "peer" if rest.first().is_some_and(|v| v == "git-review") => {
+            let [_, peer, channel, flags @ ..] = rest else {
+                return Err(Error::Refused(
+                    "peer git-review PEER_UUID CHANNEL [--defra]".into(),
+                ));
+            };
+            require!(
+                flags.is_empty() || flags == ["--defra"],
+                "expected only optional --defra"
+            );
+            let (lock, deadline, needs_review) = bay_catalog::git_signal(
+                root,
+                &cfg.id.to_string(),
+                cfg.generation,
+                !flags.is_empty(),
+            )?;
+            Ok(bay_peers::git_review(
+                root,
+                &ws,
+                peer,
+                channel,
+                &lock,
+                deadline,
+                needs_review,
+            )?)
         }
         "peer" if rest.first().is_some_and(|v| v == "verdict") => {
             trial::verdict(root, &ws, &cfg, &rest[1..])

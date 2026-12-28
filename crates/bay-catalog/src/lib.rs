@@ -176,6 +176,10 @@ pub enum Error {
         "no signed observation for this workspace and policy generation; inspect the original host"
     )]
     PolicyMissing,
+    #[error(
+        "expected a Git repository and current policy together in the latest observation; run bay observe --git --policy"
+    )]
+    GitSignal,
     #[error("no signed peer identity for this workspace and generation")]
     IdentityMissing,
     #[error(
@@ -313,7 +317,7 @@ pub use journal::{
     Barrier, Export, Git, PeerIdentity, Policy, ProfileHead, ProfileRevision, Profiles,
     ReceiptSource, Recovery, Samples, Tracking, VerifiedPoint, VerifiedReceipt,
 };
-pub use query::{Counts, Coverage, coverage};
+pub use query::{Counts, Coverage, coverage, git_signal};
 
 /// Explicitly record a host observation. `dirty` counts paths changed from the
 /// reconciliation base (not Git status); pass `None` for unavailable evidence.

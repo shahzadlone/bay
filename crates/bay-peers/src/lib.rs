@@ -54,7 +54,7 @@ pub enum Error {
     #[error("expected a canonical exchange UUID")]
     ExchangeId,
     #[error(
-        "invalid peer policy; expected reviewed note.v1, trial-verdict.v1, files.v1, change-set.v1, checkpoint-ref.v1 or pinned automatic status.v1"
+        "invalid peer policy; expected reviewed note.v1, trial-verdict.v1, git-review.v1, files.v1, change-set.v1, checkpoint-ref.v1 or pinned automatic status.v1"
     )]
     Policy,
     #[error("workspace approval is missing, stale or belongs to another owner")]
@@ -213,7 +213,44 @@ pub fn trial_verdict(
     )
 }
 
+/// Host-only historical signal. The lock and age check stay local.
+pub fn git_review(
+    root: &Path,
+    ws: &Path,
+    peer: &str,
+    channel: &str,
+    lock: &str,
+    deadline: u64,
+    needs_review: bool,
+) -> Result<()> {
+    let peer = uuid(peer)?;
+    let host = Host::lock(root, ws, peer)?;
+    let actor = host.actor.0;
+    let result = host.execute(
+        Action::GitReview {
+            channel,
+            lock,
+            deadline,
+            needs_review,
+        },
+        now,
+    )?;
+    deliver(
+        actor,
+        peer,
+        Some("private offer, not released"),
+        &result,
+        false,
+    )
+}
+
 enum Action<'a> {
+    GitReview {
+        channel: &'a str,
+        lock: &'a str,
+        deadline: u64,
+        needs_review: bool,
+    },
     Verdict {
         channel: &'a str,
         generation: u64,
@@ -367,6 +404,9 @@ impl<'a> Host<'a> {
             let actor = actor?;
             let peer = peer?;
             match &action {
+                Action::GitReview { channel, lock, .. } => {
+                    actor.git_review(&peer, channel, lock)?
+                }
                 Action::Verdict {
                     channel,
                     generation,

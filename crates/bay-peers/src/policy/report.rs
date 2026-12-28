@@ -196,6 +196,7 @@ impl fmt::Display for Channels {
             let kind = match row.kind {
                 Kind::Note => "note.v1",
                 Kind::Verdict => "trial-verdict.v1",
+                Kind::GitReview => "git-review.v1",
                 Kind::Files => "files.v1",
                 Kind::Reference => "checkpoint-ref.v1",
                 Kind::Change => "change-set.v1",
@@ -279,6 +280,9 @@ impl fmt::Display for Channels {
                             }
                             Kind::Verdict => {
                                 writeln!(f, "Trial exit verdict only; no text or files")
+                            }
+                            Kind::GitReview => {
+                                writeln!(f, "Historical Git review flag only; no counts or refs")
                             }
                             Kind::Files => writeln!(f, "Saved file: up to {size} bytes"),
                             Kind::Reference => {
