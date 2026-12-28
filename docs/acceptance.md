@@ -6,6 +6,13 @@
 
 ## Development checks outside the frozen kit
 
+**X1 · Peer approval impact (Partial).** Linux debug `394631ee04a0…`.
+Both sides saw the same warning with an unreleased note. Rename,
+retention and settings previews left the journal byte-identical.
+The dashboard PTY cancelled both changes without exposing the exchange
+ID or body. Same-name rename reported no impact. Nine targeted CLI
+cases, Clippy and Dylint passed. Local synthetic registries only.
+
 **W5 · Retained savings (Partial).** Linux debug `353bdfb878c8…`.
 Six history tests, five CLI cases and a storage adapter check passed.
 Storage PTYs distinguished 13 repeated bytes across a paired Beginning

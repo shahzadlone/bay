@@ -829,7 +829,8 @@ fn rename(root: &Path, ws: &Path, cfg: &Config, name: &str, options: &[String]) 
     match options {
         [flag] if flag == "-n" || flag == "--dry-run" => {
             return Ok(Reply::Report(serde_json::json!({
-                "plan_id":plan,"transition":receipt,"changed":changed,"requires_fresh_routes":changed
+                "plan_id":plan,"transition":receipt,"changed":changed,"requires_fresh_routes":changed,
+                "peer_impact":if changed {cfg.peer_impact()} else {None}
             })));
         }
         [] => (),
@@ -842,6 +843,9 @@ fn rename(root: &Path, ws: &Path, cfg: &Config, name: &str, options: &[String]) 
     }
     if !changed {
         return Ok(Reply::Silent);
+    }
+    if let Some(impact) = cfg.peer_impact() {
+        eprintln!("{impact}");
     }
     if crate::operator::settings_signer(root, cfg.id)?.is_some() {
         eprintln!(
@@ -943,7 +947,7 @@ pub(crate) fn change_workspace(
     match options {
         [] | [_] if options.is_empty() || matches!(options[0].as_str(), "-n" | "--dry-run") => {
             return Ok(Reply::Report(serde_json::json!({
-                "plan_id":plan,"transition":receipt,"requires_fresh_routes":true
+                "plan_id":plan,"transition":receipt,"requires_fresh_routes":true,"peer_impact":cfg.peer_impact()
             })));
         }
         [flag, value] if flag == "--confirm" && value == &plan => (),

@@ -47,6 +47,7 @@ pub(crate) struct Review {
     pub id: String,
     pub signer: Option<String>,
     pub losses: bay_history::CountReview,
+    peer_impact: Option<&'static str>,
     intent: Intent,
     lock: String,
 }
@@ -54,7 +55,7 @@ pub(crate) struct Review {
 impl Review {
     pub fn report(&self) -> Value {
         json!({"plan_id":self.id,"transition":self.intent.receipt,"requires_fresh_routes":true,
-            "operator_sha256":self.signer,"next_save":self.losses.impact,
+            "operator_sha256":self.signer,"next_save":self.losses.impact,"peer_impact":self.peer_impact,
             "retiring_charge_bytes":self.losses.retiring_charge_bytes,
             "retained_by_undo_bytes":self.losses.retained_by_undo_bytes,
             "effect":"Workspace override. Nothing expires now. Next ordinary save applies the count, excluding protected and pinned points. A byte budget may expire more."})
@@ -114,6 +115,7 @@ pub(crate) fn review(ws: &Path, cfg: &Config, amount: &str) -> Result<Review> {
         ),
     )?;
     Ok(Review {
+        peer_impact: cfg.peer_impact(),
         id,
         signer,
         losses,

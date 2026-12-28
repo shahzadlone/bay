@@ -1489,7 +1489,7 @@ fn review_updates(root: &Path, row: &Value) -> Result<bool> {
     Ok(crate::workspace::offer(root, &ws, &cfg)?.is_some())
 }
 
-fn rename_prompt(root: &Path, row: &Value) -> Result<Option<String>> {
+fn rename_prompt(root: &Path, row: &Value) -> Result<Option<(String, &'static str)>> {
     require!(
         row["phase"] == "stopped",
         "Stop the workspace before renaming"
@@ -1507,7 +1507,8 @@ fn rename_prompt(root: &Path, row: &Value) -> Result<Option<String>> {
     cfg.name = next;
     cfg.validate()?;
     crate::workspace::unique(root, &cfg.name, Some(cfg.id))?;
-    Ok(Some(cfg.name))
+    let impact = cfg.peer_impact().unwrap_or_default();
+    Ok(Some((cfg.name, impact)))
 }
 
 fn countdown_effect(root: &Path, row: &Value) -> Result<(String, String)> {
@@ -1775,6 +1776,7 @@ fn choose(
             selection.filter(items);
             continue;
         }
+        effect.clear();
         let rust = selected.is_some_and(|row| row["version"] == 2);
         selection.label = None;
         selection.preset = None;
@@ -1944,7 +1946,8 @@ fn choose(
                 continue;
             }
             KeyCode::Char('N') if rust => match rename_prompt(root, selected.unwrap()) {
-                Ok(Some(name)) => {
+                Ok(Some((name, impact))) => {
+                    effect.push_str(impact);
                     selection.label = Some(name);
                     pending = Some("rename");
                 }
@@ -1977,7 +1980,6 @@ fn choose(
             KeyCode::Char('b') if rust => return Ok("absorb"),
             _ => (),
         }
-        effect.clear();
         clients = false;
         selection.save_review = None;
         selection.terminal_review = None;

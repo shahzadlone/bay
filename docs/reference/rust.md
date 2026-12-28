@@ -6134,6 +6134,16 @@ Create the offer under the original parent policy before Trial expiry (rounded d
 
 ### Inspect or cancel local offers
 
+**Before changing settings:** pending offers and device status are
+bound to the approved generation, not just the Bay UUID. Even changing
+the rolling checkpoint count, adopting a profile or renaming a Bay
+can invalidate offers, requests, cached answers and status receipts.
+Finish important exchanges first. A same-name rename does not advance
+the generation. Look for `peer_impact` in rename, retention, remap and
+exchange setting previews. The warning describes the active peer policy,
+not whether another person has an offer for you. It does not inspect
+the journal, contact a device or recall anything already delivered.
+
 ```sh
 bay peer --id "$receiver" pending
 bay peer --id "$sender" list "$receiver"

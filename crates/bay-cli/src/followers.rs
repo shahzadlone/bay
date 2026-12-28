@@ -80,6 +80,9 @@ fn eligible(
             cfg.id,
             files.join(", ")
         )?;
+        if let Some(impact) = cfg.peer_impact() {
+            writeln!(report, "{impact}")?;
+        }
         if next.network.mode != "off" {
             writeln!(
                 report,

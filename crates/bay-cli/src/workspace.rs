@@ -1221,6 +1221,9 @@ pub(crate) fn preview(
         )?;
     }
     let hash = settings_review(ws, cfg, &next, Some(&mut report))?;
+    if let Some(impact) = cfg.peer_impact() {
+        writeln!(report, "{impact}")?;
+    }
     if cfg.network.mode != "off" || next.network.mode != "off" {
         writeln!(
             report,

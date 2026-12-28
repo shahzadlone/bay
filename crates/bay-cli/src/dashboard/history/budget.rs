@@ -114,6 +114,9 @@ pub(super) fn retention(root: &Path, row: &Value, ws: &Path) -> Result<bool> {
             impact.expiring.len()
         ),
     ];
+    if let Some(impact) = cfg.peer_impact() {
+        lines.push(impact.into());
+    }
     if let Some(bytes) = impact.byte_budget {
         lines.push(format!("The {bytes}-byte budget may expire more."));
     }

@@ -2053,6 +2053,33 @@ ttl_seconds = 120
     def journal():
         return {f: f.read_bytes() for f in (root / 'peers').rglob('*') if f.is_file()}
 
+    # A generation change can invalidate offers. The warning is based
+    # only on policy, not the existence of this private offer.
+    before_impact = journal()
+    for actor in (a, b):
+        warning = b'pending peer offers'
+        for args in [('rename', 'new-name'), ('checkpoint', 'retain', '1')]:
+            preview = run(*args, '--id', actor, '-n')
+            assert warning in json.loads(preview)['peer_impact'].encode()
+            assert secret not in preview and token not in preview
+        assert warning in run('config', 'refresh', '--id', actor, '-n')
+    assert json.loads(run('rename', 'send', '--id', a, '-n'))['peer_impact'] is None
+    ui = Console(bay, base, env, '--id', b, size=(110, 26))
+    try:
+        ui.step(None, QUIT)
+        ui.step(b'N', b'New name')
+        frame = ui.step(b'new-name\r', b'Confirm rename', warning)
+        assert token not in frame and secret not in frame
+        ui.step(ESC, QUIT)
+        ui.step(b'h', b'BAY / History')
+        ui.step(b'T', b'Keep newest N or all')
+        frame = ui.step(b'1\r', b'Y confirm retention', warning)
+        assert token not in frame and secret not in frame
+        ui.step(ESC, b'Cancelled')
+    finally:
+        ui.abort()
+    assert journal() == before_impact
+
     def confirm(ui, key=b'O'):
         frame = ui.step(key, b'BAY / Peer check', b'Y confirm peer check')
         disclosure = b' '.join(frame.split())

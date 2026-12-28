@@ -551,6 +551,9 @@ fn settings(root: &Path, row: &Value) -> Result<String> {
             .is_some_and(|routes| !routes.is_empty());
         writeln!(out, "{}", crate::config::adoption_notice(required)).unwrap();
     }
+    if let Some(impact) = cfg.peer_impact().filter(|_| pending == Some(true)) {
+        writeln!(out, "{impact}").unwrap();
+    }
     named_changes(&mut out, &report);
     if let Some(limit) = report["candidate"]["checkpoints"]["retain"]
         .as_u64()

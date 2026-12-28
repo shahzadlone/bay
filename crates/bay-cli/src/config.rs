@@ -597,6 +597,16 @@ impl Config {
     }
 }
 
+impl Config {
+    // A review must not open the peer journal: even the presence of a
+    // pending incoming offer can reveal an unreleased sender decision.
+    pub(crate) fn peer_impact(&self) -> Option<&'static str> {
+        (!self.peers.disabled()).then_some(
+            "New generation: pending peer offers and device status requests, answers and receipts become invalid. Delivered data cannot be recalled."
+        )
+    }
+}
+
 // Every adoption writes a new lock generation, even for data-only follower
 // updates. The broker will not transfer an old binding to that generation.
 pub(crate) fn adoption_notice(required: bool) -> &'static str {
