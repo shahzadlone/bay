@@ -4373,6 +4373,27 @@ For a trusted host display launch `bay adapter history UUID`, require `checkpoin
 
 A sample expires after two seconds on the host boot clock. `capacity` means the history lock was busy; retry later. `setup_failed` means the timeline could not be read safely, including when recovery is pending. Neither means empty history. The reader never repairs history or verifies file payloads. Reconnect after `stale`. No start, file inspection or restore authority travels over this pipe.
 
+### Checkpoint storage for a host display
+
+For a stopped Bay, launch `bay adapter history UUID --storage`, require
+`checkpoint_storage_v1` and call `client.history_storage(&owner, uuid,
+generation)`. The `history_storage` action takes those fields and empty
+input. It reports logical bytes, allocated history blocks in bytes, the
+retention charge and budget, the protected and pinned minimum, rolling-only
+and Undo-only bytes and pending cleanup. It omits free space, inode counts,
+names, checkpoint IDs and conversation coverage. Neither the usual history
+pipe nor the retention pipe grants this capability.
+
+Request on demand: scanning retained manifests and object sizes can be
+expensive. Discard samples after two seconds. `capacity` means the workspace
+or history lock was busy. A pending capture, Restore or unavailable store
+can return `setup_failed`. If measured charges exceed the committed budget,
+both the adapter and `bay checkpoint usage` refuse to report hypothetical
+evictions as current usage. Verify the retained data before changing the
+budget. Treat failure or timeout as unknown. Reconnect
+after `stale`. The observation does not start, repair or verify the Bay.
+Rolling-only bytes are not guaranteed savings.
+
 ### Will the next checkpoint retire a conversation?
 
 Start `bay adapter history UUID --retention` for a trusted host display.

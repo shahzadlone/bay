@@ -45,6 +45,7 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
                 ("trials", [flag]) if flag == "--recovery" => api::trials::RECOVERY,
                 ("history", []) => api::history::FEATURE,
                 ("history", [flag]) if flag == "--retention" => api::history::RETENTION,
+                ("history", [flag]) if flag == "--storage" => api::history::STORAGE,
                 ("wip", []) => api::wip::FEATURE,
                 ("requirements", []) => api::requirements::FEATURE,
                 ("deadlines", []) => api::deadlines::FEATURE,
@@ -79,7 +80,7 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
         }
         _ => {
             return Err(crate::Error::Refused(
-                "expected adapter, adapter group UUID --revision N, adapter resources UUID, adapter traffic UUID, adapter terminals UUID, adapter trials UUID, adapter history UUID [--retention], adapter wip UUID, adapter requirements UUID, adapter deadlines UUID, adapter status UUID [--git], adapter transfer or adapter advance"
+                "expected adapter, adapter group UUID --revision N, adapter resources UUID, adapter traffic UUID, adapter terminals UUID, adapter trials UUID, adapter history UUID [--retention|--storage], adapter wip UUID, adapter requirements UUID, adapter deadlines UUID, adapter status UUID [--git], adapter transfer or adapter advance"
                     .into(),
             ));
         }
@@ -214,6 +215,14 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
                     },
                 )
                 | (
+                    api::history::STORAGE,
+                    Action::HistoryStorage {
+                        owner,
+                        workspace,
+                        generation,
+                    },
+                )
+                | (
                     api::history::RETENTION,
                     Action::Retention {
                         owner,
@@ -283,6 +292,7 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
                                     | api::trials::RECOVERY
                                     | api::history::FEATURE
                                     | api::history::RETENTION
+                                    | api::history::STORAGE
                                     | api::wip::FEATURE
                                     | api::requirements::FEATURE
                                     | api::deadlines::FEATURE
@@ -333,6 +343,12 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
                                         monotonic_ms: started.unwrap(),
                                         shelf,
                                     })?)
+                                }
+                                api::history::STORAGE => {
+                                    match history_storage(ws, cfg, started.unwrap()) {
+                                        Ok(value) => Some(serde_json::to_vec(&value)?),
+                                        Err(state) => break 'sample state,
+                                    }
                                 }
                                 api::history::RETENTION => {
                                     let next = match bay_history::try_next_save(
@@ -490,6 +506,32 @@ fn history_error(err: bay_history::Error) -> State {
         bay_history::Error::Filesystem(rustix::io::Errno::AGAIN) => State::Capacity,
         _ => State::SetupFailed,
     }
+}
+
+fn history_storage(
+    ws: &Path,
+    cfg: &Config,
+    monotonic_ms: u64,
+) -> std::result::Result<api::history::Storage, State> {
+    let _guard = runtime::history_reader(ws).map_err(|err| match err {
+        crate::Error::Busy(_) => State::Capacity,
+        _ => State::SetupFailed,
+    })?;
+    let usage = bay_history::try_usage(ws).map_err(history_error)?;
+    let detail = usage.storage.ok_or(State::SetupFailed)?;
+    Ok(api::history::Storage {
+        workspace: cfg.id,
+        generation: cfg.generation,
+        monotonic_ms,
+        logical_bytes: usage.logical_bytes,
+        allocated_bytes: detail.allocated_bytes,
+        charged_bytes: usage.charged_bytes,
+        max_storage: usage.max_storage,
+        protected_and_pinned_bytes: detail.protected_and_pinned_bytes,
+        rolling_only_bytes: detail.rolling_only_bytes,
+        undo_only_bytes: detail.undo_only_bytes,
+        cleanup_pending: detail.cleanup_pending,
+    })
 }
 
 fn recent(
@@ -862,6 +904,7 @@ fn dispatch(root: &Path, action: Action, input: &[u8], response: &mut Response) 
         | Action::Trials { .. }
         | Action::History { .. }
         | Action::Retention { .. }
+        | Action::HistoryStorage { .. }
         | Action::Wip { .. }
         | Action::Requirements { .. }
         | Action::Deadlines { .. }

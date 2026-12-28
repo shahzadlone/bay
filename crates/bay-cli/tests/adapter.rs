@@ -609,6 +609,105 @@ fn wip_observer_does_not_grant_git_access_or_hide_missing_evidence() {
 }
 
 #[test]
+fn history_storage_reports_stopped_costs_without_authority_or_host_capacity() {
+    use bay_execution::history::{RETENTION, STORAGE};
+    let host = Host::new();
+    let target = host.connect().inspect(host.id);
+    let id = host.id.to_string();
+    let ws = host.workspace();
+    let mut pipe = host.pipe(&["history", &id, "--storage"], STORAGE);
+    let request = || Action::HistoryStorage {
+        owner: target.owner.clone(),
+        workspace: host.id,
+        generation: target.generation,
+    };
+    let read = |pipe: &mut Pipe| {
+        pipe.client
+            .history_storage(&target.owner, host.id, target.generation)
+            .unwrap()
+    };
+    let initial = read(&mut pipe);
+    assert_eq!(initial.protected_and_pinned_bytes, initial.charged_bytes);
+    assert_eq!(initial.max_storage, None);
+    fs::write(ws.join("project/PRIVATE"), b"PRIVATE data").unwrap();
+    let point = host.cli(&["checkpoint", "--label", "PRIVATE", "--id", &id]);
+    let budget = bay_history::review_budget(&ws, Some(64 << 20)).unwrap();
+    bay_history::set_budget(&ws, &budget).unwrap();
+    let sample = read(&mut pipe);
+    let usage = bay_history::usage(&ws).unwrap();
+    assert_eq!(sample.charged_bytes, usage.charged_bytes);
+    assert_eq!(sample.max_storage, Some(64 << 20));
+    assert_eq!(sample.logical_bytes, 12);
+    assert_eq!(
+        sample.rolling_only_bytes,
+        sample.charged_bytes - initial.charged_bytes
+    );
+    assert_eq!(
+        sample.allocated_bytes,
+        usage.storage.unwrap().allocated_bytes
+    );
+    let raw = String::from_utf8(pipe.call(request(), &[]).1).unwrap();
+    for hidden in [
+        "PRIVATE",
+        &point,
+        "available",
+        "inodes",
+        "session",
+        "plan_id",
+    ] {
+        assert!(!raw.contains(hidden), "{raw}");
+    }
+    assert_eq!(pipe.call(request(), b"x").0.state, State::PolicyDenied);
+    assert_eq!(
+        pipe.call(Action::Inspect { workspace: host.id }, &[])
+            .0
+            .state,
+        State::PolicyDenied
+    );
+    assert_eq!(
+        host.connect().call(request(), &[]).0.state,
+        State::Unsupported
+    );
+    let mut other = host.pipe(&["history", &id, "--retention"], RETENTION);
+    assert_eq!(other.call(request(), &[]).0.state, State::PolicyDenied);
+    // Simulate a damaged rolling object whose size alone puts this store
+    // over budget. A preview would retire it, but it is still present.
+    let object = fs::read_dir(ws.join("history/objects"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    use std::os::unix::fs::PermissionsExt;
+    let original = fs::metadata(&object).unwrap().permissions();
+    fs::set_permissions(&object, fs::Permissions::from_mode(0o600)).unwrap();
+    let file = fs::OpenOptions::new().write(true).open(object).unwrap();
+    file.set_permissions(original).unwrap();
+    let size = file.metadata().unwrap().len();
+    file.set_len(64 << 20).unwrap();
+    assert!(bay_history::usage(&ws).is_err());
+    let (failed, data, errors) = pipe.call(request(), &[]);
+    assert_eq!(failed.state, State::SetupFailed);
+    assert!(data.is_empty() && errors.is_empty());
+    file.set_len(size).unwrap();
+    assert_eq!(read(&mut pipe).charged_bytes, sample.charged_bytes);
+    for dir in [&ws, &ws.join("history")] {
+        let lock = fs::File::open(dir).unwrap();
+        rustix::fs::flock(&lock, rustix::fs::FlockOperation::NonBlockingLockExclusive).unwrap();
+        assert_eq!(pipe.call(request(), &[]).0.state, State::Capacity);
+    }
+    let marker = ws.join("history/capture");
+    fs::write(&marker, "pending").unwrap();
+    let (result, out, err) = pipe.call(request(), &[]);
+    assert_eq!(result.state, State::SetupFailed);
+    assert!(out.is_empty() && err.is_empty() && marker.exists());
+    fs::remove_file(marker).unwrap();
+    assert_eq!(read(&mut pipe).charged_bytes, sample.charged_bytes);
+    host.cli(&["rename", "newname", "--id", &id]);
+    assert_eq!(pipe.call(request(), &[]).0.state, State::Stale);
+}
+
+#[test]
 fn retention_observer_counts_only_eligible_saves_without_revealing_selectors() {
     use bay_execution::history::{FEATURE, RETENTION};
     let host = Host::new();

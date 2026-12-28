@@ -6,6 +6,16 @@
 
 ## Development checks outside the frozen kit
 
+**W5/W7 · Stopped history storage observer (Partial).** Debug host
+`22cfe91e9784…`. A separate host pipe reported protected and rolling
+charges and measured allocation without labels, selectors or host free
+space. Damaged object sizes above the saved budget returned no sample
+instead of projecting eviction. Covered lock contention, interrupted
+capture, rename, unrelated capabilities, missing vs null budget and
+expired readings. Focused lifecycle, Draft, encrypted turn reuse, typed
+history, adapter, Clippy and code-shape checks passed. Not a content
+verification or a scan-latency bound.
+
 **W4/W5 · Unrecorded exits (Partial).** Debug host `4cb15e9c918c…`.
 With Stop-on-empty enabled, a missing claim prevented recording a real
 command exit. A subsequent successful manual save kept the warning and

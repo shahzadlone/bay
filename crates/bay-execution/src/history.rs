@@ -6,6 +6,46 @@ use uuid::Uuid;
 
 pub const FEATURE: &str = "checkpoint_history_v1";
 pub const RETENTION: &str = "checkpoint_retention_v1";
+pub const STORAGE: &str = "checkpoint_storage_v1";
+
+/// Stopped history only. Does not disclose host filesystem capacity or
+/// checkpoint identifiers. Rolling bytes are not a free-space forecast.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Storage {
+    pub workspace: Uuid,
+    pub generation: u64,
+    pub monotonic_ms: u64,
+    pub logical_bytes: u64,
+    pub allocated_bytes: u64,
+    pub charged_bytes: u64,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    pub max_storage: Option<u64>,
+    pub protected_and_pinned_bytes: u64,
+    pub rolling_only_bytes: u64,
+    pub undo_only_bytes: u64,
+    pub cleanup_pending: bool,
+}
+
+impl Storage {
+    pub fn valid_for(&self, workspace: Uuid, generation: u64, now_ms: u64) -> bool {
+        !workspace.is_nil()
+            && self.workspace == workspace
+            && generation > 0
+            && self.generation == generation
+            && self.protected_and_pinned_bytes > 0
+            && self
+                .charged_bytes
+                .checked_sub(self.protected_and_pinned_bytes)
+                .is_some_and(|rest| self.rolling_only_bytes <= rest)
+            && self
+                .max_storage
+                .is_none_or(|limit| self.charged_bytes <= limit)
+            && now_ms
+                .checked_sub(self.monotonic_ms)
+                .is_some_and(|age| age < crate::status::MAX_AGE_MS)
+    }
+}
 
 /// Count-based losses on one more rolling save. No checkpoint selectors,
 /// exact storage budget, conversation identifiers or authority to write.
@@ -102,6 +142,28 @@ where
     R: std::io::Read,
     W: std::io::Write,
 {
+    pub fn history_storage(
+        &mut self,
+        owner: &str,
+        workspace: Uuid,
+        generation: u64,
+    ) -> Result<Storage> {
+        let value: Storage = self.observation(
+            STORAGE,
+            owner,
+            Action::HistoryStorage {
+                owner: owner.into(),
+                workspace,
+                generation,
+            },
+            Error::History,
+        )?;
+        if !value.valid_for(workspace, generation, resources::now_ms()) {
+            return Err(Error::Frame);
+        }
+        Ok(value)
+    }
+
     pub fn retention(
         &mut self,
         owner: &str,
@@ -150,6 +212,46 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn storage_rejects_expired_cross_workspace_and_impossible_charges() {
+        let id = Uuid::new_v4();
+        let mut value = Storage {
+            workspace: id,
+            generation: 4,
+            monotonic_ms: 5,
+            logical_bytes: 0,
+            allocated_bytes: 4096,
+            charged_bytes: 900,
+            max_storage: Some(900),
+            protected_and_pinned_bytes: 800,
+            rolling_only_bytes: 100,
+            undo_only_bytes: 5000,
+            cleanup_pending: false,
+        };
+        assert!(value.valid_for(id, 4, 5));
+        assert!(!value.valid_for(Uuid::new_v4(), 4, 5));
+        assert!(!value.valid_for(id, 5, 5));
+        assert!(!value.valid_for(id, 4, 4));
+        assert!(!value.valid_for(id, 4, 5 + crate::status::MAX_AGE_MS));
+        value.max_storage = Some(899);
+        assert!(!value.valid_for(id, 4, 5));
+        value.max_storage = None;
+        let mut frame = serde_json::to_value(&value).unwrap();
+        assert!(
+            serde_json::from_value::<Storage>(frame.clone())
+                .unwrap()
+                .max_storage
+                .is_none()
+        );
+        frame.as_object_mut().unwrap().remove("max_storage");
+        assert!(serde_json::from_value::<Storage>(frame).is_err());
+        value.rolling_only_bytes = u64::MAX;
+        assert!(!value.valid_for(id, 4, 5));
+        value.rolling_only_bytes = 0;
+        value.protected_and_pinned_bytes = 901;
+        assert!(!value.valid_for(id, 4, 5));
+    }
+
     #[test]
     fn expiry_requires_a_fresh_bound_sample_and_consistent_counts() {
         let id = Uuid::new_v4();

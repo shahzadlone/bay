@@ -148,6 +148,17 @@ impl Store {
                 },
             );
         }
+        if inventory {
+            // Never present a simulated eviction as the current allocation.
+            check(
+                usage
+                    .max_storage
+                    .is_none_or(|limit| usage.charged_bytes <= limit),
+                "stored history exceeds its committed budget; verify checkpoint data",
+            )?;
+            usage.storage = Some(self.storage(refs, charges, space.available_inodes)?);
+            return Ok(usage);
+        }
         // A count preview releases exactly the selected prefix, regardless
         // of the budget. The next save's new objects are not yet known.
         if count.is_some() || usage.max_storage.is_some() {
@@ -194,9 +205,7 @@ impl Store {
                 });
             }
         }
-        if inventory {
-            usage.storage = Some(self.storage(refs, charges, space.available_inodes)?);
-        } else if newest.is_none() && !usage.expiring.is_empty() {
+        if newest.is_none() && !usage.expiring.is_empty() {
             usage.retained_by_undo_bytes = Some(self.undo_overlap(refs)?);
         }
         Ok(usage)
