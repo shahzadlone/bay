@@ -41,6 +41,10 @@ pub(crate) enum Kind {
     Verdict,
     #[serde(rename = "git-review.v1")]
     GitReview,
+    #[serde(rename = "recovery-review.v1")]
+    RecoveryReview,
+    #[serde(rename = "profile-review.v1")]
+    ProfileReview,
     #[serde(rename = "files.v1")]
     Files,
     #[serde(rename = "checkpoint-ref.v1")]
@@ -175,9 +179,14 @@ impl Peers {
                     .is_some_and(|t| !t.valid() || row.kind != Kind::Note)
                 || !match (&row.kind, &row.review, &row.peer_key) {
                     (Kind::Note, Review::Each, None) => row.direct.is_none(),
-                    (Kind::Verdict | Kind::GitReview, Review::Each, None) => {
-                        row.bridge.is_none() && row.direct.is_none()
-                    }
+                    (
+                        Kind::Verdict
+                        | Kind::GitReview
+                        | Kind::RecoveryReview
+                        | Kind::ProfileReview,
+                        Review::Each,
+                        None,
+                    ) => row.bridge.is_none() && row.direct.is_none(),
                     (Kind::Files | Kind::Reference | Kind::Change, Review::Each, None) => {
                         row.direct.is_none()
                             && row.bridge.is_none()
@@ -393,10 +402,16 @@ impl Endpoint {
         grant.path.as_deref().ok_or(Error::Denied)
     }
 
-    pub fn git_review(&self, target: &Self, channel: &str, lock: &str) -> Result<()> {
+    pub fn review(
+        &self,
+        target: &Self,
+        channel: &str,
+        lock: &str,
+        signal: crate::Signal,
+    ) -> Result<()> {
         self.authorize(target, channel, 0)?;
         if self.revision.lock_sha256 != lock
-            || self.peers.grant(target.revision.id, channel, true)?.kind != Kind::GitReview
+            || self.peers.grant(target.revision.id, channel, true)?.kind != signal.kind()
         {
             return Err(Error::Denied);
         }

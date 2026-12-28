@@ -700,7 +700,7 @@ pub(crate) enum Lookup<'a> {
     Profile(&'a str, Option<u64>),
     Identity(u64),
     Policy(u64),
-    GitSignal(u64),
+    ReviewSignal(u64),
     Receipt(&'a str),
     Point(&'a str, &'a str),
     Staged(&'a str),
@@ -891,10 +891,10 @@ pub(crate) fn replay(
                 return Err(Error::IdentityConflict);
             }
         }
-        if let Some(Lookup::Policy(generation) | Lookup::GitSignal(generation)) = lookup {
+        if let Some(Lookup::Policy(generation) | Lookup::ReviewSignal(generation)) = lookup {
             // Keep the previous matching policy for conflict detection, but
             // never fall back to it for disclosure after a newer observation.
-            superseded = matches!(lookup, Some(Lookup::GitSignal(_)));
+            superseded = matches!(lookup, Some(Lookup::ReviewSignal(_)));
             let Some(found) = record
                 .observation
                 .policy
@@ -966,7 +966,7 @@ pub(crate) fn replay(
         }
     }
     if superseded {
-        return Err(Error::GitSignal);
+        return Err(Error::ReviewSignal);
     }
     Ok(snapshot)
 }

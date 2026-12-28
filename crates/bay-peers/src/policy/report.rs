@@ -197,6 +197,8 @@ impl fmt::Display for Channels {
                 Kind::Note => "note.v1",
                 Kind::Verdict => "trial-verdict.v1",
                 Kind::GitReview => "git-review.v1",
+                Kind::RecoveryReview => "recovery-review.v1",
+                Kind::ProfileReview => "profile-review.v1",
                 Kind::Files => "files.v1",
                 Kind::Reference => "checkpoint-ref.v1",
                 Kind::Change => "change-set.v1",
@@ -284,6 +286,14 @@ impl fmt::Display for Channels {
                             Kind::GitReview => {
                                 writeln!(f, "Historical Git review flag only; no counts or refs")
                             }
+                            Kind::RecoveryReview => writeln!(
+                                f,
+                                "Historical backup review flag only; no checkpoint IDs or dates"
+                            ),
+                            Kind::ProfileReview => writeln!(
+                                f,
+                                "Historical profile review flag only; no names or versions"
+                            ),
                             Kind::Files => writeln!(f, "Saved file: up to {size} bytes"),
                             Kind::Reference => {
                                 writeln!(f, "Referenced file: up to {size} bytes; fingerprint only")

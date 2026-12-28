@@ -114,22 +114,35 @@ fn needs_recovery_review(sample: Option<&journal::Recovery>) -> bool {
     )
 }
 
-/// Reduce the newest signed workspace observation in this prefix to one
-/// bit. Never join a Git sample from one event with policy from another.
-pub fn git_signal(
+#[derive(Clone, Copy)]
+pub enum Review {
+    Git,
+    Recovery,
+    Profiles,
+}
+
+/// Only the newest signed workspace event can supply both policy and
+/// the requested observation. A missing sample is not a review result.
+pub fn review_signal(
     root: &Path,
     workspace: &str,
     generation: u64,
+    kind: Review,
     project: bool,
 ) -> Result<(String, u64, bool)> {
     let (_, row) = lookup(
         root,
         workspace,
-        journal::Lookup::GitSignal(generation),
+        journal::Lookup::ReviewSignal(generation),
         project,
     )?;
-    let Some(git @ journal::Git::Repo { .. }) = row.git else {
-        return Err(Error::GitSignal);
+    let flag = match kind {
+        Review::Git if matches!(row.git, Some(journal::Git::Repo { .. })) => {
+            needs_git_review(row.git)
+        }
+        Review::Recovery if row.recovery.is_some() => needs_recovery_review(row.recovery.as_ref()),
+        Review::Profiles if row.profiles.is_some() => needs_profile_review(row.profiles.as_ref()),
+        _ => return Err(Error::ReviewSignal),
     };
     if !matches!(
         freshness(Some(row.observed_at_ms), now_ms()?, 60_000),
@@ -142,7 +155,7 @@ pub fn git_signal(
     Ok((
         row.policy.ok_or(Error::Integrity)?.lock_sha256,
         deadline,
-        needs_git_review(Some(git)),
+        flag,
     ))
 }
 
@@ -430,7 +443,7 @@ fn lookup(
         journal::Lookup::Staged(_) => Error::StagingMissing,
         journal::Lookup::Identity(_) => Error::IdentityMissing,
         journal::Lookup::Policy(_) => Error::PolicyMissing,
-        journal::Lookup::GitSignal(_) => Error::GitSignal,
+        journal::Lookup::ReviewSignal(_) => Error::ReviewSignal,
         journal::Lookup::Profile(..) => Error::ProfileMissing,
     })?;
     Ok((snapshot.cursor, row))

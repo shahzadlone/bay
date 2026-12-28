@@ -17,9 +17,15 @@ pub(crate) const MAX_SELECTION: usize = crate::policy::MAX_BYTES / 2;
 // admission at both the per-message and aggregate byte limits.
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-enum GitFlag {
+enum Flag {
     Check,
     Clear,
+}
+
+impl From<bool> for Flag {
+    fn from(value: bool) -> Self {
+        if value { Self::Check } else { Self::Clear }
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -28,7 +34,11 @@ enum Payload<'a> {
     #[serde(rename = "trial-verdict.v1")]
     Verdict { outcome: crate::Verdict },
     #[serde(rename = "git-review.v1")]
-    GitReview { flag: GitFlag },
+    GitReview { flag: Flag },
+    #[serde(rename = "recovery-review.v1")]
+    RecoveryReview { flag: Flag },
+    #[serde(rename = "profile-review.v1")]
+    ProfileReview { flag: Flag },
     #[serde(rename = "note.v1")]
     Note {
         #[serde(borrow)]
@@ -70,7 +80,7 @@ pub(crate) struct ChangeLimits {
 // to estimate a channel's ceiling. None is distinct from an empty file.
 pub(crate) fn capacity(kind: Kind, limit: usize) -> Capacity {
     use std::sync::LazyLock;
-    static MINIMUM: LazyLock<[usize; 8]> = LazyLock::new(|| {
+    static MINIMUM: LazyLock<[usize; 10]> = LazyLock::new(|| {
         [
             Payload::Note { text: "a".into() },
             Payload::File { text: "".into() },
@@ -99,9 +109,9 @@ pub(crate) fn capacity(kind: Kind, limit: usize) -> Capacity {
             Payload::Verdict {
                 outcome: crate::Verdict::Passed,
             },
-            Payload::GitReview {
-                flag: GitFlag::Check,
-            },
+            Payload::GitReview { flag: Flag::Check },
+            Payload::RecoveryReview { flag: Flag::Check },
+            Payload::ProfileReview { flag: Flag::Check },
         ]
         .map(|value| serde_json::to_vec(&value).expect("fixed payload").len())
     });
@@ -109,6 +119,8 @@ pub(crate) fn capacity(kind: Kind, limit: usize) -> Capacity {
         Kind::Note => MINIMUM[0],
         Kind::Verdict => MINIMUM[6],
         Kind::GitReview => MINIMUM[7],
+        Kind::RecoveryReview => MINIMUM[8],
+        Kind::ProfileReview => MINIMUM[9],
         Kind::Files => MINIMUM[1],
         Kind::Reference => MINIMUM[2],
         Kind::Change => {
@@ -132,7 +144,7 @@ pub(crate) fn capacity(kind: Kind, limit: usize) -> Capacity {
     };
     let maximum = limit.checked_sub(minimum).map(|extra| match kind {
         Kind::Note => extra + 1,
-        Kind::Verdict | Kind::GitReview => 0,
+        Kind::Verdict | Kind::GitReview | Kind::RecoveryReview | Kind::ProfileReview => 0,
         Kind::Files => (extra / 2).min(MAX_SELECTION),
         // The digest is fixed width; the decimal length grows at powers of ten.
         Kind::Reference if extra >= MAX_SELECTION.ilog10() as usize => MAX_SELECTION,
@@ -152,6 +164,8 @@ impl Payload<'_> {
             Self::Note { .. } => Kind::Note,
             Self::Verdict { .. } => Kind::Verdict,
             Self::GitReview { .. } => Kind::GitReview,
+            Self::RecoveryReview { .. } => Kind::RecoveryReview,
+            Self::ProfileReview { .. } => Kind::ProfileReview,
             Self::File { .. } => Kind::Files,
             Self::Change { .. } => Kind::Change,
             Self::Reference { .. } => Kind::Reference,
@@ -311,8 +325,10 @@ impl Record {
         let mut view = self.view(actor);
         match payload {
             Payload::Verdict { outcome } => view["outcome"] = json!(outcome),
-            Payload::GitReview { flag } => {
-                view["needs_review"] = matches!(flag, GitFlag::Check).into()
+            Payload::GitReview { flag }
+            | Payload::RecoveryReview { flag }
+            | Payload::ProfileReview { flag } => {
+                view["needs_review"] = matches!(flag, Flag::Check).into()
             }
             Payload::File { text } => view["hex"] = text.as_ref().into(),
             Payload::Change { change } => view["change"] = json!(change),
@@ -739,23 +755,25 @@ impl Store {
         let a = actor.revision.id;
         let b = peer.revision.id;
         match action {
-            Action::GitReview {
+            Action::Review {
                 channel,
                 lock,
                 deadline,
-                needs_review,
+                signal,
             } => {
-                actor.git_review(peer, channel, lock)?;
+                actor.review(peer, channel, lock, signal)?;
                 consent.recheck(&mut self.journal, deadline)?;
                 if deadline - self.journal.recorded_at > 60 {
                     return Err(Error::Rollback);
                 }
-                let flag = if needs_review {
-                    GitFlag::Check
-                } else {
-                    GitFlag::Clear
+                let payload = match signal {
+                    crate::Signal::Git(value) => Payload::GitReview { flag: value.into() },
+                    crate::Signal::Recovery(value) => {
+                        Payload::RecoveryReview { flag: value.into() }
+                    }
+                    crate::Signal::Profiles(value) => Payload::ProfileReview { flag: value.into() },
                 };
-                self.prepare(actor, peer, channel, Payload::GitReview { flag })
+                self.prepare(actor, peer, channel, payload)
             }
             Action::Verdict {
                 channel,

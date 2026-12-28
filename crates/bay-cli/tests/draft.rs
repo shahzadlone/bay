@@ -2376,6 +2376,87 @@ fn managed_session_round_trip_keeps_files_selection_and_key_custody_separate() {
 }
 
 #[test]
+fn local_review_flags_require_matching_samples_and_independent_release() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let a = ws.file_name().unwrap().to_str().unwrap();
+    let b = f.ok(&["enroll", "reviewer", "--empty", "--yes"]);
+    for (id, peer, dir) in [(a, b.as_str(), "out"), (b.as_str(), a, "in")] {
+        let path = f.root.join("workspaces").join(id).join("bay.toml");
+        let mut text = format!(
+            "{}\n[peers]\ndirection='{dir}'\nlocal_only=true\n",
+            read(&path)
+        );
+        for name in ["recovery", "profile"] {
+            text.push_str(&format!("[[peers.channels]]\npeer='{peer}'\nchannel='{name}'\ndirection='{dir}'\ntype='{name}-review.v1'\nreview='each'\nmax_bytes=128\nttl_seconds=300\n"));
+        }
+        fs::write(path, text).unwrap();
+        let review = f.ok(&["config", "refresh", "--id", id, "-n"]);
+        let plan = review
+            .split_once("Review ID: ")
+            .unwrap()
+            .1
+            .split_whitespace()
+            .next()
+            .unwrap();
+        f.ok(&["config", "refresh", "--id", id, "--confirm", plan]);
+    }
+    for (name, flag, wrong, expected) in [
+        ("recovery", "--recovery", "profile", true),
+        ("profile", "--profiles", "recovery", false),
+    ] {
+        let verb = format!("{name}-review");
+        let offer = ["peer", "--id", a, &verb, &b, name];
+        f.ok(&["observe", flag]);
+        f.bad(&offer);
+        f.ok(&["observe", flag, "--policy"]);
+        f.bad(&["peer", "--id", a, &verb, &b, wrong]);
+        f.bad(&[&offer[..], &["--defra"]].concat());
+        f.bad(&[&offer[..], &["true"]].concat());
+        let private = f.json(&offer);
+        assert_eq!(private["needs_review"], expected);
+        f.ok(&["observe", "--policy"]);
+        f.bad(&offer);
+        let id = private["exchange_id"].as_str().unwrap();
+        let receive = ["peer", "--id", &b, "receive", a, id];
+        f.bad(&receive);
+        f.ok(&[
+            "peer",
+            "--id",
+            a,
+            "release",
+            &b,
+            id,
+            "--confirm",
+            private["plan_id"].as_str().unwrap(),
+        ]);
+        let preview = f.json(&receive);
+        assert_eq!(preview["needs_review"], expected);
+        for key in [
+            "export",
+            "latest",
+            "protected",
+            "retained",
+            "pinned",
+            "changed",
+            "lock_sha256",
+            "sequence",
+            "observed_at_ms",
+            "escaped_text",
+        ] {
+            assert!(preview.get(key).is_none(), "{key}");
+        }
+        let accept = [
+            &receive[..],
+            &["--confirm", preview["plan_id"].as_str().unwrap()],
+        ]
+        .concat();
+        f.ok(&accept);
+        f.bad(&accept);
+    }
+}
+
+#[test]
 fn git_signal_requires_same_event_and_reveals_only_a_historical_flag() {
     let f = Fixture::new();
     let ws = f.enroll();

@@ -5290,6 +5290,35 @@ bay peer --id "$receiver" receive "$sender" "$exchange" --confirm "$receiver_pla
 
 The first review produces an exchange ID and release plan. The receiver independently reviews the staged note. Receipt does not write a project file or execute text. The default is local custody with no external service.
 
+### Ask for backup or profile review without sharing details
+
+Use a separate local `review = "each"` channel for each question. In
+the Git example below, substitute `channel = "backup"` and
+`type = "recovery-review.v1"` on both endpoints. For profile drift,
+use `channel = "settings"` and `type = "profile-review.v1"`. A Git
+channel cannot carry either flag. These channels grant no access to
+files, profile revisions, backup locations or the catalog.
+
+```sh
+bay observe --id "$sender" --recovery --profiles --policy
+bay peer --id "$sender" recovery-review "$receiver" backup
+bay peer --id "$sender" profile-review "$receiver" settings
+```
+
+Each command prepares a separate private offer. Review, release and
+receive each as below. The same 60-second preparation window and optional
+`--defra` check apply. Both answers describe the sampled moment only:
+
+- **Recovery:** `needs_review` is true unless a recorded export matches
+  the settings generation and checkpoint index. Even false does not
+  verify the backup media or account for unsaved files.
+- **Profiles:** true if a tracked profile changed or was unavailable.
+  False includes a workspace with no tracked profiles. No update is
+  requested or approved by either answer.
+
+A missing sample cannot produce a flag. An unavailable export recorded
+in a recovery sample **does** need review.
+
 ### Share a Git review flag without sharing the journal
 
 To tell one local Draft that another needed a Git review, add this row

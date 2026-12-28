@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**X1/X2 · Scoped recovery and profile flags (Partial).** Linux debug
+`1eb5424d1ed9…`: 16 focused Rust cases plus private DefraDB replay
+with stale and rebuilt projections. Two disposable Drafts and the
+channel PTY demonstrated separate approvals. A verified full export
+cleared the recovery flag; another checkpoint and a changed profile
+set both flags. Pausing the receiver prevented both pending releases.
+No network replication, independent machines or automatic acceptance.
+
 **W3/W4 · Active sealed inventory (Partial).** Linux debug
 `d4d52549173d…`: 12 sealed tests with native age enabled and five access
 tests. In a running Process Bay, two synthetic interrupted export records

@@ -683,11 +683,11 @@ fn historical_git_signal_binds_lock_type_deadline_and_quota() -> Result<()> {
     let send = |lock, deadline, needs_review| {
         p.act(
             p.a,
-            Action::GitReview {
+            Action::Review {
                 channel: "review",
                 lock,
                 deadline,
-                needs_review,
+                signal: Signal::Git(needs_review),
             },
             100,
         )
@@ -713,6 +713,57 @@ fn historical_git_signal_binds_lock_type_deadline_and_quota() -> Result<()> {
     let clear = send(&current, 160, false)?;
     assert_eq!(clear["needs_review"], false);
     assert_eq!(clear["bytes"], limit);
+    Ok(())
+}
+
+#[test]
+fn local_review_flags_are_not_interchangeable_and_have_fixed_width() -> Result<()> {
+    for (name, check, clear, other) in [
+        (
+            "recovery-review.v1",
+            Signal::Recovery(true),
+            Signal::Recovery(false),
+            Signal::Profiles(true),
+        ),
+        (
+            "profile-review.v1",
+            Signal::Profiles(true),
+            Signal::Profiles(false),
+            Signal::Recovery(true),
+        ),
+    ] {
+        let pair = Pair::new();
+        let limit = exchange::capacity(check.kind(), 128).minimum_encoded_bytes;
+        for (id, peer, dir) in [(pair.a, pair.b, "out"), (pair.b, pair.a, "in")] {
+            pair.configure(
+                id,
+                2,
+                &policy(peer, dir, dir, limit, 60).replace("note.v1", name),
+            );
+        }
+        let lock = digest(&fs::read(pair.ws(pair.a).join("bay.lock"))?);
+        let send = |signal, deadline| {
+            pair.act(
+                pair.a,
+                Action::Review {
+                    channel: "review",
+                    lock: &lock,
+                    deadline,
+                    signal,
+                },
+                100,
+            )
+        };
+        assert!(send(other, 155).is_err());
+        assert!(send(Signal::Git(true), 155).is_err());
+        assert!(send(check, 100).is_err());
+        assert!(send(clear, 161).is_err());
+        for (signal, expected) in [(check, true), (clear, false)] {
+            let offer = send(signal, 159)?;
+            assert_eq!(offer["needs_review"], expected);
+            assert_eq!(offer["bytes"], limit);
+        }
+    }
     Ok(())
 }
 
@@ -747,11 +798,11 @@ fn private_git_outcomes_reserve_identical_receiver_capacity() -> Result<()> {
         let lock = digest(&fs::read(p.ws(p.a).join("bay.lock"))?);
         p.act(
             p.a,
-            Action::GitReview {
+            Action::Review {
                 channel: "review",
                 lock: &lock,
                 deadline: 160,
-                needs_review,
+                signal: Signal::Git(needs_review),
             },
             100,
         )?;

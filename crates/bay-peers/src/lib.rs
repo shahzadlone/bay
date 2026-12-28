@@ -54,7 +54,7 @@ pub enum Error {
     #[error("expected a canonical exchange UUID")]
     ExchangeId,
     #[error(
-        "invalid peer policy; expected reviewed note.v1, trial-verdict.v1, git-review.v1, files.v1, change-set.v1, checkpoint-ref.v1 or pinned automatic status.v1"
+        "invalid peer policy; expected reviewed note.v1, trial-verdict.v1, git-review.v1, recovery-review.v1, profile-review.v1, files.v1, change-set.v1, checkpoint-ref.v1 or pinned automatic status.v1"
     )]
     Policy,
     #[error("workspace approval is missing, stale or belongs to another owner")]
@@ -213,25 +213,42 @@ pub fn trial_verdict(
     )
 }
 
+#[derive(Clone, Copy)]
+pub enum Signal {
+    Git(bool),
+    Recovery(bool),
+    Profiles(bool),
+}
+
+impl Signal {
+    fn kind(self) -> policy::Kind {
+        match self {
+            Self::Git(_) => policy::Kind::GitReview,
+            Self::Recovery(_) => policy::Kind::RecoveryReview,
+            Self::Profiles(_) => policy::Kind::ProfileReview,
+        }
+    }
+}
+
 /// Host-only historical signal. The lock and age check stay local.
-pub fn git_review(
+pub fn review(
     root: &Path,
     ws: &Path,
     peer: &str,
     channel: &str,
     lock: &str,
     deadline: u64,
-    needs_review: bool,
+    signal: Signal,
 ) -> Result<()> {
     let peer = uuid(peer)?;
     let host = Host::lock(root, ws, peer)?;
     let actor = host.actor.0;
     let result = host.execute(
-        Action::GitReview {
+        Action::Review {
             channel,
             lock,
             deadline,
-            needs_review,
+            signal,
         },
         now,
     )?;
@@ -245,11 +262,11 @@ pub fn git_review(
 }
 
 enum Action<'a> {
-    GitReview {
+    Review {
         channel: &'a str,
         lock: &'a str,
         deadline: u64,
-        needs_review: bool,
+        signal: Signal,
     },
     Verdict {
         channel: &'a str,
@@ -412,9 +429,12 @@ impl<'a> Host<'a> {
             let actor = actor?;
             let peer = peer?;
             match &action {
-                Action::GitReview { channel, lock, .. } => {
-                    actor.git_review(&peer, channel, lock)?
-                }
+                Action::Review {
+                    channel,
+                    lock,
+                    signal,
+                    ..
+                } => actor.review(&peer, channel, lock, *signal)?,
                 Action::Verdict {
                     channel,
                     generation,

@@ -195,6 +195,8 @@ const HELP: &str = "Bay · Rust Linux preview
   bay peer cancel|reject PEER_UUID EXCHANGE_ID [-n]   preview with -n; otherwise close immediately
   bay peer verdict PEER_UUID CHANNEL TRIAL_UUID OPERATION_UUID   review a Trial exit without logs
   bay peer git-review PEER_UUID CHANNEL [--defra]   offer a historical Git review flag
+  bay peer recovery-review PEER_UUID CHANNEL [--defra]   offer a historical export review flag
+  bay peer profile-review PEER_UUID CHANNEL [--defra]   offer a historical profile review flag
   bay peer list PEER_UUID [--pending | --exchange EXCHANGE_ID]   inspect visible local decisions
   bay peer pending [--id ID]                  reviews across enabled local peers, plus gaps
   bay peer file PEER_UUID CHANNEL CHECKPOINT   review one approved saved file
@@ -869,30 +871,43 @@ fn selected_action(
             let result = bay_peers::accept(root, &ws, rest, policy, peer_gate)?;
             actions::peer_file_result(&cfg, result)
         }
-        "peer" if rest.first().is_some_and(|v| v == "git-review") => {
-            let [_, peer, channel, flags @ ..] = rest else {
+        "peer"
+            if matches!(
+                rest.first().map(String::as_str),
+                Some("git-review" | "recovery-review" | "profile-review")
+            ) =>
+        {
+            use bay_catalog::Review;
+            let [verb, peer, channel, flags @ ..] = rest else {
                 return Err(Error::Refused(
-                    "peer git-review PEER_UUID CHANNEL [--defra]".into(),
+                    "peer git-review|recovery-review|profile-review PEER_UUID CHANNEL [--defra]"
+                        .into(),
                 ));
+            };
+            let kind = match verb.as_str() {
+                "git-review" => Review::Git,
+                "recovery-review" => Review::Recovery,
+                "profile-review" => Review::Profiles,
+                _ => unreachable!(),
             };
             require!(
                 flags.is_empty() || flags == ["--defra"],
                 "expected only optional --defra"
             );
-            let (lock, deadline, needs_review) = bay_catalog::git_signal(
+            let (lock, deadline, needs_review) = bay_catalog::review_signal(
                 root,
                 &cfg.id.to_string(),
                 cfg.generation,
+                kind,
                 !flags.is_empty(),
             )?;
-            Ok(bay_peers::git_review(
-                root,
-                &ws,
-                peer,
-                channel,
-                &lock,
-                deadline,
-                needs_review,
+            let signal = match kind {
+                Review::Git => bay_peers::Signal::Git(needs_review),
+                Review::Recovery => bay_peers::Signal::Recovery(needs_review),
+                Review::Profiles => bay_peers::Signal::Profiles(needs_review),
+            };
+            Ok(bay_peers::review(
+                root, &ws, peer, channel, &lock, deadline, signal,
             )?)
         }
         "peer" if rest.first().is_some_and(|v| v == "verdict") => {
