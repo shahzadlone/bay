@@ -742,6 +742,17 @@ For a stopped, host-managed OMP or Pi entry, **p** checks the conversation the n
 
 **Check an import without selecting it.** `bay entry inspect CONVERSATION_UUID --id BAY_UUID` checks one named journal in a stopped Bay, including a stopped guest whose home has returned to the host. It uses the approved OMP or Pi adapter, working directory and attachment policy. Conversation capture must be enabled. It reports sizes, versions and the recorded stop reason, not message text. It reads neither the current private note nor a recovered note. No selection, checkpoint or launch occurs. This validates the journal, not its equality to a saved package. In History, press **J** on an occupied-ID warning when offered to run this same inspection.
 
+**Does an occupied import still match the save?** On a stopped Bay run
+`bay checkpoint browse POINT --conversation --compare-import IMPORT_UUID --id BAY_UUID`
+(or `bay ancestry browse` for an inherited save). Use the **new** conversation
+UUID from the Restore review, not the original. A successful `matching_import`
+checks the exact journal except for its rewritten header ID, referenced blobs,
+change history and any saved note in `recovered-notes`, never the live note.
+Full conversation and attachment checks must be enabled, and note access if
+one was saved. Missing data, later edits or a reused source ID refuse the
+match. Preserve both copies. Equality does not prove who wrote the files,
+whether a project restore succeeded or which session will open.
+
 Neither `entry status` nor `entry verify` finishes an interrupted Restore for you. If recovery is pending, preserve both trees before requesting recovery. Don't delete a restore stage to unblock inspection.
 
 Keep the damaged file. To recover from an earlier session-inclusive checkpoint, run `bay restore POINT --session-only --key KEY -n`, review the inventory, then repeat with `--confirm PLAN_ID` instead of `-n`. This imports a new conversation without rewinding your project. Run `bay entry select NEW_UUID` to use it, or explicitly select another complete conversation. A project-only checkpoint has no conversation to import.

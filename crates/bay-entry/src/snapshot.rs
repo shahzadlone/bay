@@ -225,6 +225,24 @@ pub fn snapshot_with_options(
     include_attachments: bool,
     include_private_notes: bool,
 ) -> Result<Vec<u8>> {
+    capture(
+        ws,
+        kind,
+        id,
+        cwd,
+        include_attachments,
+        include_private_notes.then_some(Path::new(PRIVATE_NOTE)),
+    )
+}
+
+fn capture(
+    ws: &Path,
+    kind: &str,
+    id: &str,
+    cwd: &str,
+    include_attachments: bool,
+    note_path: Option<&Path>,
+) -> Result<Vec<u8>> {
     let sessions = adapter(kind, cwd)?;
     if !valid_id(id) {
         return Err(Error::Id);
@@ -244,8 +262,8 @@ pub fn snapshot_with_options(
         .ok_or(Error::UnsafeFile)?;
     let file = history::regular(&dir, Path::new(name))?.ok_or(Error::Missing)?;
     let mut out = Vec::new();
-    if include_private_notes {
-        if let Some(note) = history::regular(&root, Path::new(PRIVATE_NOTE))? {
+    if let Some(path) = note_path {
+        if let Some(note) = history::regular(&root, path)? {
             out.extend_from_slice(WITH_NOTE);
             append(&mut out, note)?;
         }
@@ -395,6 +413,33 @@ pub fn snapshot_inspection(
 ) -> Result<(serde_json::Value, Option<&'static str>)> {
     let package = decode(data, Some((adapter(kind, cwd)?, cwd)))?;
     Ok((inventory(&package), package.journal.recorded_stop_reason))
+}
+
+/// Compare the exact packaged bytes after a stopped import. This proves
+/// content equality, not which operation created the local conversation.
+pub fn compare_import(
+    ws: &Path,
+    data: &[u8],
+    kind: &str,
+    cwd: &str,
+    imported: &str,
+) -> Result<bool> {
+    let package = decode(data, Some((adapter(kind, cwd)?, cwd)))?;
+    if !valid_id(imported) || imported == package.journal.id {
+        return Err(Error::Id);
+    }
+    let note = package
+        .note
+        .map(|_| Path::new(RECOVERED_NOTES).join(imported));
+    let actual = capture(ws, kind, imported, cwd, true, note.as_deref())?;
+    // Both digests have already been checked or computed. Import rewrites
+    // exactly the borrowed header UUID, never matching strings in messages.
+    let start = package.journal.id.as_ptr() as usize - data.as_ptr() as usize;
+    let end = start + imported.len();
+    Ok(actual.len() == data.len()
+        && actual[..start] == data[..start]
+        && &actual[start..end] == imported.as_bytes()
+        && actual[end..actual.len() - 32] == data[end..data.len() - 32])
 }
 
 fn inventory(package: &Package<'_>) -> serde_json::Value {

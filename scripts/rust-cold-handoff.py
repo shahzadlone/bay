@@ -106,7 +106,7 @@ def reinstall(host, bundle, data, target):
             and not json.loads(host.run('policy', 'list', '--id', target)), 'tool install changed access')
 
 
-def receive(host, media, keys, data, with_tools):
+def receive(host, media, keys, data, with_tools, compare_import):
     archive = media / 'draft.bay'
     outer, inner = keys / 'archive.key', keys / 'session.key'
     require(data['schema'] == (2 if with_tools else 1) and data['host'] == digest(host.binary),
@@ -158,6 +158,12 @@ def receive(host, media, keys, data, with_tools):
     require(json.loads(header)['id'] == fresh, 'unexpected imported identity')
     normalized = header.replace(fresh.encode(), data['session'].encode(), 1) + b'\n' + body
     require(hashlib.sha256(normalized).hexdigest() == data['journal'], 'conversation differs')
+    if compare_import:
+        compare = ['ancestry', 'browse', data['point'], '--id', target, '--conversation',
+                   '--compare-import', fresh, '--key']
+        host.run(*compare, outer, refused='authentication failed')
+        require(json.loads(host.run(*compare, inner))['matching_import'] == fresh,
+                'ancestry package did not match the recovered journal and note')
     require(digest(ws / 'home/.bay/recovered-notes' / fresh) == data['note']
             and digest(ws / 'home/private-note') == digest(inert / 'home/private-note')
             and tree(ws / 'project') == data['roots']['project'], 'recovery changed current work')
@@ -171,12 +177,15 @@ def main():
     parser.add_argument('--media', type=Path, required=True)
     parser.add_argument('--keys', type=Path, required=True)
     parser.add_argument('--manifest-sha256')
+    parser.add_argument('--compare-import', action='store_true',
+                        help='also check recovered bytes with the receiving Bay’s import comparison')
     parser.add_argument('--with-tools', action='store_true',
                         help='also transfer and reinstall the unencrypted synthetic Pi tool bundle')
     args = parser.parse_args()
     require(os.getuid() != 0, 'use an ordinary account')
     os.umask(0o077)
     preparing = args.operation == 'prepare'
+    require(not preparing or not args.compare_import, '--compare-import is receive-only')
     require((args.manifest_sha256 is None) == preparing, 'supply the independent manifest pin only on receive')
     binary = args.bay.resolve(strict=True)
     require(digest(binary) == args.bay_sha256, 'wrong executable digest')
@@ -210,7 +219,7 @@ def main():
         if preparing:
             data = prepare(host, media, keys, args.with_tools)
         else:
-            receive(host, media, keys, json.loads(raw), args.with_tools)
+            receive(host, media, keys, json.loads(raw), args.with_tools, args.compare_import)
     require(digest(binary) == args.bay_sha256, 'executable changed')
     if preparing:
         with manifest.open('x') as out:

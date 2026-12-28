@@ -1610,6 +1610,8 @@ struct Browse {
     key: Option<std::path::PathBuf>,
     #[arg(long,conflicts_with_all=["host","text"])]
     conversation: bool,
+    #[arg(long, requires = "conversation")]
+    compare_import: Option<String>,
     #[arg(long,requires_all=["conversation","cwd"],value_parser=["omp","pi"])]
     adapter: Option<String>,
     #[arg(long,requires_all=["conversation","adapter"])]
@@ -1645,6 +1647,7 @@ fn browse(root: &Path, ws: &Path, args: &[String], generation: Option<u64>) -> R
                 ancestry,
                 key: request.key.as_deref(),
                 context: request.adapter.as_deref().zip(request.cwd.as_deref()),
+                compare_import: request.compare_import.as_deref(),
             },
         )?);
     }

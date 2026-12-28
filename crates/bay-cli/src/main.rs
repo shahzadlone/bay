@@ -153,7 +153,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay checkpoint create --scope workspace|host|paired [--quiesced] [--files-only] [--name TEXT] [-n | --confirm PLAN]
   bay checkpoint create --include-session --key KEY [--scope workspace|paired] [--quiesced] [--sealed REVISION] [-n | --confirm PLAN]
   bay checkpoint browse ID [--host] [--text FILE]   list saved paths or show escaped text
-  bay checkpoint browse ID --conversation [--key KEY] [--adapter omp|pi --cwd project:/PATH]
+  bay checkpoint browse ID --conversation [--compare-import UUID] [--key KEY] [--adapter omp|pi --cwd project:/PATH]
   bay checkpoint extract ID --out NEW_DIRECTORY [--host | --paired | --receipt]   recover files separately
   bay checkpoint list [--point ID | --latest | --cause CAUSE | --protected | --pinned | --automatic | --sessions | --session-issues | --sealed [REVISION]]
   bay checkpoint list --limit N [--cursor TOKEN] [FILTER]   inspect 1..100 points; repeat the same filter
@@ -319,7 +319,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay ancestry compare ARCHIVE --key KEY --sha256 DIGEST --id NAME
   bay ancestry extract ID --out NEW_DIRECTORY [--host | --paired | --receipt]
   bay ancestry browse ID [--host] [--text FILE]   inspect inherited files only
-  bay ancestry browse ID --conversation [--key KEY] [--adapter omp|pi --cwd project:/PATH]
+  bay ancestry browse ID --conversation [--compare-import UUID] [--key KEY] [--adapter omp|pi --cwd project:/PATH]
   bay ancestry diff ID (--parent | --paired | TO [--host])   compare inherited saves
   bay export --key KEY --out ARCHIVE [--verify]  verify and record full export on request
   bay export --compare ARCHIVE --key KEY --sha256 DIGEST  match stopped files to a full export

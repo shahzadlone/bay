@@ -260,6 +260,9 @@ fn omp_round_trip_preserves_slots_branches_and_only_verified_attachments() -> Re
     assert_eq!(prepare(target, "omp", &[], CWD)?[2], guest(target, &file));
     let next = snapshot(target, "omp", NEW, CWD)?;
     assert_eq!(inspect_snapshot(&next, "omp", CWD)?, NEW);
+    assert!(compare_import(target, &data, "omp", CWD, NEW)?);
+    fs::write(target.join(BLOBS).join(&hash), b"changed")?;
+    assert!(compare_import(target, &data, "omp", CWD, NEW).is_err());
     Ok(())
 }
 
@@ -357,6 +360,11 @@ fn pi_private_note_is_explicit_bounded_and_never_overwrites_current_state() -> R
     assert_eq!(fs::metadata(&recovered)?.mode() & 0o077, 0);
     assert_eq!(fs::read(target.join(NOTE))?, b"current");
     assert_eq!(selected(target, "pi")?, None);
+    assert!(compare_import(target, &data, "pi", CWD, NEW)?);
+    fs::write(&recovered, b"synthetic\x00note\xfe")?;
+    assert!(!compare_import(target, &data, "pi", CWD, NEW)?);
+    fs::remove_file(&recovered)?;
+    assert!(!compare_import(target, &data, "pi", CWD, NEW)?);
     fs::write(&path, [])?;
     assert_eq!(snapshot_summary(&capture()?)?["private_note_bytes"], 0);
     fs::File::create(path)?.set_len(16 * 1024 * 1024)?;
@@ -455,7 +463,14 @@ fn text_only_omp_keeps_branches_changes_and_note_without_media_or_references() -
         assert!(journal.contains(text));
     }
     let changes = recovered.with_extension("").join("changes.jsonl");
-    assert_eq!(fs::read_to_string(changes)?, log);
+    assert_eq!(fs::read_to_string(&changes)?, log);
+    assert!(compare_import(target, &data, "omp", CWD, NEW)?);
+    fs::remove_file(&changes)?;
+    assert!(!matches!(
+        compare_import(target, &data, "omp", CWD, NEW),
+        Ok(true)
+    ));
+    fs::write(changes, &log)?;
     assert_eq!(fs::read_to_string(file)?, original);
     assert_eq!(
         inspect_snapshot(&snapshot(target, "omp", NEW, CWD)?, "omp", CWD)?,

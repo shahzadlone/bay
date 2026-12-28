@@ -6,6 +6,17 @@
 
 ## Development checks outside the frozen kit
 
+**D2/W5 · Reconcile a conversation import (Partial).** Linux debug
+`00fd449eab50…`. Snapshot tests covered duplicate UUID text outside the
+header, a changed OMP blob, missing change history and a changed or
+missing recovered Pi note. The mixed History PTY compared the exact
+import, refused an equal-length edit and the original UUID, and preserved
+selection. Disabling session, attachment or required note access refused
+comparison; a note-free save still matched with notes disabled. In
+`rust-cold-handoff.py receive --compare-import`, the inherited conversation
+matched after an offline fork, with a separate journal and note inventory
+and wrong-key refusal. Separate disposable registries on one Linux machine.
+
 **D4 · Selected OMP continuity (Partial).** `rust-herdr.py --omp PATH
 --omp-resume` uses a private Herdr server and network-off Draft. The native
 OMP view displayed the selected older message, not the newer sibling,

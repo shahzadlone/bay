@@ -442,26 +442,29 @@ pub(crate) struct JournalReview<'a> {
     pub adapter: &'static str,
     pub recorded_stop_reason: Option<&'static str>,
     pub inventory: serde_json::Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    matching_import: Option<&'a str>,
     outcome: &'static str,
     changed_files: &'static str,
 }
 
 #[derive(Default)]
 pub(crate) struct JournalOptions<'a> {
+    pub compare_import: Option<&'a str>,
     pub context: Option<(&'a str, &'a str)>,
     pub ancestry: bool,
     pub key: Option<&'a Path>,
 }
 
-/// Inspect one saved package. Never consult current journals, mint an
-/// import ID, or run recovery as a side effect of browsing.
+/// Only an explicit import comparison also reads a local journal.
+/// Never mint an import ID or run recovery as a side effect of browsing.
 pub(crate) fn journal<'a>(
     root: &Path,
     ws: &Path,
     id: &'a str,
     generation: Option<u64>,
     selected: Option<&bay_history::Point>,
-    options: JournalOptions<'_>,
+    options: JournalOptions<'a>,
 ) -> Result<JournalReview<'a>> {
     let registry = store::DirectoryLock::Shared.acquire(root)?;
     let _guard = if options.key.is_some() {
@@ -532,8 +535,24 @@ pub(crate) fn journal<'a>(
         &ciphertext,
     )?;
     let (inventory, recorded_stop_reason) = bay_entry::snapshot_inspection(&data, kind, &cwd)?;
+    if let Some(imported) = options.compare_import {
+        runtime::require_custody(ws)?;
+        require!(
+            cfg.checkpoints.include_session
+                && cfg.checkpoints.include_attachments
+                && (inventory.get("private_note_bytes").is_none()
+                    || cfg.checkpoints.include_private_notes),
+            "Current policy does not allow full conversation comparison"
+        );
+        require!(
+            bay_entry::compare_import(ws, &data, kind, &cwd, imported)
+                .map_err(|_| Error::Refused("Cannot verify a distinct imported conversation. Preserve the journal and its dependencies.".into()))?,
+            "Imported conversation differs from the save. Preserve both copies."
+        );
+    }
     custody.check()?;
     Ok(JournalReview {
+        matching_import: options.compare_import,
         checkpoint: id,
         adapter: kind,
         recorded_stop_reason,

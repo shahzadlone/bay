@@ -1593,7 +1593,21 @@ def mixed_history(bay, base, env, run):
         duplicate = ui.step(ENTER, b'Restore / Occupied ID', b'bay entry status', BACK)
         assert b'Fresh conversation' not in duplicate and b'Y confirm' not in duplicate
         assert b'private-' not in duplicate
-        assert next(sessions.rglob('*.jsonl')).stem.split('_')[-1].encode() in duplicate
+        imported, = sessions.rglob('*.jsonl')
+        fresh = imported.stem.split('_')[-1]
+        assert fresh.encode() in duplicate
+        compare = ['checkpoint', 'browse', saved, '--id', ident, '--conversation', '--compare-import']
+        result = run(*compare, fresh)
+        assert json.loads(result)['matching_import'] == fresh and b'private-' not in result
+        original = imported.read_bytes()
+        try:
+            imported.write_bytes(original.replace(b'private-canary', b'private-edited'))
+            for args in ((*compare, fresh), (*compare, sid), (*compare[:-2], '--compare-import', fresh)):
+                refusal = subprocess.run([bay, *args], cwd=base, env=env, capture_output=True, timeout=5)
+                assert refusal.returncode and not refusal.stdout and b'private-' not in refusal.stderr
+        finally:
+            imported.write_bytes(original)
+        assert run('entry', 'status', '--id', ident) == selection
         assert b'J journal' in duplicate and b'bay entry inspect' in duplicate
         existing = ui.step(b'J', b'Restore / Existing journal', b'Recorded stop reason: error',
                            b'Selection unchanged', BACK)
@@ -1638,6 +1652,34 @@ def mixed_history(bay, base, env, run):
         assert marker.read_text() == 'later work' and len(list(sessions.rglob('*.jsonl'))) == 3
     finally:
         ui.abort()
+    (base / 'withheld').rename(path)
+    original_selection = json.loads(run('entry', 'status', '--id', ident))['pi']
+
+    def refused(args, reason):
+        result = subprocess.run([bay, *args], cwd=base, env=env, capture_output=True, timeout=5)
+        assert result.returncode and not result.stdout and reason in result.stderr, result.stderr
+        assert b'private-' not in result.stderr
+
+    refused([*compare, sid], b'distinct imported conversation')
+    (project.parent / 'home/private-note').write_text('private-note-test')
+    noted = run('checkpoint', '--id', ident)
+    restore = ['restore', noted, '--session-only', '--id', ident]
+    plan = json.loads(run(*restore, '-n'))
+    note_id = json.loads(run(*restore, '--confirm', plan['plan_id']))['imported']
+    compare_note = [*compare, note_id]
+    compare_note[2] = noted
+    assert json.loads(run(*compare_note))['matching_import'] == note_id
+    prefs = project.parent / 'bay.toml'
+    initial = prefs.read_bytes()
+    refresh = ['config', 'refresh', '--id', ident]
+    for key in ('include_session', 'include_attachments', 'include_private_notes'):
+        prefs.write_bytes(initial + f'\n[checkpoints]\n{key}=false\n'.encode())
+        review = run(*refresh, '-n').split(b'Review ID: ')[1].splitlines()[0]
+        run(*refresh, '--confirm', review)
+        refused(compare_note, b'Current policy')
+        if key == 'include_private_notes':
+            assert json.loads(run(*compare, fresh))['matching_import'] == fresh
+        assert json.loads(run('entry', 'status', '--id', ident))['pi'] == original_selection
 
 
 def independent_paths(bay, base, env, run):
