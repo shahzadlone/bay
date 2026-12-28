@@ -734,7 +734,7 @@ Keep the damaged file. To recover from an earlier session-inclusive checkpoint, 
 
 **Before relying on a conversation checkpoint**, pin it in History or review `bay checkpoint pin POINT -n` and confirm with `bay checkpoint pin POINT --confirm PLAN_ID`. Normal Stop points, including those from batch commands, can otherwise push the only conversation checkpoint out of rolling retention. Newer project-only points do not replace that conversation. Keep a separate verified backup and its key outside the Bay.
 
-Press **h** on a Rust workspace to browse its saved checkpoints. **j/k** or the arrows select a point. Page Up/Down move through longer histories. **Protected** and **Pinned** are independent. **R** reloads the timeline and keeps the selected point if it still exists. With the workspace stopped, **v** verifies the selected manifest and stored contents, including the host side of a paired point. This does not compare or restore current files. **Esc** or **q** returns to the same filtered workspace list.
+Press **h** on a Rust workspace to browse its saved checkpoints. **j/k** or the arrows select a point. Page Up/Down move through longer histories. **Protected** and **Pinned** are independent. **R** reloads the timeline and keeps the selected point if it still exists. On a stopped workspace or a running or detached host terminal, **v** verifies the selected manifest and stored contents, including the host side of a paired point. This does not compare current files, decrypt a conversation or restore anything. **Esc** or **q** returns to the same filtered workspace list.
 
 **v** checks only the displayed revision. It can run alongside another settled check and never repairs interrupted storage. If the workspace or history is busy, wait for the writer before retrying. After Reset or expiry, press **R** and review the new selection. To check every point and undo receipt, use `bay checkpoint verify --all`.
 
@@ -1381,7 +1381,7 @@ before importing the conversation. Use `--session-only` to recover just
 the journal from an intact checkpoint.
 
 **Did a particular checkpoint expire?** Save `history_id` and `id` from
-the list together. On a stopped Bay, run
+the list together. When stopped or using a running or detached host terminal, run
 `bay checkpoint lookup HISTORY_UUID POINT --id UUID`. The index reports
 `retention: "retained"` or `"expired"` with the original sequence and
 manifest digest, even after collection. An unknown ID is an error, not
@@ -1406,6 +1406,11 @@ If the supervisor changes during a read, refresh and try again. After
 a storage-budget refusal leaves an unfinished capture, use plain `list`
 or a filter to inspect the committed history. Pages, exact reads and
 pinning require settled history. A running list never finishes a failed Stop.
+`bay checkpoint usage` can also report space and `cleanup_pending` while
+the shell stays open. `lookup` needs settled history. Neither command
+retries a failed Stop during a host-supervised run. If a capture holds the
+history lock, wait and retry the read. A long verification or usage scan
+can likewise cause a concurrent save to report busy.
 
 **Long histories.** `bay checkpoint list --limit 10` returns
 `{retained, points, next}` newest first. Add one filter after the limit,

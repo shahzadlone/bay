@@ -922,13 +922,10 @@ impl Point {
     /// Verify only the displayed checkpoint under one nonblocking history
     /// lock. A later Reset can reuse a display ID, but not its manifest.
     pub fn verify_selected(&self, ws: &Path) -> Result<()> {
-        let store = Store::open(ws, FlockOperation::NonBlockingLockShared)?;
+        let store = crate::cold_history(ws)?;
         check(
-            !store.cleanup_pending()?,
-            "finish checkpoint recovery before verification",
-        )?;
-        check(
-            store.manifest_digest(&self.id)? == self.manifest_sha256,
+            store.state.history_id == self.history_id
+                && store.manifest_digest(&self.id)? == self.manifest_sha256,
             "checkpoint changed; reload History",
         )?;
         store.verified(&self.id)?;

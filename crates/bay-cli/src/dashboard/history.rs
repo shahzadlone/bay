@@ -213,10 +213,19 @@ fn storage(ws: &Path, phase: &str) -> Result<Option<KeyCode>> {
 }
 
 fn verify(root: &Path, row: &Value, ws: &Path, point: &Point) -> Result<()> {
+    let settings = || {
+        current(root, row).map_err(|_| {
+            crate::Error::Refused("Workspace changed or unavailable. Refresh the list.".into())
+        })
+    };
+    if matches!(row["phase"].as_str(), Some("running" | "detached")) {
+        let cfg = settings()?;
+        let run = crate::runtime::history_epoch(ws, &cfg)?;
+        point.verify_selected(ws)?;
+        return crate::actions::active_snapshot(ws, &cfg, run, ());
+    }
     let _guard = crate::runtime::history_reader(ws)?;
-    current(root, row).map_err(|_| {
-        crate::Error::Refused("Workspace changed or unavailable. Refresh the list.".into())
-    })?;
+    settings()?;
     Ok(point.verify_selected(ws)?)
 }
 
@@ -584,6 +593,12 @@ fn actions(
             "Inspect recent restore and import receipts. No Undo execution.",
         ));
     } else if matches!(row["phase"].as_str(), Some("running" | "detached")) {
+        items.push(action(
+            "Inspect",
+            "v",
+            "Verify",
+            "Check saved contents, not current edits. No repair or decryption.",
+        ));
         if !point.pinned && current(root, row)?.checkpoints.allow_pinning {
             items.push(action(
                 "Storage",
@@ -1010,7 +1025,8 @@ fn inspect(root: &Path, row: &Value, p: &Point, mut summary: String) -> Result<(
     pager("History / Details", &summary)
 }
 
-fn shortcuts(width: usize, stopped: bool, point: &Point) -> String {
+fn shortcuts(width: usize, phase: &str, point: &Point) -> String {
+    let stopped = phase == "stopped";
     const BACK: &str = "  ? keys  Esc back";
     let mut keys = String::from(" j/k  Enter details  / find  : actions");
     let review = stopped && width >= 78;
@@ -1026,7 +1042,10 @@ fn shortcuts(width: usize, stopped: bool, point: &Point) -> String {
         (review && point.tree_sha256.is_some(), "  r restore"),
         (stopped && point.session, "  J journal"),
         (review, "  C named save"),
-        (stopped, "  v verify"),
+        (
+            matches!(phase, "stopped" | "running" | "detached"),
+            "  v verify",
+        ),
         (true, "  s storage"),
         (true, "  R reload"),
     ] {
@@ -1259,7 +1278,7 @@ fn draw(row: &Value, points: &[Point], at: usize, filtered: Filter, message: &st
             text,
         )?;
     }
-    paint(bottom, "", &shortcuts(width, row["phase"] == "stopped", p))?;
+    paint(bottom, "", &shortcuts(width, text(row, "phase"), p))?;
     out.flush()?;
     Ok(Page { size, count: page })
 }

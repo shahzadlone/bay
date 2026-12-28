@@ -1764,12 +1764,36 @@ fn history_listing(ws: &Path, flags: &[String], running: bool) -> Result<History
 
 /// Never hold a history read lock across a supervisor call or stdout.
 /// A Stop or replacement during the read discards the entire snapshot.
-pub(crate) fn running_list(ws: &Path, cfg: &Config, flags: &[String]) -> Result<()> {
-    let epoch = || runtime::history_epoch(ws, cfg);
-    let run = epoch()?;
-    let listing = history_listing(ws, flags, true)?;
-    require!(epoch()? == run, "Bay restarted; reload History");
-    output(&listing)
+pub(crate) fn active_snapshot<T>(ws: &Path, cfg: &Config, run: uuid::Uuid, result: T) -> Result<T> {
+    require!(
+        runtime::history_epoch(ws, cfg)? == run,
+        "Bay restarted; reload History"
+    );
+    Ok(result)
+}
+
+pub(crate) fn running_history(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
+    let run = runtime::history_epoch(ws, cfg)?;
+    match args {
+        [cmd, flags @ ..] if cmd == "list" => output(&active_snapshot(
+            ws,
+            cfg,
+            run,
+            history_listing(ws, flags, true)?,
+        )?),
+        [cmd, history, id] if cmd == "lookup" => output(&active_snapshot(
+            ws,
+            cfg,
+            run,
+            bay_history::lookup(ws, history, id)?,
+        )?),
+        [cmd] if cmd == "usage" => {
+            output(&active_snapshot(ws, cfg, run, bay_history::try_usage(ws)?)?)
+        }
+        _ => Err(Error::Refused(
+            "checkpoint usage | lookup HISTORY_UUID POINT".into(),
+        )),
+    }
 }
 
 // Finish reading under custody. A slow reader must not keep a stopped

@@ -169,6 +169,14 @@ def exercise(bay, base):
         saved = json.loads(cp('list'))
         assert [r['id'] for r in saved] == [point, *reversed(older), 'origin']
         assert json.loads(cp('list', '--latest')) == saved[:1]
+        history = saved[0]['history_id']
+        def lookup(ident):
+            return json.loads(cp('lookup', history, ident))
+        assert lookup(point)['retention'] == 'retained' and not lookup(point)['pinned']
+        assert json.loads(cp('usage'))['charged_bytes'] > 0
+        cp('usage', '--all', refused=True)
+        cp('lookup', history, refused=True)
+        cp('lookup', ws.name, point, refused=True)
         assert json.loads(cp('list', '--point', older[1])) == saved[1:2]
         assert json.loads(cp('list', '--sessions')) == []
         assert json.loads(cp('list', '--cause', 'manual')) == saved[:-1]
@@ -190,6 +198,8 @@ def exercise(bay, base):
             cp(*pin, '-n', refused=True)
             cp('list', refused=True)
             cp('list', '--limit', '1', refused=True)
+            cp('lookup', history, point, refused=True)
+            cp('usage', refused=True)
             fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
             cp(*approve, refused=True)
             assert terminals(ws)['primary']
@@ -200,6 +210,8 @@ def exercise(bay, base):
         try:
             for query in [[], ['--latest'], ['--point', point], ['--limit', '1']]:
                 cp('list', *query, refused=True)
+            cp('lookup', history, point, refused=True)
+            cp('usage', refused=True)
         finally:
             stage.rmdir()
         assert json.loads(cp(*pin, '-n')) == preview
@@ -215,6 +227,8 @@ def exercise(bay, base):
         assert terminals(ws)['shutdown']['epoch'] == epoch
         old = json.loads(cp('pin', 'origin', '-n'))['plan_id']
         cp('--label', 'advance')
+        assert lookup(point)['pinned']
+        assert all(lookup(ident)['retention'] == 'expired' for ident in older)
         cp('pin', 'origin', '--confirm', old, refused=True)
         run(*stop, '--confirm', json.loads(run(*stop, '-n'))['plan_id'])
         run(*stop, '-n', refused=True)
@@ -267,6 +281,21 @@ def exercise(bay, base):
         try:
             ui.step(None, b'q quit')
             ui.step(b'h', b'BAY / History', b'milestone')
+            ui.step(b'v', b'Verified checkpoint ' + point.encode())
+            approved = ws / 'bay.lock'
+            mode = approved.stat().st_mode & 0o777
+            try:
+                approved.chmod(0o666)
+                frame = ui.step(b'v', b'Workspace changed or unavailable', b'Refresh the list')
+                assert os.fsencode(base) not in frame and b'/workspaces/' not in frame
+            finally:
+                approved.chmod(mode)
+            stage = ws / 'history/restore-stage'
+            stage.mkdir()
+            try:
+                ui.step(b'v', b'restore stage requires recovery')
+            finally:
+                stage.rmdir()
             ui.step(b'p', b'Keep this point', b'y confirm history', plan.encode())
             ui.step(b'Y', b'Cancelled')
             assert index.read_bytes() == unchanged
@@ -302,11 +331,14 @@ def exercise(bay, base):
         capture = ws / 'history/capture'
         assert capture.read_bytes() == b'1'
         assert [p['id'] for p in json.loads(cp('list'))] == ['origin']
+        assert json.loads(cp('usage'))['cleanup_pending']
         cp('list', '--limit', '1', refused=True)
         cp('pin', 'origin', '-n', refused=True)
         assert capture.read_bytes() == b'1'
         index = ws / 'history/index'
         original = index.read_bytes()
+        cp('lookup', json.loads(cp('list'))[0]['history_id'], 'origin', refused=True)
+        assert index.read_bytes() == original and capture.read_bytes() == b'1'
         for invalid in [floor, '1', '0', '1GB']:
             cp('budget', invalid, '-n', refused=True)
         cp('budget', '1MiB', '--confirm', cold, refused=True)
@@ -337,6 +369,8 @@ def exercise(bay, base):
             ui.step(None, b'q quit')
             ui.resize(60, 12)
             ui.step(b'h', b'BAY / History', b'origin')
+            ui.step(b'v', b'history cleanup pending')
+            assert index.read_bytes() == original and capture.read_bytes() == b'1'
             ui.step(b'L', b'Enter previews')
             ui.step(b'1MiB\rY', b'Cancelled')
             assert index.read_bytes() == original

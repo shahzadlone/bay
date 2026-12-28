@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**W5 · Active history inspection (Partial).** Linux debug `162f8ed9c00c…`:
+`rust-grace.py` checked retained, pinned and expired lookups, usage,
+writer contention and restore stages. After a refused Stop, usage reported
+pending cleanup; lookup and History **v** refused without changing the
+capture marker or index. The active terminal hid the registry path when
+approved settings became unsafe. Stopped mixed-journal and 60-column
+budget panels passed. This covers host terminals, not running VM disks.
+
 **W5 · Reviewed manual saves (Partial).** Linux debug `7770f8a0e4fb…`:
 focused Draft and reader tests, `rust-grace.py` and
 `rust-console.py --stop-review` passed. A restarted supervisor rejected

@@ -360,7 +360,7 @@ pub fn usage(ws: &Path) -> Result<Usage> {
 
 /// Inspect allocation and cleanup status without waiting for a writer.
 pub fn try_usage(ws: &Path) -> Result<Usage> {
-    Store::try_read(ws)?.measure(None, true)
+    crate::without_restore_stage(Store::try_read(ws)?)?.measure(None, true)
 }
 
 pub struct BudgetReview {

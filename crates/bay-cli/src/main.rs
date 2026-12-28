@@ -1026,10 +1026,10 @@ fn selected_action(
         }
         "checkpoint"
             if !vm
-                && matches!(rest,[cmd,..] if cmd=="list")
+                && matches!(rest,[cmd,..] if matches!(cmd.as_str(), "list" | "lookup" | "usage"))
                 && matches!(runtime::state(&ws).as_str(), "running" | "detached") =>
         {
-            actions::running_list(&ws, &cfg, &rest[1..])
+            actions::running_history(&ws, &cfg, rest)
         }
         "checkpoint"
             if !vm
