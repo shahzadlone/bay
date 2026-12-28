@@ -946,6 +946,45 @@ def narrow_exchange(bay, base, env, run):
             assert item.read_text() == 'use this\n'
             item.write_text('local\n')
             (incoming / 'example').write_text('incoming\n')
+            suffix = b'.draft' if key == b'a' else b'.host'
+            sibling = b'example' + suffix
+            resolve(b'k Keep both')
+            ui.step(b'k', b'Tab on empty')
+            ui.step(b'\t', b'> ' + sibling)
+            ui.step(b'-alt\t', b'> ' + sibling + b'-alt')
+            ui.step(ENTER, b'Add incoming file to ' + destination + b': ' + sibling + b'-alt', confirm)
+            ui.step(ESC, b'Cancelled')
+            assert not (target / (sibling.decode() + '-alt')).exists()
+            collision = target / sibling.decode()
+            collision.write_bytes(b'occupied')
+            resolve(b'k Keep both')
+            ui.step(b'k', b'Tab on empty')
+            ui.step(b'\t\r', b'unused sibling name')
+            assert collision.read_bytes() == b'occupied'
+            collision.unlink()
+            for tree, data in [(incoming, 'incoming'), (target, 'local')]:
+                (tree / 'src').mkdir(exist_ok=True)
+                (tree / 'src/parser.rs').write_text(data)
+            ui.step(key + b'src/parser.rs\r', b'k Keep both')
+            ui.step(b'k', b'Tab on empty')
+            proposed = b'src/parser' + suffix + b'.rs'
+            ui.step(b'\t', b'> ' + proposed)
+            edited = proposed + b'.review'
+            ui.step(b'.review\t', b'> ' + edited)
+            ui.step(ENTER, b'Add incoming file to ' + destination + b': ' + edited, confirm)
+            assert not (target / edited.decode()).exists()
+            ui.step(key.upper(), message)
+            assert not (target / proposed.decode()).exists()
+            assert (target / edited.decode()).read_text() == 'incoming'
+            assert (target / 'src/parser.rs').read_text() == 'local'
+            assert (incoming / 'src/parser.rs').read_text() == 'incoming'
+            ui.step(b'e', b'Exchange receipts', b'Esc back')
+            ui.step(b'u', b'U confirm')
+            ui.step(b'U', b'Undo committed')
+            assert not (target / edited.decode()).exists()
+            assert not (target / proposed.decode()).exists()
+            for tree in (incoming, target):
+                (tree / 'src/parser.rs').unlink()
             original_mode = item.stat().st_mode & 0o777
             item.chmod(0o755)
             assert b'm Merge' not in resolve(b's Use source')

@@ -193,9 +193,14 @@ pub(in crate::dashboard) fn prompt(
     input(terminal::size()?, &heading)
 }
 
-pub(in crate::dashboard) fn input(
+pub(in crate::dashboard) fn input(size: (u16, u16), heading: &str) -> Result<Option<String>> {
+    input_with_hint(size, heading, None)
+}
+
+pub(super) fn input_with_hint(
     (width, height): (u16, u16),
     heading: &str,
+    suggestion: Option<&str>,
 ) -> Result<Option<String>> {
     require!(
         width >= 60 && height >= 6,
@@ -233,6 +238,14 @@ pub(in crate::dashboard) fn input(
         out.flush()?;
         match review_key((width, height))? {
             Some(code) => match code {
+                KeyCode::Tab => {
+                    let Some(hint) = suggestion else {
+                        return Ok(None);
+                    };
+                    if input.is_empty() && !overflow {
+                        input.push_str(hint);
+                    }
+                }
                 KeyCode::Enter if !overflow && !input.is_empty() => return Ok(Some(input)),
                 KeyCode::Esc | KeyCode::Enter => return Ok(None),
                 KeyCode::Backspace => {

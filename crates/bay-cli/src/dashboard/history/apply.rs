@@ -296,6 +296,26 @@ enum Intent<'a> {
     Transfer(Option<&'a bay_history::Point>),
 }
 
+fn sibling(path: &str, effect: &str, absorb: bool) -> Result<Option<String>> {
+    let label = if absorb { "host" } else { "draft" };
+    let extension = Path::new(path).extension().filter(|ext| !ext.is_empty());
+    let at = extension.map_or(path.len(), |ext| path.len() - ext.len() - 1);
+    let suggested = format!("{}.{label}{}", &path[..at], &path[at..]);
+    let mut heading = format!(
+        "BAY / Keep both - leave the original unchanged\n{effect}\nUnused project-relative sibling path. Enter previews / Esc cancels"
+    );
+    let hint = (suggested.len() <= 4096 && suggested.rsplit('/').next().unwrap().len() <= 255)
+        .then_some(suggested.as_str());
+    if hint.is_some() {
+        heading.push_str(if absorb {
+            "\nTab on empty: suggest a .host name"
+        } else {
+            "\nTab on empty: suggest a .draft name"
+        });
+    }
+    recovery::input_with_hint(terminal::size()?, &heading, hint)
+}
+
 fn transfer(
     root: &Path,
     row: &Value,
@@ -424,12 +444,7 @@ fn transfer(
             let (choice, explanation) = match decide(&lines, &plan)? {
                 Decision::Resolve('p') => return Ok(" Kept destination. No changes applied".into()),
                 Decision::Resolve('k') => {
-                    let Some(name) = recovery::prompt(
-                        "Keep both - leave the original unchanged",
-                        effect,
-                        "Unused project-relative sibling path",
-                    )?
-                    else {
+                    let Some(name) = sibling(&path, effect, absorb)? else {
                         return Ok(" Cancelled".into());
                     };
                     let note = format!(

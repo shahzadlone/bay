@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**D5 · Keep both (Partial).** Linux debug `23d2bfcce594`.
+`rust-palette.py` exercised Tab from an empty field, extensionless and
+nested names, editing without unwanted completion, cancellation, occupied
+names, separate confirmation and Undo for Apply and Absorb.
+`rust-workspaces.py --exchange-only` covered custom paths, stale target
+and saved source. A suggestion is not a reservation or a check for aliases
+on another filesystem.
+
 **D5 · Staged conflict labels (Partial).** Linux debug `ba2aceead1c6`.
 `python3 -IB scripts/rust-merge.py --bay target/debug/bay` exercised
 Apply, Absorb and Apply from a saved Draft while the active file differed.
