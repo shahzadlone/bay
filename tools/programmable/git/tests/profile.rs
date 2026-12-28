@@ -119,6 +119,48 @@ fn selected_history_and_dirty_state() {
 }
 
 #[test]
+fn checkout_budget_counts_repeated_blobs_links_deletions_and_selected_extras() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let src = root.join("src");
+    fs::create_dir(&src).unwrap();
+    git(&src, &["init", "--template=", "-q", "-b", "main"]);
+    for name in ["a", "b"] {
+        fs::write(src.join(name), b"base").unwrap();
+    }
+    symlink("a", src.join("link")).unwrap();
+    git(&src, &["add", "-A"]);
+    git(&src, &["commit", "-qm", "root"]);
+    fs::remove_file(src.join("b")).unwrap();
+    fs::write(src.join("other"), b"\0\xff").unwrap();
+    for (profile, size) in [("repository", 9u64), ("workspace", 7)] {
+        let mut args = vec!["capture", profile, "src", profile];
+        if profile == "workspace" { args.extend(["--untracked", "other"]); }
+        let pin = String::from_utf8(ok(tool(root, &args))).unwrap();
+        let target = format!("out-{profile}");
+        let preview = ok(tool(root, &["inspect", profile, pin.trim(), &target]));
+        let detail: Value = serde_json::from_slice(&preview).unwrap();
+        assert_eq!(detail["checkout_bytes"], size);
+        assert_eq!(detail["inventory_bytes"], root.join(profile).metadata().unwrap().len());
+        let restore = |value: &str| tool(root, &["restore", profile, pin.trim(), &target, "--max-checkout-bytes", value]);
+        for value in ["-1", "+10", "18446744073709551616", "0", &(size - 1).to_string()] {
+            assert!(!restore(value).status.success());
+            assert!(!root.join(&target).exists());
+        }
+        ok(restore(&size.to_string()));
+        let restored: usize = files(&root.join(&target), &root.join(&target)).iter().map(|row| row.2.len()).sum();
+        assert_eq!(restored as u64, size);
+    }
+    fs::remove_file(src.join("link")).unwrap();
+    fs::write(src.join("a"), b"").unwrap();
+    let pin = String::from_utf8(ok(tool(root, &["capture", "workspace", "src", "zero"]))).unwrap();
+    ok(tool(root, &["restore", "zero", pin.trim(), "out-zero", "--max-checkout-bytes", "0"]));
+    assert_eq!(fs::read(root.join("out-zero/a")).unwrap(), b"");
+    assert!(!root.join("out-zero/link").is_symlink());
+    assert!(!root.join("out-zero/other").exists());
+}
+
+#[test]
 fn fixed_inventories_match_independent_reader_and_recover_without_source() {
     for (format, clean, dirty) in [
         ("sha1", "f749cd59b4ce9a99ec345cd4284c99d8c44d602de440d6ffd069ac5fa90db3e6", "431076ba8e7959265a2c69c8b3a6966f8a5c03464f2b6b7751b88e56227dda94"),
