@@ -3699,6 +3699,46 @@ fn policy_audit_distinguishes_interrupted_intents_and_rejects_untrusted_rows() {
 }
 
 #[test]
+fn settings_adoption_warns_before_withholding_an_unchanged_required_route() {
+    let f = Fixture::new();
+    let defaults = f.root.join("defaults.toml");
+    fs::write(&defaults, "[network]\nrequired=['chat:model.chat']\n").unwrap();
+    fs::set_permissions(&defaults, fs::Permissions::from_mode(0o600)).unwrap();
+    let ws = f.enroll();
+    f.ok(&[
+        "policy",
+        "grant-model",
+        "chat",
+        "--url",
+        "http://127.0.0.1:9090/v1/chat/completions",
+        "--model",
+        "demo",
+        "--ttl",
+        "5m",
+    ]);
+    let status = || f.json(&["policy", "required"]);
+    assert_eq!(status()["blocked"], false);
+    let policy = ws.join("bay.toml");
+    fs::write(
+        &policy,
+        format!("{}\n[checkpoints]\nretain=6\n", read(&policy)),
+    )
+    .unwrap();
+    let preview = f.ok(&["config", "refresh", "-n"]);
+    assert!(preview.contains("Required routes block launch"));
+    assert!(!preview.contains("127.0.0.1"));
+    assert_eq!(status()["blocked"], false);
+    f.ok(&[
+        "config",
+        "refresh",
+        "--confirm",
+        preview.split_once("Review ID: ").unwrap().1,
+    ]);
+    assert_eq!(status()["blocked"], true);
+    assert_eq!(f.json(&["policy", "list"])[0]["status"], "withheld");
+}
+
+#[test]
 fn route_review_binds_session_scope_and_survives_no_intervening_policy_change() {
     let f = Fixture::new();
     let ws = f.enroll();
@@ -4988,7 +5028,14 @@ fn group_review_covers_only_the_exact_approved_data_revision_and_recipients() {
     let review = || preview().split_once("Review ID: ").unwrap().1.to_owned();
     publish("new", "notes.txt");
     let stale = review();
-    assert!(preview().contains("2 eligible"));
+    let review_text = preview();
+    assert!(review_text.contains("2 eligible"));
+    assert_eq!(
+        review_text
+            .matches("Adoption invalidates prior service grants")
+            .count(),
+        2
+    );
     assert_eq!(read(&left.join("home/notes.txt")), "old");
     for args in [vec!["-n"], vec!["--confirm", &stale]] {
         let result = Command::new(env!("CARGO_BIN_EXE_bay"))

@@ -3294,6 +3294,14 @@ first. `grants_checked: false` means the comparison checks configuration
 only. Dropping a requirement does not revoke a grant; adding one does not
 authorize it.
 
+**Will a settings refresh keep my service grants?** No. Confirming
+`bay config refresh` writes a new generation, even for a retention-only
+edit. A follower profile update also changes each adopted generation.
+The old grants can remain listed as withheld. A preview changes nothing.
+After adoption, check `bay policy required` and `bay policy list`, withdraw
+stale grants and explicitly approve only the routes still needed. A
+required route blocks launch until the new generation has its own approval.
+
 **Which dependency is blocking launch?** On a stopped Process Bay, run
 `bay policy required --id limited` or press **r** in the console.
 The command reports only required names and operations, not URLs, account

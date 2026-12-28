@@ -2397,6 +2397,8 @@ def named_settings(bay, base, env, run):
     for suffix, expected in [
         (b'', [b'Add new.task: shell', b'Remove old: none', b'Change job:', b'cold-open',
                b'hold-output', b'explicit defaults changed', b'Change edit:', b'argv changed', b'cwd changed']),
+        (b'\n[network]\nrequired=["chat:model.chat"]\n',
+         [b'Adoption invalidates prior service grants', b'Required routes block launch']),
         (b'\ninvalid=[', [b'Proposed settings unavailable']),
         (b'\n[barrier]\nkind="container"\nimage="sha256:' + b'a'*64 + b'"\n', [b'Barrier change not applied']),
     ]:
@@ -2408,8 +2410,11 @@ def named_settings(bay, base, env, run):
                 ui.step(None, b'| q > ' if plain else QUIT)
                 frame = ui.step(b'settings\r' if plain else b'i', b'| q > ' if plain else BACK, *expected)
                 assert all(word not in frame for word in (b'secret-', b'hidden-directory', b'/bin/echo'))
-                if suffix:
+                if suffix.startswith(b'\n[network]'):
+                    assert b'Add new.task: shell' in frame
+                elif suffix:
                     assert b'new.task' not in frame and b'Named entries changed' not in frame
+                    assert b'Adoption invalidates' not in frame
             finally:
                 ui.abort()
     assert (ws / 'bay.lock').read_bytes() == approved

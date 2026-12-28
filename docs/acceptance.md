@@ -6,6 +6,13 @@
 
 ## Development checks outside the frozen kit
 
+**W3/W4 · Grant continuity at adoption (Partial).** Linux debug
+`bb53a46c564e…`: six focused Rust cases, named Settings in both consoles
+and mixed-journal History passed. A retention-only preview left a required
+route eligible; confirming the edit withheld the old grant and blocked
+the dependency check. Two eligible profile followers received warnings.
+No provider request or automatic reapproval was made.
+
 **W1/W3 · Network override effects (Partial).** Linux debug
 `2ac705cac96a…`: eight focused configuration and mode tests passed.
 A cleared inherited list, changed operation on the same name, duplicate

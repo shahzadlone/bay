@@ -482,6 +482,14 @@ fn settings(root: &Path, row: &Value) -> Result<String> {
     } else {
         out.push_str("Approved only. Check host preferences and profiles. No changes made.\n");
     }
+    if pending == Some(true)
+        && (cfg.network.mode != "off" || report["candidate"]["network"]["mode"] != "off")
+    {
+        let required = report["candidate"]["network"]["required"]
+            .as_array()
+            .is_some_and(|routes| !routes.is_empty());
+        writeln!(out, "{}", crate::config::adoption_notice(required)).unwrap();
+    }
     named_changes(&mut out, &report);
     if let Some(limit) = report["candidate"]["checkpoints"]["retain"]
         .as_u64()

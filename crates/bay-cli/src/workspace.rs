@@ -1107,6 +1107,18 @@ pub(crate) fn preview(
     let next = proposal(root, ws, cfg)?;
     let mut report = Vec::new();
     let hash = settings_review(ws, cfg, &next, Some(&mut report))?;
+    if cfg.network.mode != "off" || next.network.mode != "off" {
+        writeln!(
+            report,
+            "{}",
+            config::adoption_notice(
+                next.network
+                    .required
+                    .as_ref()
+                    .is_some_and(|r| !r.is_empty())
+            )
+        )?;
+    }
     writeln!(
         report,
         "Active:\n{}\n{}\nProposed:\n{}\n{}",

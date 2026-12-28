@@ -563,6 +563,16 @@ impl Config {
     }
 }
 
+// Every adoption writes a new lock generation, even for data-only follower
+// updates. The broker will not transfer an old binding to that generation.
+pub(crate) fn adoption_notice(required: bool) -> &'static str {
+    if required {
+        "Adoption invalidates prior service grants. Required routes block launch until approved for the new settings."
+    } else {
+        "Adoption invalidates prior service grants. Review routes again before use."
+    }
+}
+
 /// A saved policy is not evidence of a live lease or reachable provider.
 pub(crate) fn route_status(routes: &[bay_broker::RouteSummary], spec: &str) -> &'static str {
     let Some((name, operation)) = spec.split_once(':') else {

@@ -82,6 +82,18 @@ fn eligible(
             cfg.id,
             files.join(", ")
         )?;
+        if next.network.mode != "off" {
+            writeln!(
+                report,
+                "{}",
+                config::adoption_notice(
+                    next.network
+                        .required
+                        .as_ref()
+                        .is_some_and(|r| !r.is_empty())
+                )
+            )?;
+        }
         bay_profiles::preview_install(root, ws, &next.pins, &mut report)?;
     } else {
         bay_profiles::preview_install(root, ws, &next.pins, &mut io::sink())?;
