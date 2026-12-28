@@ -8076,6 +8076,47 @@ fn combined_draft_recovers_deletions_and_new_private_files() {
     assert!(!path.exists());
     f.ok(&combine);
     assert_eq!(preview["archive_bytes"], path.metadata().unwrap().len());
+    let compare = [&combine[..7], &["--compare", "../combined"]].concat();
+    f.bad(&compare);
+    let check = [&compare[..], &["--sha256", pin]].concat();
+    for conflict in [&["--out", "../never"][..], &["--receipt"], &["-n"]] {
+        f.bad(&[&check[..], conflict].concat());
+    }
+    assert!(!f._dir.path().join("never").exists());
+    for (field, wrong) in [
+        (2, "../other-key"),
+        (4, "../other-base"),
+        (8, "../base"),
+        (10, "bad"),
+        (10, &"0".repeat(64)),
+    ] {
+        let mut bad = check.clone();
+        bad[field] = wrong;
+        f.bad(&bad);
+    }
+    let expected = f.json(&["verify", "--receipt", "--key", "../key", "../combined"]);
+    assert_eq!(f.json(&check), expected);
+    for root in [None, Some(f.root.with_file_name("locked.bay-vault"))] {
+        let run = |args: &[&str]| {
+            let mut command = Command::new(env!("CARGO_BIN_EXE_bay"));
+            command.env_clear().current_dir(&f.src);
+            if let Some(dir) = &root {
+                command.env("BAY_HOME", dir);
+            }
+            command.args(args).output().unwrap()
+        };
+        let result = run(&check);
+        assert!(result.status.success());
+        assert_eq!(
+            serde_json::from_slice::<Value>(&result.stdout).unwrap(),
+            expected
+        );
+        let mut write = combine;
+        write[8] = "../never";
+        assert!(!run(&write).status.success());
+        assert!(!run(&[&write[..], &["-n"]].concat()).status.success());
+        assert!(!f._dir.path().join("never").exists());
+    }
     f.bad(&[&combine[..], &["-n"]].concat());
     f.ok(&[
         "import",

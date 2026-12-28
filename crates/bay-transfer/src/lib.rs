@@ -22,8 +22,8 @@ mod stream;
 mod workspace;
 
 pub use incremental::{
-    CombinePreview, DeltaReceipt, export_incremental, export_original_incremental,
-    materialize_incremental, preview_incremental,
+    CombinePreview, DeltaReceipt, compare_incremental, export_incremental,
+    export_original_incremental, materialize_incremental, preview_incremental,
 };
 pub use legacy::{
     VmBackup, VmCapture, VmExport, VmLibrary, stage_handoff, stage_library, stage_vm,
@@ -106,6 +106,8 @@ pub enum Error {
     Incremental,
     #[error("incremental transfer requires the matching full archive of the same workspace UUID")]
     Base,
+    #[error("full archive does not match the pinned incremental result")]
+    CombinedMismatch,
     #[error("archive SHA-256 differs from the supplied receipt")]
     WrongDigest,
     #[error("archive authentication failed")]

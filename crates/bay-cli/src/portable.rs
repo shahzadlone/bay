@@ -72,7 +72,7 @@ pub(crate) fn compare_export(
     )
 }
 
-pub(crate) fn combine(root: &Path, args: &[String]) -> Result<()> {
+pub(crate) fn combine(args: &[String]) -> Result<()> {
     use clap::Parser;
     use std::path::PathBuf;
     #[derive(Parser)]
@@ -86,21 +86,41 @@ pub(crate) fn combine(root: &Path, args: &[String]) -> Result<()> {
         delta: PathBuf,
         #[arg(long)]
         sha256: Option<String>,
-        #[arg(long)]
-        out: PathBuf,
+        #[arg(long, required_unless_present = "compare")]
+        out: Option<PathBuf>,
+        #[arg(long, requires = "sha256", conflicts_with_all = ["out", "receipt", "dry_run"])]
+        compare: Option<PathBuf>,
         #[arg(long)]
         receipt: bool,
         #[arg(short = 'n', long, conflicts_with = "receipt")]
         dry_run: bool,
     }
     let opts = Combine::try_parse_from(args)?;
-    if opts.dry_run {
-        let preview = bay_transfer::preview_incremental(
-            root,
+    if let Some(archive) = opts.compare {
+        let receipt = bay_transfer::compare_incremental(
             &opts.key,
             &opts.base,
             &opts.delta,
-            &opts.out,
+            opts.sha256.as_deref().unwrap(),
+            &archive,
+        )?;
+        return deliver(
+            &serde_json::to_string(&receipt)?,
+            "Combine comparison output failed. Repeat the comparison; no archive changed.",
+        );
+    }
+    // Both preview scratch and publication must stay outside the registry.
+    // A comparison is input-only and works even when its vault is offline.
+    let root = crate::store::root()?;
+    let _mount = crate::vault::admit(&root)?;
+    let out = opts.out.unwrap();
+    if opts.dry_run {
+        let preview = bay_transfer::preview_incremental(
+            &root,
+            &opts.key,
+            &opts.base,
+            &opts.delta,
+            &out,
             opts.sha256.as_deref(),
         )?;
         return deliver(
@@ -109,11 +129,11 @@ pub(crate) fn combine(root: &Path, args: &[String]) -> Result<()> {
         );
     }
     if let Some(receipt) = bay_transfer::materialize_incremental(
-        root,
+        &root,
         &opts.key,
         &opts.base,
         &opts.delta,
-        &opts.out,
+        &out,
         opts.sha256.as_deref(),
         opts.receipt,
     )? {

@@ -147,7 +147,14 @@ def drill(bay, base, live, incremental):
         with open('/dev/full', 'wb') as blocked:
             cli('combine', '--key', key, '--base', baseline, '--delta', delta, '--out', lost,
                 '--sha256', delta_pin, '--receipt', stdout=blocked, refuse='Archive published but receipt output failed')
-        recovered = json.loads(cli('verify', '--receipt', '--key', key, lost))
+        match = ('combine', '--key', key, '--base', baseline, '--delta', delta, '--sha256', delta_pin, '--compare')
+        before = set(disk.iterdir())
+        cli(*match, baseline, refuse='does not match the pinned incremental result')
+        with open('/dev/full', 'wb') as blocked:
+            cli(*match, lost, stdout=blocked, refuse='Combine comparison output failed')
+        recovered = json.loads(cli(*match, lost))
+        assert recovered == json.loads(cli('verify', '--receipt', '--key', key, lost))
+        assert set(disk.iterdir()) == before
         assert recovered['verified'] == receipt['verified']
         assert recovered['backup_sha256'] == hashlib.sha256(lost.read_bytes()).hexdigest() != digest
     assert digest == hashlib.sha256(archive.read_bytes()).hexdigest()

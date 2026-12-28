@@ -168,6 +168,7 @@ pub(crate) struct Reader<'archive> {
     pub(crate) version: Version,
     frames: Frames,
     input: &'archive mut dyn Read,
+    payload_digest: Option<&'archive mut Sha256>,
     offset: usize,
     len: usize,
 }
@@ -193,9 +194,16 @@ impl<'archive> Reader<'archive> {
             version,
             frames: Frames::new(version, key, &salt),
             input,
+            payload_digest: None,
             offset: 0,
             len: 0,
         })
+    }
+
+    // Combine reconciliation needs the exact ordered target stream,
+    // including metadata, not just file digests or the workspace ID.
+    pub(super) fn track_payload(&mut self, digest: &'archive mut Sha256) {
+        self.payload_digest = Some(digest);
     }
 
     fn frame(&mut self) -> Result<()> {
@@ -211,7 +219,11 @@ impl<'archive> Reader<'archive> {
         self.frames
             .cipher
             .decrypt_in_place_detached((&nonce).into(), &header, data, (&tag).into())
-            .map_err(|_| Error::Authentication)
+            .map_err(|_| Error::Authentication)?;
+        if let Some(hash) = &mut self.payload_digest {
+            hash.update(data);
+        }
+        Ok(())
     }
 
     pub(crate) fn take(&mut self, max: u64) -> Result<&[u8]> {

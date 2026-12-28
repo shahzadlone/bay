@@ -6,6 +6,18 @@
 
 ## Development checks outside the frozen kit
 
+**R1 · Recover a lost Combine receipt (Partial).** Linux debug
+`2b6ff7741b2c…`: `scripts/rust-cold-git.py` passed Draft and Live,
+full and incremental, after synthetic source removal. A reconstructed
+archive remained identifiable after `/dev/full` dropped the receipt;
+`combine --compare` returned the same pin as independent Verify. An
+older valid full backup of the same Bay failed. Focused incremental,
+recovery and Draft tests covered changed blocks, hard links, deleted
+files, missing home, unavailable vault, wrong pins, wrong key or base,
+torn and trailing bytes, and conflicting output options. Clippy and
+Dylint passed. Demonstrates matching contents, not freshness or proof
+that either input copy is independently stored.
+
 **W4 · Read-only preset inventory (Partial).** Linux debug
 `a59463d78adb…`: six focused tests and `rust-entry-exit.py`'s
 `preset_picker` passed with `entry list --receipts`, Next open and

@@ -312,6 +312,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay rekey --key OLD --new-key NEW --out NEW_ARCHIVE [--sha256 DIGEST] [--receipt] ARCHIVE
   bay export --key KEY --base ARCHIVE [--base-sha256 BASE_PIN] --out DELTA
   bay combine --key KEY --base ARCHIVE --delta DELTA [--sha256 DELTA_PIN] --out NEW_ARCHIVE [-n | --receipt]
+  bay combine --key KEY --base ARCHIVE --delta DELTA --sha256 DELTA_PIN --compare EXISTING_ARCHIVE
   bay fork NAME --key KEY ARCHIVE [--sha256 DIGEST] [--member UUID] [--defer-images] [--budget SIZE|unlimited] [-n | --confirm PLAN]
   bay ancestry [--verify | --receipts | ID --out EMPTY_PRIVATE_DIR [--host | --receipt]] --id NAME
   bay ancestry compare ARCHIVE --key KEY --sha256 DIGEST --id NAME
@@ -415,6 +416,7 @@ fn run(mut args: Vec<String>) -> Result<()> {
         }
         _ if args.len() == 2 && matches!(args[1].as_str(), "--help" | "-h") => return usage(cmd),
         "verify" => return Ok(bay_transfer::run(Path::new(""), &args)?),
+        "combine" => return portable::combine(&args),
         "tool" if matches!(&args[1..], [op, flag, ..] if op == "verify" && flag == "--bundle") => {
             let [_, _, _, dir, flag, pin] = &args[..] else {
                 return Err(Error::Refused(
@@ -455,7 +457,6 @@ fn run(mut args: Vec<String>) -> Result<()> {
             return Ok(bay_msb::backup(&root, &args)?);
         }
         "group" => return group::run(&root, &args[1..]),
-        "combine" => return portable::combine(&root, &args),
         "keygen" | "import" | "transfer" | "rekey" => {
             return Ok(bay_transfer::run(&root, &args)?);
         }

@@ -123,6 +123,20 @@ fn incremental_reuses_unchanged_blocks_and_recovers_edits_without_registry() -> 
         format!("{:x}", Sha256::digest(fs::read(&after)?))
     );
     assert_eq!(after.metadata()?.mode() & 0o777, 0o600);
+    let check = |archive: &Path| {
+        bay_transfer::compare_incremental(&f.key, &f.archive, &changed, &pin, archive)
+    };
+    assert_eq!(check(&after)?.backup_sha256, receipt.backup_sha256);
+    assert!(matches!(check(&full), Err(Error::CombinedMismatch)));
+    assert!(matches!(check(&changed), Err(Error::Unsupported)));
+    let damaged = dir.join("damaged");
+    let mut bytes = fs::read(&after)?;
+    bytes.push(0);
+    put(&damaged, &bytes)?;
+    assert!(matches!(check(&damaged), Err(Error::Trailing)));
+    bytes.truncate(bytes.len() - 2);
+    put(&damaged, &bytes)?;
+    assert!(check(&damaged).is_err());
     fs::remove_file(f.archive)?;
     fs::remove_file(changed)?;
     assert_eq!(verify(&f.key, &after)?.projects, [ID]);

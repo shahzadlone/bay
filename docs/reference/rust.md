@@ -2949,9 +2949,27 @@ uses fresh encryption, so keep the receipt for the copy you actually move.
 Bay reads the published ciphertext back to check it against the receipt.
 Without `--receipt`, successful reconstruction remains silent and skips
 that extra read.
-If receipt output fails after publication, keep the archive. Recover its
-receipt with `bay verify --receipt --key "$lab/key" "$lab/new.bay"` rather
-than repeating the reconstruction.
+
+**Lost the Combine receipt?** Keep the archive. If you have the independently
+saved delta pin, check that the existing archive contains exactly the
+intended result, even if you have several backups of the same Bay:
+
+```sh
+bay combine --key "$lab/key" --base "$lab/demo.bay" --delta "$lab/changes.delta" \
+  --sha256 "$delta_pin" --compare "$lab/new.bay"
+```
+
+This reads the three encrypted files without extracting a tree, writing
+a scratch archive or opening a registry. It works even when `BAY_HOME`
+is unset or points to a locked vault, provided the three files and key
+are independently accessible. It verifies the exact
+base and delta, then compares the complete recovered stream including
+metadata. A match prints the existing archive's `verify --receipt`
+result. Two fresh reconstructions of the same input may both match,
+but each has its own ciphertext pin. Do not combine `--compare` with
+`--out`, `--receipt` or `-n`. Without the original pair, `bay verify
+--receipt --key "$lab/key" "$lab/new.bay"` still authenticates the
+archive, but cannot prove which update produced its contents.
 
 `--base-sha256` refuses a different base at export, even a fresh encryption
 of the same workspace. Incremental export reports `workspace_id`,

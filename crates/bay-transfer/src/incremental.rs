@@ -269,11 +269,7 @@ fn publish_checked(
 
 // Drain literal runs directly from authenticated frames. An untrusted length
 // never controls allocation, a filesystem path, or a seek.
-fn literals(
-    delta: &mut Reader<'_>,
-    full: &mut Sealer<'_>,
-    hash: &mut Sha256,
-) -> Result<Option<u32>> {
+fn literals(delta: &mut Reader<'_>, emit: &mut VisitBlock<'_>) -> Result<Option<u32>> {
     loop {
         let word = u32::from_be_bytes(delta.array()?);
         if word == 0 {
@@ -285,8 +281,7 @@ fn literals(
         let mut left = u64::from(word);
         while left != 0 {
             let data = delta.take(left)?;
-            hash.update(data);
-            full.write(data)?;
+            emit(data)?;
             left -= data.len() as u64;
         }
     }
@@ -382,20 +377,77 @@ fn reconstruct(
     input: &mut dyn Read,
     file: &mut File,
 ) -> Result<(Inventory, Hash)> {
+    let mut full = Sealer::new(file, key, Version::Workspace)?;
+    let (inventory, identity, _) = replay(key, base, input, Some(&mut full))?;
+    full.finish()?;
+    Ok((inventory, identity))
+}
+
+/// Authenticate a previously reconstructed backup against the exact pinned
+/// update, even if its publication receipt was lost. No output or scratch.
+pub fn compare_incremental(
+    key: &Path,
+    base: &Path,
+    delta: &Path,
+    pin: &str,
+    archive: &Path,
+) -> Result<crate::BackupReceipt> {
+    let key = storage::key(key)?;
+    let mut patch = crate::pinned_wire(delta, pin)?;
+    let (inventory, _, expected) = replay(&key, base, &mut patch, None)?;
+    patch.check_digest(pin)?;
+    let mut wire = Wire {
+        file: storage::archive(archive)?,
+        hash: Sha256::new(),
+    };
+    let revision = wire.file.metadata()?;
+    let mut payload = Sha256::new();
+    let mut reader = Reader::new(&mut wire, &key)?;
+    if reader.version != Version::Workspace {
+        return Err(Error::Unsupported);
+    }
+    reader.track_payload(&mut payload);
+    let verified = workspace::receive(reader, None)?;
+    if verified.projects != inventory.projects || Hash::from(payload.finalize()) != expected {
+        return Err(Error::CombinedMismatch);
+    }
+    crate::PublishedBackup::check_revision(&revision, archive)?;
+    Ok(crate::BackupReceipt {
+        verified,
+        backup_sha256: format!("{:x}", wire.hash.finalize()),
+    })
+}
+
+fn replay(
+    key: &[u8; 32],
+    base: &Path,
+    input: &mut dyn Read,
+    mut output: Option<&mut Sealer<'_>>,
+) -> Result<(Inventory, Hash, Hash)> {
     let mut delta = Reader::new(input, key)?;
     if delta.version != Version::Incremental {
         return Err(Error::Unsupported);
     }
     let expected = delta.array::<32>()?;
     let base = storage::archive(base)?;
-    let mut full = Sealer::new(file, key, Version::Workspace)?;
     let mut target = Sha256::new();
-    let mut wanted = literals(&mut delta, &mut full, &mut target)?;
+    let mut total = 0u64;
+    let mut emit = |data: &[u8]| {
+        total += data.len() as u64;
+        if total > MAX_PLAIN {
+            return Err(Error::StreamLimit);
+        }
+        target.update(data);
+        if let Some(full) = &mut output {
+            full.write(data)?;
+        }
+        Ok(())
+    };
+    let mut wanted = literals(&mut delta, &mut emit)?;
     let (inventory, identity) = scan(base, key, &mut |ordinal, data| {
         if wanted == Some(ordinal) {
-            target.update(data);
-            full.write(data)?;
-            wanted = literals(&mut delta, &mut full, &mut target)?;
+            emit(data)?;
+            wanted = literals(&mut delta, &mut emit)?;
             if wanted.is_some_and(|next| next <= ordinal) {
                 return Err(Error::Inventory);
             }
@@ -405,12 +457,12 @@ fn reconstruct(
     if identity != expected {
         return Err(Error::Base);
     }
-    if wanted.is_some() || delta.array::<32>()? != Hash::from(target.finalize()) {
+    let target = Hash::from(target.finalize());
+    if wanted.is_some() || delta.array::<32>()? != target {
         return Err(Error::Inventory);
     }
     delta.finish()?;
-    full.finish()?;
-    Ok((inventory, identity))
+    Ok((inventory, identity, target))
 }
 
 fn verify_rebuilt(
