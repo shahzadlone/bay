@@ -28,7 +28,12 @@ fn deliver(json: &str, failure: &str) -> Result<()> {
         .map_err(|_| crate::Error::Refused(failure.into()))
 }
 
-pub(crate) fn compare_export(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
+pub(crate) fn compare_export(
+    ws: &Path,
+    cfg: &Config,
+    args: &[String],
+    guard: crate::runtime::Locks,
+) -> Result<()> {
     use clap::Parser;
     use std::path::PathBuf;
     #[derive(Parser)]
@@ -55,6 +60,8 @@ pub(crate) fn compare_export(ws: &Path, cfg: &Config, args: &[String]) -> Result
     if let Some(path) = live {
         bay_history::original_directory(ws, path)?;
     }
+    drop(_lock);
+    drop(guard);
     deliver(
         &serde_json::to_string(&json!({
             "comparison":"matched","workspace":cfg.id,"generation":cfg.generation,

@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**R3 · Backup report delivery (Partial).** Linux debug `9d2691703b08…`:
+15 focused checks passed. With stdout full, nonblocking exclusive locks
+succeeded on the registry, workspace, original, encryption key and
+signing key during settings kit preview and publication, Live and Draft
+verified export, comparison and delta replies, and fork ancestry list,
+verification, receipts and comparison. The drained JSON matched the
+selected operations. Synthetic local paths; no independent device claim.
+
 **Peer acceptance · Diagnostic backpressure (Partial).** Linux debug
 `59ada21e5049…`: 24 peer and two CLI tests passed. The `blocked-warning`
 and `lost-output` cases in `scripts/rust-peer-crash.py` passed for files,

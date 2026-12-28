@@ -304,8 +304,28 @@ impl InputCoverage {
     }
 }
 
-pub(crate) fn export(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
+pub(crate) fn export(
+    root: &Path,
+    ws: &Path,
+    cfg: &Config,
+    args: &[String],
+    guard: crate::runtime::Locks,
+) -> Result<()> {
     let opts = Export::try_parse_from(args)?;
+    let confirmed = opts.approval.confirm.is_some();
+    let report = prepare_export(root, ws, cfg, opts)?;
+    drop(guard);
+    if confirmed {
+        actions::committed(
+            &report,
+            "Settings kit published but output failed. Check bay kit verify before retrying.",
+        )
+    } else {
+        actions::output(&report)
+    }
+}
+
+fn prepare_export(root: &Path, ws: &Path, cfg: &Config, opts: Export) -> Result<Value> {
     let approver =
         crate::operator::disclosure(ws, cfg, "kit-export", opts.approval.confirm.as_deref())?;
     let registry = store::lock(root)?;
@@ -403,7 +423,7 @@ pub(crate) fn export(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> R
         ),
     )?;
     let Some(approval) = opts.approval.confirm else {
-        return actions::output(&json!({"plan_id":plan,"review":review}));
+        return Ok(json!({"plan_id":plan,"review":review}));
     };
     selection.objects = kit.inventory.sealed;
     if approval != plan {
@@ -429,10 +449,7 @@ pub(crate) fn export(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> R
     pending.complete().map_err(|_| Error::Refused(
         "Settings kit published but audit incomplete. Verify the kit and inspect bay sealed audit before retrying.".into()
     ))?;
-    actions::committed(
-        &review,
-        "Settings kit published but output failed. Check bay kit verify before retrying.",
-    )
+    Ok(review)
 }
 
 struct Opened<'a> {

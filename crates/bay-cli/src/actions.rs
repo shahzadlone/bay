@@ -2607,12 +2607,14 @@ pub(crate) fn stopped_at(
     match cmd {
         "checkpoint" => return checkpoint(root, ws, &cfg, rest, _guard),
         "ancestry" if rest.first().is_some_and(|op| op == "compare") => {
-            return crate::fork::compare(ws, &cfg, &rest[1..]);
+            let report = crate::fork::compare(ws, &cfg, &rest[1..])?;
+            drop(_guard);
+            return output(&report);
         }
         "ancestry" if rest.first().is_some_and(|op| op == "extract") => {
             return extract_command(ws, &cfg, rest, true);
         }
-        "ancestry" => return crate::fork::ancestry(ws, rest),
+        "ancestry" => return crate::fork::ancestry(ws, rest, _guard),
         "restore" => return restore(ws, &cfg, rest, _guard),
         "migrate" | "mode" | "remap" | "exchange" | "rename" => {
             return crate::migration::command(root, ws, &cfg, args, _guard);
@@ -2625,7 +2627,7 @@ pub(crate) fn stopped_at(
         }
         "task" => return crate::task::run(root, &cfg, args),
         "recipe" => return crate::recipe::run(ws, &cfg, args, _guard),
-        "kit" => return crate::kit::export(root, ws, &cfg, rest),
+        "kit" => return crate::kit::export(root, ws, &cfg, rest, _guard),
         "entry" if matches!(rest,[op,_] if op=="inspect") => {
             let report = inspect_entry(ws, &cfg, &rest[1])?;
             drop(_guard);
@@ -2793,7 +2795,7 @@ pub(crate) fn stopped_at(
                 ));
             }
         },
-        "export" if comparing => return crate::portable::compare_export(ws, &cfg, args),
+        "export" if comparing => return crate::portable::compare_export(ws, &cfg, args, _guard),
         "export" => {
             #[derive(clap::Parser)]
             #[command(name = "bay export")]
@@ -2829,38 +2831,36 @@ pub(crate) fn stopped_at(
                 None
             };
             bay_profiles::verify_pins(ws, &cfg.pins)?;
-            let mut published = if let Some(original) = cfg.workspace.original() {
-                let approved = bay_history::original_directory(ws, original)?;
-                if let Some(base) = base {
-                    return crate::portable::delta_receipt(
-                        &bay_transfer::export_original_incremental(
-                            ws,
-                            &path,
-                            &base,
-                            &dest,
-                            base_sha256.as_deref(),
-                            (original, approved),
-                        )?,
-                    );
+            let original = cfg
+                .workspace
+                .original()
+                .map(|path| bay_history::original_directory(ws, path).map(|dir| (path, dir)))
+                .transpose()?;
+            if let Some(base) = base {
+                let pin = base_sha256.as_deref();
+                let receipt = match original {
+                    Some(source) => bay_transfer::export_original_incremental(
+                        ws, &path, &base, &dest, pin, source,
+                    )?,
+                    None => bay_transfer::export_incremental(ws, &path, &base, &dest, pin)?,
+                };
+                drop(_guard);
+                return crate::portable::delta_receipt(&receipt);
+            }
+            let mut published = match original {
+                Some((source, approved)) => {
+                    bay_transfer::export_original(ws, &path, &dest, source, approved)?
                 }
-                bay_transfer::export_original(ws, &path, &dest, original, approved)?
-            } else if let Some(base) = base {
-                return crate::portable::delta_receipt(&bay_transfer::export_incremental(
-                    ws,
-                    &path,
-                    &base,
-                    &dest,
-                    base_sha256.as_deref(),
-                )?);
-            } else {
-                bay_transfer::export(ws, &path, &dest)?
+                None => bay_transfer::export(ws, &path, &dest)?,
             };
             if let Some(index) = verified_index {
                 let digest = published.authenticate(&path, &dest, cfg.id).map_err(|_| Error::Refused(
                     "Archive published but verification failed. Check the archive with bay verify before relying on it.".into()))?;
                 let receipt = crate::resource_view::recovery::record(ws, &cfg, digest,index).map_err(|_| Error::Refused(
                     "Archive published and verified but recording the local receipt failed. Use bay verify --receipt.".into()))?;
-                crate::portable::archive_receipt(&serde_json::to_string_pretty(&receipt)?)?;
+                drop(published);
+                drop(_guard);
+                return crate::portable::archive_receipt(&serde_json::to_string_pretty(&receipt)?);
             }
         }
         "observe" => {

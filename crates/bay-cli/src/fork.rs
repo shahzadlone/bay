@@ -433,7 +433,11 @@ struct Compare {
 }
 
 // Called under the same stopped-workspace guard as ancestry verification.
-pub(crate) fn compare(ws: &Path, cfg: &config::Config, args: &[String]) -> Result<()> {
+pub(crate) fn compare(
+    ws: &Path,
+    cfg: &config::Config,
+    args: &[String],
+) -> Result<serde_json::Value> {
     let opts = Compare::try_parse_from(args)?;
     require!(
         cfg.workspace.original().is_none() && !workspace::present(&ws.join("original.json"))?,
@@ -457,7 +461,7 @@ pub(crate) fn compare(ws: &Path, cfg: &config::Config, args: &[String]) -> Resul
             },
         "fork membership differs from the archived source"
     );
-    actions::output(&json!({
+    Ok(json!({
         "comparison":"matched", "workspace":cfg.id, "source":source,
         "archive_sha256":opts.sha256, "verified_points":points, "group":expected,
         "coverage":["project","home","ancestral_settings","ancestral_history"],
@@ -465,18 +469,25 @@ pub(crate) fn compare(ws: &Path, cfg: &config::Config, args: &[String]) -> Resul
     }))
 }
 
-pub(crate) fn ancestry(ws: &Path, args: &[String]) -> Result<()> {
+pub(crate) fn ancestry(ws: &Path, args: &[String], guard: crate::runtime::Locks) -> Result<()> {
     let old = ancestor(ws)?;
     let source = old.file_name().unwrap().to_str().unwrap();
     match args {
         [] => {
-            actions::output(&json!({"source":source,"points":bay_history::settled_points(&old)?}))
+            let points = bay_history::settled_points(&old)?;
+            drop(guard);
+            actions::output(&json!({"source":source,"points":points}))
         }
         [flag] if flag == "--verify" => {
             let count = bay_history::verify_settled(&old)?;
+            drop(guard);
             actions::output(&json!({"source":source,"verified_points":count}))
         }
-        [flag] if flag == "--receipts" => actions::output(&bay_history::settled_receipts(&old)?),
+        [flag] if flag == "--receipts" => {
+            let receipts = bay_history::settled_receipts(&old)?;
+            drop(guard);
+            actions::output(&receipts)
+        }
         [point, flag, path, options @ ..]
             if flag == "--out"
                 && (options.is_empty() || options == ["--host"] || options == ["--receipt"]) =>
