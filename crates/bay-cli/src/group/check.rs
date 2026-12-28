@@ -105,6 +105,11 @@ fn member(root: &Path, base: &Path, id: Uuid, inspect: Inspect) -> Value {
     if check_tools(&ws, &cfg).is_err() {
         return blocked("tool_unavailable");
     }
+    if crate::machine::uses_guest_directory(&cfg)
+        && crate::machine::check_cold_directory(&ws, &cfg).is_err()
+    {
+        return blocked("cwd_unavailable");
+    }
     if !cfg.barrier.private_kernel() {
         let Ok(cwd) = cfg.entry.path() else {
             return blocked("cwd_unavailable");

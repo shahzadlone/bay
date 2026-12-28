@@ -3818,6 +3818,21 @@ fn cold_guest_preview_checks_the_matching_terminal_directory_only_outside_vm_cus
     let mut terminal = serde_json::json!({"Config":{"mode":"none","cwd":"/work/repo","argv":[]},
         "LastCwd":"/work/repo/lost","ID":"","Verified":false,"IdleStopped":false});
     write_guest_record(&record, &terminal);
+    let group = f.json(&["group", "create", "team", "demo", "-n"]);
+    f.ok(&[
+        "group",
+        "create",
+        "team",
+        "demo",
+        "--confirm",
+        group["plan_id"].as_str().unwrap(),
+    ]);
+    let member = || f.json(&["group", "check", "team"])["members"][0].take();
+    let missing = member();
+    assert_eq!(missing["blocked"], "cwd_unavailable");
+    assert!(!missing.to_string().contains("lost"));
+    let exports = f.json(&["group", "exports", "team", "--max-age-seconds", "60"]);
+    assert!(exports["members"][0].get("blocked").is_none());
     let plan = || f.json(&["plan"]);
     let blocked = plan();
     assert_eq!(blocked["entry_directory"], "guest_unavailable");
@@ -3829,17 +3844,27 @@ fn cold_guest_preview_checks_the_matching_terminal_directory_only_outside_vm_cus
     let path = ws.join("project/lost");
     symlink(".", &path).unwrap();
     assert_eq!(plan()["entry_directory"], "guest_unavailable");
+    assert_eq!(member()["blocked"], "cwd_unavailable");
     fs::remove_file(&path).unwrap();
     fs::create_dir(&path).unwrap();
     assert_eq!(plan()["entry_directory"], "available");
+    assert_eq!(member()["image_verified"], false);
     fs::remove_dir(&path).unwrap();
     terminal["Config"]["mode"] = "shell".into();
     fs::write(&record, terminal.to_string()).unwrap();
     assert_eq!(plan()["entry_directory"], "available");
+    assert_eq!(member()["image_verified"], false);
     fs::write(&record, "{").unwrap();
     assert_eq!(plan()["entry_directory"], "guest_unavailable");
+    assert_eq!(member()["blocked"], "cwd_unavailable");
+    cfg["entry"]["kind"] = "shell".into();
+    fs::write(&lock, toml::to_string(&cfg).unwrap()).unwrap();
+    assert_eq!(member()["image_verified"], false);
+    cfg["entry"]["kind"] = "none".into();
+    fs::write(&lock, toml::to_string(&cfg).unwrap()).unwrap();
     fs::write(ws.join("machine.json"), "unresolved").unwrap();
     assert_eq!(plan()["entry_directory"], "not_checked");
+    assert_eq!(member()["blocked"], "stop_or_recover");
     assert_eq!(read(&record), "{");
 }
 

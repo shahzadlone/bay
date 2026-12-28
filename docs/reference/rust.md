@@ -4887,7 +4887,14 @@ retry when its writer finishes.
 
 `tool_unavailable` means Bay could not resolve a staged tool or the configured managed entry. Check the host installation against an independently saved [tool recipe](#rebuild-a-toolchain). The check uses the launcher's file and pin validation without running executables. It does not test shared libraries, arbitrary commands or shell startup. VM entries use their guest image, not dormant host tools.
 
-`cwd_unavailable` means the Process, Container or gVisor launcher cannot resolve the approved working directory under the private project. Check for a moved directory, symlink or mount change. Restore the directory or review a different `entry.cwd` before reopening.
+`cwd_unavailable` means the launcher cannot verify the working directory
+under the private project. A stopped microVM with a configured entry
+also checks the directory saved for that exact entry. A malformed terminal
+record can block this check. The default microVM root shell and full VM
+do not depend on it. Inspect `bay status --id UUID` and check for a moved
+directory, symlink or mount change. Restore the directory or review a
+different `entry.cwd` before reopening. `group exports` can still inspect
+backup receipts without a usable launch directory.
 
 `conversation_unavailable` means Bay could not verify native launch metadata, including a pending OMP or Pi switch that must be saved before opening a different entry. Inspect `bay entry status --id ID` before selecting another conversation or recovering a checkpoint. A new entry needs no prior selection, but its discovery and marker directories must be usable if present. The group report omits conversation IDs, paths and text. It never starts a harness, selects a replacement, repairs a torn record or authenticates encrypted checkpoint contents.
 

@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**R3 · Group cold directory preflight (Partial).** Linux debug `0df5d666a9c8…`.
+A stopped synthetic microVM with a missing or linked saved directory, or
+malformed terminal record, reported `cwd_unavailable` without the path.
+Changing the entry or restoring the directory reached image verification.
+Guest custody took precedence; a missing launch directory did not hide
+export status. The guest fixture and seven group checks, Clippy and
+Dylint passed. No running guest or cross-host cutover.
+
 **W3 · Scoped deadline inventory (Partial).** Linux debug `9126908d3b14…`.
 The same label selected three saved account grants versus one direct
 route across two synthetic Bays, including withheld grants after account
