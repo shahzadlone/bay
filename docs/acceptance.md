@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**D4 · Extended detach approval boundary (Partial).** Linux debug
+`03a4d012529f…`: `scripts/rust-console.py --bay target/debug/bay --stop-review`
+passed on private Process PTYs. Queuing `y` and Return with each of three
+extended Ctrl-] encodings did not approve Stop, with or without a save.
+Escape retained control. Pending handoffs refused after paste or focus
+loss without running the queued `y` shell function. A fresh approval
+issued another writer lease. This tests input already queued at review,
+not arbitrary terminal remapping.
+
 **D4/W4 · Extended detach and Pi first welcome (Partial).** Linux debug
 `03a4d012529f…`. The private Herdr 0.9.5 cold Pi view initially remained
 attached on Ctrl-]. An isolated keyboard probe observed `ESC [ 27;5;93~`

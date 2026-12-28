@@ -511,6 +511,13 @@ def last_writer(bay, base, env, run, save):
         step(b'', b'Ctrl-]')
         step(b'echo READY=$((2+3))\r', b'READY=5')
         effect = b'Expiring: 1' if save else b'No Stop checkpoint'
+        # The suffix is typeahead from the application, not approval for
+        # the host. The writer must still be able to cancel and continue.
+        for key in (b'\x1b[27;5;93~', b'\x1b[93;5u', b'\x1b[93;5:1u'):
+            assert effect in step(key + b'y\r', b'End this run?')
+            step(b'\x1b', b'\x1b[?1049l')
+            step(b'echo KEPT=$((3*7))\r', b'KEPT=21')
+            assert json.loads(run('terminals', ident))['writer']
         if save:
             history = os.open(ws / 'history', os.O_RDONLY | os.O_DIRECTORY)
             try:
@@ -659,13 +666,14 @@ def live_stop(bay, base, env, ident, run):
             occupied = response(connect(b'open'))
             assert occupied.startswith(b'occupied ')
             writer_step(b'function y { touch leaked-approval; }; echo SET=$((1+2))\r', b'SET=3')
-            for interrupt in (b'\x1b[200~y\x1b[201~', b'\x1b[O'):
+            for key, interrupt in [(b'\x1b[27;5;93~', b'\x1b[200~y\x1b[201~'),
+                                   (b'\x1b[93;5u', b'\x1b[O')]:
                 interrupted = connect(b'request ' + occupied.split()[1])
                 assert census()['request_pending']
                 writer_step(b"\x1b[200~p='a\x1dy'; echo paste-size=${#p}\x1b[201~\r", b'paste-size=3')
                 held = census()
                 assert held['writer'] and held['request_pending']
-                writer_step(b'\x1d', b'Hand control')
+                writer_step(key + b'y\r', b'Hand control')
                 writer_step(interrupt, b'Review cancelled')
                 assert b'request declined' in response(interrupted)
                 assert census()['writer'] and not census()['request_pending']
@@ -710,7 +718,7 @@ def live_stop(bay, base, env, ident, run):
             writer_step(b'echo SAFE=$((3*12))\r', b'SAFE=36')
             grant = connect(b'request ' + occupied.split()[1])
             assert census()['request_pending']
-            writer_step(b'\x1d', b'Hand control')
+            writer_step(b'\x1b[93;5:1u', b'Hand control')
             os.write(primary, b'\x1b[Iy')
             attached = response(grant)
             assert attached.startswith(b'attached ') and attached.split()[1] != occupied.split()[1]
