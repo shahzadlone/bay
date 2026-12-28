@@ -193,9 +193,13 @@ and `profile status --recovery` before doing anything else.
 **Changing what reopens.** On stopped host-managed Bays, the Settings
 key gates `entry select` and `entry reset`, including named one-shot
 commands. Without that key, the direct forms still work. To preview
-either way, append `-n`. Check the exact entry, arguments, working
-directory and effect on a trusted terminal. The preview can reveal
-private arguments. For example:
+either way, append `-n`. Check `settings_sha256`, `previous` and the
+effect. For commands, `scope` lists all approved presets sharing this
+receipt and whether the default also shares it. Reset affects them all.
+The preview binds but hides arguments and working directories. Use the
+`inspect_private` command on a trusted terminal to check the active
+definition even if `entry status` fails. `unverified` means the prior record
+could not be read reliably, **not** that the command never ran. For example:
 
 ```sh
 bay entry select "$conversation" -n

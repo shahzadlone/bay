@@ -408,6 +408,9 @@ def entry_changes(root, run, interactive, transition):
         select = ['entry', 'select', ident, '--id', uid]
         reset = ['entry', 'reset', '--id', uid]
         status = lambda: json.loads(run('entry', 'status', '--id', uid))[kind]
+        preview = json.loads(run(*select, '-n'))
+        assert preview['previous'] == {'state': 'unselected'}
+        assert preview['settings_sha256'] == json.loads(run('plan', uid))['operator']['settings']['sha256']
         run(*select, ok=False)
         approved = transition(select)
         run(*approved, ok=False)
@@ -417,6 +420,7 @@ def entry_changes(root, run, interactive, transition):
         run(*approved, ok=False)
         interactive(transition(select), 'ok')
         assert status() == ident
+        assert json.loads(run(*reset, '-n'))['previous'] == {'state': 'selected', 'last_selection': ident}
         run(*reset, ok=False)
         interactive(transition(reset), 'replay')
         assert status() == ident
@@ -426,15 +430,38 @@ def entry_changes(root, run, interactive, transition):
     uid = run('enroll', 'one-shot', '--empty', '--yes')
     ws = root / 'workspaces' / uid
     with (ws / 'bay.toml').open('a') as prefs:
-        prefs.write("\n[entries.once]\nkind='exec'\nargv=['true']\n")
+        for name, arg in [('once', 'private-argument'), ('also', 'private-argument'), ('other', 'different')]:
+            prefs.write(f"\n[entries.{name}]\nkind='exec'\nargv=['true','{arg}']\n")
+        prefs.write("\n[entries.nested]\nkind='exec'\nargv=['true','private-argument']\ncwd='project:/nested'\n")
     refresh = ['config', 'refresh', '--id', uid]
     interactive([*refresh, '--confirm', run(*refresh, '-n').split('Review ID: ')[1].splitlines()[0]], 'ok')
     digest = hashlib.sha256()
-    for field in (b'/work/repo', b'true'):
+    for field in (b'/work/repo', b'true', b'private-argument'):
         digest.update(len(field).to_bytes(8, 'big') + field)
     claim = ws / ('entry-exec-' + digest.hexdigest())
     claim.touch()
     reset = ['entry', 'reset', '--entry', 'once', '--id', uid]
+    report = run(*reset, '-n')
+    assert 'private-argument' not in report and '/work/repo' not in report
+    preview = json.loads(report)
+    assert preview['previous']['state'] == 'claimed'
+    assert not preview['scope']['default'] and preview['scope']['presets'] == ['also', 'once']
+    lock = ws / 'bay.lock'
+    original = lock.read_text()
+    expanded = original.replace('"different"', '"private-argument"')
+    lock.write_text(expanded)
+    changed = json.loads(run(*reset, '-n'))
+    assert changed['scope']['presets'] == ['also', 'once', 'other']
+    assert changed['plan_id'] != preview['plan_id']
+    lock.write_text(original)
+    assert json.loads(run(*reset, '-n'))['plan_id'] == preview['plan_id']
+    start = original.index('[entry]\n')
+    end = original.index('\n[', start + 1)
+    lock.write_text(original[:start] + "[entry]\nkind='exec'\nargv=['true','private-argument']\n" + original[end:])
+    changed = json.loads(run(*reset, '-n'))
+    assert changed['scope']['default'] and changed['plan_id'] != preview['plan_id']
+    assert json.loads(run('entry', 'reset', '--id', uid, '-n'))['scope'] == changed['scope']
+    lock.write_text(original)
     run(*reset, ok=False)
     interactive(transition(reset), 'changed', before_sign=lambda: claim.write_text('{"state":"exited","code":1}'))
     witness = claim.with_name('claimed-' + claim.name)
@@ -442,10 +469,15 @@ def entry_changes(root, run, interactive, transition):
     run(*reset, '-n', ok=False)
     assert json.loads(claim.read_text())['code'] == 1
     witness.rmdir()
+    assert json.loads(run(*reset, '-n'))['previous'] == {'state': 'exited', 'code': 1}
     witness.write_text('true')
     interactive(transition(reset), 'changed', before_sign=lambda: witness.write_text('broken'))
     assert claim.exists()
     claim.unlink()
+    broken = json.loads(run(*reset, '-n'))
+    assert broken['previous'] == {'state': 'unverified'}
+    assert broken['inspect_private'] == f'bay config explain entries.once --id {uid}'
+    assert 'private-argument' in run(*broken['inspect_private'].split()[1:])
     interactive(transition(reset), 'ok')
     assert not witness.exists()
     claim.touch()

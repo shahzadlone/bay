@@ -1837,7 +1837,24 @@ pub(crate) fn conversation_issue(
     }
 }
 
-fn change_entry(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
+fn entry_record(ws: &Path, entry: &config::Entry, cwd: &str) -> Result<serde_json::Value> {
+    use serde_json::json;
+    let unavailable = json!({"state":"unverified"});
+    Ok(if entry.kind == "exec" {
+        match bay_entry::one_shot(ws, &entry.argv, cwd) {
+            Ok(receipt) => serde_json::to_value(receipt)?,
+            Err(_) => unavailable,
+        }
+    } else {
+        match bay_entry::selected(ws, &entry.kind) {
+            Ok(Some(id)) => json!({"state":"selected","last_selection":id}),
+            Ok(None) => json!({"state":"unselected"}),
+            Err(_) => unavailable,
+        }
+    })
+}
+
+fn change_entry(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
     use crate::operator;
     let (name, select, flags) = match args {
         [op, id, flags @ ..] if op == "select" => (None, Some(id.as_str()), flags),
@@ -1864,7 +1881,7 @@ fn change_entry(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Result
     } else {
         "entry-reset"
     };
-    let signer = operator::settings_signer(root, cfg.id)?;
+    let signer = operator::disclosure(ws, cfg, action, None)?;
     let argv = entry.command()?;
     let cwd = entry.path()?;
     if flags.is_empty() {
@@ -1874,6 +1891,7 @@ fn change_entry(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Result
         );
     } else {
         let before = bay_entry::change_pin(ws, &entry.kind, &argv, &cwd, select)?;
+        let previous = entry_record(ws, entry, &cwd)?;
         let plan = review_id(
             cfg,
             action,
@@ -1881,16 +1899,32 @@ fn change_entry(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Result
                 &cfg.owner,
                 &cfg.digest,
                 name,
-                entry,
+                &cfg.entry,
+                &cfg.entries,
                 select,
-                signer,
+                &signer,
                 &before,
+                &previous,
             ),
         )?;
         if preview(flags, &plan)? {
+            let field = name.map_or_else(|| "entry".to_owned(), |name| format!("entries.{name}"));
             return output(&serde_json::json!({
-                "workspace":cfg.id,"generation":cfg.generation,"action":action,"entry":entry,
+                "workspace":cfg.id,"generation":cfg.generation,"action":action,
+                "inspect_private":format!("bay config explain {field} --id {}",cfg.id),
+                "entry":{"kind":entry.kind,"when":entry.when,"on_exit":entry.on_exit},
+                "previous":previous,"settings_sha256":signer,
                 "name":name,"select":select,"signature_required":signer.is_some(),"plan_id":plan,
+                "scope": if entry.kind == "exec" {
+                    let shares = |other: &config::Entry| other.kind == "exec" && other.argv == argv && other.cwd == entry.cwd;
+                    serde_json::json!({
+                        "default":shares(&cfg.entry),
+                        "presets":cfg.entries.iter().filter(|(_, preset)| shares(preset)).map(|(key,_)|key).collect::<Vec<_>>(),
+                        "meaning":"All entries with the same arguments and directory share this receipt. Inspect the active command privately before resetting."
+                    })
+                } else {
+                    serde_json::json!({"meaning":"Last selection only. A pending native switch may differ. Check entry status before changing it."})
+                },
                 "effect": match (select, entry.kind.as_str()) {
                     (Some(_),_) => "Select this native UUID for the next cold open. No transcript or file restore.",
                     (_, "exec") => "Clear the claim. The command can run again even if earlier effects are unknown.",
@@ -1899,7 +1933,7 @@ fn change_entry(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Result
             }));
         }
         require!(
-            operator::settings(root, ws, cfg, action, &plan)? == signer,
+            operator::disclosure(ws, cfg, action, Some(&plan))? == signer,
             "Entry approval changed. Review again."
         );
         runtime::require_custody(ws)?;
@@ -2288,7 +2322,7 @@ pub(crate) fn stopped_at(
         }
         "entry" => match rest {
             [op, ..] if matches!(op.as_str(), "select" | "reset") => {
-                return change_entry(root, ws, &cfg, rest);
+                return change_entry(ws, &cfg, rest);
             }
             [op, flag, name] if flag == "--entry" && op == "status" => {
                 let entry = cfg.named(name)?;
