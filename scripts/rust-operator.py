@@ -492,6 +492,62 @@ def pairing(bay, base, env, interactive, public):
         assert sample['peer_identity'] == {'generation': 1, 'peer_key_sha256': digest}
         return selected
 
+    local = dict(env, BAY_HOME=str(base / 'local-release'))
+    device(local, 'init')
+    a, b = [device(local, 'enroll', name, '--empty', '--network', 'off', '--yes').decode()
+            for name in ('author', 'reader')]
+    registry = Path(local['BAY_HOME'])
+    for actor, peer, direction in [(a, b, 'out'), (b, a, 'in')]:
+        candidate = registry / 'workspaces' / actor / 'bay.toml'
+        with candidate.open('a') as prefs:
+            prefs.write(f'''
+[peers]
+direction="{direction}"
+[[peers.channels]]
+peer="{peer}"
+channel="review"
+direction="{direction}"
+type="note.v1"
+review="each"
+max_bytes=1024
+ttl_seconds=120
+''')
+        cmd = ['config', 'refresh', '--id', actor]
+        review = device(local, *cmd, '-n').split(b'Review ID: ')[1].split()[0]
+        device(local, *cmd, '--confirm', review)
+    interrupted = json.loads(device(local, 'peer', 'note', b, 'review', '--id', a, packet=b'interrupted'))
+    previous = ['peer', 'release', b, interrupted['exchange_id'], '--id', a, '--confirm', interrupted['plan_id']]
+    marker = registry / 'workspaces' / a / 'updating'
+    marker.touch()
+    device(local, *previous, denied=True)
+    marker.unlink()
+    device(local, *previous, denied=True)
+    retired, = json.loads(device(local, 'peer', 'list', b, '--id', a))
+    assert retired['state'] == 'revoked'
+    gate = registry / f'{a}.operator-settings.pem'
+    gate.write_bytes(public)
+    note = json.loads(device(local, 'peer', 'note', b, 'review', '--id', a, packet=b'private'))
+    release = ['peer', 'release', b, note['exchange_id'], '--id', a]
+    preview = json.loads(device(local, *release, '-n'))
+    command = [*release, '--confirm', preview['plan_id']]
+    device(local, *command, denied=True)
+    interactive(command, 'wrong', local)
+    interactive(command, 'substitute', local, gate.unlink)
+    gate.write_bytes(public)
+    interactive(command, 'replay', local)
+    cancelled = json.loads(device(local, 'peer', 'note', b, 'review', '--id', a, packet=b'withdrawn'))
+    withdraw = ['peer', 'cancel', b, cancelled['exchange_id'], '--id', a]
+    interactive(['peer', 'release', b, cancelled['exchange_id'], '--id', a,
+                 '--confirm', cancelled['plan_id']], 'stale', local, lambda: device(local, *withdraw))
+    assert json.loads(device(local, 'peer', 'list', a, '--id', b)) == []
+    interactive(command, 'ok', local)
+    review = json.loads(device(local, 'peer', 'receive', a, note['exchange_id'], '-n', '--id', b))
+    assert review['escaped_text'] == 'private'
+    interactive(command, 'stale', local)
+    gate.write_bytes(b'invalid')
+    device(local, 'peer', 'cancel', b, note['exchange_id'], '--id', a)
+    print('Signed release: sender gate, noninteractive refusal, wrong signature, replay, removal, withdrawal passed')
+
     left, right = enroll(sender), enroll(receiver)
     for host, me, peer, direction in [(sender, left, right, 'out'), (receiver, right, left, 'in')]:
         ws = Path(host['BAY_HOME']) / 'workspaces' / me['workspace']
@@ -655,7 +711,7 @@ def exercise(bay, base, races):
         try:
             if case != 'warm':
                 wait(b'Signature (hex)')
-                settings = args[0] in ('config', 'exchange', 'remap', 'mode', 'migrate', 'policy', 'wip', 'rename', 'operator', 'recipe', 'sealed', 'kit')
+                settings = args[0] in ('config', 'exchange', 'remap', 'mode', 'migrate', 'policy', 'wip', 'rename', 'operator', 'recipe', 'sealed', 'kit', 'peer')
                 prefix = b'bay-settings-v1:' if settings else b'bay-start-v1:'
                 text = next(line for line in data.splitlines() if line.startswith(prefix))
                 workspace = args[args.index('--id') + 1] if '--id' in args else ident
@@ -666,7 +722,7 @@ def exercise(bay, base, races):
                             'operator': 'operator-start-current' if '--disable' in args else 'operator-start-replacement',
                             'wip': f'wip-{args[1]}'}.get(args[0], args[0])
                     plan = args[args.index('--confirm') + 1] if '--confirm' in args else args[-1].split('=', 1)[1]
-                    if verb in ('kit', 'sealed'):
+                    if verb in ('kit', 'sealed', 'peer'):
                         verb += '-' + args[1]
                     if verb == 'recipe' and '--install' not in args:
                         verb += '-' + next(op for op in ('add', 'replace', 'remove') if '--' + op in args)

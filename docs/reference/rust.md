@@ -180,6 +180,15 @@ follower can already be updated when a later approval fails. Recheck
 the remaining review set. A peer public key adopted through `config
 refresh` is part of the signed settings. Creating the identity is separate.
 
+The sender's Settings key also gates `bay peer release --confirm`.
+Compare `peer-release` and the exact plan ID with your independent
+`bay peer --id "$sender" release "$receiver" "$exchange" -n` review.
+The ID binds both endpoint revisions, channel, sealed payload and expiry.
+Preparing a private offer does not send it. The prompt does not hold
+peer locks: another terminal can still cancel or pause. A signature
+doesn't bypass those decisions, authorize receipt or permit a file import.
+This gate does not sign automatic paired-device status packets.
+
 The same settings key covers `mode`, `migrate`, `remap` and `exchange
 enable`. Compare the challenge to the plan ID from your own preview
 before signing. The normal file and destination checks still run after

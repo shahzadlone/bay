@@ -6,6 +6,8 @@
 
 ## Development checks outside the frozen kit
 
+**X1 · Signed outbound peer release (Partial).** Debug `17128dd5e9ca9932cff60d72dafe2e6edf7c668b30db53e02412a16fb4e5bbe2`. Disposable operator PTYs proved exact sender approval, wrong key, replay, removal during challenge, concurrent cancellation, withdrawal despite broken signer and refusal after interrupted settings reverted to the same generation. Peer journal reported revocation. Focused peer, Draft/Live file tests, Clippy and Dylint passed. Not a signature on automatic device traffic.
+
 **X2 · No implicit whole-journal replay (Partial).** Debug `84621e0995c90d54618505be7d77c21688bfe937d4b0bd4fc3c46c6d4d3d729c`. Catalog service and replay controls, pinned v0.20.0 **refusal**, both isolated native DefraDB.rs projection stages, Clippy and Dylint passed. Missing or malformed approval was refused before service access. Confirmed replay required the exact scope, journal and gap set. The fingerprint lookup ignored an unrelated projection gap but refused a later unprojected non-identity event for its own workspace. A plan ID is not operator authentication or remote service attestation.
 
 **X2 · Device fingerprint history (Partial).** Debug `b3082ef5a60445c63bf0ab45279a98cd98d2d8c85fccae23b561546c71495bc7`. Signed operator drill queried two generations in each of two registries, refused zero and absent generations, and matched the corresponding timeline rows without disclosing other fields. Focused catalog tests rejected a conflicting key even after the original reappeared. Both native private DefraDB stages, stale rejection, post-replay equality, Clippy and Dylint passed. Not evidence of possession or a live peer.

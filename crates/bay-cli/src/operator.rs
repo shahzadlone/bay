@@ -317,6 +317,7 @@ pub(crate) fn settings(
                     | "sealed-verify"
                     | "sealed-validate"
                     | "kit-export"
+                    | "peer-release"
             ),
         "Invalid settings approval target"
     );
@@ -331,6 +332,31 @@ pub(crate) fn settings(
         "Approval policy or workspace changed. Review again."
     );
     Ok(Some(public.to_bytes()))
+}
+
+pub(crate) struct PeerRelease<'a> {
+    pub root: &'a Path,
+    pub ws: &'a Path,
+    pub cfg: &'a Config,
+}
+
+impl bay_peers::ReleaseGate for PeerRelease<'_> {
+    type Error = Error;
+    type Approval = Option<[u8; 32]>;
+
+    fn approve(&self, plan: &str) -> Result<Self::Approval> {
+        settings(self.root, self.ws, self.cfg, "peer-release", plan)
+    }
+
+    fn recheck(&self, approval: Self::Approval) -> Result<()> {
+        require!(
+            settings_signer(self.root, self.cfg.id)? == approval
+                && config::load(self.root, self.ws)? == *self.cfg,
+            "Peer release signer or settings changed. Review again."
+        );
+        // Host::execute must observe interrupted custody to retire stale offers.
+        Ok(())
+    }
 }
 
 // Ask before taking registry-wide or provider locks. The normal confirmation

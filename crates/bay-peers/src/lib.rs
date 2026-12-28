@@ -489,8 +489,34 @@ impl<'a> Host<'a> {
     }
 }
 
+/// Prompt without holding peer locks. Check the same approval again under
+/// both workspace locks and the registry lock before processing a release.
+pub trait ReleaseGate {
+    type Error: From<Error>;
+    type Approval;
+    fn approve(&self, plan: &str) -> Result<Self::Approval, Self::Error>;
+    fn recheck(&self, approval: Self::Approval) -> Result<(), Self::Error>;
+}
+
+fn control_output(root: &Path, ws: &Path, verb: &str) -> Result<()> {
+    let result = pause::control(root, ws, verb)?;
+    let mut out = io::stdout().lock();
+    if let Err(err) = writeln!(out, "{result}").and_then(|()| out.flush()) {
+        if matches!(verb, "pause" | "unpause") {
+            return Err(Error::PauseOutput(uuid(
+                result["workspace"].as_str().ok_or(Error::Identity)?,
+            )?));
+        }
+        return Err(err.into());
+    }
+    Ok(())
+}
+
 /// `args` starts with `peer`; the CLI resolves and removes the acting --id.
-pub fn run(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
+pub fn run<G>(root: &Path, ws: &Path, args: &[String], gate: G) -> Result<(), G::Error>
+where
+    G: ReleaseGate,
+{
     let control = match args {
         [_, verb] if matches!(verb.as_str(), "pause" | "pause-status" | "unpause") => {
             Some(verb.as_str())
@@ -499,22 +525,19 @@ pub fn run(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
         _ => None,
     };
     if let Some(verb) = control {
-        let result = pause::control(root, ws, verb)?;
-        let mut out = io::stdout().lock();
-        if let Err(err) = writeln!(out, "{result}").and_then(|()| out.flush()) {
-            if matches!(verb, "pause" | "unpause") {
-                return Err(Error::PauseOutput(uuid(
-                    result["workspace"].as_str().ok_or(Error::Identity)?,
-                )?));
-            }
-            return Err(err.into());
-        }
-        return Ok(());
+        return Ok(control_output(root, ws, verb)?);
     }
     // Read bounded standard input before taking either workspace lock. The
     // note never appears in command arguments, subprocesses or diagnostics.
     let (peer, action) = parse(args, io::stdin().lock())?;
+    let approval = match &action {
+        Action::Release(_, Some(plan)) => Some(gate.approve(plan)?),
+        _ => None,
+    };
     let host = Host::lock(root, ws, peer)?;
+    if let Some(approval) = approval {
+        gate.recheck(approval)?;
+    }
     let actor = host.actor.0;
     let decision = match &action {
         Action::Note { .. } | Action::File { .. } | Action::Change { .. } => {
@@ -527,7 +550,7 @@ pub fn run(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
         _ => None,
     };
     let result = host.execute(action, now)?;
-    deliver(actor, peer, decision, &result, false)
+    Ok(deliver(actor, peer, decision, &result, false)?)
 }
 
 fn deliver(

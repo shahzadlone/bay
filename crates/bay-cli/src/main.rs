@@ -831,7 +831,16 @@ fn dispatch(root: &Path, mut args: Vec<String>, bare: bool) -> Result<()> {
         "checkpoint" if rest.first().is_some_and(|s| s == "key") => {
             sealed::keys::run(root, &ws, rest)
         }
-        "peer" => Ok(bay_peers::run(root, &ws, &args)?),
+        "peer" => bay_peers::run(
+            root,
+            &ws,
+            &args,
+            operator::PeerRelease {
+                root,
+                ws: &ws,
+                cfg: &cfg,
+            },
+        ),
         "attach" if rest.len() == 1 => {
             require!(
                 io::stdin().is_terminal() && io::stdout().is_terminal(),
