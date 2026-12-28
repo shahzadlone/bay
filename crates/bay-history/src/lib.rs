@@ -924,7 +924,7 @@ fn extract_component(
     component: Component,
 ) -> Result<()> {
     check_destination(ws, dest)?;
-    match extraction_trees(store, id, component)? {
+    match extraction_trees(store, id, &component)? {
         Extraction::Pair(workspace, host) => {
             check(
                 std::fs::read_dir(dest)?.next().is_none(),
@@ -949,7 +949,7 @@ enum Extraction {
     Pair(Tree, Tree),
 }
 
-fn extraction_trees(store: &Store, id: &str, component: Component) -> Result<Extraction> {
+fn extraction_trees(store: &Store, id: &str, component: &Component) -> Result<Extraction> {
     let tree = match component {
         Component::Paired => {
             let saved = store.verified(id)?;
@@ -978,15 +978,30 @@ fn extraction_trees(store: &Store, id: &str, component: Component) -> Result<Ext
     Ok(Extraction::One(tree))
 }
 
+#[derive(serde::Serialize)]
+pub struct ExtractionPreview<'a> {
+    pub id: &'a str,
+    pub inherited: bool,
+    pub logical_bytes: u128,
+    pub estimated_file_bytes: u128,
+    pub new_inodes: u64,
+    pub required_bytes: u128,
+    pub required_inodes: u64,
+    pub available_bytes: u64,
+    pub available_inodes: Option<u64>,
+    pub insufficient_bytes: bool,
+    pub insufficient_inodes: Option<bool>,
+}
+
 /// Forecast the complete output before creating even a staging directory.
 /// The destination parent is pinned and validated by the host.
-pub fn preview_extraction(
+pub fn preview_extraction<'a>(
     ws: &Path,
     inherited: bool,
-    id: &str,
-    component: Component,
+    id: &'a str,
+    component: &Component,
     parent: &std::fs::File,
-) -> Result<serde_json::Value> {
+) -> Result<ExtractionPreview<'a>> {
     let store = cold_history(ws)?;
     let trees = extraction_trees(&store, id, component)?;
     let space = Capacity::for_directory(parent)?;
@@ -1013,14 +1028,19 @@ pub fn preview_extraction(
         required_bytes <= u128::from(u64::MAX),
         "extraction estimate overflow",
     )?;
-    Ok(serde_json::json!({
-        "id": id, "inherited": inherited, "logical_bytes": logical,
-        "estimated_file_bytes": bytes, "new_inodes": inodes,
-        "required_bytes": required_bytes, "required_inodes": required_inodes,
-        "available_bytes": space.available_bytes, "available_inodes": space.available_inodes,
-        "insufficient_bytes": required_bytes > u128::from(space.available_bytes),
-        "insufficient_inodes": space.available_inodes.map(|n| n < required_inodes),
-    }))
+    Ok(ExtractionPreview {
+        id,
+        inherited,
+        logical_bytes: logical,
+        estimated_file_bytes: bytes,
+        new_inodes: inodes,
+        required_bytes,
+        required_inodes,
+        available_bytes: space.available_bytes,
+        available_inodes: space.available_inodes,
+        insufficient_bytes: required_bytes > u128::from(space.available_bytes),
+        insufficient_inodes: space.available_inodes.map(|n| n < required_inodes),
+    })
 }
 
 fn check_destination(ws: &Path, dest: &Path) -> Result<()> {

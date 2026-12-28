@@ -1044,7 +1044,8 @@ def history_extract(bay, base, env, run):
         ui.step(b'2', b'No host-only checkpoints')
         ui.palette(b':extract host', b'Extract host')
         ui.step(ENTER, b'New absolute directory')
-        ui.step(os.fsencode(out / 'host') + ENTER, b'Saved Host tree', b'Y confirm extract')
+        ui.step(os.fsencode(out / 'host') + ENTER, b'Saved Host tree', b'Y confirm extract',
+                b'Bytes with reserve:', b'Inodes with reserve: 6 required')
         ui.step(ESC, b'Cancelled')
         assert not (out / 'host').exists()
 
@@ -1076,7 +1077,12 @@ def history_extract(bay, base, env, run):
         assert (out / 'draft/note').read_text() == 'saved draft'
         ui.palette(b':extract both', b'Extract both')
         ui.step(ENTER, b'New absolute directory')
-        ui.step(os.fsencode(out / 'both') + ENTER, b'workspace/:', b'host/:', b'Y confirm extract')
+        check = json.loads(run('checkpoint', 'extract', '--id', ident,
+                               json.loads(run('checkpoint', 'list', '--id', ident))[0]['id'],
+                               '--out', out / 'both', '--paired', '-n'))
+        ui.step(os.fsencode(out / 'both') + ENTER, b'workspace/:', b'host/:', b'Y confirm extract',
+                f"Bytes with reserve: {check['required_bytes']} required".encode(),
+                b'Inodes with reserve: 9 required')
         ui.step(b'Y', b'Extracted Both')
         assert (out / 'both/host/note').read_text() == 'saved host'
         assert (out / 'both/workspace/note').read_text() == 'saved draft'
@@ -1101,6 +1107,10 @@ def history_extract(bay, base, env, run):
         run(*reset, '--confirm', plan)
         ui.step(b'Y', b'checkpoint changed')
         assert not (out / 'old-origin').exists()
+        ui.step(b'e', b'New absolute directory')
+        frame = ui.step(os.fsencode(out / 'stale-preview') + ENTER, b'checkpoint changed')
+        assert b'Y confirm extract' not in frame and b'Bytes with reserve' not in frame
+        assert not (out / 'stale-preview').exists()
         save = ('checkpoint', 'create', '--id', ident, '--scope', 'host', '--quiesced')
         run(*save, '--confirm', json.loads(run(*save, '-n'))['plan_id'])
         plain_scopes('host')

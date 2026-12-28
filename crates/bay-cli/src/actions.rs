@@ -688,7 +688,7 @@ fn extract_command(
             source.as_deref().unwrap_or(ws),
             ancestry,
             id,
-            component,
+            &component,
             &parent,
         )?;
         return snapshot(&report, guard);

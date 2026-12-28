@@ -910,20 +910,49 @@ fn extract(root: &Path, row: &Value, ws: &Path, point: &Point, key: char) -> Res
         if cfg.workspace.exchange {
             bay_reconcile::ensure_ready(ws)?;
         }
+        let saved = match bay_history::retained_point(ws, &point.id) {
+            Ok(saved) => saved,
+            Err(bay_history::Error::Expired(_) | bay_history::Error::Missing(_)) => {
+                return Err(crate::Error::Refused(
+                    "checkpoint changed; reload History".into(),
+                ));
+            }
+            Err(e) => return Err(e.into()),
+        };
+        require!(
+            saved.manifest_sha256 == point.manifest_sha256,
+            "checkpoint changed; reload History"
+        );
         Ok((guard, cfg))
     };
-    let parent = {
+    let (parent, forecast) = {
         let (_guard, cfg) = check()?;
-        actions::extraction_parent(ws, &cfg, dest)?
+        let parent = actions::extraction_parent(ws, &cfg, dest)?;
+        let forecast = bay_history::preview_extraction(ws, false, &point.id, &component, &parent)?;
+        (parent, forecast)
     };
-    let lines = [
+    let free_inodes = forecast
+        .available_inodes
+        .map_or_else(|| "unknown".into(), |n| n.to_string());
+    let mut lines = vec![
         format!("Bay: {} / {}", name(row), text(row, "id")),
         format!("Checkpoint: {}", point.id),
         trees,
         format!("New directory: {}", path.escape_default()),
+        format!(
+            "Bytes with reserve: {} required / {} free",
+            forecast.required_bytes, forecast.available_bytes
+        ),
+        format!(
+            "Inodes with reserve: {} required / {free_inodes} free",
+            forecast.required_inodes
+        ),
         "Includes ignored files and Git metadata. May contain secrets and untrusted code.".into(),
         "No private home or conversation. Current files and history stay unchanged.".into(),
     ];
+    if forecast.insufficient_bytes || forecast.insufficient_inodes == Some(true) {
+        lines.push("Warning: estimated space exceeds capacity. No space reserved.".into());
+    }
     if !confirm_pages(
         terminal::size()?,
         "Extract",
@@ -934,19 +963,6 @@ fn extract(root: &Path, row: &Value, ws: &Path, point: &Point, key: char) -> Res
         return Ok(" Cancelled".into());
     }
     let (_guard, cfg) = check()?;
-    let saved = match bay_history::retained_point(ws, &point.id) {
-        Ok(saved) => saved,
-        Err(bay_history::Error::Expired(_) | bay_history::Error::Missing(_)) => {
-            return Err(crate::Error::Refused(
-                "checkpoint changed; reload History".into(),
-            ));
-        }
-        Err(e) => return Err(e.into()),
-    };
-    require!(
-        saved.manifest_sha256 == point.manifest_sha256,
-        "checkpoint changed; reload History"
-    );
     actions::extract(ws, &cfg, &point.id, dest, component, false, Some(&parent))?;
     Ok(format!(" Extracted {title} to {}", path.escape_default()))
 }

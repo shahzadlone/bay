@@ -1463,6 +1463,9 @@ directories. An `insufficient_*` value of `true` means the estimate
 exceeds available capacity. `null` means the filesystem did not report
 an inode limit. Drop the preview flag to extract. Bay checks again.
 Preview refuses interrupted history rather than finishing recovery.
+In `bay -i`, History shows the same byte and inode requirements after
+you enter a new destination for Extract workspace, Extract host or
+Extract both. Esc cancels without creating the directory.
 
 Before extracting a checkpoint tree, Bay checks free space at the
 destination. Each independent file counts in whole filesystem blocks.
