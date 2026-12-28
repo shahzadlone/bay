@@ -610,7 +610,7 @@ fn wip_observer_does_not_grant_git_access_or_hide_missing_evidence() {
 
 #[test]
 fn history_storage_reports_stopped_costs_without_authority_or_host_capacity() {
-    use bay_execution::history::{RETENTION, STORAGE};
+    use bay_execution::history::{RETENTION, SAVINGS, STORAGE};
     let host = Host::new();
     let target = host.connect().inspect(host.id);
     let id = host.id.to_string();
@@ -628,6 +628,16 @@ fn history_storage_reports_stopped_costs_without_authority_or_host_capacity() {
     };
     let initial = read(&mut pipe);
     assert_eq!(initial.protected_and_pinned_bytes, initial.charged_bytes);
+    let mut detailed = host.pipe(&["history", &id, "--savings"], SAVINGS);
+    let breakdown = |pipe: &mut Pipe| {
+        pipe.client
+            .history_savings(&target.owner, host.id, target.generation)
+    };
+    assert!(matches!(
+        breakdown(&mut pipe),
+        Err(bay_execution::Error::Unsupported)
+    ));
+    assert_eq!(breakdown(&mut detailed).unwrap().encoded_object_bytes, 0);
     assert_eq!(initial.max_storage, None);
     fs::write(ws.join("project/PRIVATE"), b"PRIVATE data").unwrap();
     let point = host.cli(&["checkpoint", "--label", "PRIVATE", "--id", &id]);
@@ -647,6 +657,10 @@ fn history_storage_reports_stopped_costs_without_authority_or_host_capacity() {
         usage.storage.unwrap().allocated_bytes
     );
     let raw = String::from_utf8(pipe.call(request(), &[]).1).unwrap();
+    assert!(!raw.contains("deduplication_bytes"));
+    let parsed = breakdown(&mut detailed).unwrap();
+    assert_eq!(parsed.storage.charged_bytes, sample.charged_bytes);
+    let expanded = String::from_utf8(detailed.call(request(), &[]).1).unwrap();
     for hidden in [
         "PRIVATE",
         &point,
@@ -656,6 +670,7 @@ fn history_storage_reports_stopped_costs_without_authority_or_host_capacity() {
         "plan_id",
     ] {
         assert!(!raw.contains(hidden), "{raw}");
+        assert!(!expanded.contains(hidden), "{expanded}");
     }
     assert_eq!(pipe.call(request(), b"x").0.state, State::PolicyDenied);
     assert_eq!(
@@ -684,11 +699,19 @@ fn history_storage_reports_stopped_costs_without_authority_or_host_capacity() {
     let file = fs::OpenOptions::new().write(true).open(object).unwrap();
     file.set_permissions(original).unwrap();
     let size = file.metadata().unwrap().len();
+    // Still within budget but larger than the raw frame: cost remains
+    // measurable while the savings breakdown is unavailable.
+    file.set_len(size + 1).unwrap();
+    assert_eq!(read(&mut pipe).charged_bytes, sample.charged_bytes + 1);
+    let (reply, data, errors) = detailed.call(request(), &[]);
+    assert_eq!(reply.state, State::SetupFailed);
+    assert!(data.is_empty() && errors.is_empty());
     file.set_len(64 << 20).unwrap();
     assert!(bay_history::usage(&ws).is_err());
     let (failed, data, errors) = pipe.call(request(), &[]);
     assert_eq!(failed.state, State::SetupFailed);
     assert!(data.is_empty() && errors.is_empty());
+    assert_eq!(detailed.call(request(), &[]).0.state, State::SetupFailed);
     file.set_len(size).unwrap();
     assert_eq!(read(&mut pipe).charged_bytes, sample.charged_bytes);
     for dir in [&ws, &ws.join("history")] {
@@ -703,7 +726,12 @@ fn history_storage_reports_stopped_costs_without_authority_or_host_capacity() {
     assert!(out.is_empty() && err.is_empty() && marker.exists());
     fs::remove_file(marker).unwrap();
     assert_eq!(read(&mut pipe).charged_bytes, sample.charged_bytes);
+    host.cli(&["checkpoint", "--id", &id]);
+    let repeated = breakdown(&mut detailed).unwrap();
+    assert_eq!(repeated.deduplication_bytes, 12);
+    assert_eq!(repeated.encoded_object_bytes, parsed.encoded_object_bytes);
     host.cli(&["rename", "newname", "--id", &id]);
+    assert_eq!(detailed.call(request(), &[]).0.state, State::Stale);
     assert_eq!(pipe.call(request(), &[]).0.state, State::Stale);
 }
 

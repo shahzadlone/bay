@@ -6,6 +6,13 @@
 
 ## Development checks outside the frozen kit
 
+**W7 · History savings pipe (Partial).** Linux debug `f66fc2c107a3…`.
+The typed client rejected stale and inconsistent totals, including
+overflow. With a one-byte oversized frame beneath the budget, the older
+pipe still reported actual costs while the breakdown refused without
+data. After repair the two saves shared 12 bytes. History client tests,
+three adapter cases and execution/CLI Clippy and Dylint passed.
+
 **X1 · Peer approval impact (Partial).** Linux debug `394631ee04a0…`.
 Both sides saw the same warning with an unreleased note. Rename,
 retention and settings previews left the journal byte-identical.

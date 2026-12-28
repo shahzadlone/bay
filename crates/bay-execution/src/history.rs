@@ -7,6 +7,38 @@ use uuid::Uuid;
 pub const FEATURE: &str = "checkpoint_history_v1";
 pub const RETENTION: &str = "checkpoint_retention_v1";
 pub const STORAGE: &str = "checkpoint_storage_v1";
+pub const SAVINGS: &str = "checkpoint_savings_v1";
+
+/// The costs and their object breakdown come from one locked inventory.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Savings {
+    pub storage: Storage,
+    pub deduplication_bytes: u64,
+    pub compression_bytes: u64,
+    pub frame_header_bytes: u64,
+    pub encoded_object_bytes: u64,
+}
+
+impl Savings {
+    pub fn valid_for(&self, workspace: Uuid, generation: u64, now_ms: u64) -> bool {
+        let Some(unique) = self
+            .storage
+            .logical_bytes
+            .checked_sub(self.deduplication_bytes)
+        else {
+            return false;
+        };
+        self.storage.valid_for(workspace, generation, now_ms)
+            && self.encoded_object_bytes < self.storage.charged_bytes
+            && (self.storage.logical_bytes == 0
+                || (self.frame_header_bytes > 0 && self.compression_bytes < unique))
+            && unique
+                .checked_sub(self.compression_bytes)
+                .and_then(|data| data.checked_add(self.frame_header_bytes))
+                == Some(self.encoded_object_bytes)
+    }
+}
 
 /// Stopped history only. Does not disclose host filesystem capacity or
 /// checkpoint identifiers. Rolling bytes are not a free-space forecast.
@@ -142,6 +174,28 @@ where
     R: std::io::Read,
     W: std::io::Write,
 {
+    pub fn history_savings(
+        &mut self,
+        owner: &str,
+        workspace: Uuid,
+        generation: u64,
+    ) -> Result<Savings> {
+        let value: Savings = self.observation(
+            SAVINGS,
+            owner,
+            Action::HistoryStorage {
+                owner: owner.into(),
+                workspace,
+                generation,
+            },
+            Error::History,
+        )?;
+        if !value.valid_for(workspace, generation, resources::now_ms()) {
+            return Err(Error::Frame);
+        }
+        Ok(value)
+    }
+
     pub fn history_storage(
         &mut self,
         owner: &str,
@@ -249,6 +303,50 @@ mod tests {
         assert!(!value.valid_for(id, 4, 5));
         value.rolling_only_bytes = 0;
         value.protected_and_pinned_bytes = 901;
+        assert!(!value.valid_for(id, 4, 5));
+    }
+
+    #[test]
+    fn savings_reconcile_before_display_and_reject_overflow() {
+        let id = Uuid::new_v4();
+        let mut value = Savings {
+            storage: Storage {
+                workspace: id,
+                generation: 4,
+                monotonic_ms: 5,
+                logical_bytes: 300,
+                allocated_bytes: 4096,
+                charged_bytes: 900,
+                max_storage: None,
+                protected_and_pinned_bytes: 800,
+                rolling_only_bytes: 100,
+                undo_only_bytes: 0,
+                cleanup_pending: false,
+            },
+            deduplication_bytes: 100,
+            compression_bytes: 90,
+            frame_header_bytes: 10,
+            encoded_object_bytes: 120,
+        };
+        assert!(value.valid_for(id, 4, 5));
+        assert!(!value.valid_for(id, 4, 2005));
+        value.encoded_object_bytes = 119;
+        assert!(!value.valid_for(id, 4, 5));
+        value.frame_header_bytes = u64::MAX;
+        value.encoded_object_bytes = 109;
+        assert!(!value.valid_for(id, 4, 5));
+        value.deduplication_bytes = 301;
+        assert!(!value.valid_for(id, 4, 5));
+        value.compression_bytes = 0;
+        value.encoded_object_bytes = 13;
+        value.frame_header_bytes = 13;
+        value.deduplication_bytes = 300;
+        assert!(!value.valid_for(id, 4, 5));
+        value.storage.logical_bytes = 0;
+        value.deduplication_bytes = 0;
+        assert!(value.valid_for(id, 4, 5));
+        value.storage.logical_bytes = 13;
+        value.frame_header_bytes = 0;
         assert!(!value.valid_for(id, 4, 5));
     }
 

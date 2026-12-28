@@ -4615,6 +4615,16 @@ budget. Treat failure or timeout as unknown. Reconnect
 after `stale`. The observation does not start, repair or verify the Bay.
 Rolling-only bytes are not guaranteed savings.
 
+For a breakdown from **the same inventory**, use `bay adapter history
+UUID --savings` instead. Require `checkpoint_savings_v1` and call
+`client.history_savings(&owner, uuid, generation)`. The same empty-input
+`history_storage` request on this pipe returns `storage` plus four byte
+counts. Subtract `deduplication_bytes` and `compression_bytes` from
+`storage.logical_bytes`, then add `frame_header_bytes` to get
+`encoded_object_bytes`. These are referenced objects, not filesystem
+blocks or reclaimable space. If the breakdown is unavailable, expect
+`setup_failed`, not zero savings. The original `--storage` schema is unchanged.
+
 ### Will the next checkpoint retire a conversation?
 
 Start `bay adapter history UUID --retention` for a trusted host display.

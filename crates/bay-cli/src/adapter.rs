@@ -46,6 +46,7 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
                 ("history", []) => api::history::FEATURE,
                 ("history", [flag]) if flag == "--retention" => api::history::RETENTION,
                 ("history", [flag]) if flag == "--storage" => api::history::STORAGE,
+                ("history", [flag]) if flag == "--savings" => api::history::SAVINGS,
                 ("wip", []) => api::wip::FEATURE,
                 ("requirements", []) => api::requirements::FEATURE,
                 ("deadlines", []) => api::deadlines::FEATURE,
@@ -80,7 +81,7 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
         }
         _ => {
             return Err(crate::Error::Refused(
-                "expected adapter, adapter group UUID --revision N, adapter resources UUID, adapter traffic UUID, adapter terminals UUID, adapter trials UUID, adapter history UUID [--retention|--storage], adapter wip UUID, adapter requirements UUID, adapter deadlines UUID, adapter status UUID [--git], adapter transfer or adapter advance"
+                "expected adapter, adapter group UUID --revision N, adapter resources UUID, adapter traffic UUID, adapter terminals UUID, adapter trials UUID, adapter history UUID [--retention|--storage|--savings], adapter wip UUID, adapter requirements UUID, adapter deadlines UUID, adapter status UUID [--git], adapter transfer or adapter advance"
                     .into(),
             ));
         }
@@ -215,7 +216,7 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
                     },
                 )
                 | (
-                    api::history::STORAGE,
+                    api::history::STORAGE | api::history::SAVINGS,
                     Action::HistoryStorage {
                         owner,
                         workspace,
@@ -293,6 +294,7 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
                                     | api::history::FEATURE
                                     | api::history::RETENTION
                                     | api::history::STORAGE
+                                    | api::history::SAVINGS
                                     | api::wip::FEATURE
                                     | api::requirements::FEATURE
                                     | api::deadlines::FEATURE
@@ -344,10 +346,24 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
                                         shelf,
                                     })?)
                                 }
-                                api::history::STORAGE => {
-                                    match history_storage(ws, cfg, started.unwrap()) {
-                                        Ok(value) => Some(serde_json::to_vec(&value)?),
-                                        Err(state) => break 'sample state,
+                                api::history::STORAGE | api::history::SAVINGS => {
+                                    let (storage, savings) =
+                                        match history_storage(ws, cfg, started.unwrap()) {
+                                            Ok(value) => value,
+                                            Err(state) => break 'sample state,
+                                        };
+                                    if *feature == api::history::STORAGE {
+                                        Some(serde_json::to_vec(&storage)?)
+                                    } else if let Some(data) = savings {
+                                        Some(serde_json::to_vec(&api::history::Savings {
+                                            storage,
+                                            deduplication_bytes: data.deduplication_bytes,
+                                            compression_bytes: data.compression_bytes,
+                                            frame_header_bytes: data.frame_header_bytes,
+                                            encoded_object_bytes: data.encoded_object_bytes,
+                                        })?)
+                                    } else {
+                                        break 'sample State::SetupFailed;
                                     }
                                 }
                                 api::history::RETENTION => {
@@ -512,14 +528,14 @@ fn history_storage(
     ws: &Path,
     cfg: &Config,
     monotonic_ms: u64,
-) -> std::result::Result<api::history::Storage, State> {
+) -> std::result::Result<(api::history::Storage, Option<bay_history::Savings>), State> {
     let _guard = runtime::history_reader(ws).map_err(|err| match err {
         crate::Error::Busy(_) => State::Capacity,
         _ => State::SetupFailed,
     })?;
     let usage = bay_history::try_usage(ws).map_err(history_error)?;
     let detail = usage.storage.ok_or(State::SetupFailed)?;
-    Ok(api::history::Storage {
+    let storage = api::history::Storage {
         workspace: cfg.id,
         generation: cfg.generation,
         monotonic_ms,
@@ -531,7 +547,8 @@ fn history_storage(
         rolling_only_bytes: detail.rolling_only_bytes,
         undo_only_bytes: detail.undo_only_bytes,
         cleanup_pending: detail.cleanup_pending,
-    })
+    };
+    Ok((storage, detail.savings))
 }
 
 fn recent(

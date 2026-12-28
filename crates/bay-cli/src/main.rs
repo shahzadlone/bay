@@ -124,6 +124,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay adapter history UUID               recent checkpoint events, no labels or contents
   bay adapter history UUID --retention   next save expiry counts only, no checkpoint IDs
   bay adapter history UUID --storage     stopped history costs, no host capacity or IDs
+  bay adapter history UUID --savings     costs plus deduplication and compression
   bay adapter wip UUID                   local Git shelf only; no remote check or upload
   bay adapter requirements UUID          stopped: dependency counts, no service names
   bay adapter deadlines UUID             saved grant counts: expired and next hour
