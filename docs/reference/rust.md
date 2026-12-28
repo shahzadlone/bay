@@ -189,6 +189,14 @@ peer locks: another terminal can still cancel or pause. A signature
 doesn't bypass those decisions, authorize receipt or permit a file import.
 This gate does not sign automatic paired-device status packets.
 
+The receiving Bay's own Settings key covers `accept-file` and
+`accept-change`. Check the receiver UUID, `peer-accept-file` or
+`peer-accept-change` and its **local** plan ID. A release signature
+cannot approve the write, even with the same signer on both Bays.
+A racing edit can invalidate the plan while you're signing. Preview
+again and check the new effect, especially for Live replacements and
+deletions. Viewing, declining and withdrawing offers need no signature.
+
 The same settings key covers `mode`, `migrate`, `remap` and `exchange
 enable`. Compare the challenge to the plan ID from your own preview
 before signing. The normal file and destination checks still run after

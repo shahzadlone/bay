@@ -1,6 +1,6 @@
 //! One reviewed checkpoint file. Only a separate change-set
 //! grant and approval can replace or delete a matching file.
-use super::{Action, Endpoint, Error, Host, Result, Uuid, digest, now, store, uuid};
+use super::{Action, DecisionGate, Endpoint, Error, Result, Uuid, decide, digest, store, uuid};
 use crate::change::Change;
 use serde_json::{Value, json};
 use std::{os::unix::fs::MetadataExt, path::Path};
@@ -65,37 +65,31 @@ pub struct Acceptance {
     pub retain: Option<usize>,
 }
 
-pub fn accept_file(root: &Path, ws: &Path, args: &[String], policy: Acceptance) -> Result<Value> {
-    accept(root, ws, args, policy, false)
-}
-
-pub fn accept_change(root: &Path, ws: &Path, args: &[String], policy: Acceptance) -> Result<Value> {
-    accept(root, ws, args, policy, true)
-}
-
-fn accept(
+pub fn accept<G>(
     root: &Path,
     ws: &Path,
     args: &[String],
     policy: Acceptance,
-    change: bool,
-) -> Result<Value> {
-    let [peer, id, flags @ ..] = args else {
-        return Err(Error::Usage);
+    gate: G,
+) -> Result<Value, G::Error>
+where
+    G: DecisionGate,
+{
+    let [verb, peer, id, flags @ ..] = args else {
+        return Err(Error::Usage.into());
     };
     let plan = match flags {
         [] => None,
         [flag] if flag == "--dry-run" || flag == "-n" => None,
         [flag, plan] if flag == "--confirm" => Some(plan.as_str()),
-        _ => return Err(Error::Usage),
+        _ => return Err(Error::Usage.into()),
     };
-    let host = Host::lock(root, ws, uuid(peer)?)?;
-    let action = if change {
-        Action::AcceptChange(uuid(id)?, plan, policy)
-    } else {
-        Action::AcceptFile(uuid(id)?, plan, policy)
+    let action = match verb.as_str() {
+        "accept-change" => Action::AcceptChange(uuid(id)?, plan, policy),
+        "accept-file" => Action::AcceptFile(uuid(id)?, plan, policy),
+        _ => return Err(Error::Usage.into()),
     };
-    host.execute(action, now)
+    Ok(decide(root, ws, uuid(peer)?, action, gate)?.1)
 }
 
 pub(crate) trait Recheck: FnMut() -> Result<()> {}

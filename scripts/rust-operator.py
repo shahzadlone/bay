@@ -548,6 +548,84 @@ ttl_seconds=120
     device(local, 'peer', 'cancel', b, note['exchange_id'], '--id', a)
     print('Signed release: sender gate, noninteractive refusal, wrong signature, replay, removal, withdrawal passed')
 
+    for mode in ('draft', 'live'):
+        host = dict(env, BAY_HOME=str(base / f'import-{mode}'))
+        registry = Path(host['BAY_HOME'])
+        device(host, 'init')
+        sender_id = device(host, 'enroll', 'writer', '--empty', '--network', 'off', '--yes').decode()
+        destination = base / f'original-{mode}'
+        destination.mkdir()
+        (destination / 'share').mkdir()
+        flags = ['--live'] if mode == 'live' else []
+        reader = device(host, 'enroll', 'reader', '--from', destination, '--quiesced',
+                        *flags, '--network', 'off', '--yes').decode()
+        project = destination if flags else registry / 'workspaces' / reader / 'project'
+        source = registry / 'workspaces' / sender_id / 'project' / 'share'
+        source.mkdir()
+        for actor, peer, direction in [(sender_id, reader, 'out'), (reader, sender_id, 'in')]:
+            candidate = registry / 'workspaces' / actor / 'bay.toml'
+            with candidate.open('a') as prefs:
+                prefs.write(f'\n[peers]\ndirection="{direction}"\n')
+                for name, kind in [('file', 'files.v1'), ('change', 'change-set.v1')]:
+                    prefs.write(f'''
+[[peers.channels]]
+peer="{peer}"
+channel="{name}"
+direction="{direction}"
+type="{kind}"
+path="share/result"
+review="each"
+max_bytes=2048
+ttl_seconds=300
+''')
+                    if flags and actor == reader and name == 'change':
+                        prefs.write('allow_live_changes=true\n')
+            cmd = ['config', 'refresh', '--id', actor]
+            review = device(host, *cmd, '-n').split(b'Review ID: ')[1].split()[0]
+            device(host, *cmd, '--confirm', review)
+        gate = registry / 'operator-settings.pem'
+        gate.write_bytes(public)
+        prior = None
+        for text in ('first', 'second', None):
+            if text is None:
+                (source / 'result').unlink()
+            else:
+                (source / 'result').write_text(text)
+            point = device(host, 'checkpoint', '--id', sender_id).decode()
+            kind = 'change' if prior else 'file'
+            selection = [prior, point] if prior else [point]
+
+            def stage():
+                offer = json.loads(device(host, 'peer', kind, reader, kind, *selection, '--id', sender_id))
+                ref = offer['exchange_id']
+                interactive(['peer', 'release', reader, ref, '--id', sender_id,
+                             '--confirm', offer['plan_id']], 'ok', host)
+                args = ['peer', 'accept-' + kind, sender_id, ref, '--id', reader]
+                return [*args, '--confirm', json.loads(device(host, *args, '-n'))['plan_id']]
+
+            held = stage()
+            marker = registry / 'workspaces' / reader / 'transfer.hold'
+            interactive(held, 'stale', host, marker.touch)
+            marker.unlink()
+            device(host, *held[:-2], '-n', denied=True)
+            interactive(held, 'stale', host)
+            cmd = stage()
+            device(host, *cmd, denied=True)
+            interactive(cmd, 'replay', host)
+            target = project / 'share/result'
+            before = target.read_text() if target.exists() else None
+            interactive(cmd, 'stale', host, lambda: (project / 'concurrent').write_text('keep'))
+            assert (target.read_text() if target.exists() else None) == before
+            assert (project / 'concurrent').read_text() == 'keep'
+            (project / 'concurrent').unlink()
+            cmd[-1] = json.loads(device(host, *cmd[:-2], '-n'))['plan_id']
+            interactive(cmd, 'ok', host)
+            assert (target.read_text() if target.exists() else None) == text
+            if not flags:
+                assert not (destination / 'share/result').exists()
+            prior = point
+        print(f'Signed {mode} imports: additions, replacement, deletion, cross-action replay and racing edits passed')
+
     left, right = enroll(sender), enroll(receiver)
     for host, me, peer, direction in [(sender, left, right, 'out'), (receiver, right, left, 'in')]:
         ws = Path(host['BAY_HOME']) / 'workspaces' / me['workspace']

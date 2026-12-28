@@ -6,7 +6,7 @@ mod change;
 mod exchange;
 pub use exchange::verified_staging;
 mod files;
-pub use files::{Acceptance, accept_change, accept_file, import_receipt};
+pub use files::{Acceptance, accept, import_receipt};
 mod pause;
 pub use pause::paused;
 mod policy;
@@ -489,13 +489,42 @@ impl<'a> Host<'a> {
     }
 }
 
-/// Prompt without holding peer locks. Check the same approval again under
-/// both workspace locks and the registry lock before processing a release.
-pub trait ReleaseGate {
+pub enum Decision {
+    Release,
+    AcceptFile,
+    AcceptChange,
+}
+
+/// Prompt without holding peer locks. Recheck under both workspace locks
+/// and the registry lock before releasing content or writing a project.
+pub trait DecisionGate {
     type Error: From<Error>;
     type Approval;
-    fn approve(&self, plan: &str) -> Result<Self::Approval, Self::Error>;
+    fn approve(&self, decision: Decision, plan: &str) -> Result<Self::Approval, Self::Error>;
     fn recheck(&self, approval: Self::Approval) -> Result<(), Self::Error>;
+}
+
+fn decide<G>(
+    root: &Path,
+    ws: &Path,
+    peer: Uuid,
+    action: Action<'_>,
+    gate: G,
+) -> Result<(Uuid, Value), G::Error>
+where
+    G: DecisionGate,
+{
+    let approval = match &action {
+        Action::Release(_, Some(plan)) => Some(gate.approve(Decision::Release, plan)?),
+        Action::AcceptFile(_, Some(plan), _) => Some(gate.approve(Decision::AcceptFile, plan)?),
+        Action::AcceptChange(_, Some(plan), _) => Some(gate.approve(Decision::AcceptChange, plan)?),
+        _ => None,
+    };
+    let host = Host::lock(root, ws, peer)?;
+    if let Some(approval) = approval {
+        gate.recheck(approval)?;
+    }
+    Ok((host.actor.0, host.execute(action, now)?))
 }
 
 fn control_output(root: &Path, ws: &Path, verb: &str) -> Result<()> {
@@ -515,7 +544,7 @@ fn control_output(root: &Path, ws: &Path, verb: &str) -> Result<()> {
 /// `args` starts with `peer`; the CLI resolves and removes the acting --id.
 pub fn run<G>(root: &Path, ws: &Path, args: &[String], gate: G) -> Result<(), G::Error>
 where
-    G: ReleaseGate,
+    G: DecisionGate,
 {
     let control = match args {
         [_, verb] if matches!(verb.as_str(), "pause" | "pause-status" | "unpause") => {
@@ -530,15 +559,6 @@ where
     // Read bounded standard input before taking either workspace lock. The
     // note never appears in command arguments, subprocesses or diagnostics.
     let (peer, action) = parse(args, io::stdin().lock())?;
-    let approval = match &action {
-        Action::Release(_, Some(plan)) => Some(gate.approve(plan)?),
-        _ => None,
-    };
-    let host = Host::lock(root, ws, peer)?;
-    if let Some(approval) = approval {
-        gate.recheck(approval)?;
-    }
-    let actor = host.actor.0;
     let decision = match &action {
         Action::Note { .. } | Action::File { .. } | Action::Change { .. } => {
             Some("private offer, not released")
@@ -549,7 +569,7 @@ where
         Action::Cancel(_) => Some("cancellation recorded, not a recall"),
         _ => None,
     };
-    let result = host.execute(action, now)?;
+    let (actor, result) = decide(root, ws, peer, action, gate)?;
     Ok(deliver(actor, peer, decision, &result, false)?)
 }
 

@@ -290,6 +290,26 @@ pub(crate) fn settings(
     action: &str,
     review: &str,
 ) -> Result<Option<[u8; 32]>> {
+    let signer = authenticate_settings(root, cfg, action, review)?;
+    if signer.is_some() {
+        require!(
+            settings_signer(root, cfg.id)? == signer
+                && config::load(root, ws)? == *cfg
+                && !workspace::present(&ws.join("transfer.hold"))?,
+            "Approval policy or workspace changed. Review again."
+        );
+    }
+    Ok(signer)
+}
+
+// Authentication only. Callers must revalidate the signer and workspace
+// under their own custody protocol before acting on this answer.
+fn authenticate_settings(
+    root: &Path,
+    cfg: &Config,
+    action: &str,
+    review: &str,
+) -> Result<Option<[u8; 32]>> {
     let Some(public) = key(root, cfg.id, SETTINGS)? else {
         return Ok(None);
     };
@@ -318,6 +338,8 @@ pub(crate) fn settings(
                     | "sealed-validate"
                     | "kit-export"
                     | "peer-release"
+                    | "peer-accept-file"
+                    | "peer-accept-change"
             ),
         "Invalid settings approval target"
     );
@@ -325,34 +347,33 @@ pub(crate) fn settings(
     let text = challenge(cfg, action, review, &public)?;
     let answer = prompt(&text)?;
     verify(&public, &text, &answer, issued, now())?;
-    require!(
-        key(root, cfg.id, SETTINGS)? == Some(public)
-            && config::load(root, ws)? == *cfg
-            && !workspace::present(&ws.join("transfer.hold"))?,
-        "Approval policy or workspace changed. Review again."
-    );
     Ok(Some(public.to_bytes()))
 }
 
-pub(crate) struct PeerRelease<'a> {
+pub(crate) struct PeerDecision<'a> {
     pub root: &'a Path,
     pub ws: &'a Path,
     pub cfg: &'a Config,
 }
 
-impl bay_peers::ReleaseGate for PeerRelease<'_> {
+impl bay_peers::DecisionGate for PeerDecision<'_> {
     type Error = Error;
     type Approval = Option<[u8; 32]>;
 
-    fn approve(&self, plan: &str) -> Result<Self::Approval> {
-        settings(self.root, self.ws, self.cfg, "peer-release", plan)
+    fn approve(&self, decision: bay_peers::Decision, plan: &str) -> Result<Self::Approval> {
+        let action = match decision {
+            bay_peers::Decision::Release => "peer-release",
+            bay_peers::Decision::AcceptFile => "peer-accept-file",
+            bay_peers::Decision::AcceptChange => "peer-accept-change",
+        };
+        authenticate_settings(self.root, self.cfg, action, plan)
     }
 
     fn recheck(&self, approval: Self::Approval) -> Result<()> {
         require!(
             settings_signer(self.root, self.cfg.id)? == approval
                 && config::load(self.root, self.ws)? == *self.cfg,
-            "Peer release signer or settings changed. Review again."
+            "Peer signer or settings changed. Review again."
         );
         // Host::execute must observe interrupted custody to retire stale offers.
         Ok(())

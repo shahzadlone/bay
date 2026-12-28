@@ -744,6 +744,11 @@ fn dispatch(root: &Path, mut args: Vec<String>, bare: bool) -> Result<()> {
     if let Some(op) = session {
         return op.run(root, &ws, &args);
     }
+    let peer_gate = operator::PeerDecision {
+        root,
+        ws: &ws,
+        cfg: &cfg,
+    };
     match cmd {
         "resolve" if rest.is_empty() => dashboard::guided_resolve(root, &ws, &cfg, None),
         "resolve" if matches!(rest, [arg] if arg.starts_with("--path=")) => {
@@ -799,11 +804,7 @@ fn dispatch(root: &Path, mut args: Vec<String>, bare: bool) -> Result<()> {
                     }),
                 retain: cfg.checkpoints.limit(),
             };
-            let result = if rest[0] == "accept-change" {
-                bay_peers::accept_change(root, &ws, &rest[1..], policy)?
-            } else {
-                bay_peers::accept_file(root, &ws, &rest[1..], policy)?
-            };
+            let result = bay_peers::accept(root, &ws, rest, policy, peer_gate)?;
             actions::peer_file_result(&cfg, result)
         }
         "peer" if rest.first().is_some_and(|v| v == "verdict") => {
@@ -831,16 +832,7 @@ fn dispatch(root: &Path, mut args: Vec<String>, bare: bool) -> Result<()> {
         "checkpoint" if rest.first().is_some_and(|s| s == "key") => {
             sealed::keys::run(root, &ws, rest)
         }
-        "peer" => bay_peers::run(
-            root,
-            &ws,
-            &args,
-            operator::PeerRelease {
-                root,
-                ws: &ws,
-                cfg: &cfg,
-            },
-        ),
+        "peer" => bay_peers::run(root, &ws, &args, peer_gate),
         "attach" if rest.len() == 1 => {
             require!(
                 io::stdin().is_terminal() && io::stdout().is_terminal(),

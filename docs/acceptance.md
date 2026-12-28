@@ -6,6 +6,8 @@
 
 ## Development checks outside the frozen kit
 
+**X1 · Receiver signature and interrupted transfers (Partial).** Debug `bbb4a9ceb59977079f9f2fcc5434ca65328bc5b4203624a51d0c4edbc12905b8`. `scripts/rust-operator.py` with disposable PTYs exercised signed file addition, replacement and deletion in Draft and Live. Reusing release consent, unattended confirmation and concurrent changes failed. Inserting a receiver transfer hold during signing retired each offer; removing it restored neither preview nor acceptance with a fresh signature. Peer change and receipt recovery, CLI file and Undo cases, Clippy and Dylint passed. Trusted host account only.
+
 **X1 · Signed outbound peer release (Partial).** Debug `17128dd5e9ca9932cff60d72dafe2e6edf7c668b30db53e02412a16fb4e5bbe2`. Disposable operator PTYs proved exact sender approval, wrong key, replay, removal during challenge, concurrent cancellation, withdrawal despite broken signer and refusal after interrupted settings reverted to the same generation. Peer journal reported revocation. Focused peer, Draft/Live file tests, Clippy and Dylint passed. Not a signature on automatic device traffic.
 
 **X2 · No implicit whole-journal replay (Partial).** Debug `84621e0995c90d54618505be7d77c21688bfe937d4b0bd4fc3c46c6d4d3d729c`. Catalog service and replay controls, pinned v0.20.0 **refusal**, both isolated native DefraDB.rs projection stages, Clippy and Dylint passed. Missing or malformed approval was refused before service access. Confirmed replay required the exact scope, journal and gap set. The fingerprint lookup ignored an unrelated projection gap but refused a later unprojected non-identity event for its own workspace. A plan ID is not operator authentication or remote service attestation.
