@@ -72,7 +72,7 @@ fn target(
         // only the fields that the old controller actually reviewed.
         next.defaults_sha256 = None;
         require!(
-            super::settings_review(ws, cfg, &next, false)? == raw && home.pins == next.pins,
+            super::settings_review(ws, cfg, &next, None)? == raw && home.pins == next.pins,
             "restore the exact previously reviewed settings and pins before recovering this legacy update"
         );
         return Ok(Some(next));

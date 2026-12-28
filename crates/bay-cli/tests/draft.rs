@@ -5477,6 +5477,55 @@ fn manual_checkpoint_cannot_settle_a_held_timeline() {
 }
 
 #[test]
+fn adopting_seed_files_requires_the_reviewed_private_destinations() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let data = f._dir.path().join("notes");
+    fs::write(&data, "seed").unwrap();
+    let diff = f.ok(&[
+        "profile",
+        "diff-file",
+        "--channel",
+        "team",
+        "--mode",
+        "seed",
+        "--to",
+        "notes.txt",
+        data.to_str().unwrap(),
+    ]);
+    f.ok(&[
+        "profile",
+        "publish",
+        "--channel",
+        "team",
+        "--approve-scope",
+        diff.split_whitespace().last().unwrap(),
+    ]);
+    let prefs = ws.join("bay.toml");
+    let mut settings: toml::Table = toml::from_str(&read(&prefs)).unwrap();
+    settings.insert("profiles".into(), toml::Value::Array(vec!["team".into()]));
+    fs::write(prefs, toml::to_string(&settings).unwrap()).unwrap();
+    let target = ws.join("home/notes.txt");
+    let preview = || {
+        f.ok(&["config", "refresh", "-n"])
+            .split_once("Review ID: ")
+            .unwrap()
+            .1
+            .to_owned()
+    };
+    let absent = preview();
+    fs::write(&target, "private").unwrap();
+    let occupied = preview();
+    f.bad(&["config", "refresh", "--confirm", &absent]);
+    assert_eq!(read(&target), "private");
+    fs::remove_file(&target).unwrap();
+    f.bad(&["config", "refresh", "--confirm", &occupied]);
+    assert!(!target.exists());
+    f.ok(&["config", "refresh", "--confirm", &preview()]);
+    assert_eq!(read(&target), "seed");
+}
+
+#[test]
 fn held_settings_do_not_settle_history_or_activate_preferences() {
     let f = Fixture::new();
     let ws = f.enroll();

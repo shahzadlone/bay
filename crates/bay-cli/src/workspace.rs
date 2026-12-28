@@ -990,19 +990,25 @@ fn proposal(root: &Path, ws: &Path, cfg: &Config) -> Result<Config> {
     Ok(next)
 }
 
-fn settings_review(ws: &Path, cfg: &Config, next: &Config, explain: bool) -> Result<String> {
+fn settings_review(
+    ws: &Path,
+    cfg: &Config,
+    next: &Config,
+    explain: Option<&mut Vec<u8>>,
+) -> Result<String> {
     let limit = next.checkpoints.limit();
     if limit.unwrap_or(usize::MAX) >= cfg.checkpoints.limit().unwrap_or(usize::MAX) {
         return config::digest(next);
     }
-    if !explain {
+    let Some(out) = explain else {
         return config::digest(&(next, bay_history::next_save(ws, limit)?));
-    }
+    };
     let (impact, details) = bay_history::next_save_review(ws, limit)?;
-    println!(
+    writeln!(
+        out,
         "Lower rolling limit: adoption deletes nothing. Next ordinary save would expire by count: {}",
         impact.expiring.len()
-    );
+    )?;
     for id in &impact.expiring {
         let session = if impact.expiring_sessions.contains(id) {
             " + encrypted session"
@@ -1010,38 +1016,79 @@ fn settings_review(ws: &Path, cfg: &Config, next: &Config, explain: bool) -> Res
             ""
         };
         let loss = &details[id];
-        println!(
+        writeln!(
+            out,
             "  {id}{session} · {} / {}",
             loss.cause.escape_default(),
             loss.coverage
-        );
+        )?;
         if let Some(label) = &loss.label {
             // Keep user text distinct from the machine-readable Review ID.
-            println!(
+            writeln!(
+                out,
                 "    Label: {}",
                 label.escape_default().to_string().replace(':', "\\x3a")
-            );
+            )?;
         }
     }
     if let Some(bytes) = impact.byte_budget {
-        println!("The {bytes}-byte budget may expire more points.");
+        writeln!(out, "The {bytes}-byte budget may expire more points.")?;
     }
-    println!("Cancel and pin important checkpoints before adopting.");
+    writeln!(out, "Cancel and pin important checkpoints before adopting.")?;
     config::digest(&(next, impact))
 }
 
-fn preview(root: &Path, ws: &Path, cfg: &Config, next: &Config, hash: &str) -> Result<()> {
-    println!(
+fn home_review(
+    root: &Path,
+    ws: &Path,
+    next: &Config,
+    hash: String,
+    out: &mut dyn Write,
+) -> Result<String> {
+    match bay_profiles::preview_install(root, ws, &next.pins, out)? {
+        Some(paths) => config::digest(&("profile-seed-actions-v1", hash, paths)),
+        None => Ok(hash),
+    }
+}
+
+fn confirmation(root: &Path, ws: &Path, cfg: &Config, next: &Config) -> Result<String> {
+    let hash = settings_review(ws, cfg, next, None)?;
+    home_review(root, ws, next, hash, &mut io::sink())
+}
+
+pub(crate) fn preview(
+    root: &Path,
+    ws: &Path,
+    cfg: &Config,
+    guard: crate::runtime::Locks,
+) -> Result<(Config, String)> {
+    let next = proposal(root, ws, cfg)?;
+    let mut report = Vec::new();
+    let hash = settings_review(ws, cfg, &next, Some(&mut report))?;
+    writeln!(
+        report,
         "Active:\n{}\n{}\nProposed:\n{}\n{}",
         toml::to_string_pretty(cfg)?,
         cfg.checkpoints,
-        toml::to_string_pretty(next)?,
+        toml::to_string_pretty(&next)?,
         next.checkpoints
-    );
-    bay_profiles::install(root, ws, &next.pins, true)?;
-    println!("Review ID: {hash}");
-    io::stdout().flush()?;
-    Ok(())
+    )?;
+    let hash = home_review(root, ws, &next, hash, &mut report)?;
+    drop(guard);
+    let mut out = io::stdout().lock();
+    out.write_all(&report)?;
+    writeln!(out, "Review ID: {hash}")?;
+    out.flush()?;
+    Ok((next, hash))
+}
+
+fn offer_lock(root: &Path, ws: &Path, cfg: &Config) -> Result<crate::runtime::Locks> {
+    let guard = crate::runtime::settings(ws, false)?;
+    require!(config::load(root, ws)? == *cfg, "workspace changed; reopen");
+    if cfg.workspace.exchange {
+        bay_reconcile::ensure_ready(ws)?;
+    }
+    Ok(guard)
 }
 
 pub(crate) fn offer(root: &Path, ws: &Path, cfg: &Config) -> Result<Option<Config>> {
@@ -1080,55 +1127,38 @@ pub(crate) fn offer(root: &Path, ws: &Path, cfg: &Config) -> Result<Option<Confi
         "review" => {}
         _ => return Err(crate::Error::Refused("open cancelled".into())),
     }
-    let _guard = crate::runtime::settings(ws, false)?;
-    require!(config::load(root, ws)? == *cfg, "workspace changed; reopen");
-    if cfg.workspace.exchange {
-        bay_reconcile::ensure_ready(ws)?;
-    }
-    let next = proposal(root, ws, cfg)?;
-    let hash = settings_review(ws, cfg, &next, true)?;
-    preview(root, ws, cfg, &next, &hash)?;
+    let (next, hash) = preview(root, ws, cfg, offer_lock(root, ws, cfg)?)?;
     match approval("Type adopt to approve these settings, cancel, or Enter for later: ")?.as_str() {
         "" => Ok(None),
         "adopt" => {
-            review(root, ws, cfg, Some(&hash))?;
+            let _guard = offer_lock(root, ws, cfg)?;
+            adopt(root, ws, cfg, &hash)?;
             Ok(Some(next))
         }
         _ => Err(crate::Error::Refused("open cancelled".into())),
     }
 }
 
-pub(crate) fn review(root: &Path, ws: &Path, cfg: &Config, confirm: Option<&str>) -> Result<()> {
-    if confirm.is_some() {
-        // Interactive adoption may have waited at the approval prompt.
-        require!(
-            !present(&ws.join("transfer.hold"))?,
-            "finish the pending transfer before changing settings"
-        );
-    }
+pub(crate) fn adopt(root: &Path, ws: &Path, cfg: &Config, id: &str) -> Result<()> {
+    crate::runtime::require_custody(ws)?;
     require!(
         !present(&ws.join("updating"))?,
         "configuration update incomplete; keep stopped and review bay config recover -n"
     );
     let next = proposal(root, ws, cfg)?;
-    let hash = settings_review(ws, cfg, &next, confirm.is_none())?;
-    match confirm {
-        None => preview(root, ws, cfg, &next, &hash)?,
-        Some(id) => {
-            require!(hash == id, "review expired; preview again");
-            if crate::operator::settings(root, ws, cfg, "adopt", id)?.is_some() {
-                crate::runtime::require_custody(ws)?;
-                require!(
-                    proposal(root, ws, cfg)? == next
-                        && settings_review(ws, cfg, &next, false)? == id,
-                    "Preferences changed during signature review. Preview again."
-                );
-                if cfg.workspace.exchange {
-                    bay_reconcile::ensure_ready(ws)?;
-                }
-            }
-            adoption::commit(root, ws, cfg, &next, id)?;
+    require!(
+        confirmation(root, ws, cfg, &next)? == id,
+        "review expired; preview again"
+    );
+    if crate::operator::settings(root, ws, cfg, "adopt", id)?.is_some() {
+        crate::runtime::require_custody(ws)?;
+        require!(
+            proposal(root, ws, cfg)? == next && confirmation(root, ws, cfg, &next)? == id,
+            "Preferences changed during signature review. Preview again."
+        );
+        if cfg.workspace.exchange {
+            bay_reconcile::ensure_ready(ws)?;
         }
     }
-    Ok(())
+    adoption::commit(root, ws, cfg, &next, id)
 }

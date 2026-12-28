@@ -1904,6 +1904,14 @@ bay profile refresh --followers team --dry-run
 bay profile refresh --followers team --confirm REVIEW_ID
 ```
 
+Individual settings previews also release the workspace before writing
+to the terminal. At the adoption prompt another terminal can inspect,
+rename or start the Bay. If the approved settings or the reviewed
+proposal changed, cancel and review again. An active workspace must
+be stopped before adoption. For new seed files the Review ID also
+covers which destinations would actually be written. If a private file
+appears or disappears and changes that list, preview again.
+
 The preview checks each home before listing it as eligible and releases
 that workspace before printing its diff. If summary output fails before
 admission, no follower changes. If output fails after updates start,

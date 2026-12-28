@@ -109,7 +109,7 @@ fn activate(root: &Path, recipient: &Recipient) -> Result<()> {
         bay_reconcile::ensure_ready(&ws)?;
     }
     bay_profiles::verify_pins(&ws, &cfg.pins)?;
-    workspace::review(root, &ws, &cfg, Some(&recipient.review))
+    workspace::adopt(root, &ws, &cfg, &recipient.review)
 }
 
 pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {

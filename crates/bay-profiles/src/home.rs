@@ -833,19 +833,23 @@ impl Repair {
 /// A preview never creates directories, updates the lock, or recovers intent.
 pub fn install(root: &Path, ws: &Path, names: &[String], dry_run: bool) -> Result<()> {
     if dry_run {
-        preview_install(root, ws, names, &mut io::stdout().lock())
+        preview_install(root, ws, names, &mut io::stdout().lock()).map(|_| ())
     } else {
         apply(root, ws, names, None, || Ok(()))
     }
 }
 
+/// When new seed mappings exist, return the exact subset that will be
+/// written. A present private file can turn an install into a silent skip.
 pub fn preview_install(
     root: &Path,
     ws: &Path,
     names: &[String],
     out: &mut dyn Write,
-) -> Result<()> {
-    apply(root, ws, names, Some(out), || Ok(()))
+) -> Result<Option<Vec<String>>> {
+    let mut seeds = None;
+    apply(root, ws, names, Some((out, &mut seeds)), || Ok(()))?;
+    Ok(seeds)
 }
 
 pub trait BeginAdoption: FnOnce() -> io::Result<()> {}
@@ -896,11 +900,13 @@ pub fn review_home(root: &Path, pins: &[String], out: &mut dyn Write) -> Result<
     Ok(())
 }
 
+type Preview<'a> = (&'a mut dyn Write, &'a mut Option<Vec<String>>);
+
 fn apply(
     root: &Path,
     ws: &Path,
     names: &[String],
-    mut preview: Option<&mut dyn Write>,
+    mut preview: Option<Preview<'_>>,
     begin: impl BeginAdoption,
 ) -> Result<()> {
     let dry_run = preview.is_some();
@@ -920,7 +926,7 @@ fn apply(
         return Ok(());
     }
     let profiles = selection(root, names)?;
-    if let Some(out) = preview.as_mut() {
+    if let Some((out, _)) = preview.as_mut() {
         old.report(*out, &profiles)?;
     }
     let mut seeded = old.seeded.clone();
@@ -935,8 +941,16 @@ fn apply(
         seeded,
     };
     let changes = plan(&home, &old, &next)?;
-    if let Some(out) = preview {
+    if let Some((out, seeds)) = preview {
+        if next.seeded.len() != old.seeded.len() {
+            *seeds = Some(Vec::new());
+        }
         for change in changes {
+            if change.after.is_some_and(|entry| entry.mode == Mode::Seed) {
+                seeds
+                    .get_or_insert_with(Vec::new)
+                    .push(change.path.to_owned());
+            }
             let action = change.after.map_or("remove", |e| e.mode.label());
             writeln!(out, "{action} {}", change.path)?;
         }

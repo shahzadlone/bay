@@ -2449,13 +2449,13 @@ pub(crate) fn stopped_at(
                 return output(&config::explain_sources(root, ws, &cfg, key)?);
             }
             [verb] if verb == "status" || verb == "refresh" => {
-                return workspace::review(root, ws, &cfg, None);
+                return workspace::preview(root, ws, &cfg, _guard).map(|_| ());
             }
             [verb, opt] if verb == "refresh" && (opt == "--dry-run" || opt == "-n") => {
-                return workspace::review(root, ws, &cfg, None);
+                return workspace::preview(root, ws, &cfg, _guard).map(|_| ());
             }
             [verb, opt, hash] if verb == "refresh" && opt == "--confirm" => {
-                return workspace::review(root, ws, &cfg, Some(hash));
+                return workspace::adopt(root, ws, &cfg, hash);
             }
             _ => {
                 return Err(Error::Refused(

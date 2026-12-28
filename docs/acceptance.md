@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**W1 · Individual adoption (Partial).** Debug `3b04ce6a863b…`:
+a blocked preview and an unanswered dashboard prompt both allowed
+another review. A competing adoption, changed proposal or pending
+transfer prevented stale confirmation. In separate dashboard and
+operator-signature PTYs, adding or removing a private seed destination
+after review refused adoption, preserving the intervening state.
+Fresh approval installed the absent seed. The signer still holds custody;
+these checks do not cover concurrent writers outside Bay's locks.
+
 **W1/W2 · Follower admission (Partial).** Debug `6dbde357c35b…`:
 a blocked 4 KiB preview pipe allowed another review of that recipient.
 Disconnecting it refused preview. `/dev/full` before admission left
