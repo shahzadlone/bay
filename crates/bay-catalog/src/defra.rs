@@ -317,24 +317,19 @@ pub(crate) fn verify(root: &Path, snapshot: &Snapshot, id: Option<Uuid>) -> Resu
     Ok(())
 }
 
-pub(crate) fn rebuild(root: &Path, snapshot: &Snapshot, confirm: Option<&str>) -> Result<usize> {
+pub(crate) fn rebuild(root: &Path, snapshot: &Snapshot, confirm: &str) -> Result<usize> {
     if snapshot.documents.is_empty() {
         return Err(Error::NoRecords);
-    }
-    if snapshot.workspace.is_some() && confirm.is_none() {
-        return Err(Error::Usage);
     }
     let _writer = crate::journal::replay_writer(root)?;
     let client = Client::open(root, Access::Rebuild)?;
     require_denied(&client, READ_PROBE)?;
     require_denied(&client, WRITE_PROBE)?;
     let pending = missing(&client, snapshot, snapshot.workspace)?;
-    if let Some(reviewed) = confirm {
-        if plan_id(snapshot, &pending)? != reviewed {
-            return Err(snapshot
-                .workspace
-                .map_or(Error::Changed, Error::ScopedChanged));
-        }
+    if plan_id(snapshot, &pending)? != confirm {
+        return Err(snapshot
+            .workspace
+            .map_or(Error::Changed, Error::ScopedChanged));
     }
     for document in &pending {
         add(&client, document)?;

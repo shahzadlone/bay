@@ -107,7 +107,7 @@ fn local_replay_contention_still_allows_observation_and_review() -> Result<()> {
     observe(root, &id, "stopped", Some(1))?;
     let current = journal::read(root, true, None)?;
     assert!(matches!(
-        rebuild(root, &current, None),
+        rebuild(root, &current, &plan_id(&current, &[])?),
         Err(Error::Rebuilding)
     ));
     let empty = json!({"data":{"BayObservation":[]}});
@@ -125,7 +125,7 @@ fn local_replay_contention_still_allows_observation_and_review() -> Result<()> {
         ],
         true,
     )?;
-    assert_eq!(rebuild(root, &current, None)?, 0);
+    assert_eq!(rebuild(root, &current, &plan_id(&current, &[])?)?, 0);
     server.join().unwrap()
 }
 
@@ -150,8 +150,8 @@ fn replay_fills_gaps_verifies_membership_and_deduplicates_after_a_retry() -> Res
     ];
     let server = serve(root, steps, true)?;
     let reviewed = plan_id(&journal, &[&journal.documents[0]])?;
-    assert_eq!(rebuild(root, &journal, Some(&reviewed))?, 1);
-    assert_eq!(rebuild(root, &journal, None)?, 0);
+    assert_eq!(rebuild(root, &journal, &reviewed)?, 1);
+    assert_eq!(rebuild(root, &journal, &plan_id(&journal, &[])?)?, 0);
     server.join().unwrap()
 }
 
@@ -165,7 +165,8 @@ fn workspace_replay_needs_exact_scope_even_when_every_row_matches() -> Result<()
     let only = journal::read(root, true, Some(id))?;
     let blank = journal::read(root, true, Some(Uuid::new_v4()))?;
     assert!(matches!(preview(root, &blank), Err(Error::NoRecords)));
-    assert!(matches!(rebuild(root, &only, None), Err(Error::Usage)));
+    let args = ["catalog", "rebuild", "--defra", "--id", &id.to_string()].map(String::from);
+    assert!(matches!(crate::run(root, &args), Err(Error::Usage)));
     let pending = [&only.documents[0]];
     let global = plan_id(&all, &pending)?;
     let scoped = plan_id(&only, &pending)?;
@@ -188,12 +189,9 @@ fn workspace_replay_needs_exact_scope_even_when_every_row_matches() -> Result<()
         ],
         true,
     )?;
+    assert!(matches!(rebuild(root, &all, &scoped), Err(Error::Changed)));
     assert!(matches!(
-        rebuild(root, &all, Some(&scoped)),
-        Err(Error::Changed)
-    ));
-    assert!(matches!(
-        rebuild(root, &only, Some(&global)),
+        rebuild(root, &only, &global),
         Err(Error::ScopedChanged(workspace)) if workspace == id
     ));
     let id = id.to_string();
@@ -385,10 +383,7 @@ fn review_includes_the_exact_historical_signature_sent_to_the_projection() -> Re
         ],
         true,
     )?;
-    assert!(matches!(
-        rebuild(root, &updated, Some(&pin)),
-        Err(Error::Changed)
-    ));
+    assert!(matches!(rebuild(root, &updated, &pin), Err(Error::Changed)));
     server.join().unwrap()
 }
 
@@ -422,7 +417,7 @@ fn same_count_different_gap_or_new_journal_requires_review() -> Result<()> {
         true,
     )?;
     assert!(matches!(
-        rebuild(root, &snapshot, Some(&pin)),
+        rebuild(root, &snapshot, &pin),
         Err(Error::Changed)
     ));
     assert!(matches!(crate::run(root, &args), Err(Error::Changed)));
@@ -448,12 +443,20 @@ fn replay_requires_anonymous_read_and_create_denials_before_disclosure() -> Resu
         true,
     )?;
     assert!(matches!(
-        rebuild(root, &snapshot, None),
+        rebuild(
+            root,
+            &snapshot,
+            &plan_id(&snapshot, &[&snapshot.documents[0]])?
+        ),
         Err(Error::Service)
     ));
     for _ in 0..3 {
         assert!(matches!(
-            rebuild(root, &snapshot, None),
+            rebuild(
+                root,
+                &snapshot,
+                &plan_id(&snapshot, &[&snapshot.documents[0]])?
+            ),
             Err(Error::Anonymous)
         ));
     }

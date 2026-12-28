@@ -387,7 +387,12 @@ fn service_use_requires_explicit_opt_in_and_never_falls_back() -> Result<()> {
         ));
     }
     assert!(run(root, &args("catalog query --defra")).is_err());
-    assert!(run(root, &args("catalog rebuild --defra")).is_err());
+    for flags in ["", "--json", "--confirm invalid", "--confirm bad -n"] {
+        assert!(matches!(
+            run(root, &args(&format!("catalog rebuild --defra {flags}"))),
+            Err(Error::Usage)
+        ));
+    }
     observe(root, &Uuid::new_v4().to_string(), "running", None)?;
     assert_eq!(journal::read(root, false, None)?.cursor, 2);
     Ok(())

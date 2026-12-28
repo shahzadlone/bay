@@ -1,6 +1,6 @@
 //! Operator-only Draft observations. `catalog query` reads the signed local journal.
-//! `catalog query --defra` requires a matching projection. `catalog rebuild --defra`
-//! replays missing records and independently reads them back. Neither access path
+//! `catalog query --defra` requires a matching projection. After a `-n` preview,
+//! `catalog rebuild --defra --confirm PLAN` submits and reads back gaps. Neither path
 //! decides permissions or contacts a workspace. A missing observation is not clean.
 //!
 //! # Optional private DefraDB.rs service
@@ -206,7 +206,7 @@ pub enum Error {
         | catalog receipt UUID --id WORKSPACE_UUID [--defra] \
         | catalog staged EXCHANGE_UUID --id SENDER_UUID [--defra] \
         | catalog anchor [--at SEQUENCE | --check] [--defra] \
-        | catalog rebuild --defra [--id UUID] [--dry-run | --confirm PLAN] [--json] \
+        | catalog rebuild --defra [--id UUID] (--dry-run | --confirm PLAN) [--json] \
         | catalog rebuild --defra -n --json --by-workspace"
     )]
     Usage,
@@ -297,8 +297,8 @@ enum Action {
         /// Count missing records with the query identity. Never submit a mutation.
         #[arg(short = 'n', long)]
         dry_run: bool,
-        /// Submit only if the journal and missing records match a prior preview.
-        #[arg(long, conflicts_with = "dry_run")]
+        /// Required unless previewing. Bind the journal and exact missing records.
+        #[arg(long, conflicts_with = "dry_run", required_unless_present = "dry_run")]
         confirm: Option<String>,
         #[arg(long)]
         json: bool,
@@ -413,7 +413,10 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
         } => {
             use std::io::Write;
             let workspace = id.as_deref().map(journal::parse_id).transpose()?;
-            if workspace.is_some() && !dry_run && confirm.is_none() {
+            if confirm
+                .as_deref()
+                .is_some_and(|plan| !journal::valid_digest(plan))
+            {
                 return Err(Error::Usage);
             }
             let snapshot = journal::read(root, true, workspace)?;
@@ -479,7 +482,7 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
                 }
                 return Ok(());
             }
-            let added = defra::rebuild(root, &snapshot, confirm.as_deref())?;
+            let added = defra::rebuild(root, &snapshot, confirm.as_deref().ok_or(Error::Usage)?)?;
             let verified = snapshot.documents.len();
             if json {
                 let mut result =

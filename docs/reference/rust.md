@@ -5619,8 +5619,9 @@ the same count, requires a new
 preview. Execution still probes anonymous denial before disclosing the
 audience. The plan does not attest the service identity or lock the remote
 store. A partial send or lost reply calls for another preview, not a blind
-retry. Without `-n` or `--confirm`, Bay submits all missing records in the
-new snapshot. Verify independently with `bay catalog query --defra`.
+retry. Bay refuses an unreviewed rebuild even without `--id`; omitting it
+selects the entire private journal. `--json` changes output, never approval.
+Verify independently with `bay catalog query --defra`.
 
 For a synthetic private catalog, follow the [pinned DefraDB.rs fixture](../../crates/bay-catalog/src/lib.rs). Scoped replay and independent verification use separate non-admin identities on isolated loopback. `bay catalog rebuild --defra` repairs gaps; `bay catalog query --defra` refuses a stale projection. The v0.20.0 release does not honor the required direct grants. Do not grant admin as a workaround.
 
