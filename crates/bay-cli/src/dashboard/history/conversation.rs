@@ -317,7 +317,7 @@ pub(in crate::dashboard) fn confirm_pages(
     confirm_with_key(size, action, title, destination, lines, 'Y')
 }
 
-pub(super) fn confirm_with_key(
+pub(in crate::dashboard) fn confirm_with_key(
     size: (u16, u16),
     action: &str,
     title: &str,

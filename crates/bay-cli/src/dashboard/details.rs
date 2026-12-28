@@ -1319,13 +1319,13 @@ pub(super) fn review_page(title: &str, content: &str, action: (char, &str)) -> R
     Ok(page_with(title, content, false, Some(action), None, &|_| Ok(Some(())))?.is_some())
 }
 
-pub(super) fn queue_page(content: &str, pending: bool, incoming: bool) -> Result<Option<char>> {
+pub(super) fn queue_page(content: &str, pending: bool, messages: bool) -> Result<Option<char>> {
     page_with(
         "Peer queue",
         content,
         true,
         pending.then_some(('D', "D decline previews")),
-        incoming.then_some(('r', "r read")),
+        messages.then_some(('r', "r read/send")),
         &|key| Ok(Some(key)),
     )
 }

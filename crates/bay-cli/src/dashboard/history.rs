@@ -2,7 +2,7 @@ pub(super) mod apply;
 mod budget;
 pub(super) use budget::losses;
 mod conversation;
-pub(super) use conversation::confirm_pages;
+pub(super) use conversation::{confirm_pages, confirm_with_key};
 mod recovery;
 mod reset;
 mod save;

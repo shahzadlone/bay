@@ -703,7 +703,7 @@ def defaults(bay, base, env, run, console, openssl):
     print('Signed folder defaults: previous and new signers, wrong second key, concurrent binding, clear passed')
 
 
-def pairing(bay, base, env, interactive, public):
+def pairing(bay, base, env, interactive, public, console):
     """Two disposable registries. Only signed status packets cross the boundary."""
     sender, receiver = (dict(env, BAY_HOME=str(base / name)) for name in ('sender', 'receiver'))
 
@@ -776,6 +776,27 @@ ttl_seconds=120
     release = ['peer', 'release', b, note['exchange_id'], '--id', a]
     preview = json.loads(device(local, *release, '-n'))
     command = [*release, '--confirm', preview['plan_id']]
+    for during_review in (False, True):
+        if during_review:
+            gate.unlink()
+        ui = console(bay, base, dict(local, NO_COLOR='1'), '--id', a, size=(114, 32))
+        try:
+            ui.step(None, b'q quit', a.encode())
+            ui.step(b'O', b'Y confirm peer check')
+            ui.step(b'Y', b'Peer queue', note['exchange_id'].encode(), b'r read/send')
+            ui.step(b'r', b'Read / Offer number')
+            if during_review:
+                ui.step(b'1\r', b'Y confirm read offer')
+                ui.step(b'Y', b'S confirm release', b'| private')
+                gate.write_bytes(public)
+                ui.step(b'S', b'Release unconfirmed', b'q quit')
+                assert b'bay-settings-v1:' not in ui.captured and preview['plan_id'].encode() not in ui.captured
+            else:
+                ui.step(b'1\r', b'Signed release requires', b'q quit')
+                assert b'| private' not in ui.captured
+        finally:
+            ui.abort()
+        assert json.loads(device(local, 'peer', 'list', a, '--id', b)) == []
     device(local, *command, denied=True)
     interactive(command, 'wrong', local)
     interactive(command, 'substitute', local, gate.unlink)
@@ -1538,7 +1559,7 @@ def exercise(bay, base, races):
             assert json.loads(run(*listing)) == []
             uploads(base, env, run, interactive, transition, gate, public, other, ident, ws, slot, secret)
         print('Signed broker grants: model, Git and package. Direct refusal and unsigned withdrawal passed')
-        pairing(bay, base, env, interactive, public)
+        pairing(bay, base, env, interactive, public, console)
     finally:
         if (ws / 'control.sock').exists():
             run('emergency-stop', ident)

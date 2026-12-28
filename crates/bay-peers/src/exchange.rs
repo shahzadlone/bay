@@ -1,5 +1,5 @@
 use crate::{
-    Action, Error, Result,
+    Action, Error, MessageSide, Result,
     change::Change,
     digest,
     policy::{Endpoint, Kind, MAX_TTL, Revision},
@@ -467,7 +467,7 @@ impl Journal {
 enum Review<'a> {
     Release,
     Receive,
-    LocalInbox(&'a str),
+    LocalMessage(&'a str, MessageSide),
     Import(Kind, crate::Acceptance<'a>),
     Compare(&'a str),
 }
@@ -617,7 +617,10 @@ impl Store {
         review: Review<'_>,
         confirm: Option<&str>,
     ) -> Result<Value> {
-        let release = matches!(review, Review::Release);
+        let release = matches!(
+            review,
+            Review::Release | Review::LocalMessage(_, MessageSide::Outbox)
+        );
         let (source, target) = if release {
             (consent.actor, consent.peer)
         } else {
@@ -651,10 +654,13 @@ impl Store {
         }
         let expires = e.expires_at;
         let bridge = source.bridge(target, &e.channel)?;
-        if let Review::LocalInbox(channel) = review {
+        if let Review::LocalMessage(channel, side) = review {
             if channel != e.channel
                 || bridge.is_some()
-                || !target.peers.local_message(source.revision.id, channel)
+                || !consent
+                    .actor
+                    .peers
+                    .local_message(consent.peer.revision.id, channel, side)
             {
                 return Err(Error::Denied);
             }
@@ -920,8 +926,8 @@ impl Store {
             }
             Action::Release(id, plan) => self.review(consent, id, Review::Release, plan),
             Action::Receive(id, plan) => self.review(consent, id, Review::Receive, plan),
-            Action::LocalInbox(id, channel, plan) => {
-                self.review(consent, id, Review::LocalInbox(channel), plan)
+            Action::LocalMessage(id, channel, side, plan) => {
+                self.review(consent, id, Review::LocalMessage(channel, side), plan)
             }
             Action::Compare(id, point) => self.review(consent, id, Review::Compare(point), None),
             Action::AcceptFile(id, plan, policy) => {

@@ -1,6 +1,7 @@
 //! Opening a local queue can retire offers. Never call it as a passive observation.
 use super::{current, history};
 use crate::{Error, Result};
+use bay_peers::MessageSide;
 use serde::Deserialize;
 use serde_json::Value;
 use std::{fmt::Write, path::Path};
@@ -139,8 +140,36 @@ fn selected(root: &Path, row: &Value, cfg: &crate::config::Config) -> Result<()>
     Ok(())
 }
 
-fn incoming(offer: &Offer, cfg: &crate::config::Config) -> bool {
-    offer.target == cfg.id && cfg.peers.local_message(offer.source, &offer.channel)
+fn message(offer: &Offer, cfg: &crate::config::Config) -> Option<(Uuid, MessageSide)> {
+    let (peer, side) = if offer.source == cfg.id {
+        (offer.target, MessageSide::Outbox)
+    } else {
+        (offer.source, MessageSide::Inbox)
+    };
+    cfg.peers
+        .local_message(peer, &offer.channel, side)
+        .then_some((peer, side))
+}
+
+// A signer can be installed while the preview is on screen. Never start a
+// line-mode signature prompt (or print its challenge) in the raw console.
+struct UnsignedRelease<'a>(crate::operator::PeerDecision<'a>);
+
+impl bay_peers::DecisionGate for UnsignedRelease<'_> {
+    type Error = Error;
+    type Approval = ();
+
+    fn approve(&self, decision: bay_peers::Decision, _: &str) -> Result<()> {
+        require!(
+            matches!(decision, bay_peers::Decision::Release),
+            "Expected release"
+        );
+        self.recheck(())
+    }
+
+    fn recheck(&self, (): ()) -> Result<()> {
+        self.0.recheck(None)
+    }
 }
 
 fn read(root: &Path, row: &Value, cfg: &crate::config::Config, queue: &Queue) -> Result<String> {
@@ -148,15 +177,20 @@ fn read(root: &Path, row: &Value, cfg: &crate::config::Config, queue: &Queue) ->
     let Some(offer) = select(queue, size, "Read")? else {
         return Ok("Cancelled".into());
     };
-    require!(
-        incoming(offer, cfg),
-        "Select an incoming local note, verdict or review signal."
-    );
+    let (peer, side) = message(offer, cfg)
+        .ok_or_else(|| Error::Refused("Select a local note, verdict or review signal.".into()))?;
+    let outgoing = side == MessageSide::Outbox;
+    if outgoing {
+        require!(
+            crate::operator::settings_signer(root, cfg.id)?.is_none(),
+            "Signed release requires the private host CLI. Use the queue preview command."
+        );
+    }
     let id = offer.exchange_id;
-    let peer = offer.source;
+    let direction = if outgoing { "To" } else { "From" };
     let mut lines = vec![
         format!("Bay: {}", cfg.id),
-        format!("From: {peer}"),
+        format!("{direction}: {peer}"),
         format!("Exchange: {id}"),
         format!(
             "Channel: {} / {}",
@@ -177,35 +211,61 @@ fn read(root: &Path, row: &Value, cfg: &crate::config::Config, queue: &Queue) ->
     }
     selected(root, row, cfg)?;
     let ws = root.join("workspaces").join(cfg.id.to_string());
-    let review =
-        bay_peers::InboxReview::open(root, &ws, peer, id, &offer.channel).map_err(|_| {
+    let review = bay_peers::MessageReview::open(root, &ws, peer, id, &offer.channel, side)
+        .map_err(|_| {
             Error::Refused("Offer unavailable or changed. Check the queue again.".into())
         })?;
     selected(root, row, cfg)?;
     lines.pop();
-    lines.push("Receive consumes the offer. No file change or command.".into());
+    let (action, key, effect, cancelled, uncertain, result) = if outgoing {
+        (
+            "Release",
+            'S',
+            "Disclose to this peer. No recall after delivery.",
+            "Not released",
+            "Release",
+            "Staged, not proof of receipt",
+        )
+    } else {
+        (
+            "Receive",
+            'Y',
+            "Receive consumes the offer. No file change or command.",
+            "Not received",
+            "Receipt",
+            "Received local offer",
+        )
+    };
+    lines.push(effect.into());
     // Escape before wrapping and mark every data row. No sender-controlled
     // line can masquerade as a footer, even when the terminal is narrow.
     let mut chunks = Vec::new();
     super::details::wrap(&mut chunks, review.display(), usize::from(size.0 - 4));
     lines.extend(chunks.iter().map(|chunk| format!("| {chunk}")));
-    if !history::confirm_pages(
+    if !history::confirm_with_key(
         size,
-        "Receive",
+        action,
         "Local offer",
         "Untrusted data follows. Esc leaves it pending.",
         &lines,
+        key,
     )? {
-        return Ok("Not received. Check the queue for current status.".into());
+        return Ok(format!("{cancelled}. Check the queue for current status."));
     }
     selected(root, row, cfg)?;
-    review.receive().map_err(|_| {
-        Error::Refused(format!(
-            "Receipt unconfirmed. Check bay peer --id {} list {peer} --exchange {id}",
-            cfg.id
-        ))
-    })?;
-    Ok(format!("Received local offer: {id}"))
+    review
+        .confirm(UnsignedRelease(crate::operator::PeerDecision {
+            root,
+            ws: &ws,
+            cfg,
+        }))
+        .map_err(|_| {
+            Error::Refused(format!(
+                "{uncertain} unconfirmed. Check bay peer --id {} list {peer} --exchange {id}",
+                cfg.id
+            ))
+        })?;
+    Ok(format!("{result}: {id}"))
 }
 
 fn close(root: &Path, row: &Value, cfg: &crate::config::Config, queue: &Queue) -> Result<String> {
@@ -304,7 +364,10 @@ pub(super) fn review(root: &Path, row: &Value) -> Result<String> {
     let action = super::details::queue_page(
         &queue.display(live, false),
         !queue.pending.is_empty(),
-        queue.pending.iter().any(|offer| incoming(offer, &cfg)),
+        queue
+            .pending
+            .iter()
+            .any(|offer| message(offer, &cfg).is_some()),
     )?;
     if action == Some('r') {
         return read(root, row, &cfg, &queue);

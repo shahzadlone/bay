@@ -645,12 +645,21 @@ fn private_pair_requires_real_vera_and_pinc() -> Result<()> {
         now,
     )?;
     let id = uuid(input["exchange_id"].as_str().unwrap())?;
+    let outgoing = Action::LocalMessage(id, "review", MessageSide::Outbox, None);
+    assert!(matches!(
+        pair.act(pair.a, outgoing, now),
+        Err(Error::Denied)
+    ));
     let release = Action::Release(id, input["plan_id"].as_str());
     let staged = pair.act(pair.a, release, now)?;
     assert_eq!(staged["state"], "staged");
     fs::rename(dir.join("bay-vera"), dir.join("held"))?;
     assert!(matches!(
-        pair.act(pair.b, Action::LocalInbox(id, "review", None), now),
+        pair.act(
+            pair.b,
+            Action::LocalMessage(id, "review", MessageSide::Inbox, None),
+            now
+        ),
         Err(Error::Denied)
     ));
     for verb in [Action::AcceptChange, Action::AcceptFile] {
@@ -1033,18 +1042,34 @@ fn truncated_close_previews_never_turn_into_immediate_decisions() {
 fn local_inbox_requires_the_exact_recipient_channel_and_live_review() -> Result<()> {
     let p = Pair::new();
     let (id, release) = p.prepare();
-    let preview = || Action::LocalInbox(id, "review", None);
+    let preview = || Action::LocalMessage(id, "review", MessageSide::Inbox, None);
+    let outgoing = |plan| Action::LocalMessage(id, "review", MessageSide::Outbox, plan);
     assert!(p.act(p.b, preview(), 101).is_err());
-    p.act(p.a, Action::Release(id, Some(&release)), 102)?;
+    assert!(p.act(p.b, outgoing(None), 101).is_err());
+    let plan = p.act(p.a, outgoing(None), 101)?;
+    assert_eq!(plan["plan_id"], release);
+    assert_eq!(plan["escaped_text"], NOTE.escape_default().to_string());
+    assert!(p.act(p.a, outgoing(Some("wrong")), 101).is_err());
+    p.act(p.a, outgoing(Some(&release)), 102)?;
+    assert!(p.act(p.a, outgoing(Some(&release)), 102).is_err());
     assert!(p.act(p.a, preview(), 103).is_err());
     assert!(
-        p.act(p.b, Action::LocalInbox(id, "different", None), 104)
-            .is_err()
+        p.act(
+            p.b,
+            Action::LocalMessage(id, "different", MessageSide::Inbox, None),
+            104
+        )
+        .is_err()
     );
     let approved = p.act(p.b, preview(), 105)?;
     assert_eq!(approved["escaped_text"], NOTE.escape_default().to_string());
     p.act(p.a, Action::Cancel(id), 106)?;
-    let accept = Action::LocalInbox(id, "review", approved["plan_id"].as_str());
+    let accept = Action::LocalMessage(
+        id,
+        "review",
+        MessageSide::Inbox,
+        approved["plan_id"].as_str(),
+    );
     assert!(matches!(p.act(p.b, accept, 107), Err(Error::Replay)));
     Ok(())
 }

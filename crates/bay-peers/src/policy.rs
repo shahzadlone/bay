@@ -206,19 +206,20 @@ impl Peers {
         Ok(())
     }
 
-    /// Sender-independent UI hint. Admission still requires both endpoints.
-    pub fn local_message(&self, source: Uuid, channel: &str) -> bool {
-        self.grant(source, channel, false).is_ok_and(|grant| {
-            grant.bridge.is_none()
-                && matches!(
-                    grant.kind,
-                    Kind::Note
-                        | Kind::Verdict
-                        | Kind::GitReview
-                        | Kind::RecoveryReview
-                        | Kind::ProfileReview
-                )
-        })
+    /// One-sided UI hint. Admission still requires both endpoints.
+    pub fn local_message(&self, peer: Uuid, channel: &str, side: crate::MessageSide) -> bool {
+        self.grant(peer, channel, side == crate::MessageSide::Outbox)
+            .is_ok_and(|grant| {
+                grant.bridge.is_none()
+                    && matches!(
+                        grant.kind,
+                        Kind::Note
+                            | Kind::Verdict
+                            | Kind::GitReview
+                            | Kind::RecoveryReview
+                            | Kind::ProfileReview
+                    )
+            })
     }
 
     fn grant(&self, peer: Uuid, channel: &str, outbound: bool) -> Result<&Channel> {

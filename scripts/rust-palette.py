@@ -2328,7 +2328,24 @@ ttl_seconds = 120
 
     preview_command(a, b'release', b, token, b'To ' + b, b'Expires:')
     assert json.loads(run('peer', '--id', a, 'release', b, token, '-n'))['plan_id'] == offer['plan_id']
-    run('peer', '--id', a, 'release', b, token, '--confirm', offer['plan_id'])
+    ui = Console(bay, base, dict(env, NO_COLOR='1'), '--id', a, size=(106, 24))
+    try:
+        ui.step(None, QUIT, a)
+        for key in (ESC, b'Y', b'S'):
+            assert not json.loads(run('peer', '--id', b, 'pending'))['pending']
+            confirm(ui)
+            ui.step(b'Y', b'Peer queue', b'r read/send', token, BACK)
+            ui.step(b'r', b'Read / Offer number')
+            frame = ui.step(b'1\r', b'Y confirm read offer', b'To: ' + b, token)
+            assert secret not in frame
+            frame = ui.step(b'Y', b'S confirm release', b'No recall', b'| ' + secret)
+            assert offer['plan_id'].encode() not in frame
+            if key == b'S':
+                ui.step(key, b'Staged, not proof of receipt', token, QUIT)
+            else:
+                ui.step(key, b'Not released', QUIT)
+    finally:
+        ui.abort()
     preview_command(b, b'receive', a, token, b'From ' + a)
     assert token not in snapshot(a, b'Visible decisions: 0')
     assert json.loads(run('peer', '--id', b, 'pending'))['pending'][0]['exchange_id'] == offer['exchange_id']

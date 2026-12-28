@@ -302,7 +302,7 @@ enum Action<'a> {
     },
     Release(Uuid, Option<&'a str>),
     Receive(Uuid, Option<&'a str>),
-    LocalInbox(Uuid, &'a str, Option<&'a str>),
+    LocalMessage(Uuid, &'a str, MessageSide, Option<&'a str>),
     Cancel(Uuid),
     Reject(Uuid),
     PreviewCancel(Uuid),
@@ -533,7 +533,7 @@ impl<'a> Host<'a> {
                 | Action::ConfirmCancel(..)
                 | Action::ConfirmReject(..)
                 | Action::Receive(_, Some(_))
-                | Action::LocalInbox(_, _, Some(_))
+                | Action::LocalMessage(_, _, MessageSide::Inbox, Some(_))
                 | Action::AcceptFile(_, Some(_), _)
                 | Action::AcceptChange(_, Some(_), _)
         );
@@ -595,9 +595,16 @@ impl<'a> Host<'a> {
     }
 }
 
-/// A private preview of one staged local message, not a file import or
-/// bridge operation. Confirming consumes the offer, not the sender's receipt.
-pub struct InboxReview<'a> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum MessageSide {
+    Inbox,
+    Outbox,
+}
+
+/// A private review of one local message. Never a file import or bridge
+/// operation. Bind the action before opening the sealed content.
+pub struct MessageReview<'a> {
+    side: MessageSide,
     root: &'a Path,
     workspace: &'a Path,
     peer: Uuid,
@@ -607,16 +614,17 @@ pub struct InboxReview<'a> {
     display: Zeroizing<String>,
 }
 
-impl<'a> InboxReview<'a> {
+impl<'a> MessageReview<'a> {
     pub fn open(
         root: &'a Path,
         workspace: &'a Path,
         peer: Uuid,
         exchange: Uuid,
         channel: &'a str,
+        side: MessageSide,
     ) -> Result<Self> {
         let mut view = Host::lock(root, workspace, peer)?
-            .execute(Action::LocalInbox(exchange, channel, None), now)?;
+            .execute(Action::LocalMessage(exchange, channel, side, None), now)?;
         let Value::String(plan) = view["plan_id"].take() else {
             return Err(Error::Review);
         };
@@ -645,6 +653,7 @@ impl<'a> InboxReview<'a> {
             channel,
             plan,
             display: Zeroizing::new(display),
+            side,
         })
     }
 
@@ -652,9 +661,12 @@ impl<'a> InboxReview<'a> {
         &self.display
     }
 
-    pub fn receive(self) -> Result<()> {
-        let action = Action::LocalInbox(self.exchange, self.channel, Some(&self.plan));
-        Host::lock(self.root, self.workspace, self.peer)?.execute(action, now)?;
+    pub fn confirm<G>(self, gate: G) -> Result<(), G::Error>
+    where
+        G: DecisionGate,
+    {
+        let action = Action::LocalMessage(self.exchange, self.channel, self.side, Some(&self.plan));
+        decide(self.root, self.workspace, self.peer, action, gate)?;
         Ok(())
     }
 }
@@ -737,7 +749,10 @@ where
     G: DecisionGate,
 {
     let approval = match &action {
-        Action::Release(_, Some(plan)) => Some(gate.approve(Decision::Release, plan)?),
+        Action::Release(_, Some(plan))
+        | Action::LocalMessage(_, _, MessageSide::Outbox, Some(plan)) => {
+            Some(gate.approve(Decision::Release, plan)?)
+        }
         Action::AcceptFile(_, Some(plan), _) => Some(gate.approve(Decision::AcceptFile, plan)?),
         Action::AcceptChange(_, Some(plan), _) => Some(gate.approve(Decision::AcceptChange, plan)?),
         _ => None,
