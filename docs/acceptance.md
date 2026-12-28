@@ -6,6 +6,13 @@
 
 ## Development checks outside the frozen kit
 
+**W4 · Lost working directory (Partial).** Debug host `8d1c968824b7…`.
+Process Draft and Live PTYs rejected missing and symlinked directories
+with unchanged history and an unclaimed command. After repair the command
+ran once, moved its own directory, detached and rejoined the running
+process. Confinement, group, migration, entry, Clippy and code-shape checks
+passed. This is a precheck, not a reservation against concurrent edits.
+
 **W4/R1 · Image shell availability (Partial).** Linux debug `658036fcd860…`.
 The entry PTY drill refused a Bash-only OCI target for `host_shell="sh"`
 during enrollment, refresh and migration preview. No migration archive

@@ -765,6 +765,81 @@ def exercise(bay, base, runsc):
                 run('emergency-stop', missing)
         print('Approved sh: primary, separate, warm state, successor, manual, and missing image shell refused')
 
+    def lost_directory(live):
+        (state / 'defaults.toml').write_text(
+            '[entry]\nkind="exec"\ncwd="project:/src"\n'
+            'argv=["/bin/bash","-c","echo once >> log; echo task-ready; read line; '
+            'test x$line = xmove && mv ../src ../renamed && echo moved-ready && read line"]\n'
+            '[checkpoints]\non_open=true\nretain=1\n[lifecycle]\non_empty="keep"\n')
+        mode = 'live' if live else 'draft'
+        root = base / mode
+        (root / 'src').mkdir(parents=True)
+        flags = ['--live'] if live else []
+        ident = run('enroll', 'cwd-' + mode, '--from', root, '--quiesced', *flags, '--network', 'off', '--yes')
+        ws = state / 'workspaces' / ident
+        work = root if live else ws / 'project'
+        cwd = work / 'src'
+        saved = work / 'renamed'
+        cwd.rename(saved)
+        history = run('checkpoint', 'list', '--id', ident)
+
+        def launch():
+            return Console(bay, base, env, ident, command='open')
+
+        def receipt():
+            return json.loads(run('entry', 'status', '--id', ident))['one_shot']
+
+        try:
+            for linked in (False, True):
+                if linked:
+                    cwd.symlink_to('renamed')
+                ui = launch()
+                try:
+                    expect(ui, b'working directory must be an existing directory')
+                    assert ui.process.wait(6) != 0
+                finally:
+                    ui.abort()
+                assert receipt() == {'state': 'unclaimed'}
+                assert run('checkpoint', 'list', '--id', ident) == history
+                assert not (saved / 'log').exists()
+            cwd.unlink()
+            saved.rename(cwd)
+            ui = launch()
+            try:
+                expect(ui, b'task-ready')
+                ui.send(b'\x1d')
+                assert ui.process.wait(6) == 0
+            finally:
+                ui.abort()
+            # Move the directory through the already running program; do
+            # not introduce an external Live writer during the attachment.
+            ui = launch()
+            try:
+                expect(ui, b'task-ready')
+                ui.send(b'move\r')
+                expect(ui, b'moved-ready')
+                ui.send(b'\x1d')
+                assert ui.process.wait(6) == 0
+            finally:
+                ui.abort()
+            assert not cwd.exists() and saved.is_dir()
+            ui = launch()
+            try:
+                expect(ui, b'moved-ready')
+                ui.send(b'finish\r')
+                assert ui.process.wait(6) == 0
+            finally:
+                ui.abort()
+            run('stop', ident)
+            assert receipt() == {'state': 'exited', 'code': 0}
+            assert (saved / 'log').read_text() == 'once\n'
+            print(mode, 'missing/linked cwd: no Open save or claim, repaired once, moved warm rejoin')
+        finally:
+            if (ws / 'control.sock').exists():
+                run('emergency-stop', ident)
+
+    lost_directory(False)
+    lost_directory(True)
     interactive_shell()
     recurring()
     override()

@@ -5,7 +5,7 @@ mod descriptors;
 mod filter;
 pub mod gvisor;
 mod sources;
-pub use sources::check_draft_cwd;
+pub use sources::check_entry_cwd;
 pub mod tools;
 
 use std::fs::File;

@@ -80,10 +80,10 @@ fn project_at(ws: &Path, root: &File, original: Option<File>, cwd: &str) -> Resu
     Ok(project)
 }
 
-/// Check a stopped Draft using the launcher's actual directory resolution.
-/// This does not create a sandbox or reserve the directory for later use.
-pub fn check_draft_cwd(ws: &Path, cwd: &str) -> Result<()> {
-    project_at(ws, &directory(ws)?, None, cwd)?;
+/// Validate a Draft or an authenticated Live root with the launcher's
+/// directory resolution. Launch must still recheck the directory.
+pub fn check_entry_cwd(ws: &Path, original: Option<File>, cwd: &str) -> Result<()> {
+    project_at(ws, &directory(ws)?, original, cwd)?;
     Ok(())
 }
 

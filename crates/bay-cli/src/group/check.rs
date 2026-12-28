@@ -109,7 +109,7 @@ fn member(root: &Path, base: &Path, id: Uuid, inspect: Inspect) -> Value {
         let Ok(cwd) = cfg.entry.path() else {
             return blocked("cwd_unavailable");
         };
-        if bay_sandbox::check_draft_cwd(&ws, &cwd).is_err() {
+        if bay_sandbox::check_entry_cwd(&ws, None, &cwd).is_err() {
             return blocked("cwd_unavailable");
         }
         if cfg.entry.kind == "exec"

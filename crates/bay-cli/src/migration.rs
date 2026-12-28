@@ -643,7 +643,7 @@ fn run(
     let mut updated = cfg.clone();
     prepare_entry(&mut updated, &mut prefs, &opt)?;
     let cwd = updated.entry.path()?;
-    bay_sandbox::check_draft_cwd(ws, &cwd)?;
+    bay_sandbox::check_entry_cwd(ws, None, &cwd)?;
     let resume =
         if opt.barrier == "microvm" && (updated.entry.kind == "none" || cwd != "/work/repo") {
             bay_entry::guest_resume_directory(ws, &updated.entry.kind, &cwd)?
@@ -651,7 +651,7 @@ fn run(
             None
         };
     if let Some(saved) = &resume {
-        bay_sandbox::check_draft_cwd(ws, saved).map_err(|_| {
+        bay_sandbox::check_entry_cwd(ws, None, saved).map_err(|_| {
             Error::Refused("saved guest directory unavailable; restore it or review a different entry directory before migration".into())
         })?;
     }

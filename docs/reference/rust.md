@@ -1105,6 +1105,13 @@ credentials. A failed launch does not open a fallback shell. For an
 whether to reset the claim. A program that starts and then exits with
 code 126 or 127 is a different outcome.
 
+**Missing working directory?** For a new host-managed terminal, Bay checks
+the configured directory before taking an Open checkpoint or claiming a
+one-shot command. If the directory is already missing or reached through
+a symlink, restore it or review a different `cwd`. Launch checks again:
+if the directory changes during startup, inspect the receipt before retrying.
+A warm rejoin keeps its running process, not a newly resolved directory.
+
 **When you select `shell`:**
 
 - On exit **code 0**, the attached writer gets a fresh interactive shell

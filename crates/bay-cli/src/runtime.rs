@@ -1229,6 +1229,19 @@ impl Run<'_> {
             "running"
         }
     }
+    // Reject an already missing directory before a rolling Open capture,
+    // conversation selection or command claim. The launcher resolves it again.
+    fn check_directory(&self, entry: &config::Entry) -> Result<()> {
+        let original = self
+            .cfg
+            .workspace
+            .original()
+            .map(|path| bay_history::original_directory(self.ws, path))
+            .transpose()?;
+        bay_sandbox::check_entry_cwd(self.ws, original, &entry.path()?)?;
+        Ok(())
+    }
+
     fn entry(&mut self, shell: bool, name: Option<String>) -> Result<()> {
         let entry = self.cfg.entry_for(name.as_deref());
         let interactive = self.cfg.lifecycle.shell();
@@ -1638,6 +1651,7 @@ impl Run<'_> {
                         bay_entry::one_shot(self.ws, &entry.argv, &entry.path()?)?
                             .require_available(entry.cold_exec())?;
                     }
+                    self.check_directory(entry)?;
                     if self.cfg.checkpoints.open() {
                         self.capture("open", None)?;
                     }
