@@ -293,6 +293,28 @@ fn manual_merge_checks_inputs_and_undo_without_false_agreement() -> Result<()> {
             assert!(p.command(&args).is_err());
         }
         fs::write(&result, "combined")?;
+        let both = [
+            "resolve",
+            "--direction",
+            direction,
+            "--path",
+            "src/a",
+            "--choice",
+            "both",
+            "--save-as",
+            "src/separate",
+            "-n",
+        ];
+        for root in [&p.host, &p.draft] {
+            fs::write(root.join("src/A"), "distinct")?;
+            for command in [&args[..], &both[..]] {
+                assert!(
+                    matches!(p.command(command), Err(Error::Unsafe(reason)) if reason.contains("collision"))
+                );
+            }
+            assert_eq!(fs::read(root.join("src/A"))?, b"distinct");
+            fs::remove_file(root.join("src/A"))?;
+        }
         let id = p.preview(&args)?;
         assert_eq!(fs::read(&dst)?, b"local");
         fs::write(&result, "revised")?;
@@ -593,6 +615,34 @@ fn keep_both_refuses_portable_aliases_without_expanding_scope() -> Result<()> {
             .is_err()
         );
         assert!(!dst.join("outside").exists());
+    }
+    Ok(())
+}
+
+#[test]
+fn existing_replacements_require_unambiguous_source_and_destination() -> Result<()> {
+    for direction in ["apply", "absorb"] {
+        let p = Project::new()?;
+        let (src, dst) = if direction == "apply" {
+            (&p.draft, &p.host)
+        } else {
+            (&p.host, &p.draft)
+        };
+        fs::write(src.join("src/a"), b"new bytes")?;
+        let preview = [direction, "-n", "--path", "src/a"];
+        let id = p.preview(&preview)?;
+        for root in [src, dst] {
+            fs::write(root.join("src/A"), b"distinct")?;
+            assert!(
+                matches!(p.command(&preview), Err(Error::Unsafe(reason)) if reason.contains("collision"))
+            );
+            assert!(p.command(&[direction, "--confirm", &id]).is_err());
+            assert_eq!(fs::read(dst.join("src/a"))?, b"initial");
+            assert_eq!(fs::read(root.join("src/A"))?, b"distinct");
+            fs::remove_file(root.join("src/A"))?;
+        }
+        p.command(&[direction, "--confirm", &id])?;
+        assert_eq!(fs::read(dst.join("src/a"))?, b"new bytes");
     }
     Ok(())
 }

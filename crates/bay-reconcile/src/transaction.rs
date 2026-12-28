@@ -162,7 +162,7 @@ pub(crate) fn execute(
     let stage = open_dir(dest, temp.path().file_name().unwrap().to_str().unwrap())?;
     prepare(store, plan, pair, &stage)?;
     pair.revalidate(state)?;
-    crate::aliases::check(pair, plan, state)?;
+    crate::aliases::check(pair, plan, state, crate::aliases::Phase::Before)?;
     if !plan.recovery {
         state.pending = Some(id.to_owned());
         store.save(state)?;
@@ -176,7 +176,7 @@ pub(crate) fn execute(
         }
         verify(pair, plan)?;
         pair.revalidate(state)?;
-        crate::aliases::check(pair, plan, state)?;
+        crate::aliases::check(pair, plan, state, crate::aliases::Phase::Installed)?;
         for (index, entry) in plan.entries.iter().enumerate() {
             if entry.writes() && entry.before.is_some() {
                 fs::remove_file(fd_path(&stage).join(index.to_string()))?;

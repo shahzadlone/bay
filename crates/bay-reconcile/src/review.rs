@@ -200,7 +200,7 @@ impl Plan {
                 crate::merge::prepare(&mut plan, source, dest)?;
             }
         }
-        crate::aliases::check(pair, &plan, state)?;
+        crate::aliases::check(pair, &plan, state, crate::aliases::Phase::Before)?;
         Ok(plan)
     }
 

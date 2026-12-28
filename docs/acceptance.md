@@ -6,6 +6,28 @@
 
 ## Development checks outside the frozen kit
 
+**D5 · Existing entry spelling (Partial).** Linux `7.3.8-1-cachyos`,
+debug `c7c50d06e5c2`. In a private mount namespace with the caller's
+mapped UID and a fresh tmpfs, run:
+
+```sh
+unshare --map-current-user --keep-caps -m --propagation private sh -eu -c '
+  mount -t tmpfs -o size=128m,casefold=utf8-12.1.0 tmpfs /tmp
+  exec python3 -IB scripts/rust-merge.py --casefold --bay target/debug/bay
+'
+```
+
+The test set `+F` on empty synthetic roots and proved both spellings
+looked up the same inode. Renaming through a third name changed the
+actual entry spelling. In both directions a change on either side
+blocked fresh review and old confirmation; a renamed target blocked
+Merge, Keep both, deletion and Undo. Matching names transferred and
+reversed. On case-sensitive storage the distinct aliases blocked Merge
+and Keep both even when the proposed output was unused. Two recovery,
+25 transfer and eight CLI Draft cases, the exchange and staging drills,
+Clippy and Dylint passed. Not a frozen-kit run, other filesystem test
+or release qualification. See [the successor hold](#d6--quiet-host-handoff--evaluation-only).
+
 **D5 · Portable creation and deletion (Partial).** Linux debug
 `aa159b1129f7`, Rust 1.85.1, Unicode 16. Locked offline
 `cargo test -p bay-reconcile --lib --test transfers` passed 26 cases.
@@ -4055,6 +4077,28 @@ host window until a fresh extraction passes the local safety and recovery
 checks. Do not retry model controls on the original host.
 
 #### Local successor · `73996b78` · independent run blocked
+
+**D5 restriction · arbitrary-name personal exchanges blocked.** Use this
+frozen kit only with the controlled, unambiguous fixtures. Manually
+avoiding confusing names is not an enforceable control for agent-created
+files. The frozen source checks descriptor path spelling and exact-path
+preimages and uses no-replace creation for Add and Keep both. It does
+not check neighboring names for canonical caseless collisions or qualify
+replacement, Merge and deletion on case-insensitive volumes.
+No unintended replacement has been demonstrated;
+do not authorize that path for a pilot. `4240d88` adds creation and
+rollback checks to development, not to this artifact.
+
+Before lifting this restriction, test the **same freshly extracted
+successor** on case-sensitive and case-insensitive directories. Put
+`Parser.rs` in the destination and `parser.rs` in the source. Require
+Apply and Absorb to refuse replacement, Merge and deletion through the
+other spelling, with neither bytes nor history changed. Repeat with a
+case-only rename between review and confirmation, `ß`/`SS`, composed
+and decomposed names, saved sources, conflicting Keep both siblings,
+multi-file review and interrupted Undo. Verify a distinct exact-spelling
+transfer and recovery work. Missing filesystem coverage remains a hold.
+These checks do not replace independent qualification or permit a D6 retry.
 
 Linux `7.3.8-1-cachyos` x86-64, Rust 1.85.1, source
 `de3b194b501063aa8c75d4b4be5a40f8f6005096`. Clean source archive,

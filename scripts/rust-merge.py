@@ -140,11 +140,87 @@ def exercise(bay, root, direction, saved=False):
     assert dst.read_bytes() == b'reconciled' and src.read_bytes() == expected_src
 
 
+def casefold(bay, root, direction):
+    root.mkdir()
+    env = {'HOME': str(root), 'BAY_HOME': str(root / 'state'), 'PATH': '/usr/bin:/bin'}
+
+    def call(*args, refuse=False):
+        p = subprocess.run([bay, *args], cwd=root, env=env, capture_output=True, timeout=6)
+        assert bool(p.returncode) == refuse, (args, p.returncode, p.stdout, p.stderr)
+        return p.stdout.strip()
+
+    call('init')
+    host = root / 'host'
+    host.mkdir()
+    (host / 'parser.rs').write_bytes(b'initial')
+    ident = call('enroll', 'names', '--from', host, '--allow-exchange', '--quiesced', '--yes').decode()
+    draft = root / 'state/workspaces' / ident / 'project'
+    src, dst = (draft, host) if direction == 'apply' else (host, draft)
+    for tree in (dst, src):
+        (tree / 'parser.rs').unlink()
+        subprocess.run(['chattr', '+F', tree], check=True)
+        (tree / 'parser.rs').write_bytes(b'initial')
+        assert (tree / 'Parser.rs').samefile(tree / 'parser.rs')
+    src_file, dst_file = src / 'parser.rs', dst / 'parser.rs'
+    src_file.write_bytes(b'incoming')
+    preview = [direction, '--id', ident, '--path', 'parser.rs', '-n', '--json']
+    def inventory():
+        return call('checkpoint', 'list', '--id', ident), call('exchange', 'receipts', '--id', ident)
+    def rename(tree, name):
+        # Case-only rename of the same inode can be a successful no-op.
+        (tree / 'parser.rs').rename(tree / 'moving').rename(tree / name)
+        assert [f.name for f in tree.iterdir()] == [name]
+    before = inventory()
+    for tree in (src, dst):
+        plan = json.loads(call(*preview))['plan_id']
+        rename(tree, 'Parser.rs')
+        call(*preview, refuse=True)
+        call(direction, '--id', ident, '--confirm', plan, refuse=True)
+        assert dst_file.read_bytes() == b'initial' and src_file.read_bytes() == b'incoming'
+        assert inventory() == before
+        rename(tree, 'parser.rs')
+    plan = json.loads(call(*preview))['plan_id']
+    call(direction, '--id', ident, '--confirm', plan)
+    assert dst_file.read_bytes() == b'incoming'
+    undo = json.loads(call('undo', plan, '--id', ident, '-n', '--json'))['plan_id']
+    rename(dst, 'Parser.rs')
+    call('undo', '--id', ident, '--confirm', undo, refuse=True)
+    assert dst_file.read_bytes() == b'incoming'
+    rename(dst, 'parser.rs')
+    call('undo', '--id', ident, '--confirm', undo)
+    assert dst_file.read_bytes() == b'initial'
+    dst_file.write_bytes(b'local')
+    stage = root / 'stage'
+    stage.mkdir(mode=0o700)
+    (stage / 'base').write_bytes(b'incoming')
+    (stage / 'result').write_bytes(b'combined')
+    src_file.write_bytes(b'second')
+    review = ['resolve', '--direction', direction, '--id', ident, '--path', 'parser.rs', '-n']
+    call(*review, '--choice', 'merge', '--merge-dir', stage)
+    before = inventory()
+    rename(dst, 'Parser.rs')
+    call(*review, '--choice', 'merge', '--merge-dir', stage, refuse=True)
+    call(*review, '--choice', 'both', '--save-as', 'other.rs', refuse=True)
+    src_file.unlink()
+    call(*review, '--choice', 'source', refuse=True)
+    rename(dst, 'parser.rs')
+    call(*review, '--choice', 'source')
+    assert not (dst / 'other.rs').exists()
+    assert dst_file.read_bytes() == b'local' and inventory() == before
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--bay', required=True, type=Path)
-    binary = parser.parse_args().bay.resolve(strict=True)
+    parser.add_argument('--casefold', action='store_true', help='require a private casefold-capable TMPDIR')
+    options = parser.parse_args()
+    binary = options.bay.resolve(strict=True)
     with tempfile.TemporaryDirectory() as tmp:
+        if options.casefold:
+            for op in ('apply', 'absorb'):
+                casefold(binary, Path(tmp) / op, op)
+            print('Casefold filesystem: both directions, rename drift, merge, deletion, Keep both, Undo passed')
+            raise SystemExit(0)
         for op in ('apply', 'absorb'):
             exercise(binary, Path(tmp) / op, op)
         exercise(binary, Path(tmp) / 'saved', 'apply', saved=True)

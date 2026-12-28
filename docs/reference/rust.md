@@ -1433,10 +1433,12 @@ Repeat flags to include more files. Only named files are reviewed. `--use-source
 
 Review every path, especially automation and deletions. Stop external writers first. A change to even a skipped input before confirmation invalidates the review. One successful transfer gives one receipt; Undo reverses only its writes. Files can become visible individually. After interruption check `bay exchange receipts` rather than repeating the transfer.
 
-**Portable new names.** For new files, including Keep both, Bay compares
-the selected names and parent components with directory entries on both
-sides. `Straße` and `STRASSE` collide, as do composed and decomposed
-spellings of `é`. Bay refuses an ambiguous addition rather than renaming
+**Portable transfer names.** For additions, replacements and merges,
+Bay compares the selected names and parent components with directory
+entries on both sides. An existing file must have the exact spelling
+shown, even if a filesystem would accept a different spelling.
+`Straße` and `STRASSE` collide, as do composed and decomposed
+spellings of `é`. Bay refuses an ambiguous transfer rather than renaming
 a file or changing a selected path. Names that cannot be read as UTF-8
 in those directories also block this check. For a saved Apply, the
 source is the selected checkpoint, not the current Draft. Bay also
