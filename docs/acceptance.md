@@ -6,6 +6,16 @@
 
 ## Development checks outside the frozen kit
 
+**D5 · Staged conflict labels (Partial).** Linux debug `ba2aceead1c6`.
+`python3 -IB scripts/rust-merge.py --bay target/debug/bay` exercised
+Apply, Absorb and Apply from a saved Draft while the active file differed.
+The private result identified the physical destination, last agreed base
+and incoming side, including the point ID. Unresolved markers blocked
+transfer. Separate approval wrote the edited result only to the destination.
+Stale staging, wrong base, permissions, clean CRLF edits and missing final
+newline controls passed, as did 20 `bay-reconcile --test transfers` cases.
+The operator still supplies and verifies the agreed base in staging.
+
 **W4b · Short terminal menus (Partial).** Linux debug `2c98f3695c43`.
 In a delegated scope the 40×12 Draft PTY showed all five choices. Hover
 preview, click focus, premature Enter, paging through the complete Apply

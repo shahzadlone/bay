@@ -1446,7 +1446,28 @@ bay resolve --direction apply --path src/parser.rs --choice merge --merge-dir "$
 bay apply --confirm PLAN_ID
 ```
 
-The first approval creates only a new private **plaintext** `result`. It cannot be used for Apply or Absorb. Non-overlapping line edits are combined automatically. With `overlaps: true`, resolve the marked sections in staging: `ours` is the **destination**, `theirs` the **incoming** version. Never copy an unreviewed suggestion directly into either tree. Check the final diff even with no overlaps. Recheck both inputs if they changed while you edited. Bay never overwrites an existing `result`. Keep the directory private through transfer, then remove it when you no longer need it.
+The first approval creates only a new private **plaintext** `result`.
+It cannot authorize Apply or Absorb. Non-overlapping line edits are
+combined automatically. With `overlaps: true`, edit the marked sections
+in staging. The first block is the **destination**, then the last agreed
+base, then the **incoming** version. For example, during Apply:
+
+```text
+  <<<<<<< Host (destination)
+  timeout = 45
+  ||||||| Last agreed base
+  timeout = 30
+  =======
+  timeout = 60
+  >>>>>>> Draft (incoming)
+```
+
+Absorb reverses Host and Draft. Apply from a checkpoint labels the
+incoming block with its Draft point ID. The preview names both sides
+even for a clean merge. Remove all markers and inspect the final diff.
+Recheck both inputs if they changed while you edited. Bay never overwrites
+an existing `result`. Keep the directory private through transfer, then
+remove it when you no longer need it.
 
 Use `absorb` throughout to target the Draft, or `--from POINT` on both suggestion calls and the Resolve review to take input from a saved Draft. Suggestion inputs must each have at most 4096 lines, no conflict markers and satisfy the text limits below. For larger line counts, prepare the result manually.
 

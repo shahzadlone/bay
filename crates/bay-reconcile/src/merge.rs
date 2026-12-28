@@ -107,6 +107,42 @@ fn verified_base(dir: &File, expected: &Image) -> Result<String> {
     })
 }
 
+fn sides(request: &Request) -> (String, &'static str) {
+    match request.direction {
+        Direction::Apply => (
+            request
+                .from
+                .as_ref()
+                .map_or_else(|| "Draft".into(), |id| format!("Draft · {id}")),
+            "Host",
+        ),
+        Direction::Absorb => ("Host".into(), "Draft"),
+    }
+}
+
+// Inputs with marker lines are refused before diffy runs. Relabel only
+// generated lines, never marker-like text embedded in a file's contents.
+fn label_conflicts(request: &Request, body: &str) -> String {
+    let (incoming, destination) = sides(request);
+    let mut result = String::with_capacity(body.len());
+    for line in body.split_inclusive('\n') {
+        if line.starts_with("<<<<<<< ") {
+            result.push_str("<<<<<<< ");
+            result.push_str(destination);
+            result.push_str(" (destination)\n");
+        } else if line.starts_with("||||||| ") {
+            result.push_str("||||||| Last agreed base\n");
+        } else if line.starts_with(">>>>>>> ") {
+            result.push_str(">>>>>>> ");
+            result.push_str(&incoming);
+            result.push_str(" (incoming)\n");
+        } else {
+            result.push_str(line);
+        }
+    }
+    result
+}
+
 fn candidate(plan: &Plan, pair: &Pair, dir: &File) -> Result<(String, bool)> {
     let [entry] = plan.entries.as_slice() else {
         return Err(Error::Unsafe("expected one changed file"));
@@ -135,7 +171,7 @@ fn candidate(plan: &Plan, pair: &Pair, dir: &File) -> Result<(String, bool)> {
     options.set_incomplete_hunk_style(diffy::IncompleteHunkStyle::Git);
     let (result, conflicts) = match options.merge(&base, &local, &incoming) {
         Ok(result) => (result, false),
-        Err(result) => (result, true),
+        Err(result) => (label_conflicts(&plan.request, &result), true),
     };
     if result.len() as u64 > LIMIT {
         return Err(Error::Unsafe("suggestion exceeds 256 KiB; merge manually"));
@@ -218,13 +254,15 @@ pub(crate) fn suggest(
             .map_err(|e| e.error)?;
         dir.sync_all()?;
     }
+    let (incoming, destination) = sides(&plan.request);
     let status = serde_json::json!({
         "suggestion_id":review, "written":written, "overlaps":overlaps,
+        "incoming":incoming, "destination":destination,
         "direction":args.direction, "path":plan.request.paths[0], "from":plan.request.from,
         "workspace":ws.file_name().and_then(|n| n.to_str()),
         "output":plan.request.merge_dir.as_ref().unwrap().join("result"),
         "bytes":contents.len(), "inputs":plan.entries[0],
-        "effect":"Creates private plaintext result only. ours = destination, theirs = source. Inspect and edit result, then review --choice merge separately. Neither tree changes."
+        "effect":"Creates private plaintext result only. Inspect and edit result, then review --choice merge separately. Neither tree changes."
     });
     Ok(status)
 }

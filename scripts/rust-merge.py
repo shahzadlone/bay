@@ -93,26 +93,39 @@ def exercise(bay, root, direction, saved=False):
     call(direction, '--id', ident, '--confirm', plan)
     assert dst.read_bytes() == result.read_bytes()
     assert src.read_bytes() == (b'newer Draft' if saved else incoming)
-    if saved:
-        return
     result.unlink()
-    for invalid in (b'text\0', b'\xff', b'<<<<<<< unresolved\n', b'x\n' * 4097):
-        src.write_bytes(invalid)
-        call(*suggest, '-n', fail=True)
-        assert not result.exists()
-    src.write_bytes(b'secret-A')
+    if saved:
+        # Start another saved conflict without selecting the newer Draft.
+        src.write_bytes(b'secret-A')
+        point = call('checkpoint', '--id', ident).decode()
+        for command in (suggest, merge):
+            command[command.index('--from') + 1] = point
+        src.write_bytes(b'newer Draft')
+    else:
+        for invalid in (b'text\0', b'\xff', b'<<<<<<< unresolved\n', b'x\n' * 4097):
+            src.write_bytes(invalid)
+            call(*suggest, '-n', fail=True)
+            assert not result.exists()
+        src.write_bytes(b'secret-A')
     dst.write_bytes(b'secret-B')
     overlap = json.loads(call(*suggest, '-n'))
     assert overlap['overlaps']
     call(*suggest, '--confirm', overlap['suggestion_id'])
     text = result.read_bytes()
-    assert b'<<<<<<< ours\nsecret-B\n' in text and b'\nsecret-A\n>>>>>>> theirs' in text, text
+    dest, source = ('Host', 'Draft') if direction == 'apply' else ('Draft', 'Host')
+    if saved:
+        source += ' · ' + point
+    assert (overlap['destination'], overlap['incoming']) == (dest, source)
+    assert f'<<<<<<< {dest} (destination)\nsecret-B\n'.encode() in text, text
+    assert b'||||||| Last agreed base\n' + old + b'\n=======\n' in text, text
+    assert f'\nsecret-A\n>>>>>>> {source} (incoming)'.encode() in text, text
+    expected_src = b'newer Draft' if saved else b'secret-A'
     call(*merge, fail=True)
-    assert dst.read_bytes() == b'secret-B' and src.read_bytes() == b'secret-A'
+    assert dst.read_bytes() == b'secret-B' and src.read_bytes() == expected_src
     result.write_bytes(b'reconciled')
     plan = json.loads(call(*merge))['plan_id']
     call(direction, '--id', ident, '--confirm', plan)
-    assert dst.read_bytes() == b'reconciled' and src.read_bytes() == b'secret-A'
+    assert dst.read_bytes() == b'reconciled' and src.read_bytes() == expected_src
 
 
 if __name__ == '__main__':
