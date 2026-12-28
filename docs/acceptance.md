@@ -6,6 +6,13 @@
 
 ## Development checks outside the frozen kit
 
+**X2 · Profile head before an incident (Partial).** Linux debug
+`55063c5c122cf62ab3e4cb2da3d0fb6671ee26ec00f97a668ccc2a85953f06a1`.
+Seven selected catalog tests and both private DefraDB stages passed.
+A missing later projection record blocked lookup at sequence one;
+replay restored parity. A published head did not count as approval.
+No live channel or device synchronization involved.
+
 **X2 · Scoped replay reviews (Partial).** Linux debug
 `9f77cf5a94e529fb56b211f478dfed252fafb0e3a1b52acef7cf8f9ff45c8d5c`.
 Twelve catalog tests and both stages of `private_defra_scoped_projection`

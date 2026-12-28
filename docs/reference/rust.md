@@ -5222,6 +5222,23 @@ host command arguments and private projections, including group member
 reports. Review `missing_profile_revisions` before replay. Earlier readers
 cannot replay v6 journals. No names or file contents are included.
 
+**What was the last observed head before an incident?** Use the approved
+digest, not the proposed head. Choose the last journal sequence you want
+included. Omit `--at` to search through the current journal.
+
+```sh
+bay catalog profile "$digest" --id "$id" --at 12
+bay catalog profile "$digest" --id "$id" --at 12 --defra
+```
+
+`sequence` identifies the matching sample, `through` the inclusive cutoff,
+and `cursor` the verified journal end. A later counts-only sample does not
+erase an earlier observation. A later explicit `unavailable` replaces the
+prior head; Bay does not fall back to a successful lookup. The result
+describes that digest at sampling time, not whether it remained approved
+or what the channel serves now. `--defra` also checks the entire workspace
+projection, including events after the cutoff.
+
 **Was a particular checkpoint readable?** On a stopped Draft, get
 `history_id` and `id` from `bay checkpoint list --point origin` or
 another retained point. Run `bay observe --checkpoint "$history_id" "$id"`

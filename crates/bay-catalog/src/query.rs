@@ -379,6 +379,10 @@ fn lookup(
         Some(id),
         Some(journal::Selection {
             lookup: Some(target),
+            at: match target {
+                journal::Lookup::Profile(_, at) => at,
+                _ => None,
+            },
             ..Default::default()
         }),
     )?;
@@ -390,8 +394,48 @@ fn lookup(
         journal::Lookup::Point(..) => Error::PointMissing,
         journal::Lookup::Staged(_) => Error::StagingMissing,
         journal::Lookup::Policy(_) => Error::PolicyMissing,
+        journal::Lookup::Profile(..) => Error::ProfileMissing,
     })?;
     Ok((snapshot.cursor, row))
+}
+
+#[derive(Serialize, Debug, PartialEq, Eq)]
+pub(crate) struct ProfileReport {
+    workspace: Uuid,
+    cursor: u64,
+    through: u64,
+    sequence: u64,
+    observed_at_ms: u64,
+    revision: journal::ProfileRevision,
+}
+
+pub(crate) fn profile(
+    root: &Path,
+    workspace: &str,
+    approved: &str,
+    at: Option<u64>,
+    project: bool,
+) -> Result<ProfileReport> {
+    if !journal::valid_digest(approved) {
+        return Err(Error::ProfileDigest);
+    }
+    let (cursor, row) = lookup(
+        root,
+        workspace,
+        journal::Lookup::Profile(approved, at),
+        project,
+    )?;
+    Ok(ProfileReport {
+        workspace: row.id,
+        cursor,
+        through: at.unwrap_or(cursor),
+        sequence: row.sequence,
+        observed_at_ms: row.observed_at_ms,
+        revision: row
+            .profiles
+            .and_then(|p| p.revision)
+            .ok_or(Error::Integrity)?,
+    })
 }
 
 #[derive(Serialize, Debug, PartialEq, Eq)]
@@ -911,6 +955,90 @@ pub(crate) fn projected_since(
 mod tests {
     use super::*;
     use crate::observe;
+
+    #[test]
+    fn profile_lookup_matches_only_approved_digests_through_the_selected_sequence() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        let id = Uuid::new_v4().to_string();
+        let other = Uuid::new_v4().to_string();
+        let approved = "a".repeat(64);
+        let head = "b".repeat(64);
+        let record = |workspace: &str, head: crate::ProfileHead| {
+            crate::observe_draft(
+                root,
+                workspace,
+                Some(5),
+                crate::Samples {
+                    profiles: Some(crate::Profiles {
+                        changed: 1,
+                        pinned: 1,
+                        unavailable: 1,
+                        current: 0,
+                        revision: Some(crate::ProfileRevision {
+                            approved: approved.clone(),
+                            head,
+                        }),
+                    }),
+                    ..Default::default()
+                },
+            )
+        };
+        observe(root, &id, "running", None)?;
+        record(
+            &id,
+            crate::ProfileHead::Published {
+                sha256: head.clone(),
+            },
+        )?;
+        record(&other, crate::ProfileHead::Pinned {})?;
+        record(&id, crate::ProfileHead::Unavailable {})?;
+        crate::observe_draft(
+            root,
+            &id,
+            Some(0),
+            crate::Samples {
+                profiles: Some(crate::Profiles {
+                    current: 1,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        )?;
+        let prior = profile(root, &id, &approved, Some(3), false)?;
+        assert_eq!((prior.sequence, prior.through, prior.cursor), (2, 3, 5));
+        assert_eq!(
+            prior.revision.head,
+            crate::ProfileHead::Published {
+                sha256: head.clone()
+            }
+        );
+        assert!(serde_json::to_value(prior)?.get("profiles").is_none());
+        let latest = profile(root, &id, &approved, None, false)?;
+        assert_eq!(latest.sequence, 4);
+        assert_eq!(latest.revision.head, crate::ProfileHead::Unavailable {});
+        assert!(matches!(
+            profile(root, &id, &approved, Some(1), false),
+            Err(Error::ProfileMissing)
+        ));
+        assert!(matches!(
+            profile(root, &id, &approved, Some(6), false),
+            Err(Error::Position)
+        ));
+        assert!(matches!(
+            profile(root, &id, &head, None, false),
+            Err(Error::ProfileMissing)
+        ));
+        assert!(matches!(
+            profile(root, &id, &head.to_uppercase(), None, false),
+            Err(Error::ProfileDigest)
+        ));
+        crate::run(
+            root,
+            &["catalog", "profile", &approved, "--id", &other, "--at", "3"].map(String::from),
+        )?;
+        Ok(())
+    }
 
     #[test]
     fn policy_lookup_refuses_divergence_only_for_the_selected_identity() -> Result<()> {

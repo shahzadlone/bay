@@ -176,6 +176,12 @@ pub enum Error {
         "no signed observation for this workspace and policy generation; inspect the original host"
     )]
     PolicyMissing,
+    #[error("expected a lowercase SHA-256 digest of an approved profile")]
+    ProfileDigest,
+    #[error(
+        "no signed sample of this approved profile within the selected workspace and sequence range"
+    )]
+    ProfileMissing,
     #[error("conflicting lock digests for this generation; inspect the signed policy timeline")]
     PolicyConflict,
     #[error("no signed observations for that workspace; check the exact UUID before replay")]
@@ -185,7 +191,16 @@ pub enum Error {
     )]
     RebuildOutput,
     #[error(
-        "usage: catalog query [--id UUID] [--unapplied | --git-review | --recovery-review | --profile-review] [--at SEQUENCE | --at-ms UNIX_MS | --after SEQUENCE | --since TOKEN] [--max-age-ms MS] [--defra] [--json] | catalog query --timeline --id UUID [--sample git|barrier|recovery|profiles|checkpoint|restore-receipt|policy|staged] [--limit 1..100] [--since TOKEN] [--defra] [--json] | catalog policy GENERATION --id WORKSPACE_UUID [--defra] | catalog checkpoint HISTORY_UUID POINT --id WORKSPACE_UUID [--defra] | catalog receipt UUID --id WORKSPACE_UUID [--defra] | catalog staged EXCHANGE_UUID --id SENDER_UUID [--defra] | catalog anchor [--at SEQUENCE | --check] [--defra] | catalog rebuild --defra [--id UUID] [--dry-run | --confirm PLAN] [--json] | catalog rebuild --defra -n --json --by-workspace"
+        "usage: catalog query [--id UUID] [--unapplied | --git-review | --recovery-review | --profile-review] [--at SEQUENCE | --at-ms UNIX_MS | --after SEQUENCE | --since TOKEN] [--max-age-ms MS] [--defra] [--json] \
+        | catalog query --timeline --id UUID [--sample git|barrier|recovery|profiles|checkpoint|restore-receipt|policy|staged] [--limit 1..100] [--since TOKEN] [--defra] [--json] \
+        | catalog profile APPROVED_SHA256 --id UUID [--at SEQUENCE] [--defra] \
+        | catalog policy GENERATION --id WORKSPACE_UUID [--defra] \
+        | catalog checkpoint HISTORY_UUID POINT --id WORKSPACE_UUID [--defra] \
+        | catalog receipt UUID --id WORKSPACE_UUID [--defra] \
+        | catalog staged EXCHANGE_UUID --id SENDER_UUID [--defra] \
+        | catalog anchor [--at SEQUENCE | --check] [--defra] \
+        | catalog rebuild --defra [--id UUID] [--dry-run | --confirm PLAN] [--json] \
+        | catalog rebuild --defra -n --json --by-workspace"
     )]
     Usage,
 }
@@ -200,6 +215,16 @@ struct Cli {
 enum Action {
     /// List the most recent observation per Draft. No refresh or implicit service access.
     Query(query::Options),
+    /// Last observed head for an approved digest, through an optional sequence.
+    Profile {
+        #[arg(long)]
+        id: String,
+        approved: String,
+        #[arg(long,value_parser=clap::value_parser!(u64).range(1..))]
+        at: Option<u64>,
+        #[arg(long)]
+        defra: bool,
+    },
     /// Last signed lock digest for a generation. Never authorizes an action.
     Policy {
         #[arg(long)]
@@ -331,6 +356,12 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
     };
     match cli.action {
         Action::Query(options) => query::run(root, options),
+        Action::Profile {
+            id,
+            approved,
+            at,
+            defra,
+        } => print_record(&query::profile(root, &id, &approved, at, defra)?),
         Action::Policy {
             id,
             generation,

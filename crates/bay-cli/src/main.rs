@@ -274,6 +274,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay catalog query --timeline --id UUID [--sample git|barrier|recovery|profiles|checkpoint|restore-receipt|policy|staged]
       [--limit 1..100] [--since TOKEN] [--defra] [--json]
   bay catalog anchor [--at SEQUENCE | --check] [--defra]   save a signed head or compare one from stdin
+  bay catalog profile APPROVED_SHA256 --id UUID [--at SEQUENCE] [--defra]   last observed profile head
   bay catalog policy GENERATION --id WORKSPACE_UUID [--defra]   last signed lock digest
   bay catalog checkpoint HISTORY_UUID POINT --id WORKSPACE_UUID [--defra]   last checkpoint verification
   bay catalog receipt UUID --id WORKSPACE_UUID [--defra]   last verified Restore observation

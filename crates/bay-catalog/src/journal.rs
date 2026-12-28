@@ -93,20 +93,21 @@ pub struct ProfileRevision {
     pub head: ProfileHead,
 }
 
+pub(crate) fn valid_digest(s: &str) -> bool {
+    s.len() == 64
+        && s.bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+}
+
 impl ProfileRevision {
     fn validate(&self, counts: &Profiles) -> Result<()> {
-        let digest = |s: &str| {
-            s.len() == 64
-                && s.bytes()
-                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
-        };
         let consistent = match &self.head {
             ProfileHead::Pinned {} => counts.pinned > 0,
             ProfileHead::Unavailable {} => counts.unavailable > 0,
             ProfileHead::Published { sha256 } if *sha256 == self.approved => counts.current > 0,
-            ProfileHead::Published { sha256 } => counts.changed > 0 && digest(sha256),
+            ProfileHead::Published { sha256 } => counts.changed > 0 && valid_digest(sha256),
         };
-        if !consistent || !digest(&self.approved) {
+        if !consistent || !valid_digest(&self.approved) {
             return Err(Error::Integrity);
         }
         Ok(())
@@ -339,13 +340,7 @@ impl Observation {
             receipt.validate(self.observed_at_ms)?;
         }
         if let Some(policy) = &self.policy {
-            if policy.generation == 0
-                || policy.lock_sha256.len() != 64
-                || !policy
-                    .lock_sha256
-                    .bytes()
-                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
-            {
+            if policy.generation == 0 || !valid_digest(&policy.lock_sha256) {
                 return Err(Error::Integrity);
             }
         }
@@ -671,6 +666,7 @@ impl Sample {
 // This is a continuity check, not a new authority or a freshness guarantee.
 #[derive(Clone, Copy)]
 pub(crate) enum Lookup<'a> {
+    Profile(&'a str, Option<u64>),
     Policy(u64),
     Receipt(&'a str),
     Point(&'a str, &'a str),
@@ -833,6 +829,16 @@ pub(crate) fn replay(
                 snapshot.timeline.push(record.observation);
             }
             continue;
+        }
+        if let Some(Lookup::Profile(approved, _)) = lookup {
+            let revision = record
+                .observation
+                .profiles
+                .as_ref()
+                .and_then(|p| p.revision.as_ref());
+            if revision.is_none_or(|r| r.approved != approved) {
+                continue;
+            }
         }
         if let Some(Lookup::Policy(generation)) = lookup {
             let Some(found) = record
