@@ -6,6 +6,8 @@
 
 ## Development checks outside the frozen kit
 
+**W5 · Anonymous conversation key export (Partial).** Linux x86-64 debug `7dc986ab875d…`. `scripts/rust-settings-crash.py --recovery` ran all five cuts below for both export and recovery. A backup was either absent, a preserved collision, or the exact mode-0600 copy. Each completed backup authenticated its selected session. Custody ancestor checks, focused key and Draft tests, Clippy and Dylint passed. The destination was local `/tmp`, not removable media.
+
 **W5 · Anonymous conversation key recovery (Partial).** Linux x86-64 debug `753a0a869b19…`. `scripts/rust-settings-crash.py --recovery` injected an anonymous-open failure, killed recovery immediately after open and before link, introduced a colliding key, failed the final directory sync and exercised interrupted ancestor creation. Each recovery verified one managed conversation. The allocation fault used an invalid directory descriptor, not a filesystem compatibility test. Targeted key and Draft tests, Clippy and Dylint passed. This does not qualify initial generation, export or encrypted FUSE mounts.
 
 **D4/W4 · Shared command receipts (Partial).** Linux debug `8193df12636d…`. The signed operator drill checked default and named aliases, same-generation scope changes, different directories, private inspection after an interrupted receipt and argument redaction. Native selection and exit-state checks, targeted Draft/parallel readers, Clippy and Dylint passed. A receipt cannot establish application effects.

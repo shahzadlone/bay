@@ -694,6 +694,50 @@ def recovery_cut(bay, base, phase):
     prior = cursor.read_bytes()
     ancestor = {'created': root, 'copied': directory.parent}.get(phase, directory)
     initial = set(ancestor.iterdir())
+    cut_key_publication(base, env, command, directory, key, phase)
+    assert (cursor.read_bytes() == prior) == (phase in ('unsupported', 'created'))
+    if phase != 'sync':
+        assert set(ancestor.iterdir()) == (initial | {directory} if phase == 'copied' else initial)
+        assert not directory.exists() or not list(directory.iterdir()) or directory == ancestor
+        fresh = json.loads(run(*recover, '-n'))['plan_id']
+        assert (fresh == token) == (phase in ('unsupported', 'created'))
+        run(*recover, '--confirm', fresh)
+    expected = {'key'}
+    if phase not in ('created', 'copied'):
+        assert (directory / 'unrelated').read_text() == 'preserve'
+        expected.add('unrelated')
+    assert {p.name for p in directory.iterdir()} == expected
+    assert key.read_bytes() == backup.read_bytes() and key.stat().st_mode & 0o777 == 0o400
+    verified = json.loads(run('checkpoint', 'verify', point, '--include-session', '--id', wid))
+    assert verified['verified_sessions'] == 1
+
+
+def export_key_cut(bay, base, phase):
+    env, run, wid, _, _ = journal_fixture(bay, base)
+    root = Path(env['BAY_HOME'])
+    point = run('checkpoint', '--id', wid)
+    source = root / 'session-keys' / wid / 'key'
+    directory = base / 'backups'
+    directory.mkdir(mode=0o700)
+    key = directory / 'separate-copy'
+    export = ['checkpoint', 'key', '--id', wid, '--out', key]
+    token = json.loads(run(*export, '-n'))['plan_id']
+    cursor = root / 'key-reviews' / wid
+    assert not cursor.exists()
+    cut_key_publication(base, env, [bay, *export, '--confirm', token], directory, key, phase)
+    assert cursor.exists() == (phase not in ('unsupported', 'created'))
+    if phase != 'sync':
+        assert not list(directory.iterdir())
+        fresh = json.loads(run(*export, '-n'))['plan_id']
+        assert (fresh == token) == (phase in ('unsupported', 'created'))
+        run(*export, '--confirm', fresh)
+    assert list(directory.iterdir()) == [key]
+    assert key.read_bytes() == source.read_bytes() and key.stat().st_mode & 0o777 == 0o600
+    verified = json.loads(run('checkpoint', 'verify', point, '--key', key, '--id', wid))
+    assert verified['verified_sessions'] == 1
+
+
+def cut_key_publication(base, env, command, directory, key, phase):
     # On x86-64, distinguish the anonymous open by O_TMPFILE and publication
     # by its destination. Observe only descriptor metadata, never key data.
     script = base / 'recover.gdb'
@@ -750,21 +794,6 @@ quit 1
         assert 'durability uncertain' in result.stderr
     else:
         assert 'anonymous key' in result.stderr
-    assert (cursor.read_bytes() == prior) == (phase in ('unsupported', 'created'))
-    if phase != 'sync':
-        assert set(ancestor.iterdir()) == (initial | {directory} if phase == 'copied' else initial)
-        assert not directory.exists() or not list(directory.glob('.tmp*'))
-        fresh = json.loads(run(*recover, '-n'))['plan_id']
-        assert (fresh == token) == (phase in ('unsupported', 'created'))
-        run(*recover, '--confirm', fresh)
-    expected = {'key'}
-    if phase not in ('created', 'copied'):
-        assert (directory / 'unrelated').read_text() == 'preserve'
-        expected.add('unrelated')
-    assert {p.name for p in directory.iterdir()} == expected
-    assert key.read_bytes() == backup.read_bytes() and key.stat().st_mode & 0o777 == 0o400
-    verified = json.loads(run('checkpoint', 'verify', point, '--include-session', '--id', wid))
-    assert verified['verified_sessions'] == 1
 
 
 def rotation_cut(bay, base, phase):
@@ -929,6 +958,9 @@ def main():
             with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
                 recovery_cut(bay, Path(tmp), phase)
             print('recovery', phase, 'retained only the expected key', flush=True)
+            with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
+                export_key_cut(bay, Path(tmp), phase)
+            print('export', phase, 'retained only the expected backup', flush=True)
         with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
             rotation_cut(bay, Path(tmp), 'custody-sync')
         print('custody ancestor durability checks passed')

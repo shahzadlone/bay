@@ -286,17 +286,15 @@ pub(crate) fn run(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
         return actions::output(&json!({"plan_id": plan, "review": review}));
     };
     require!(approval == plan, "key export review expired; preview again");
+    let mut temp = recovery_file(&dir)?;
     consume(root, &registry, id, prior)?;
     identity.bind(proof.is_some())?;
-    let parent = PathBuf::from(format!("/proc/self/fd/{}", dir.as_raw_fd()));
-    let mut temp = tempfile::NamedTempFile::new_in(&parent)?;
-    temp.as_file()
-        .set_permissions(Permissions::from_mode(0o600))?;
     require!(
-        io::copy(&mut reader, temp.as_file_mut())? == 32,
+        io::copy(&mut reader, &mut temp)? == 32,
         "managed key changed"
     );
-    temp.as_file().sync_all()?;
+    temp.set_permissions(Permissions::from_mode(0o600))?;
+    temp.sync_all()?;
     let now = destination(root, &registry, &opts.out)?.metadata()?;
     require!(
         (now.dev(), now.ino()) == (info.dev(), info.ino()),
@@ -304,8 +302,8 @@ pub(crate) fn run(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
     );
     key.check_reader(&reader)?;
     key.check(&key_path)?;
-    temp.persist_noclobber(parent.join(opts.out.file_name().unwrap()))
-        .map_err(|e| e.error)?;
+    require!(identity.matches()?, "managed key identity changed");
+    publish_key(temp, &dir, opts.out.file_name().unwrap())?;
     dir.sync_all().map_err(|_| Error::Refused("Checkpoint key exported; durability uncertain. Check the destination and keep the original.".into()))?;
     actions::committed(
         &review,
@@ -371,8 +369,14 @@ fn recovery_file(parent: &File) -> Result<File> {
     openat(parent, ".", OFlags::TMPFILE | OFlags::WRONLY | OFlags::CLOEXEC, Mode::RUSR)
         .map(File::from)
         .map_err(|e| Error::Refused(format!(
-            "Cannot stage an anonymous key on this registry filesystem ({e}). Keep the backup and use --key for matching checkpoints."
+            "Cannot stage an anonymous key on the destination filesystem ({e}). Keep the original and use a supported filesystem."
         )))
+}
+
+fn publish_key(temp: File, dir: &File, name: &std::ffi::OsStr) -> Result<()> {
+    linkat(CWD, format!("/proc/self/fd/{}", temp.as_raw_fd()), dir, name, AtFlags::SYMLINK_FOLLOW)
+        .map_err(|e| Error::Refused(format!("Cannot install recovery key without replacement ({e}). Keep the original and verify custody.")))?;
+    Ok(())
 }
 
 fn check_ancestor(dir: &File, depth: usize, reviewed: &File) -> Result<()> {
@@ -471,9 +475,7 @@ fn recover(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
     );
     check_ancestor(&dir, depth, &parent)?;
     require!(identity.matches()?, "managed key identity changed");
-    linkat(CWD, format!("/proc/self/fd/{}", temp.as_raw_fd()), &dir, "key", AtFlags::SYMLINK_FOLLOW)
-        .map_err(|e| Error::Refused(format!("Cannot install recovery key without replacement ({e}). Keep the backup and verify custody.")))?;
-    drop(temp);
+    publish_key(temp, &dir, "key".as_ref())?;
     dir.sync_all().map_err(|_| Error::Refused("Checkpoint key installed; durability uncertain. Keep the recovery copy. Verify a matching saved conversation or the next managed save.".into()))?;
     actions::committed(
         &review,
