@@ -6,6 +6,32 @@
 
 ## Development checks outside the frozen kit
 
+**D4 · BAY-11 · Stalled native OMP writer (Partial).** Linux debug
+`12c2f7b0df5e…`, OMP `91383cac9bee…`. In a delegated scope with pyte,
+run `python3 -IBu scripts/rust-stalled.py --bay target/debug/bay --omp /trusted/omp`.
+On a private offline Process Draft at 100×30, Watch drained 42,615
+redraw bytes. The primary and Watch survived; the stalled writer lost
+its lease with output still unread. A suffix entered after the last
+read distinguished the current composer from an earlier repaint.
+Rejoin matched the Watch text grid and cursor position and visibility.
+Continued typing appeared once, with one model label and an exact editor
+row. Stop left Beginning and one Stop point; no discovered journal had
+the unsent marker. Without `--omp` the shell fan-out case passed in
+0.296 s to the final reference marker. This used Bay's terminal sockets,
+not an external emulator, inference or the frozen release candidate.
+
+**W3 · Expired routes (Partial).** At `1b2ea28`,
+`scripts/rust-routes.py` in a private registry exercised narrow, plain
+and full-size reviews. Queued approval, cancellation and changed policy
+did not withdraw grants. Fresh confirmation removed one expired grant
+and kept five unexpired grants on disk. Cleanup can interrupt **all**
+active routes. Five access tests and two CLI controls passed.
+
+**R3 · Comparing resource requirements (Partial).** At `46cb134`,
+three guest/admission and seven CLI migration and settings checks passed.
+The private terminal drill compared the VM budget with the CLI on a
+cold fixture. This did not launch a new guest or qualify capacity.
+
 **W5 · Destination-aware extraction (Partial).** Linux debug
 `d109e76c1456`, binary `f258e39e0b4a…`. The `history_extract` and
 `narrow_recovery` drills in `scripts/rust-palette.py` passed. At 100×18
