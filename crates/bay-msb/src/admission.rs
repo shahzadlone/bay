@@ -129,13 +129,21 @@ fn disk_bytes(root: &Path) -> Result<u64> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => root,
         Err(e) => return Err(e.into()),
     };
-    let stat = rustix::fs::statvfs(path)?;
+    free_bytes(&fs::File::open(path)?)
+}
+
+pub(super) fn free_bytes(file: &fs::File) -> Result<u64> {
+    let stat = rustix::fs::fstatvfs(file)?;
     stat.f_bavail
         .checked_mul(stat.f_frsize)
         .ok_or(Error::Refused("invalid free disk measurement"))
 }
 
 pub(super) fn snapshot<'a>(root: &Path, project: &'a Project) -> Admission<'a> {
+    for_disk(project, disk_bytes(root))
+}
+
+pub(super) fn for_disk(project: &Project, disk: Result<u64>) -> Admission<'_> {
     measure(
         project,
         Path::new("/proc"),
@@ -145,7 +153,7 @@ pub(super) fn snapshot<'a>(root: &Path, project: &'a Project) -> Admission<'a> {
             .write(true)
             .open("/dev/kvm")
             .is_ok(),
-        disk_bytes(root),
+        disk,
         thread::available_parallelism().map_or(0, usize::from),
     )
 }
@@ -160,7 +168,7 @@ fn measure<'a>(
 ) -> Admission<'a> {
     let max_cpus = cpus.min(16);
     let ram = u64::from(project.memory_mib);
-    let need_disk = u64::from(project.disk_size_gib()) * (1 << 30) + 256 * MIB;
+    let need_disk = u64::from(project.disk_size_gib()) * (1 << 30) + crate::DISK_RESERVE_BYTES;
     let need_host = (ram + 1024) * MIB;
     let need_cgroup = (ram + 128) * MIB;
     let host = mem_available(proc);

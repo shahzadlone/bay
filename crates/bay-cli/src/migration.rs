@@ -705,6 +705,7 @@ fn run(
         "guest_resume_directory":resume,
         "seed_file_bytes":seed_bytes,
         "guest_volume_bytes":updated.barrier.private_kernel().then_some(bay_msb::DRAFT_DISK_BYTES),
+        "guest_host_reserve_bytes":updated.barrier.private_kernel().then_some(bay_msb::DISK_RESERVE_BYTES),
         "entry_override":opt.entry,
         "named_entries":compare::named_entries(cfg, updated.barrier.private_kernel()),
         "previous_entry_kind":cfg.entry.kind,

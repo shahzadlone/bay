@@ -42,18 +42,80 @@ pub fn draft_image(root: &Path, digest: &str) -> Result<()> {
     Ok(())
 }
 
+// The staging file can be on a different mount than the VM. Limit the
+// whole stream (including names, symlinks and headers), not just file data.
+struct SeedWriter<'a> {
+    file: &'a std::fs::File,
+    remaining: u64,
+}
+
+impl<'a> SeedWriter<'a> {
+    fn new(file: &'a std::fs::File, available: u64) -> Self {
+        Self {
+            file,
+            remaining: available.saturating_sub(crate::DISK_RESERVE_BYTES),
+        }
+    }
+}
+
+impl std::io::Write for SeedWriter<'_> {
+    fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+        if data.len() as u64 > self.remaining {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::StorageFull,
+                "insufficient guest staging space including 256 MiB reserve",
+            ));
+        }
+        let written = self.file.write(data)?;
+        self.remaining -= written as u64;
+        Ok(written)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.file.flush()
+    }
+}
+
 /// Stage both inactive roots on the workspace filesystem, never in a
 /// global temporary directory. Neither Draft provider needs a VM to do this.
 pub fn stage_draft(ws: &Path) -> Result<(std::fs::File, String)> {
     let mut input = tempfile::tempfile_in(ws)?;
+    let writer = SeedWriter::new(&input, admission::free_bytes(&input)?);
     let id = bay_portable::send_to_volume(
         &ws.join("project"),
         &ws.join("home"),
-        &mut input,
+        writer,
         crate::DRAFT_DISK_BYTES,
+    )?;
+    require(
+        admission::free_bytes(&input)? >= crate::DISK_RESERVE_BYTES,
+        "guest staging crossed the 256 MiB reserve",
     )?;
     input.rewind()?;
     Ok((input, id))
+}
+
+#[cfg(test)]
+#[test]
+fn staging_preserves_reserve_for_framing_and_payload() -> Result<()> {
+    use std::io::Write;
+    let file = tempfile::tempfile()?;
+    for n in [0, crate::DISK_RESERVE_BYTES - 1, crate::DISK_RESERVE_BYTES] {
+        let mut writer = SeedWriter::new(&file, n);
+        assert_eq!(
+            writer.write_all(b"x").unwrap_err().kind(),
+            std::io::ErrorKind::StorageFull
+        );
+    }
+    let mut writer = SeedWriter::new(&file, crate::DISK_RESERVE_BYTES + 5);
+    writer.write_all(b"abc")?;
+    assert_eq!(
+        writer.write_all(b"def").unwrap_err().kind(),
+        std::io::ErrorKind::StorageFull
+    );
+    writer.write_all(b"de")?;
+    assert_eq!(file.metadata()?.len(), 5);
+    Ok(())
 }
 
 impl<'root> Draft<'root> {

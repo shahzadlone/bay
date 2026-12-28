@@ -65,7 +65,7 @@ impl<'root> Machine<'root> {
             "invalid Q35 disk"
         );
         let _admission = store::lock_directory(&self.root.join("q35"))?;
-        bay_msb::admit_draft(self.root, self.id, &self.image)?;
+        bay_msb::admit_draft(self.root, self.id, &self.image, &lease)?;
         let mut cmd = Command::new(image::launcher());
         cmd.env_clear()
             .current_dir(&self.dir)

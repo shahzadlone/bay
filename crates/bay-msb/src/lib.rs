@@ -31,11 +31,12 @@ pub type Result<T, E = Error> = std::result::Result<T, E>;
 /// Both private-kernel Draft providers use the same volume size and admission gate.
 pub const DRAFT_DISK_GIB: u32 = 2;
 pub const DRAFT_DISK_BYTES: u64 = (DRAFT_DISK_GIB as u64) << 30;
+pub const DISK_RESERVE_BYTES: u64 = 256 << 20;
 
 /// Apply the same KVM, disk, memory and cgroup admission gate to a Q35 Draft.
-pub fn admit_draft(root: &Path, id: uuid::Uuid, image: &str) -> Result<()> {
+pub fn admit_draft(root: &Path, id: uuid::Uuid, image: &str, volume: &std::fs::File) -> Result<()> {
     let project = runtime::draft::registration(root, id, image)?;
-    admission::snapshot(root, &project).check()
+    admission::for_disk(&project, admission::free_bytes(volume)).check()
 }
 
 #[derive(Debug, thiserror::Error)]

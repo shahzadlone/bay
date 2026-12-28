@@ -6,6 +6,13 @@
 
 ## Development checks outside the frozen kit
 
+**R3 · Guest staging reserve (Partial).** Linux debug `fe4e4fb0cc83…`.
+The staging writer refused zero headroom and one byte above its remaining
+budget, then accepted the exact remaining count. Staging round-trip,
+admission, migration, machine and focused Draft checks passed with Clippy
+and Dylint. This exercises a synthetic free-space boundary, not a full
+disk or concurrent competing mounts. No VM boot.
+
 **R3 · Guest seed size (Partial).** Linux debug `752246ef0cf8…`.
 The shared staging path rejected a sparse private cache plus project
 exactly filling a 2 GiB guest disk without copying that cache. A smaller

@@ -5570,6 +5570,15 @@ The sender also checks each file before staging its contents on a cold
 start. Smaller seeds can still fail because of filesystem overhead, inode
 limits, image contents or insufficient staging space. No automatic pruning.
 
+`transition.guest_host_reserve_bytes` is the 256 MiB host margin, not
+extra space in the guest. Allow room on the workspace filesystem for the
+uncompressed stream (file bytes plus names, links and framing) **and** that
+margin. At launch the VM filesystem must have the raw disk size plus the
+margin free while the temporary stream still exists. On a shared filesystem
+count both costs together and the margin once. Account separately for the
+backup and any image import. Bay checks free space, not an exclusive
+reservation: another writer can still consume it.
+
 With KVM, a pinned MSB runtime, Python 3.11+, curl and the musl Rust target, build and register the paired shell image from the checkout:
 
 ```sh
