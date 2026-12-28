@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**D4 · BAY-20 · Sibling branches (Partial).** Linux debug `7dcde356bf36…`.
+`cargo test --locked -p bay-cli --test draft mixed_harness_verification`
+passed with synthetic Pi and OMP records. A prediction on an aborted
+branch followed a successful sibling. Verify, saved Browse, Restore
+preview, Inspect and Compare Import all reported `aborted`. The restored
+journal matched the original except for the header UUID, including the
+partial reply and both branches. The original selection stayed put.
+Clippy and Dylint passed. No live provider or harness execution.
+
 **W4e · Clock corrections (Partial).** Linux WebKit `9fe320ac84a1…`
 and Iced `54cd499e2ace…` showed Stale on a minute-old frame, Watching
 on a current update and Disconnected on EOF. Both passed the private

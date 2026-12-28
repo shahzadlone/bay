@@ -1725,12 +1725,65 @@ fn mixed_context_verification_uses_each_exact_directory_without_fallback() {
     assert_eq!(read(&journal), bytes);
 }
 
+// A newer sibling succeeded, but the last usage observation belongs to
+// the interrupted branch. Neither physical order nor usage proves success.
+fn verify_saved_branch(f: &Fixture, journal: &Path, selected: &str, usage: &str) -> String {
+    let base = read(journal);
+    let parent = serde_json::from_str::<Value>(base.lines().last().unwrap()).unwrap();
+    let reply = |id: &str, reason: &str| {
+        serde_json::json!({
+            "type":"message","id":id,"parentId":parent["id"],
+            "message":{"role":"assistant","content":"private partial reply","stopReason":reason}
+        })
+    };
+    let aux = serde_json::json!({"type":usage,"id":"last","parentId":"failed",
+        "purpose":"composer-prediction","stopReason":"stop"});
+    let bytes = format!(
+        "{base}{}\n{}\n{aux}\n",
+        reply("failed", "aborted"),
+        reply("sibling", "stop")
+    );
+    fs::write(journal, &bytes).unwrap();
+    let check = |args: &[&str]| {
+        let report = f.json(args);
+        assert_eq!(report["recorded_stop_reason"], "aborted", "{args:?}");
+        assert!(!report.to_string().contains("private partial reply"));
+        report
+    };
+    check(&["entry", "verify", "--expect-id", selected]);
+    let point = f.ok(&["checkpoint"]);
+    let browse = ["checkpoint", "browse", &point, "--conversation"];
+    check(&browse);
+    let restore = ["restore", &point, "--session-only"];
+    let plan = check(&[&restore[..], &["-n"]].concat());
+    let receipt = f.json(
+        &[
+            &restore[..],
+            &["--confirm", plan["plan_id"].as_str().unwrap()],
+        ]
+        .concat(),
+    );
+    let imported = receipt["imported"].as_str().unwrap();
+    assert_eq!(imported, plan["new_id"]);
+    assert_ne!(imported, selected);
+    check(&["entry", "inspect", imported]);
+    check(&[&browse[..], &["--compare-import", imported]].concat());
+    let copy = journal.with_file_name(format!("2026-01-01T00-00-00-000Z_{imported}.jsonl"));
+    assert_eq!(read(&copy), bytes.replacen(selected, imported, 1));
+    assert_eq!(read(journal), bytes);
+    assert_eq!(
+        f.json(&["entry", "status"])["conversation"]["will_resume"],
+        selected
+    );
+    point
+}
+
 #[test]
 fn mixed_harness_verification_checks_pi_and_omp_in_one_history() {
     use sha2::{Digest, Sha256};
     let f = Fixture::in_dir(tempfile::tempdir_in("/tmp").unwrap());
-    let (uuid, _, _, _) = managed_pi(&f);
-    let first = f.ok(&["checkpoint"]);
+    let (uuid, pi, journal, _) = managed_pi(&f);
+    let first = verify_saved_branch(&f, &journal, pi, "usage");
     let pin = format!("{:x}", Sha256::digest(fs::read("/usr/bin/true").unwrap()));
     let add = [
         "recipe",
@@ -1780,7 +1833,12 @@ fn mixed_harness_verification_checks_pi_and_omp_in_one_history() {
     let preview = f.json(&["status", "--conversation", "--json"]);
     assert_eq!(preview["conversation"]["will_resume"], id);
     assert!(!preview.to_string().contains("private omp"));
-    let second = f.ok(&["checkpoint"]);
+    let second = verify_saved_branch(
+        &f,
+        &dir.join(format!("2026-01-01T00-00-00-000Z_{id}.jsonl")),
+        id,
+        "model_usage",
+    );
     f.ok(&["checkpoint", "verify", &second, "--include-session"]);
     let verify = ["checkpoint", "verify", "--all", "--include-session"];
     f.bad(&verify);
