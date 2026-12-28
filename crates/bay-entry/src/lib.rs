@@ -18,7 +18,7 @@ use uuid::Uuid;
 
 pub use history::guest_journal_cwd;
 pub use snapshot::{
-    compare_import, import_snapshot, inspect_snapshot, preview_import, snapshot,
+    ImportComparison, compare_import, import_snapshot, inspect_snapshot, preview_import, snapshot,
     snapshot_inspection, snapshot_records, snapshot_summary, snapshot_with_options,
 };
 

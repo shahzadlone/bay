@@ -534,22 +534,27 @@ pub(crate) fn journal<'a>(
         point.operation.as_deref().unwrap_or_default(),
         &ciphertext,
     )?;
-    let (inventory, recorded_stop_reason) = bay_entry::snapshot_inspection(&data, kind, &cwd)?;
-    if let Some(imported) = options.compare_import {
+    let (inventory, recorded_stop_reason) = if let Some(imported) = options.compare_import {
+        use bay_entry::ImportComparison;
         runtime::require_custody(ws)?;
         require!(
-            cfg.checkpoints.include_session
-                && cfg.checkpoints.include_attachments
-                && (inventory.get("private_note_bytes").is_none()
-                    || cfg.checkpoints.include_private_notes),
+            cfg.checkpoints.include_session && cfg.checkpoints.include_attachments,
             "Current policy does not allow full conversation comparison"
         );
-        require!(
-            bay_entry::compare_import(ws, &data, kind, &cwd, imported)
-                .map_err(|_| Error::Refused("Cannot verify a distinct imported conversation. Preserve the journal and its dependencies.".into()))?,
-            "Imported conversation differs from the save. Preserve both copies."
-        );
-    }
+        match bay_entry::compare_import(
+            ws, &data, kind, &cwd, imported, cfg.checkpoints.include_private_notes,
+        ) {
+            Ok(ImportComparison::Matched { inventory, recorded_stop_reason }) => (inventory, recorded_stop_reason),
+            Ok(ImportComparison::NoteDisabled) => return Err(Error::Refused(
+                "Current policy does not allow recovered note comparison".into())),
+            Ok(ImportComparison::Different) => return Err(Error::Refused(
+                "Imported conversation differs from the save. Preserve both copies.".into())),
+            Err(_) => return Err(Error::Refused(
+                "Cannot verify a distinct imported conversation. Preserve the journal and its dependencies.".into())),
+        }
+    } else {
+        bay_entry::snapshot_inspection(&data, kind, &cwd)?
+    };
     custody.check()?;
     Ok(JournalReview {
         matching_import: options.compare_import,

@@ -415,6 +415,16 @@ pub fn snapshot_inspection(
     Ok((inventory(&package), package.journal.recorded_stop_reason))
 }
 
+#[derive(Debug)]
+pub enum ImportComparison {
+    Matched {
+        inventory: serde_json::Value,
+        recorded_stop_reason: Option<&'static str>,
+    },
+    Different,
+    NoteDisabled,
+}
+
 /// Compare the exact packaged bytes after a stopped import. This proves
 /// content equality, not which operation created the local conversation.
 pub fn compare_import(
@@ -423,8 +433,12 @@ pub fn compare_import(
     kind: &str,
     cwd: &str,
     imported: &str,
-) -> Result<bool> {
+    allow_recovered_note: bool,
+) -> Result<ImportComparison> {
     let package = decode(data, Some((adapter(kind, cwd)?, cwd)))?;
+    if package.note.is_some() && !allow_recovered_note {
+        return Ok(ImportComparison::NoteDisabled);
+    }
     if !valid_id(imported) || imported == package.journal.id {
         return Err(Error::Id);
     }
@@ -436,10 +450,17 @@ pub fn compare_import(
     // exactly the borrowed header UUID, never matching strings in messages.
     let start = package.journal.id.as_ptr() as usize - data.as_ptr() as usize;
     let end = start + imported.len();
-    Ok(actual.len() == data.len()
-        && actual[..start] == data[..start]
-        && &actual[start..end] == imported.as_bytes()
-        && actual[end..actual.len() - 32] == data[end..data.len() - 32])
+    if actual.len() != data.len()
+        || actual[..start] != data[..start]
+        || &actual[start..end] != imported.as_bytes()
+        || actual[end..actual.len() - 32] != data[end..data.len() - 32]
+    {
+        return Ok(ImportComparison::Different);
+    }
+    Ok(ImportComparison::Matched {
+        inventory: inventory(&package),
+        recorded_stop_reason: package.journal.recorded_stop_reason,
+    })
 }
 
 fn inventory(package: &Package<'_>) -> serde_json::Value {
