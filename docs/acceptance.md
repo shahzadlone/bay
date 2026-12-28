@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**R3 · Migration entry directory (Partial).** Linux debug
+`1d4664bd3cb4…`: ten Rust tests and `rust-restricted.py`. Process →
+Container started an attached shell at the reviewed subdirectory and
+a manual batch in a path containing spaces. Changed destination, stale
+startup approval, missing path, symlink, traversal and absolute path
+were refused before backup. Restored backup kept the prior executable.
+Nested microVM and root-only Full VM settings were checked without
+launching guests.
+
 **X1/X2 · Scoped recovery and profile flags (Partial).** Linux debug
 `1eb5424d1ed9…`: 16 focused Rust cases plus private DefraDB replay
 with stale and rebuilt projections. Two disposable Drafts and the

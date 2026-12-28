@@ -4874,6 +4874,23 @@ agent. Check `transition.entry` for the working directory,
 
 No running shell crosses the boundary.
 
+**Change startup without losing the subfolder.** If a monorepo agent
+normally opens in `services/api`, replace it with a shell there while
+you check the destination's toolchain:
+
+```sh
+bay migrate --id demo --barrier container --oci "$digest" \
+  --entry shell --cwd project:/services/api --key "$lab/key" --out "$lab/before.bay" -n
+```
+
+`--cwd` requires `--entry shell` or `--entry none`. With an explicit
+entry but no directory, Bay starts at `project:/`. With neither flag,
+Bay keeps a compatible entry and directory. The folder must already
+exist in the Draft and have no symlink components. Full VM supports
+only `project:/`. Repeat both options when confirming; a different
+directory requires a new review. The rollback backup retains the old
+entry, not the replacement.
+
 Migration needs an existing project working directory without symlinks. A returning microVM can remember a different directory from its last terminal. If `transition.guest_resume_directory` is set, check that path too. A missing remembered directory blocks the move: restore it or review a different entry directory first. Keep the private home’s `.bay` directory owner-writable and inaccessible to other writers, even before the first manual guest terminal. Full VM requires manual entry or the default shell at project root. Switch custom commands and harnesses to the default shell before migration and verify the destination toolchain before re-enabling them.
 
 A previously selected guest OMP or Pi conversation can still affect a switch to manual entry: the guest reads its old selection before changing it. Resolve ambiguous copies or a damaged header first. The check does not require a launchable transcript, replay messages or select a new conversation.
@@ -4932,8 +4949,8 @@ Use a stopped Draft with the default shell or manual startup, no grants and no p
 for the target's default shell or `--entry none` for the manual behavior
 above. Repeat the same choice on preview and confirmation. This is a saved
 destination setting, unlike a one-time `bay open --entry none`. The old
-startup stays active until cutover. Either override sets the configured
-directory to the project root, even for an inherited command. Check a
+startup stays active until cutover. Either override defaults to the project
+root unless you specify `--cwd`, even for an inherited command. Check a
 returning microVM's remembered directory separately. No agent is
 launched by the migration. Review `transition.previous_entry_kind`,
 `entry_override`, `entry.cwd` and `open_command.after`. With the override,

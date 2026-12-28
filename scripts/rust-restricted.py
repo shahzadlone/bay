@@ -398,6 +398,8 @@ max_ttl_seconds=300
     assert index[0]['boundary'] == {'from': 'container', 'to': 'process', 'removed': risk['removed']}
     member = state / 'workspaces' / manual
     (member / 'home/.bashrc').write_text(':\n')
+    for folder in ('left', 'right'):
+        (member / 'project' / folder).mkdir()
     parked = (member / 'bay.lock').read_bytes()
     convert = [bay, 'migrate', '--id', manual, '--barrier', 'container', '--oci', digest,
                '--key', key, '--out', base / 'manual.bay']
@@ -408,6 +410,14 @@ max_ttl_seconds=300
     new = immediate['transition']['startup_review']['review_id']
     assert old != new
     run(*switch, '--confirm', immediate['plan_id'], '--approve-startup', old, denied=True)
+    left = [*switch, '--cwd', 'project:/left']
+    right = [*switch, '--cwd', 'project:/right']
+    one = json.loads(run(*left, '-n'))
+    two = json.loads(run(*right, '-n'))
+    stale = one['transition']['startup_review']['review_id']
+    current = two['transition']['startup_review']['review_id']
+    run(*right, '--confirm', one['plan_id'], '--approve-startup', current, denied=True)
+    run(*right, '--confirm', two['plan_id'], '--approve-startup', stale, denied=True)
     explicit = [*convert, '--entry', 'none']
     reviewed = json.loads(run(*explicit, '-n'))
     assert reviewed['transition']['startup_review']['review_id'] == old
@@ -427,11 +437,23 @@ max_ttl_seconds=300
     private = run(bay, 'enroll', 'defer', '--empty', '--network', 'off', '--entry', 'exec',
                   '--yes', '--', '/usr/bin/echo', 'private-arg')
     deferred = [bay, 'migrate', '--id', private, '--barrier', 'container', '--oci', digest,
-                '--key', key, '--out', base / 'defer.bay', '--entry', 'none']
-    intent = json.loads(run(*deferred, '-n'))
-    receipt = json.loads(run(*deferred, '--confirm', intent['plan_id']))
+                '--key', key, '--out', base / 'defer.bay']
+    project = state / 'workspaces' / private / 'project'
+    (project / 'nested work').mkdir()
+    (project / 'linked').symlink_to('nested work')
+    cwd = 'project:/nested work'
+    run(*deferred, '--cwd', cwd, '-n', denied=True)
+    deferred += ['--entry', 'none']
+    for invalid in ['project:/missing', 'project:/linked', 'project:/../home', '/work/repo']:
+        run(*deferred, '--cwd', invalid, '-n', denied=True)
+    (project / 'linked').unlink()
+    intent = json.loads(run(*deferred, '--cwd', cwd, '-n'))
+    run(*deferred, '--confirm', intent['plan_id'], denied=True)
+    assert not (base / 'defer.bay').exists()
+    receipt = json.loads(run(*deferred, '--cwd', cwd, '--confirm', intent['plan_id']))
     assert receipt['entry_override'] == 'none' and 'private-arg' not in str(receipt)
-    assert receipt['previous_entry_kind'] == 'exec' and receipt['entry']['cwd'] == 'project:/'
+    assert receipt['previous_entry_kind'] == 'exec' and receipt['entry']['cwd'] == cwd
+    assert run(bay, 'exec', private, '--', 'bash', '-c', 'pwd') == '/work/repo/nested work'
     assert receipt['open_command'] == {'before': None, 'after': []}
     active = json.loads(run(bay, 'config', 'explain', 'entry', '--id', private))
     assert active['active'] == active['candidate'] and active['active']['kind'] == 'none'

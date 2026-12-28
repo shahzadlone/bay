@@ -21,9 +21,12 @@ use std::{
 struct Options {
     #[arg(long)]
     barrier: String,
-    /// Replace startup with a default shell or manual entry at project root.
+    /// Replace startup with a default shell or manual entry.
     #[arg(long, value_parser = ["shell","none"])]
     entry: Option<String>,
+    /// Existing project:/ directory for that entry. Defaults to project:/.
+    #[arg(long, requires = "entry")]
+    cwd: Option<String>,
     #[arg(long)]
     oci: Option<String>,
     #[arg(long, conflicts_with = "oci")]
@@ -537,7 +540,7 @@ fn prepare_entry(updated: &mut Config, prefs: &mut toml::Table, opt: &Options) -
         updated.entry = config::Entry {
             kind: kind.clone(),
             argv: Vec::new(),
-            cwd: "project:/".into(),
+            cwd: opt.cwd.clone().unwrap_or_else(|| "project:/".into()),
             on_exit: None,
             when: None,
         };
@@ -900,6 +903,44 @@ pub(crate) fn change_workspace(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nested_entry_replacement_respects_guest_directory_support() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path().canonicalize()?.join("state");
+        store::init(&root)?;
+        let text = "id='11111111-1111-4111-8111-111111111111'\nname='demo'\n[workspace]\nmode='copy'\nseed='empty'\n[entry]\nkind='exec'\nargv=['echo','old']\n";
+        for entry in ["none", "shell"] {
+            for barrier in ["microvm", "fullvm"] {
+                let mut cfg = config::resolve(&root, text, 1)?;
+                let mut prefs: toml::Table = toml::from_str(text)?;
+                let opt = Options::try_parse_from([
+                    "migrate",
+                    "--barrier",
+                    barrier,
+                    "--key",
+                    "/key",
+                    "--out",
+                    "/backup",
+                    "--entry",
+                    entry,
+                    "--cwd",
+                    "project:/src",
+                ])?;
+                let result = prepare_entry(&mut cfg, &mut prefs, &opt);
+                if barrier == "fullvm" {
+                    assert!(result.is_err());
+                } else {
+                    result?;
+                    assert_eq!(cfg.entry.kind, entry);
+                    assert_eq!(cfg.entry.path()?, "/work/repo/src");
+                    assert!(cfg.entry.argv.is_empty());
+                    assert_eq!(prefs["entry"]["cwd"].as_str(), Some("project:/src"));
+                }
+            }
+        }
+        Ok(())
+    }
 
     #[test]
     fn migration_losses_follow_actual_provider_features() -> Result<()> {
