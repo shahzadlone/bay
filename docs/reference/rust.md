@@ -1466,8 +1466,12 @@ in those directories also block this check. For a saved Apply, the
 source is the selected checkpoint, not the current Draft. Bay also
 checks deletions before writing so a name collision won't prevent
 recreating the deleted file. Undo checks its destination again.
-Review an alternative name and stop external
-writers before trying again. These checks supplement no-overwrite creation;
+If recovery reports a spelling change or collision, leave the transaction
+pending. Stop outside writers. Preserve the independent file under a
+distinct name, or restore the original spelling through a temporary
+unused name on a case-insensitive volume. Verify both files and request
+a **new** `bay undo RECEIPT -n` review. Never delete the journal or
+repeat the original write. These checks supplement no-overwrite creation;
 they cannot serialize edits from programs outside Bay or predict every
 filesystem's naming rules.
 

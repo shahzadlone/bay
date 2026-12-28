@@ -6,6 +6,20 @@
 
 ## Development checks outside the frozen kit
 
+**D5 · Interrupted spelling recovery (Partial).** Linux x86-64 debug
+`5a0f865f6d26`. Run `python3 -IB scripts/rust-exchange-crash.py --syscall`
+normally, with `--name-cuts sensitive`, then with `--name-cuts casefold`
+inside the private tmpfs namespace below. The normal run covered six
+forward, six Undo and four recovery cuts. The two extra runs interrupted
+Apply, Absorb and their reversals after the first replacement.
+Every new alias or changed spelling blocked both an old approval and
+a new preview with exit 1 and the specific diagnostic. The pending
+receipt and history index stayed intact. Moving the independent file
+aside or correcting the spelling allowed fresh recovery in all eight
+cases. Also passed both staging modes, exchange PTYs, 27 reconciliation
+and eight Draft tests, Clippy and Dylint. No power loss, independent
+hardware or frozen controller run.
+
 **D5 · Possible renames (Partial).** Linux debug `87a5871a7012`.
 `rust-palette.py` verified selected matching bytes and modes in both
 directions, an omitted path, changed permissions, repeated content,

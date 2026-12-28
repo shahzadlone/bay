@@ -40,6 +40,10 @@ pub enum Error {
     Arguments(#[from] clap::Error),
     #[error("invalid or protected project path: {0:?}")]
     InvalidPath(String),
+    #[error(
+        "directory entry spelling differs from {0:?}; inspect the actual name before reviewing again"
+    )]
+    Spelling(String),
     #[error("{0:?}: {1}")]
     Path(String, #[source] Box<Error>),
     #[error("{0}")]

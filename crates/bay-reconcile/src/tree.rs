@@ -79,7 +79,7 @@ pub(crate) fn open_dir(root: &File, path: &str) -> Result<File> {
         .into(),
     )?;
     if path != "." && !fs::read_link(fd_path(&dir))?.ends_with(path) {
-        return Err(Error::InvalidPath(path.to_owned()));
+        return Err(Error::Spelling(path.to_owned()));
     }
     Ok(dir)
 }
@@ -268,7 +268,7 @@ pub(crate) fn regular(dir: &File, name: &str) -> Result<Option<File>> {
     };
     safe_file(&handle.metadata()?)?;
     if !fs::read_link(fd_path(&handle))?.ends_with(name) {
-        return Err(Error::InvalidPath(name.to_owned()));
+        return Err(Error::Spelling(name.to_owned()));
     }
     let file = File::options()
         .read(true)

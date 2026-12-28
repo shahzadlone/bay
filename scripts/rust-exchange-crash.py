@@ -106,14 +106,16 @@ def summarize(counts):
     return 'Verified totals: ' + ' '.join(f'{key}={counts[key]}' for key in expected)
 
 
-def exercise(bay, base, direction, completed, reversing, syscall, counts, *, successor=None):
+def exercise(bay, base, direction, completed, reversing, syscall, counts, *, successor=None, names_mode=None):
     host = base / 'original'
     host.mkdir()
     env = dict(HOME=str(base), BAY_HOME=str(base / 'registry'), PATH='/usr/bin:/bin',
                LC_ALL='C', DEBUGINFOD_URLS='')
 
-    def run(*args, refused=False):
+    def run(*args, refused=False, reason=None):
         result = subprocess.run([bay, *args], cwd=host, env=env, text=True, capture_output=True, timeout=10)
+        if reason is not None:
+            assert refused and result.returncode == 1 and reason in result.stderr, result
         if (result.returncode == 0) == refused:
             raise RuntimeError((args, result.returncode, result.stdout, result.stderr))
         return result.stdout.strip()
@@ -147,6 +149,13 @@ def exercise(bay, base, direction, completed, reversing, syscall, counts, *, suc
     ws = base / 'registry/workspaces' / ident
     project = ws / 'project'
     src, dst = (project, host) if direction == 'apply' else (host, project)
+    if names_mode == 'casefold':
+        for name in names:
+            (dst / name).unlink()
+        subprocess.run(['chattr', '+F', dst], check=True)
+        for name in names:
+            (dst / name).write_text('before')
+            assert (dst / name).samefile(dst / name.upper())
     for name in names:
         (src / name).write_text('after')
     original = run('checkpoint', 'list')
@@ -222,6 +231,34 @@ def exercise(bay, base, direction, completed, reversing, syscall, counts, *, suc
         return json.loads(run('undo', plan, '-n', '--json'))
     review = preview()
     assert review['writes'] == completed
+    if names_mode:
+        assert completed == 1
+        index = ws / 'history/index'
+        saved = index.read_bytes()
+        exact, alias = dst / 'first', dst / 'FIRST'
+        if names_mode == 'casefold':
+            exact.rename(dst / 'moving').rename(alias)
+            assert 'FIRST' in os.listdir(dst) and 'first' not in os.listdir(dst)
+        else:
+            alias.write_text('independent')
+            assert not exact.samefile(alias)
+        reason = 'directory entry spelling' if names_mode == 'casefold' else 'case or Unicode filename collision'
+        run('undo', '--confirm', review['plan_id'], refused=True, reason=reason)
+        run('undo', plan, '-n', refused=True, reason=reason)
+        assert json.loads(run('exchange', 'receipts', plan)) == record
+        assert json.loads(run('plan'))['decision'] == 'reconcile_before_open'
+        assert exact.read_text() == after and (dst / 'second').read_text() == before
+        # Pending recovery deliberately blocks ordinary history reads.
+        run('checkpoint', 'list', refused=True)
+        assert index.read_bytes() == saved
+        if names_mode == 'casefold':
+            alias.rename(dst / 'moving').rename(exact)
+        else:
+            assert alias.read_text() == 'independent'
+            alias.rename(dst / 'independent')
+        review = preview()
+        assert review['writes'] == 1
+        counts['alias_refusals'] += 1
     if completed == 2:
         interrupt('undo', review['plan_id'], 1)
         assert json.loads(run('exchange', 'receipts', plan))['pending']
@@ -242,6 +279,10 @@ def exercise(bay, base, direction, completed, reversing, syscall, counts, *, suc
     run(operation, '--confirm', plan, refused=True)
     assert all((src / name).read_text() == 'after' and (dst / name).read_text() == before for name in names)
     assert run('checkpoint', 'list') == original
+    if names_mode == 'sensitive':
+        assert (dst / 'independent').read_text() == 'independent'
+    if names_mode == 'casefold':
+        assert 'first' in os.listdir(dst) and 'FIRST' not in os.listdir(dst)
     run('checkpoint', 'verify', 'origin')
     print(f'{direction} / {operation}: interrupted after {completed}/2 writes, recovered, stale approval refused')
 
@@ -261,6 +302,8 @@ if __name__ == '__main__':
     parser.add_argument('--syscall', action='store_true', help='test stripped Linux x86-64 hosts at renameat2 boundaries')
     parser.add_argument('--legacy', type=Path, help='run just the two half-written upgrade cases with a trusted older Linux x86-64 host')
     parser.add_argument('--legacy-sha256', help='independently recorded SHA-256 for --legacy')
+    parser.add_argument('--name-cuts', choices=['sensitive', 'casefold'],
+                        help='only interrupt the first replacement then introduce an alias before recovery')
     options = parser.parse_args()
     if not __debug__ or os.getuid() == 0:
         raise SystemExit('use unprivileged Python without -O')
@@ -271,6 +314,17 @@ if __name__ == '__main__':
     os.umask(0o077)
     binary = options.bay.resolve(strict=True)
     counts = Counter()
+    if options.name_cuts:
+        if options.legacy:
+            parser.error('do not combine name cuts and upgrade controls')
+        for verb in ('apply', 'absorb'):
+            for reversing in (False, True):
+                with tempfile.TemporaryDirectory(dir='/tmp', prefix='bay-alias-') as tmp:
+                    exercise(binary, Path(tmp), verb, 1, reversing, options.syscall, counts,
+                             names_mode=options.name_cuts)
+        assert counts == Counter(forward_cuts=2, undo_cuts=2, stale_undo_refusals=2, alias_refusals=4)
+        print(f'{options.name_cuts}: four interrupted reviews refused spelling drift and recovered')
+        raise SystemExit(0)
     if options.legacy:
         with tempfile.TemporaryDirectory(dir='/tmp', prefix='bay-binaries-') as private:
             old, new = Path(private) / 'previous', Path(private) / 'successor'

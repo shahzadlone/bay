@@ -173,7 +173,9 @@ def casefold(bay, root, direction):
 
     def call(*args, refuse=False):
         p = subprocess.run([bay, *args], cwd=root, env=env, capture_output=True, timeout=6)
-        assert bool(p.returncode) == refuse, (args, p.returncode, p.stdout, p.stderr)
+        assert p.returncode == int(refuse), (args, p.returncode, p.stdout, p.stderr)
+        if refuse:
+            assert b'directory entry spelling' in p.stderr, p.stderr
         return p.stdout.strip()
 
     call('init')
