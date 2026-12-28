@@ -9847,6 +9847,62 @@ fn quarantined_tool_pins_hold_until_explicit_purge() {
 }
 
 #[test]
+fn selected_tool_check_is_local_and_distinguishes_standalone_from_shared_pins() {
+    let f = Fixture::new();
+    let id = f.ok(&[
+        "enroll",
+        "chosen",
+        "--empty",
+        "--omp-binary",
+        "/usr/bin/true",
+        "--yes",
+    ]);
+    let other = f.ok(&[
+        "enroll",
+        "sibling",
+        "--empty",
+        "--omp-binary",
+        "/usr/bin/true",
+        "--yes",
+    ]);
+    let workspaces = f.root.join("workspaces");
+    let sibling = fs::File::open(workspaces.join(&other)).unwrap();
+    rustix::fs::flock(
+        &sibling,
+        rustix::fs::FlockOperation::NonBlockingLockExclusive,
+    )
+    .unwrap();
+    f.bad(&["tool", "verify"]);
+    let args = ["tool", "verify", "--id", &id];
+    let report = f.json(&args);
+    assert_eq!(report["workspace"], id);
+    assert_eq!(report["complete"], true);
+    assert_eq!(report["staged"]["omp"]["state"], "verified");
+    assert!(!report.to_string().contains(&other));
+    assert_eq!(report, f.json(&["tool", "verify", "--id", "chosen"]));
+    let ws = workspaces.join(&id);
+    let tools = ws.join("tools");
+    let pin = report["staged"]["omp"]["sha256"].as_str().unwrap();
+    let object = f.root.join("tool-store").join(pin);
+    fs::rename(&object, ws.join("held")).unwrap();
+    fs::copy("/usr/bin/true", tools.join("pi")).unwrap();
+    fs::set_permissions(tools.join("pi"), fs::Permissions::from_mode(0o500)).unwrap();
+    std::os::unix::fs::symlink("private-target", tools.join("gents")).unwrap();
+    let failed = f.run(&args);
+    assert!(!failed.status.success());
+    let partial: Value = serde_json::from_slice(&failed.stdout).unwrap();
+    assert_eq!(partial["complete"], false);
+    assert_eq!(partial["staged"]["omp"]["state"], "missing");
+    assert_eq!(partial["staged"]["pi"]["kind"], "standalone");
+    assert_eq!(partial["staged"]["pi"]["sha256"], pin);
+    assert_eq!(partial["staged"]["gents"]["kind"], "invalid");
+    assert!(!partial.to_string().contains("private-target"));
+    fs::write(ws.join("transfer.hold"), "pending").unwrap();
+    assert!(f.run(&args).stdout.is_empty());
+    f.bad(&["tool", "verify", "--all", "--id", &id]);
+}
+
+#[test]
 fn tool_verify_reports_all_missing_and_changed_objects_even_with_multiple_consumers() {
     let f = Fixture::new();
     assert_eq!(f.json(&["tool", "verify"]), serde_json::json!({}));

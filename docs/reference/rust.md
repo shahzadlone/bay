@@ -5048,6 +5048,18 @@ The second command previews rollback after removal or an upgrade. This requires 
 
 New OMP, Pi and Gents installations share one executable per SHA-256 in `$BAY_HOME/tool-store`. Each workspace gets a private pin, not a writable link. Process, Container and gVisor open the approved object read-only. The host account and registry are trusted: Bay compares device, inode, size and change time at launch and rehashes changed objects. Missing or corrupt objects block launch. Stop affected workspaces and restore the exact verified bytes under the original digest with mode `0500`; never edit a running object. Recipe inspection rehashes the bytes. Old standalone installations remain private until replaced. No automatic object deletion or cross-account sharing.
 
+**Check one stopped Bay while others keep working.** Run
+`bay tool verify --id demo` or use its UUID to avoid scanning sibling
+registrations. This is the same local inspection as **V** in `bay -i`.
+The `staged` map reports each shared tool's expected SHA-256 and
+`verified`, `missing` or `unverified` state. A `standalone` hash is a
+measurement, **not** a comparison against a trusted pin. Inspect it
+against a digest you obtained independently. Unreadable descriptors
+are `invalid`. A partial report has `complete: false` and exits nonzero.
+An empty map means no staged tools, not that system tools were checked.
+This does not inspect guest images, run programs, list other references
+or authorize repairs. Restore and Prune still require the whole registry.
+
 **Check shared executables offline.** After stopping all runs, `bay tool verify` rehashes each referenced shared executable once, not once per Bay. The JSON groups pins by digest. `verified` means the object passed the local content, ownership and mode checks, not that the publisher is trustworthy. `missing` means no file was found. `unverified` means Bay could not verify the existing path. Either problem returns a nonzero exit status after reporting all digests. An unreadable pin or busy workspace prevents a complete inventory. This check excludes unreferenced objects, private standalone executables and tools inside VM images.
 
 **Check rollback copies too.** `bay tool verify --all` also verifies unpinned objects still in the shared store. An empty `pins` array means no registered workspace, quarantined Bay or retained Trial currently pins those bytes. Compare the returned digests with your saved recipes: Bay cannot detect an absent object that nobody pins. Unexpected filenames make the command fail without printing those names. No executable is launched, repaired or deleted.

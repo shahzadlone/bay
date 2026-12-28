@@ -120,6 +120,11 @@ fn stamp(m: &Metadata) -> (u64, u64, i64, i64) {
 }
 
 pub(crate) fn run(root: &Path, owner: &str, args: &[String]) -> Result<()> {
+    if let [verb, flag, id] = args {
+        if verb == "verify" && flag == "--id" && !id.starts_with('-') && !id.is_empty() {
+            return verify_selected(root, owner, id);
+        }
+    }
     if args == ["verify"] || args == ["verify", "--all"] {
         return verify(root, args.len() == 2);
     }
@@ -138,7 +143,7 @@ pub(crate) fn run(root: &Path, owner: &str, args: &[String]) -> Result<()> {
         }
         _ => {
             return Err(Error::Refused(
-                "tool list | tool verify [--all] | tool prune SHA256 | tool restore SHA256 --from FILE (review changes with -n)".into(),
+                "tool list | tool verify [--all | --id NAME_OR_UUID] | tool prune SHA256 | tool restore SHA256 --from FILE (review changes with -n)".into(),
             ));
         }
     };
@@ -242,11 +247,30 @@ fn object_state(objects: &Path, store: &Result<bool>, digest: &str) -> &'static 
     }
 }
 
+#[derive(serde::Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum Slot {
+    Shared { sha256: String, state: &'static str },
+    Standalone { sha256: Option<String> },
+    Invalid,
+}
+
+impl Slot {
+    fn inspected(&self) -> bool {
+        matches!(
+            self,
+            Self::Shared {
+                state: "verified",
+                ..
+            } | Self::Standalone { sha256: Some(_) }
+        )
+    }
+}
+
 // The caller holds the selected workspace stopped. Don't walk sibling Bays or
 // use a partial diagnostic report as a recipe for installing or starting tools.
-pub(super) fn staged_summary(root: &Path, ws: &Path, summary: &mut String) -> Result<()> {
+fn staged(root: &Path, ws: &Path) -> Result<BTreeMap<&'static str, Slot>> {
     use bay_sandbox::tools;
-    use std::fmt::Write;
     let dir = ws.join("tools");
     let mut slots = BTreeMap::new();
     if present(&dir)? {
@@ -256,47 +280,86 @@ pub(super) fn staged_summary(root: &Path, ws: &Path, summary: &mut String) -> Re
                 .into_iter()
                 .find(|&s| name == s)
                 .ok_or_else(|| Error::Refused("unknown tool slot".into()))?;
-            slots.insert(slot, tools::declared_digest(ws, slot));
+            slots.insert(
+                slot,
+                match tools::declared_digest(ws, slot) {
+                    Ok(Some(sha256)) => Slot::Shared {
+                        sha256,
+                        state: "unverified",
+                    },
+                    Ok(None) => Slot::Standalone {
+                        sha256: tools::installed_digest(ws, slot).ok().flatten(),
+                    },
+                    Err(_) => Slot::Invalid,
+                },
+            );
         }
     }
+    let objects = root.join("tool-store");
+    let mut store = None;
+    let mut checked = BTreeMap::new();
+    for slot in slots.values_mut() {
+        if let Slot::Shared { sha256, state } = slot {
+            let status = store.get_or_insert_with(|| present(&objects));
+            *state = checked
+                .entry(sha256.as_str())
+                .or_insert_with(|| object_state(&objects, status, sha256));
+        }
+    }
+    Ok(slots)
+}
+
+fn verify_selected(root: &Path, owner: &str, id: &str) -> Result<()> {
+    let (ws, cfg) = crate::workspace::select(root, Some(id), false)?
+        .ok_or_else(|| Error::Refused("unknown Bay; select a registered name or UUID".into()))?;
+    let guard = crate::runtime::inspect_stopped(&ws)?;
+    crate::runtime::require_custody(&ws)?;
+    require!(
+        cfg.owner == owner && config::load(root, &ws)? == cfg,
+        "workspace changed; inspect again"
+    );
+    require!(
+        !cfg.barrier.private_kernel(),
+        "guest tools belong to the image; not inspected"
+    );
+    let slots = staged(root, &ws)?;
+    let complete = slots.values().all(Slot::inspected);
+    drop(guard);
+    actions::output(&json!({
+        "workspace":cfg.id, "generation":cfg.generation, "staged":slots, "complete":complete
+    }))?;
+    require!(
+        complete,
+        "staged tool inspection incomplete; investigate missing or unverified tools"
+    );
+    Ok(())
+}
+
+pub(super) fn staged_summary(root: &Path, ws: &Path, summary: &mut String) -> Result<()> {
+    use std::fmt::Write;
+    let slots = staged(root, ws)?;
     if slots.is_empty() {
         summary.push_str("\nNo staged executables. System tools not inspected.");
         return Ok(());
     }
-    let objects = root.join("tool-store");
-    let store = present(&objects);
-    let mut checked = BTreeMap::new();
-    let mut complete = true;
     summary.push_str("\nLocal SHA-256 · no execution or publisher check");
-    for (&name, pin) in &slots {
-        match pin {
-            Ok(Some(digest)) => {
-                let state = *checked
-                    .entry(digest)
-                    .or_insert_with(|| object_state(&objects, &store, digest));
-                complete &= state == "verified";
-                write!(
-                    summary,
-                    "\n{name} · shared {state} · expected SHA-256\n{digest}"
-                )
-                .unwrap();
+    for (name, slot) in &slots {
+        match slot {
+            Slot::Shared { sha256, state } => write!(
+                summary,
+                "\n{name} · shared {state} · expected SHA-256\n{sha256}"
+            ),
+            Slot::Standalone { sha256: Some(hash) } => {
+                write!(summary, "\n{name} · standalone hash\n{hash}")
             }
-            Ok(None) => match tools::installed_digest(ws, name) {
-                Ok(Some(digest)) => {
-                    write!(summary, "\n{name} · standalone hash\n{digest}").unwrap()
-                }
-                _ => {
-                    complete = false;
-                    write!(summary, "\n{name} · standalone unverified").unwrap();
-                }
-            },
-            Err(_) => {
-                complete = false;
-                write!(summary, "\n{name} · invalid or unreadable descriptor").unwrap();
+            Slot::Standalone { sha256: None } => {
+                write!(summary, "\n{name} · standalone unverified")
             }
+            Slot::Invalid => write!(summary, "\n{name} · invalid or unreadable descriptor"),
         }
+        .unwrap();
     }
-    summary.push_str(if complete {
+    summary.push_str(if slots.values().all(Slot::inspected) {
         "\nUse bay recipe --replace for a reviewed upgrade."
     } else {
         "\nIncomplete. Check bay tool verify. Only missing shared objects can use bay tool restore."

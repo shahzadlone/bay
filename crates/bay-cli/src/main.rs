@@ -272,6 +272,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay recipe --replace TOOL {--from FILE | --from-store} --sha256 PIN {-n | --confirm PLAN}
   bay recipe --remove TOOL {-n | --confirm PLAN}  remove one staged tool, keep siblings
   bay tool list | tool verify [--all] | tool prune SHA256 {-n | --confirm PLAN}
+  bay tool verify --id NAME_OR_UUID      check staged tools in one stopped Bay
   bay tool verify --bundle DIR --sha256 MANIFEST_PIN   no registry required
   bay tool restore SHA256 --from FILE {-n | --confirm PLAN}
   bay task task-v1|transform-v1 MODULE --module-sha256 HEX --engine-sha256 HEX < TEXT

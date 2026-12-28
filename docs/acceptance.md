@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**W2 · Scoped executable check (Partial).** Linux debug `98fa0de758dc…`:
+six focused Rust tests and both `tool_review` consoles passed. A stopped
+Bay with two tool names sharing one digest verified by name and UUID
+while an unrelated Process was running. The active target and global
+verification refused. A damaged sibling did not block UUID selection.
+Synthetic microVM and Full VM settings refused image inspection. No
+publisher authenticity or runtime compatibility claim.
+
 **W4/W5 · Fleet retention alerts (Partial).** Linux debug `f8bb942ec14f…`:
 eight focused checks passed. On an isolated D-Bus, two disposable Bays
 with a files-only point and a synthetic encrypted Pi save produced no
