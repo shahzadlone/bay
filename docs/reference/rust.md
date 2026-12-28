@@ -1107,6 +1107,12 @@ Review the direction, paths and content. `bay apply --confirm PLAN_ID` commits t
 
 In a Git project, select each file explicitly. Apply does **not** copy `.git`, stage, commit or push. A change only on the destination stays there unless you explicitly Resolve it. When Apply leaves the project trees matching, Bay protects a new paired checkpoint; each side retains its own Git metadata. Undo reverses the approved writes, not the protected recovery point. A partial transfer that leaves differences does not promote protection.
 
+Restore and Undo identify the receipt **before** releasing the workspace
+but do not wait for the terminal to accept it while holding that lock.
+Another restore can finish before you see the first reply. Use the ID in
+your reply, not whichever receipt now appears first. If the workspace
+changed, Undo refuses rather than overwriting later work.
+
 **Check saved work before moving it.** On a stopped workspace, `bay checkpoint verify --all` reads every retained manifest and its referenced data, including paired components, sealed session bytes and the previous files kept for Restore Undo. It reports the UUID and checkpoint count only after all pass. Receipts are not extra checkpoints. A verified receipt does not mean Undo is applicable: the history must still be current and the files must match the result of that Restore.
 
 The check does not decrypt sessions, check independent backups, inspect a fork’s ancestry or compare the latest working files. `bay checkpoint verify POINT` checks one save. A successful `list` is not a data check. Full and incremental exports run the same complete history check. If it fails, preserve your newer working files and the registry separately before attempting recovery. Do not reset history or overwrite your last good kit.

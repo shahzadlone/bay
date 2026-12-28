@@ -514,7 +514,7 @@ impl Restore {
         } else {
             store::DirectoryLock::Exclusive
         };
-        let (registry, _guard) = Operation::Restore.guards(root, ws, mode, None)?;
+        let (registry, guard) = Operation::Restore.guards(root, ws, mode, None)?;
         let cfg = config::load(root, ws)?;
         if cfg.workspace.exchange {
             bay_reconcile::ensure_ready(ws)?;
@@ -528,7 +528,12 @@ impl Restore {
             self.ancestry,
             Operation::Restore,
         )?;
-        custody.restore(self, point)
+        let mut omission = None;
+        let result = custody.restore(self, point, &mut omission);
+        drop(custody);
+        drop((guard, registry));
+        automatic::warn_omission(omission);
+        result
     }
 }
 
@@ -940,6 +945,7 @@ impl Custody<'_> {
         &self,
         opts: &Restore,
         expected: Option<&bay_history::Point>,
+        omission: &mut Option<&'static str>,
     ) -> Result<serde_json::Value> {
         let cfg = self.cfg;
         let ws = self.ws;
@@ -1066,11 +1072,13 @@ impl Custody<'_> {
         bay_entry::import_snapshot(ws, &data, kind, &cwd, &new_id).map_err(import_error)?;
         let mut result = json!({"imported":new_id,"selected":current,"files_restored":replace});
         if let Some(files) = files {
+            let capture = capture.as_ref().unwrap();
+            *omission = capture.issue();
             bay_history::restore_reviewed(
                 ws,
                 &point.id,
                 &files.changes,
-                actions::restore_policy(cfg, capture.as_ref().unwrap()),
+                actions::restore_policy(cfg, capture),
             )
             .map_err(|error| Error::ImportCommitted {
                 id: new_id.clone(),

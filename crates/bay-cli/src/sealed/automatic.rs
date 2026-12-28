@@ -162,12 +162,6 @@ pub(super) fn encrypt(
     Ok(Capture::Sealed(encrypted))
 }
 
-pub(crate) fn capture(ws: &Path, cfg: &Config) -> Capture {
-    let capture = prepare(ws, cfg, snapshot(ws, cfg));
-    warn_omission(capture.issue());
-    capture
-}
-
 pub(crate) fn prepare(ws: &Path, cfg: &Config, session: Result<Option<Vec<u8>>>) -> Capture {
     match session {
         Ok(None) => Capture::Files,
@@ -177,7 +171,7 @@ pub(crate) fn prepare(ws: &Path, cfg: &Config, session: Result<Option<Vec<u8>>>)
 }
 
 impl Capture {
-    fn issue(&self) -> Option<&'static str> {
+    pub(crate) fn issue(&self) -> Option<&'static str> {
         match self {
             Self::Incomplete(issue) => Some(issue),
             _ => None,

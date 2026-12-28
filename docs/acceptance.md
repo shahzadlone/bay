@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**D5 · Restore receipt identity (Partial).** Linux debug `8ccab379fca1…`:
+17 restore, import, Undo and reader cases plus 60×12 Live and 78×12 Draft
+console recovery passed. Blocked previews and results for whole and
+selected-path replacement, no-op and Undo. Finished all three operations
+before reading their replies in reverse: distinct matching receipts,
+none on no-op. Repeated with stderr full on torn Pi history across
+Restore, Undo and combined files/conversation Restore. All three warnings
+and IDs survived. Local cooperating writers; not a power-loss test.
+
 **D2 · Sealed checkpoint delivery (Partial).** Linux debug `aec61c2fd19f…`:
 24 parallel-reader, sealed recovery and managed/verification cases passed.
 During ten saturated stdout replies (single/all, managed, external and

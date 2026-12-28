@@ -430,7 +430,7 @@ pub(crate) fn restore_capture(
     review: &RestoreReview,
 ) -> automatic::Capture {
     if review.before_save.is_some() {
-        automatic::capture(ws, cfg)
+        automatic::prepare(ws, cfg, automatic::snapshot(ws, cfg))
     } else {
         automatic::Capture::Files
     }
@@ -488,14 +488,13 @@ fn restore_destination(cfg: &Config) -> &'static str {
 }
 
 fn restore_result(
-    ws: &Path,
     cfg: &Config,
-    plan: &bay_history::Preview,
+    receipt: Option<String>,
     path: Option<&str>,
     undo: bool,
 ) -> Result<()> {
     use std::io::Write;
-    let changed = plan.before_sha256 != plan.after_sha256;
+    let changed = receipt.is_some();
     let describe = |out: &mut std::io::StdoutLock<'_>| -> std::io::Result<()> {
         if !changed {
             writeln!(
@@ -521,7 +520,7 @@ fn restore_result(
         }
         Ok(())
     };
-    if !changed {
+    let Some(receipt) = receipt else {
         let mut out = std::io::stdout().lock();
         return describe(&mut out).and_then(|()| out.flush()).map_err(|_| {
             Error::Refused(
@@ -529,11 +528,10 @@ fn restore_result(
                     .into(),
             )
         });
-    }
+    };
 
     let operation = if undo { "Undo" } else { "Restore" };
     let target = restore_destination(cfg);
-    let receipt = restored_receipt(ws, cfg, plan, operation)?;
     let mut out = std::io::stdout().lock();
     describe(&mut out)
         .and_then(|()| writeln!(out, "Receipt: {receipt}"))
@@ -547,7 +545,7 @@ fn restore_result(
         })
 }
 
-fn restore(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
+fn restore(ws: &Path, cfg: &Config, args: &[String], guard: runtime::Locks) -> Result<()> {
     let target = || match cfg.workspace.original() {
         Some(p) => format!(
             "Live Mode — Original Workspace · replace host directory {p:?}; stop external writers and reopen the folder afterwards"
@@ -557,7 +555,8 @@ fn restore(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
     let (id, options) = args
         .split_first()
         .ok_or_else(|| Error::Refused("restore CHECKPOINT [-n | --confirm PLAN]".into()))?;
-    if id == "--undo" {
+    let undo = id == "--undo";
+    let (id, path, review) = if undo {
         let (receipt, options) = options
             .split_first()
             .ok_or_else(|| Error::Refused("restore --undo RECEIPT [-n | --confirm PLAN]".into()))?;
@@ -567,33 +566,47 @@ fn restore(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
             .ok_or_else(|| Error::Refused("missing receipt".into()))?;
         let review = RestoreReview::undo(ws, cfg, &original)?;
         if preview(options, &review.plan_id)? {
-            return output(
+            return snapshot(
                 &serde_json::json!({"plan_id":review.plan_id,"undo":receipt,"source":original.source,"target":target(),"before":original.after_sha256,"after":original.before_sha256,"changes":review.changes,"before_save":review.before_save}),
+                guard,
             );
         }
-        let capture = restore_capture(ws, cfg, &review);
-        bay_history::undo_restore(ws, receipt, restore_policy(cfg, &capture))?;
-        return restore_result(ws, cfg, &review.changes, None, true);
-    }
-    let (path, options) = match options {
-        [flag, path, tail @ ..] if flag == "--path" => (Some(path.as_str()), tail),
-        _ => (None, options),
+        (receipt, None, review)
+    } else {
+        let (path, options) = match options {
+            [flag, path, tail @ ..] if flag == "--path" => (Some(path.as_str()), tail),
+            _ => (None, options),
+        };
+        let review = RestoreReview::restore(ws, cfg, id, path)?;
+        if preview(options, &review.plan_id)? {
+            return snapshot(
+                &serde_json::json!({"plan_id":review.plan_id,"changes":review.changes,"target":target(),"path":path,"before_save":review.before_save}),
+                guard,
+            );
+        }
+        (id, path, review)
     };
-    let review = RestoreReview::restore(ws, cfg, id, path)?;
-    if preview(options, &review.plan_id)? {
-        return output(
-            &serde_json::json!({"plan_id":review.plan_id,"changes":review.changes,"target":target(),"path":path,"before_save":review.before_save}),
-        );
-    }
+
     let capture = restore_capture(ws, cfg, &review);
     let policy = restore_policy(cfg, &capture);
-    match path {
-        Some(scope) => {
-            bay_history::selected_restore(ws, id, scope, Some((&review.changes, policy)))?;
-        }
-        None => bay_history::restore_reviewed(ws, id, &review.changes, policy)?,
-    }
-    restore_result(ws, cfg, &review.changes, path, false)
+    let result = if undo {
+        bay_history::undo_restore(ws, id, policy)
+    } else if let Some(scope) = path {
+        bay_history::selected_restore(ws, id, scope, Some((&review.changes, policy))).map(drop)
+    } else {
+        bay_history::restore_reviewed(ws, id, &review.changes, policy)
+    };
+    // Resolve the exact receipt before a second writer can replace the tip.
+    let receipt = result.map_err(Error::from).and_then(|()| {
+        let plan = &review.changes;
+        let operation = if undo { "Undo" } else { "Restore" };
+        (plan.before_sha256 != plan.after_sha256)
+            .then(|| restored_receipt(ws, cfg, plan, operation))
+            .transpose()
+    });
+    drop(guard);
+    automatic::warn_omission(capture.issue());
+    restore_result(cfg, receipt?, path, undo)
 }
 
 pub(crate) fn extraction_parent(ws: &Path, cfg: &Config, dest: &Path) -> Result<std::fs::File> {
@@ -2414,7 +2427,7 @@ pub(crate) fn stopped_at(
             return extract_command(ws, &cfg, rest, true);
         }
         "ancestry" => return crate::fork::ancestry(ws, rest),
-        "restore" => return restore(ws, &cfg, rest),
+        "restore" => return restore(ws, &cfg, rest, _guard),
         "migrate" => return crate::migration::run(root, ws, &cfg, args),
         "mode" => return crate::migration::mode::run(root, ws, &cfg, args),
         "operator" => return crate::operator::run(root, ws, &cfg, args),
