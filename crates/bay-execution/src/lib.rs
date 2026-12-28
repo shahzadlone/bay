@@ -10,6 +10,7 @@ pub mod audit;
 pub mod deadlines;
 pub mod history;
 mod progress;
+pub mod repair;
 pub mod requirements;
 pub mod resources;
 pub mod status;
@@ -226,6 +227,12 @@ pub enum Action {
     TransferInspect {
         owner: String,
         transfer: Uuid,
+    },
+    TransferRepairPreview {
+        owner: String,
+        transfer: Uuid,
+        #[serde(deserialize_with = "Deserialize::deserialize")]
+        cursor: Option<(std::num::NonZeroU64, String)>,
     },
     TransferLimits {
         owner: String,

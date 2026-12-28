@@ -3271,6 +3271,19 @@ transfer ID and verify the destination before trusting it. Likewise,
 
 For a trusted host UI, launch `bay adapter transfer --resume TRANSFER_ID --key KEY --out DEST ARCHIVE` over private framed stdio. Require `transfer_inspect_v1` and call `Client::inspect_transfer` with the trusted registry owner and transfer UUID. Only the launcher chooses paths; the client cannot supply new paths, resume the copy or run workspace actions on this pipe. The regular `bay adapter` does not offer this capability. A failed observation is not evidence of zero progress or permission to start over.
 
+**Inspect damaged staging from a host client.** Launch
+`bay adapter repair-preview --resume TRANSFER_ID --key KEY --out DEST ARCHIVE`
+with the original `--sha256` if pinned. Require `transfer_repair_preview_v1`.
+Call `Client::preview_repair(owner, transfer, None)` for the first page.
+While `omitted_ranges` is positive, pass `Some(&page)` from the previous
+call. Every page checks the entire map; a stale continuation requires
+a fresh first page. The response gives the missing chunk ranges and byte
+counts, not paths, host free space, plaintext or an approved repair. It
+uses the unpaced, publish-after-repair preview options. Use the host
+CLI to review capacity and choose whether to proceed. This separate
+pipe cannot advance, repair, cancel or publish. Published or retired
+copies return `stale`; inspect their status on the observation pipe.
+
 A framed transfer reply of `lost` can mean the destination was published
 but its directory sync or final verification failed. Keep the journal
 and inspect again. Do not start a second transfer or infer a byte count.

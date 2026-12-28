@@ -2243,6 +2243,133 @@ fn advance_pinned_copy(mode: &str) {
 }
 
 #[test]
+fn transfer_repair_pipe_shows_corrupt_gaps_without_copying_or_disclosing_paths() {
+    use bay_execution::{TRANSFER_INSPECT, repair::FEATURE};
+    use std::os::unix::fs::PermissionsExt;
+    let h = Host::new();
+    let base = h.dir.path();
+    fs::set_permissions(base, fs::Permissions::from_mode(0o700)).unwrap();
+    let owner = h.cli(&["owner"]);
+    let key = base.join("operator-key");
+    let dest = base.join("destination");
+    let archive = base.join("private-source");
+    let key = key.to_str().unwrap();
+    let from = archive.to_str().unwrap();
+    let to = dest.to_str().unwrap();
+    fs::write(h.workspace().join("project/content"), vec![7u8; 2 << 20]).unwrap();
+    h.cli(&["keygen", key]);
+    h.cli(&["export", "--id", "trial", "--key", key, "--out", from]);
+    let start: serde_json::Value = serde_json::from_str(&h.cli(&[
+        "transfer",
+        "--key",
+        key,
+        "--out",
+        to,
+        "--max-chunks",
+        "1",
+        from,
+    ]))
+    .unwrap();
+    let id = start["transfer_id"].as_str().unwrap();
+    let transfer = id.parse().unwrap();
+    let args = ["transfer", "--resume", id, "--key", key, "--out", to, from];
+    let mut read = h.pipe(&args, TRANSFER_INSPECT);
+    let mut launch = args;
+    launch[0] = "repair-preview";
+    let mut observer = h.pipe(&launch, FEATURE);
+    assert_eq!(observer.client.welcome.features, [FEATURE]);
+    let payload = base.join(format!(".bay-transfer-{id}/payload"));
+    let mut damaged = fs::read(&payload).unwrap();
+    let initial = observer
+        .client
+        .preview_repair(&owner, transfer, None)
+        .unwrap();
+    assert_eq!(initial.repair_bytes, 0);
+    damaged[0] ^= 1;
+    fs::write(&payload, &damaged).unwrap();
+    fs::set_permissions(&payload, fs::Permissions::from_mode(0o400)).unwrap();
+    assert!(read.client.inspect_transfer(&owner, transfer).is_err());
+    let action = |who: &str, transfer, cursor| Action::TransferRepairPreview {
+        owner: who.into(),
+        transfer,
+        cursor,
+    };
+    let stale = Some((std::num::NonZeroU64::new(1).unwrap(), initial.repair_id));
+    for (request, input, expected) in [
+        (action(&owner, transfer, stale), &[][..], State::Stale),
+        (action("other", transfer, None), &[], State::Stale),
+        (action(&owner, Uuid::new_v4(), None), &[], State::Stale),
+        (
+            action(&owner, transfer, None),
+            b"extra",
+            State::PolicyDenied,
+        ),
+        (
+            Action::TransferAdvance {
+                owner: owner.clone(),
+                transfer,
+                verified_bytes: 0,
+            },
+            &[],
+            State::PolicyDenied,
+        ),
+    ] {
+        let (reply, out, err) = observer.call(request, input);
+        assert_eq!(reply.state, expected);
+        assert!(out.is_empty() && err.is_empty());
+    }
+    assert_eq!(
+        read.call(action(&owner, transfer, None), &[]).0.state,
+        State::PolicyDenied
+    );
+    assert!(
+        h.connect()
+            .client
+            .preview_repair(&owner, transfer, None)
+            .is_err()
+    );
+    let observed = observer
+        .client
+        .preview_repair(&owner, transfer, None)
+        .unwrap();
+    let cli: serde_json::Value =
+        serde_json::from_str(&h.cli(&[&args[..], &["--repair", "-n"]].concat())).unwrap();
+    assert_eq!(observed.repair_id, cli["repair_id"]);
+    assert_eq!(observed.repair_bytes, 1 << 20);
+    assert_eq!(
+        observed.missing_chunk_ranges,
+        [[1, observed.missing_chunks]]
+    );
+    assert_eq!(observed.missing_bytes, observed.total_bytes);
+    assert!(
+        observer
+            .client
+            .preview_repair(&owner, transfer, Some(&observed))
+            .is_err()
+    );
+    let (_, out, _) = observer.call(action(&owner, transfer, None), &[]);
+    let public = String::from_utf8(out).unwrap();
+    for private in [
+        key,
+        from,
+        to,
+        "available_bytes",
+        "shortfall_bytes",
+        "reserve_bytes",
+    ] {
+        assert!(!public.contains(private));
+    }
+    assert_eq!(fs::read(&payload).unwrap(), damaged);
+    assert!(!dest.exists());
+    fs::set_permissions(&payload, fs::Permissions::from_mode(0o600)).unwrap();
+    h.cli(&[&args[..], &["--cancel"]].concat());
+    assert!(matches!(
+        observer.client.preview_repair(&owner, transfer, None),
+        Err(bay_execution::Error::Transfer(State::Stale))
+    ));
+}
+
+#[test]
 fn transfer_pipe_can_only_observe_one_preselected_copy() {
     use bay_execution::{TRANSFER_INSPECT, TransferPhase};
     use std::os::unix::fs::PermissionsExt;
@@ -2328,6 +2455,13 @@ fn transfer_pipe_can_only_observe_one_preselected_copy() {
     );
     fs::write(&out, "changed").unwrap();
     assert!(pipe.client.inspect_transfer(&owner, transfer).is_err());
+    let mut repair = args;
+    repair[0] = "repair-preview";
+    let mut terminal = h.pipe(&repair, bay_execution::repair::FEATURE);
+    assert!(matches!(
+        terminal.client.preview_repair(&owner, transfer, None),
+        Err(bay_execution::Error::Transfer(State::Stale))
+    ));
     assert_eq!(fs::read(out).unwrap(), b"changed");
     use sha2::{Digest, Sha256};
     let pin = format!("{:x}", Sha256::digest(fs::read(from).unwrap()));

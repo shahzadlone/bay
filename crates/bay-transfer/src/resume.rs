@@ -183,6 +183,60 @@ impl TransferObserver {
     }
 }
 
+/// Separate, read-only repair evidence. No launcher paths or free-space
+/// measurements cross the pipe. The caller can never request a write.
+pub struct RepairObserver(Args);
+
+impl RepairObserver {
+    pub fn bind(args: &[String]) -> Result<Self> {
+        let mut options = TransferObserver::bind(args)?.0;
+        options.inspect = false;
+        options.dry_run = true;
+        options.repair = true;
+        Ok(Self(options))
+    }
+
+    pub fn page(
+        &mut self,
+        root: &Path,
+        id: Uuid,
+        cursor: Option<(NonZeroU64, String)>,
+    ) -> Result<Vec<u8>> {
+        if self.0.resume != Some(id) || id.is_nil() {
+            return Err(Error::RepairChanged);
+        }
+        (self.0.after_chunk, self.0.expect_repair) = cursor.unzip();
+        let key = storage::key(&self.0.key)?;
+        let plan = Plan::new(root, &self.0)?;
+        let stage = Stage::resume(&plan, &key, true)?;
+        if stage.published || stage.cancelled {
+            return Err(Error::RepairChanged);
+        }
+        let Outcome::RepairPreview {
+            transfer_id,
+            repair_id,
+            total_bytes,
+            staged_bytes,
+            repair_bytes,
+            missing_chunks,
+            missing_bytes,
+            missing_chunk_ranges,
+            omitted_ranges,
+            ..
+        } = preview_repair(stage, &plan, &self.0, &key)?
+        else {
+            return Err(Error::RepairChanged);
+        };
+        Ok(serde_json::to_vec(&serde_json::json!({
+            "transfer_id":transfer_id, "repair_id":repair_id,
+            "after_chunk":self.0.after_chunk, "total_bytes":total_bytes,
+            "staged_bytes":staged_bytes, "repair_bytes":repair_bytes,
+            "missing_bytes":missing_bytes, "missing_chunks":missing_chunks,
+            "missing_chunk_ranges":missing_chunk_ranges, "omitted_ranges":omitted_ranges,
+        }))?)
+    }
+}
+
 /// Explicit launcher authority for one already pinned journal. Never offered
 /// by the read-only transfer observer.
 pub struct TransferStep {

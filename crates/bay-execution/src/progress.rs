@@ -207,8 +207,9 @@ where
         Ok(progress)
     }
 
-    fn transfer_reply(&mut self, owner: &str, action: Action) -> Result<Vec<u8>> {
+    pub(super) fn transfer_reply(&mut self, owner: &str, action: Action) -> Result<Vec<u8>> {
         let feature = match action {
+            Action::TransferRepairPreview { .. } => crate::repair::FEATURE,
             Action::TransferInspect { .. } => TRANSFER_INSPECT,
             Action::TransferLimits { .. } => TRANSFER_LIMITS,
             Action::TransferStage { .. } => TRANSFER_STAGE,

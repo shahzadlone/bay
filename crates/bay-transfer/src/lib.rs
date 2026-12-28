@@ -10,7 +10,7 @@ pub use group::{
 mod incremental;
 mod legacy;
 mod resume;
-pub use resume::{TransferAuthority, TransferObserver, TransferStep};
+pub use resume::{RepairObserver, TransferAuthority, TransferObserver, TransferStep};
 mod session;
 pub use session::{open_session, seal_session};
 mod settings;

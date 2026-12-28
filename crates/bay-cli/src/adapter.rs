@@ -38,6 +38,7 @@ fn audit_sample(ws: &Path, cfg: &Config, monotonic_ms: u64) -> Option<api::audit
 pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
     let mut meter = None;
     let mut group_reader = None;
+    let mut repair = None;
     let step;
     let read_only;
     let (observer, advance) = match args {
@@ -94,6 +95,10 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
             group_reader = Some(crate::group::Reader::bind(root, id, revision)?);
             (None, None)
         }
+        [cmd, ..] if cmd == "repair-preview" => {
+            repair = Some(bay_transfer::RepairObserver::bind(args)?);
+            (None, None)
+        }
         [cmd, ..] if cmd == "transfer" => {
             read_only = bay_transfer::TransferObserver::bind(args)?;
             (Some(&read_only), None)
@@ -104,7 +109,7 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
         }
         _ => {
             return Err(crate::Error::Refused(
-                "expected adapter, adapter group UUID --revision N, adapter resources UUID, adapter traffic UUID, adapter terminals UUID, adapter trials UUID, adapter history UUID [--retention|--storage|--savings], adapter wip UUID, adapter requirements UUID, adapter tools UUID, adapter deadlines UUID, adapter audit UUID, adapter status UUID [--git], adapter transfer or adapter advance"
+                "expected adapter, adapter group UUID --revision N, adapter resources UUID, adapter traffic UUID, adapter terminals UUID, adapter trials UUID, adapter history UUID [--retention|--storage|--savings], adapter wip UUID, adapter requirements UUID, adapter tools UUID, adapter deadlines UUID, adapter audit UUID, adapter status UUID [--git], adapter transfer, adapter repair-preview or adapter advance"
                     .into(),
             ));
         }
@@ -134,6 +139,8 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
             ],
             TransferAuthority::Publish => &[api::TRANSFER_INSPECT, api::TRANSFER_PUBLISH],
         }
+    } else if repair.is_some() {
+        &[api::repair::FEATURE]
     } else if observer.is_some() {
         &[api::TRANSFER_INSPECT]
     } else {
@@ -168,6 +175,7 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
         hello.major == 1
             && (advance.is_none() || hello.required.iter().any(|s| s == features[1]))
             && (meter.is_none() || hello.required.iter().any(|s| s == features[0]))
+            && (repair.is_none() || hello.required.iter().any(|s| s == api::repair::FEATURE))
             && (group_reader.is_none() || hello.required.iter().any(|s| s == api::GROUP_READER))
             && hello
                 .required
@@ -508,6 +516,28 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
                                 stale = true;
                                 State::Stale
                             }
+                        }
+                    }
+                }
+                _ => State::PolicyDenied,
+            };
+        } else if let Some(bound) = &mut repair {
+            response.meta.state = match req.action {
+                Action::TransferRepairPreview {
+                    owner: expected,
+                    transfer,
+                    cursor,
+                } if bytes.is_empty() => {
+                    if owner != expected {
+                        State::Stale
+                    } else {
+                        match bound.page(root, transfer, cursor) {
+                            Ok(page) => {
+                                response.out = page;
+                                State::Ready
+                            }
+                            Err(bay_transfer::Error::RepairChanged) => State::Stale,
+                            Err(_) => State::SetupFailed,
                         }
                     }
                 }
@@ -989,6 +1019,7 @@ fn dispatch(root: &Path, action: Action, input: &[u8], response: &mut Response) 
         | Action::Audit { .. }
         | Action::Status { .. }
         | Action::TransferInspect { .. }
+        | Action::TransferRepairPreview { .. }
         | Action::TransferLimits { .. }
         | Action::TransferStage { .. }
         | Action::TransferPublish { .. }
