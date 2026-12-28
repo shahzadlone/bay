@@ -3969,6 +3969,28 @@ current work. Also passed with `--compare-import`. Wrong inventory pin,
 altered point, truncated archive and extra file refused. These drills
 are not independent-device evidence.
 
+**Offline cost sample · Partial.** First extraction, Git 2.56.1 and
+Rust 1.85.1. Run `rust-cost.py --bay "$KIT/bay" --scope-cpu --phases
+varied --samples 3 --sysroot "$(rustc --print sysroot)"` alone in a
+delegated scope. Guard passed. Wall and scope CPU times in milliseconds:
+
+| Phase | Native wall | Draft wall | Native CPU | Draft CPU |
+|---|---:|---:|---:|---:|
+| Launch to shell, once | 2.08 | 40.97 | 2.27 | 32.03 |
+| First edit, once | 63.42 | 55.96 | 52.89 | 56.51 |
+| Warm edits, median | 31.48 | 32.09 | 31.43 | 32.05 |
+| Warm edits, maximum | 32.06 | 32.45 | 31.68 | 32.66 |
+
+Draft Stop after edits took 56.76 ms wall. Full verification medians
+at two, four and eight retained points were 14.70, 15.33 and 15.23 ms.
+Separately `rust-tool-cost.py --bay "$KIT/bay" --samples 3 --mib 1`
+reported one shared object and median manual saves of 5.99 ms for a
+mutable copy versus 3.23 and 3.14 ms for two Drafts sharing one tool
+object. Upgrade,
+rollback, Trial pin, prune and independent reinstall passed. The tiny
+fixture does not measure prompt latency, isolate Git or compiler
+overhead, or establish near-host performance on a real project.
+
 **Still blocked:** independent provenance and trusted distribution,
 independent restore, fresh approved fixture manifest, six guarded
 controls, workload cost comparison, operator identity separation and
