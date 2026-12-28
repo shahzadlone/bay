@@ -3941,6 +3941,23 @@ Undo and a 60×12 exchange receipt. Recovery checked `1 receipt` and
 sealed input selection, Trial and managed repair. No provider or
 independent operator was involved.
 
+**W4 · Private terminal clients · Partial.** Same first extraction on
+Linux, no inference. Pi `f399e8d4…` passed `rust-workspaces.py --pi-only`
+and `rust-herdr.py --pi-first-use` with the pinned binaries. The latter
+dismissed the real welcome screen, recovered editable input after forced
+tab loss, checked cold reentry and both encrypted Stop identities.
+`rust-zellij.py` with `3e7a1c3f…` passed duplicate labels, cancellation,
+focus, detach, rename and restart without connecting to the sibling test socket.
+
+`rust-tmux.py --strip` initially **failed** after window loss. The pane
+contained both correct replies, but the test's pyte client ignored
+`CSI 2S` (scroll two rows). Use the supplemental [test at a15a633](https://github.com/shahzadlone/bay/blob/a15a6330935cbac7ffb49d25f9f9ebaa9c718c1c/scripts/rust-tmux.py)
+with tmux `f4d25f69…`. The normal launcher test and four paired runs at
+122×32 Draft and 72×32 Live passed. Both widths exercised batched
+scrolling. The client and pane independently showed the completed
+pending line and next input exactly once in order, with the active mode
+visible on the client. This changes neither the host nor the daily runner.
+
 **Recovery and rollback · Partial.** [Rehearse an upgrade and rollback](reference/rust.md#rehearse-an-upgrade-and-rollback)
 with historical `2673bf59` solely as the old version and `73996b78`
 as the successor. Four disposable registry owners, no shared writer.
