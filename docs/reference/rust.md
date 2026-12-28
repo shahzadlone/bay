@@ -3239,6 +3239,26 @@ an empty list. Each page rechecks the entire transfer. Keep staging
 unchanged between calls or start over from the first page. A page
 with no entries does not mean all chunks are intact.
 
+**Keep one repair review across pages.** Save `repair_id` from the
+first preview. Add `--expect-repair "$repair_id"` to later previews
+and to the repair itself. For example, with the same key and archive:
+
+```sh
+bay transfer --key "$key" --out "$dest" --resume "$transfer_id" \
+  --sha256 "$pin" --repair -n --expect-repair "$repair_id" --after-chunk 65 "$archive"
+bay transfer --key "$key" --out "$dest" --resume "$transfer_id" \
+  --sha256 "$pin" --repair --expect-repair "$repair_id" "$archive"
+```
+
+The ID covers the whole repair map, even gaps outside the current page.
+It binds the transfer, source, destination, manifest, staged length,
+damaged chunk positions, rate and whether to publish. It describes the
+writes, not the exact contents of already-damaged bytes or available
+space. Bay rechecks capacity separately. A mismatch refuses before
+writing. If interrupted, inspect and preview again: a partially repaired,
+published or cancelled copy need not match. This optional check is not
+authorization, a reservation, or a replacement for the archive pin.
+
 `--inspect` requires an existing transfer ID and no copy limits. Use it between invocations, not while another process holds the transfer lock. It authenticates the manifest and rechecks completed chunks without appending, repairing or publishing. `paused` excludes any incomplete tail from verified bytes. `staged` means all bytes verified but the destination has not been published; resume without `--inspect` to finish. `complete` means the published file verified, not that ownership moved.
 
 After a disconnect, even an inspection can wait for disk writes from the previous process to finish. Bay syncs staging data or the publication directories before acknowledging progress. A sync failure returns no progress report. Keep the original archive and journal and inspect again after resolving the storage problem.

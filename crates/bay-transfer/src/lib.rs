@@ -156,6 +156,8 @@ pub enum Error {
     Space,
     #[error("transfer ID, source generation, destination or private staging does not match")]
     Transfer,
+    #[error("repair review does not match; inspect this transfer and preview repair again")]
+    RepairChanged,
     #[error(
         "Transfer destination published but final verification or durability uncertain. Preserve both files and the journal. Inspect with the same inputs and --resume {0} --inspect."
     )]

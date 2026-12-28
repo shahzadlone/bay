@@ -47,6 +47,9 @@ pub(super) struct Args {
     /// List missing ranges strictly after this chunk in a repair preview.
     #[arg(long, value_name = "N", requires_all = ["resume","repair","dry_run"], conflicts_with_all = ["inspect","cancel","max_chunks","through_chunk","publish_only"])]
     after_chunk: Option<NonZeroU64>,
+    /// Require the complete repair map and options from a prior preview.
+    #[arg(long, value_name = "DIGEST", requires_all = ["resume","repair"], conflicts_with_all = ["begin","inspect","cancel","max_chunks","through_chunk","publish_only"])]
+    expect_repair: Option<String>,
     /// Continue or reverify a completed copy with the same source and destination.
     #[arg(long, value_name = "ID")]
     resume: Option<Uuid>,
@@ -161,6 +164,7 @@ impl TransferObserver {
             begin: None,
             repair: false,
             after_chunk: None,
+            expect_repair: None,
             inspect: true,
             stage_only: false,
             publish_only: false,
@@ -338,6 +342,7 @@ struct Ranges {
     repaired: u64,
     tail: u64,
     first_damaged_chunk: Option<u64>,
+    repair_id: Option<String>,
     gaps: Gaps,
 }
 
@@ -696,6 +701,28 @@ impl Stage {
         let mut repaired = 0;
         let mut tail = 0;
         let mut first_damaged_chunk = None;
+        // Growth and intact chunks are implicit given the authenticated
+        // manifest, staged length and ordered damaged offsets. Never hash
+        // just the displayed page or mutable free-space measurements.
+        let mut review = (args.repair
+            && (args.dry_run || args.expect_repair.is_some())
+            && !matches!(pass, CopyPass::Write { .. }))
+        .then(|| {
+            let mut hash = Sha256::new();
+            hash.update(b"bay.transfer.repair.v1");
+            hash.update(plan.binding);
+            hash.update(present.to_be_bytes());
+            hash.update([u8::from(args.stage_only)]);
+            hash.update(
+                args.bytes_per_second
+                    .map_or(0, NonZeroU64::get)
+                    .to_be_bytes(),
+            );
+            for chunk in &self.chunks {
+                hash.update(chunk);
+            }
+            hash
+        });
         let mut gaps = Gaps {
             after: args.after_chunk.map_or(0, NonZeroU64::get),
             ..Gaps::default()
@@ -713,6 +740,7 @@ impl Stage {
         while verified < end {
             let n = CHUNK.min(plan.size - verified);
             let bytes = &mut buf[..n as usize];
+            let before = repaired;
             if verified + n <= present {
                 match self.check(verified, bytes, &self.chunks[(verified / CHUNK) as usize]) {
                     Ok(()) => reused += n,
@@ -742,7 +770,16 @@ impl Stage {
             } else {
                 break;
             }
+            if repaired != before {
+                if let Some(hash) = &mut review {
+                    hash.update(verified.to_be_bytes());
+                }
+            }
             verified += n;
+        }
+        let repair_id = review.map(|hash| format!("{:x}", hash.finalize()));
+        if repair_id.is_some() && args.expect_repair.is_some() && repair_id != args.expect_repair {
+            return Err(Error::RepairChanged);
         }
         Ok(Ranges {
             end: verified,
@@ -750,6 +787,7 @@ impl Stage {
             repaired,
             tail,
             first_damaged_chunk,
+            repair_id,
             gaps,
         })
     }
@@ -759,11 +797,14 @@ impl Stage {
         let mut buf = vec![0; CHUNK.min(plan.size) as usize];
         // A rewrite can allocate fresh blocks on sparse or shared staging.
         // Do not assume existing logical length pays for damaged bytes.
-        let remaining = if args.repair && present != 0 {
-            growth
-                + self
-                    .ranges(plan, args, present, CopyPass::AdmitRepair, &mut buf)?
-                    .repaired
+        let remaining = if args.repair && (present != 0 || args.expect_repair.is_some()) {
+            let before = self.payload.metadata()?;
+            if before.len() != present {
+                return Err(Error::Transfer);
+            }
+            let admitted = self.ranges(plan, args, present, CopyPass::AdmitRepair, &mut buf)?;
+            self.check_name(&before, plan)?;
+            growth + admitted.repaired
         } else {
             growth
         };
@@ -951,6 +992,7 @@ pub(super) enum Outcome {
     },
     RepairPreview {
         phase: &'static str,
+        repair_id: String,
         would_publish: bool,
         transfer_id: Uuid,
         total_bytes: u64,
@@ -1035,6 +1077,7 @@ fn preview_repair(
     let intact_chunks = ranges.reused.div_ceil(CHUNK);
     Ok(Outcome::RepairPreview {
         phase: "repair_preview",
+        repair_id: ranges.repair_id.ok_or(Error::RepairChanged)?,
         would_publish: !args.stage_only,
         transfer_id: plan.id,
         total_bytes: plan.size,
@@ -1062,6 +1105,9 @@ fn preview_repair(
 
 fn preview_resume(plan: &Plan<'_>, args: &Args, key: &[u8; 32]) -> Result<Outcome> {
     let mut stage = Stage::resume(plan, key, true)?;
+    if args.expect_repair.is_some() && (stage.published || stage.cancelled) {
+        return Err(Error::RepairChanged);
+    }
     // Never route a cancellation preview through retire: an interrupted
     // retirement may still own all its bytes, even after the rename.
     if args.cancel {
@@ -1232,6 +1278,9 @@ fn copy(root: &Path, args: &Args, key: &[u8; 32], plan: Plan<'_>) -> Result<Prog
     } else {
         Stage::begin(root, args, &plan, key)?
     };
+    if args.expect_repair.is_some() && (stage.published || stage.cancelled) {
+        return Err(Error::RepairChanged);
+    }
     if stage.cancelled || (args.cancel && !stage.published) {
         return stage.retire(&plan, args, key);
     }

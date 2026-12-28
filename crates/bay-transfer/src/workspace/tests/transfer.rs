@@ -724,6 +724,110 @@ fn repeated_begin_observes_without_progress_and_refuses_another_target() -> Resu
 }
 
 #[test]
+fn repair_review_rechecks_empty_torn_and_retired_payloads() -> Result<()> {
+    let f = Fixture::new(MIB)?;
+    let paused = f.copy(None, "1")?;
+    let id = paused["transfer_id"].as_str().unwrap();
+    let payload = f.stage(id).join("payload");
+    let file = File::options().write(true).open(&payload)?;
+    let wire = fs::read(&f.source)?;
+    let preview = || f.options(&["--resume", id, "--repair", "-n"]);
+    let stale = |old: &Value, bytes: &[u8]| -> Result<()> {
+        let pin = old["repair_id"].as_str().unwrap();
+        let args = ["--resume", id, "--repair", "--expect-repair", pin];
+        for flags in [&["-n"][..], &[]] {
+            assert!(matches!(
+                f.options(&[&args[..], flags].concat()),
+                Err(Error::RepairChanged)
+            ));
+            let name = if payload.exists() {
+                "payload"
+            } else {
+                "cancelled"
+            };
+            assert_eq!(fs::read(f.stage(id).join(name))?, bytes);
+            assert!(!f.out.exists());
+        }
+        Ok(())
+    };
+    file.set_len(1)?;
+    let intact = preview()?;
+    assert_eq!(intact["reusable_bytes"], 1);
+    let bad = [wire[0] ^ 1];
+    file.write_all_at(&bad, 0)?;
+    stale(&intact, &bad)?;
+    let torn = preview()?;
+    assert_eq!(torn["repair_bytes"], 1);
+    file.set_len(0)?;
+    stale(&torn, &[])?;
+    let empty = preview()?;
+    assert_eq!(empty["invocation_bytes"], wire.len());
+    assert_eq!(
+        f.options(&["--resume", id, "--cancel"])?["phase"],
+        "cancelled"
+    );
+    stale(&empty, &[])?;
+    Ok(())
+}
+
+#[test]
+fn repair_review_binds_damage_outside_the_page_even_when_totals_match() -> Result<()> {
+    let f = Fixture::new(3 * MIB)?;
+    let paused = f.copy(None, "2")?;
+    let id = paused["transfer_id"].as_str().unwrap();
+    let payload = f.stage(id).join("payload");
+    let wire = fs::read(&f.source)?;
+    let file = File::options().write(true).open(&payload)?;
+    file.write_all_at(&[wire[0] ^ 1], 0)?;
+    let args = ["--resume", id, "--repair"];
+    let preview = || f.options(&[&args[..], &["-n"]].concat());
+    let initial = preview()?;
+    let pin = initial["repair_id"].as_str().unwrap();
+    let pinned = [&args[..], &["--expect-repair", pin]].concat();
+    let page = || f.options(&[&pinned[..], &["-n", "--after-chunk", "2"]].concat());
+    assert_eq!(page()?["repair_id"], pin);
+    for flag in ["--stage-only", "--bytes-per-second=1000"] {
+        assert!(matches!(
+            f.options(&[&pinned[..], &[flag]].concat()),
+            Err(Error::RepairChanged)
+        ));
+    }
+    for invalid in [
+        &["--resume", id][..],
+        &["--begin", id, "--repair"],
+        &["--resume", id, "--cancel"],
+        &["--resume", id, "--inspect"],
+        &["--resume", id, "--publish-only"],
+        &["--resume", id, "--through-chunk", "2"],
+    ] {
+        assert!(matches!(
+            f.options(&[invalid, &["--expect-repair", pin]].concat()),
+            Err(Error::Usage(_))
+        ));
+    }
+    file.write_all_at(&wire[..1], 0)?;
+    file.write_all_at(&[wire[MIB] ^ 1], MIB as u64)?;
+    let changed = preview()?;
+    assert_eq!(changed["repair_bytes"], initial["repair_bytes"]);
+    assert_ne!(changed["repair_id"], pin);
+    let before = fs::read(&payload)?;
+    assert!(matches!(page(), Err(Error::RepairChanged)));
+    assert!(matches!(f.options(&pinned), Err(Error::RepairChanged)));
+    assert_eq!(fs::read(&payload)?, before);
+    assert!(!f.out.exists());
+    let current = [
+        &args[..],
+        &["--expect-repair", changed["repair_id"].as_str().unwrap()],
+    ]
+    .concat();
+    assert_eq!(f.options(&current)?["phase"], "complete");
+    assert_eq!(fs::read(&f.out)?, wire);
+    assert!(matches!(f.options(&current), Err(Error::RepairChanged)));
+    assert!(matches!(page(), Err(Error::RepairChanged)));
+    Ok(())
+}
+
+#[test]
 fn explicit_repair_refetches_bad_staging_ranges_but_not_published_bytes() -> Result<()> {
     let f = Fixture::new(3 * MIB)?;
     let paused = f.copy(None, "2")?;
