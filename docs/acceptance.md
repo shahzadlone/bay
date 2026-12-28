@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**W5 · Reviewed manual saves (Partial).** Linux debug `7770f8a0e4fb…`:
+focused Draft and reader tests, `rust-grace.py` and
+`rust-console.py --stop-review` passed. A restarted supervisor rejected
+the old confirmation even when delivered directly with unchanged history.
+On a private 258 MiB tmpfs, a 3 MiB allocation crossed the warning
+threshold; the earlier approval failed, and a fresh approval saved once.
+The 60×12 encrypted Pi expiry review still paged and cancelled. This
+approves the save policy, not the exact bytes of actively edited files.
+
 **W5 · Stop and Save loss details (Partial).** Linux debug `e5294931da8d…`:
 `rust-grace.py` checked three rolling losses in CLI JSON and both
 60-column terminal reviews, including a UUID inside a label. A separate

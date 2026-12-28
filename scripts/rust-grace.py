@@ -235,6 +235,9 @@ def exercise(bay, base):
         run('start', ws.name)
         stale = json.loads(run(*pin, '-n'))['plan_id']
         stop = ['stop', '--id', ws.name]
+        checkpoint = ['checkpoint', '--id', ws.name, '--label', 'named approval']
+        stale_save = json.loads(run(*checkpoint, '--dry-run'))
+        assert stale_save['running'] and stale_save['label'] == 'named approval'
         no_save = json.loads(run(*stop, '-n'))
         assert no_save['checkpoint'] is None
         assert json.loads(run(*stop, '--checkpoint', '-n'))['checkpoint'] is not None
@@ -245,6 +248,16 @@ def exercise(bay, base):
         assert index.read_bytes() == unchanged
         run(*pin, '--confirm', stale, refused=True)
         run(*stop, '--confirm', no_save['plan_id'], refused=True)
+        run(*checkpoint, '--confirm', stale_save['plan_id'], refused=True)
+        # A replacement can also happen after client validation, before delivery.
+        with socket.socket(socket.AF_UNIX) as control:
+            control.settimeout(4)
+            control.connect(str(ws / 'control.sock'))
+            control.sendall(f"reviewed run:{stale_save['plan_id']} checkpoint named approval\n".encode())
+            with control.makefile('rb') as response:
+                refusal = response.readline(4096)
+                assert refusal.startswith(b'err ') and b'run replaced' in refusal, refusal
+        assert index.read_bytes() == unchanged
         empty = json.loads(run(*stop, '-n'))
         terminal(ws, b'\x1d')
         run(*stop, '--confirm', empty['plan_id'], refused=True)
@@ -262,8 +275,13 @@ def exercise(bay, base):
             ui.step(b'p', b'Stop before unpinning')
         finally:
             ui.abort()
+        plan = json.loads(run(*checkpoint, '-n'))
+        assert plan['running']
+        run(*checkpoint, '--confirm', plan['plan_id'])
+        run(*checkpoint, '--confirm', plan['plan_id'], refused=True)
         run('stop', ws.name)
-        assert wait_stopped(ws, 4)[0]['pinned']
+        after = wait_stopped(ws, 4)
+        assert after[0]['label'] == 'named approval' and after[1]['pinned']
         print('Running pin: stale review, contention, expiry, disabled pins and pre-stop retention passed')
 
     def budget_recovery():

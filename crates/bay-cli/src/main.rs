@@ -148,6 +148,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay wip tick --policy UUID | unschedule [--policy UUID | --if-match SHA256]   no timer installed
   bay wip unschedule --account SLOT UUID... {-n | --confirm PLAN}  disable selected upload schedules
   bay checkpoint [--notify] [--save-anyway] [--label TEXT]   save a recovery point
+  bay checkpoint [--label TEXT] (-n | --dry-run | --confirm PLAN)   review count losses before saving
   bay checkpoint create --scope workspace|host|paired [--quiesced] [--files-only] [--name TEXT] [-n | --confirm PLAN]
   bay checkpoint create --include-session --key KEY [--scope workspace|paired] [--quiesced] [--sealed REVISION] [-n | --confirm PLAN]
   bay checkpoint browse ID [--host] [--text FILE]   list saved paths or show escaped text
@@ -1049,6 +1050,12 @@ fn selected_action(
             runtime::budget::command(&ws, &cfg, &rest[1], &rest[2..])
         }
         "checkpoint"
+            if matches!(rest,[first,..] if matches!(first.as_str(),"-n"|"--dry-run"|"--confirm"))
+                || matches!(rest,[label,_,_,..] if label=="--label") =>
+        {
+            actions::manual_command(root, &ws, &cfg, &args)
+        }
+        "checkpoint"
             if rest.is_empty()
                 || matches!(
                     rest.first().map(String::as_str),
@@ -1061,7 +1068,9 @@ fn selected_action(
             }
             let rest = &args[1..];
             require!(
-                rest.is_empty() || matches!(rest,[label,_] if label=="--label"),
+                rest.is_empty()
+                    || matches!(rest,[label,value] if label=="--label"
+                    && !matches!(value.as_str(), "-n" | "--dry-run" | "--confirm")),
                 "checkpoint [--save-anyway] [--label TEXT]"
             );
             actions::manual_save(root, &ws, &cfg, &args, approved, None)

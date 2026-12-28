@@ -5788,6 +5788,47 @@ fn held_history_refuses_reviewed_mutations_before_cleanup() {
 }
 
 #[test]
+fn manual_checkpoint_preview_is_read_only_and_authorizes_only_the_selected_loss() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let named = ["checkpoint", "--label", "before refactor"];
+    let index = ws.join("history/index");
+    let before = fs::read(&index).unwrap();
+    let named_review = f.json(&[&named[..], &["--dry-run"]].concat());
+    let approval = named_review["plan_id"].as_str().unwrap();
+    assert_eq!(named_review["running"], false);
+    assert_eq!(
+        named_review["checkpoint"]["expiring"],
+        serde_json::json!([])
+    );
+    f.bad(&["checkpoint", "--confirm", approval]);
+    f.bad(&["checkpoint", "--label", "other", "--confirm", approval]);
+    f.bad(&["checkpoint", "--label", "-n"]);
+    f.bad(&["checkpoint", "--save-anyway", "--label", "--dry-run"]);
+    for flag in ["-n", "--dry-run"] {
+        let literal = f.json(&["checkpoint", "--label", "--label", flag]);
+        assert_eq!(literal["label"], "--label");
+    }
+    f.bad(&["checkpoint", "--dry-run", "--confirm", approval]);
+    f.bad(&["checkpoint", "--save-anyway", "-n"]);
+    let marker = ws.join("history/capture");
+    fs::write(&marker, "1").unwrap();
+    f.bad(&["checkpoint", "-n"]);
+    assert_eq!(read(&marker), "1");
+    fs::remove_file(marker).unwrap();
+    assert_eq!(fs::read(&index).unwrap(), before);
+    let execute = [&named[..], &["--confirm", approval]].concat();
+    let point = f.ok(&execute);
+    f.bad(&execute);
+    let saved = f.json(&["checkpoint", "list"]);
+    assert_eq!(saved[0]["label"], "before refactor");
+    assert_eq!(saved[0]["id"], point);
+    let plan = f.json(&["checkpoint", "-n"]);
+    f.ok(&["checkpoint", "--confirm", plan["plan_id"].as_str().unwrap()]);
+    assert_eq!(f.json(&["checkpoint", "list"]).as_array().unwrap().len(), 3);
+}
+
+#[test]
 fn manual_checkpoint_cannot_settle_a_held_timeline() {
     let f = Fixture::new();
     let ws = f.enroll();

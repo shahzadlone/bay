@@ -1482,6 +1482,16 @@ usage` before doing anything else; do not repeat the confirmation.
 
 In stopped History press **L** to enter a checkpoint limit or `unlimited`. Enter previews; Space pages through every loss. Only uppercase **Y** on the final page applies the limit. Review the checkpoint ID, cause, label, coverage and encrypted session warning. The CLI exposes the same details in `usage.expiring_details`, keyed by each ID in `usage.expiring` (oldest rolling admission first). Neither the active project nor Undo receipts are deleted to meet this limit. Raising it later cannot bring an expired checkpoint back.
 
+**Review a manual save without stopping.** `bay checkpoint -n` or
+`bay checkpoint --label "before refactor" --dry-run` previews the same
+retention losses and storage warnings as Stop. This reads private labels.
+Repeat with `--confirm PLAN` instead of the preview flag to accept that
+warning and save. Omit `--notify` and `--save-anyway` in this flow.
+The label, approved settings, retention queue, low-space warning and
+active host run must still match. It saves files as they are at confirmation,
+not preview time. Use `bay checkpoint create` when you need to approve
+specific file contents instead. Plain `bay checkpoint` still saves directly.
+
 For `bay checkpoint` and `bay checkpoint --label TEXT`, below 256 MiB free or 256 available inodes Bay asks **Save anyway?** (default No). Without a terminal use `bay checkpoint --save-anyway --label TEXT` only after reviewing available space. This accepts the warning, not a storage guarantee. Bay rechecks each history write against a 1 MiB reserve and requires at least four available inodes where reported. If a save fails, free space locally and retry. These warnings concern the host history store, not free space inside a guest.
 
 The answer applies to the reviewed settings and retention queue. If another client saves a point or changes the budget while you decide, inspect History and try again. This is a save of the current files, not a freeze at prompt time. For a stopped, content-bound review use `bay checkpoint create --scope workspace -n`.

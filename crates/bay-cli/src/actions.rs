@@ -1096,6 +1096,19 @@ pub(crate) struct SaveImpact {
     pub space: bay_history::Capacity,
 }
 
+impl SaveImpact {
+    pub(crate) fn details(&self, ws: &Path) -> Result<serde_json::Value> {
+        let details = self.next.expiring_details(ws)?;
+        Ok(serde_json::json!({
+            "history_id":self.next.history_id, "expiring":self.next.expiring,
+            "expiring_details":details, "expiring_sessions":self.next.expiring_sessions,
+            "byte_budget":self.next.byte_budget, "additional_expiry_possible":self.next.byte_budget.is_some(),
+            "low_space":self.space.low(), "available_bytes":self.space.available_bytes,
+            "available_inodes":self.space.available_inodes,
+        }))
+    }
+}
+
 pub(crate) fn save_review(
     ws: &Path,
     cfg: &Config,
@@ -1168,6 +1181,71 @@ pub(crate) fn save_error(error: Error) -> Error {
     }
 }
 
+pub(crate) fn manual_review(
+    root: &Path,
+    ws: &Path,
+    cfg: &Config,
+    op: &str,
+    active: bool,
+) -> Result<(String, Option<SaveImpact>)> {
+    let guard = if active {
+        None
+    } else {
+        Some(runtime::inspect_stopped(ws)?)
+    };
+    runtime::require_custody(ws)?;
+    require!(
+        config::load(root, ws)? == *cfg,
+        "Workspace changed; review again"
+    );
+    if cfg.workspace.exchange {
+        bay_reconcile::ensure_ready(ws)?;
+    }
+    let epoch = active
+        .then(|| runtime::history_epoch(ws, cfg))
+        .transpose()?;
+    let (hash, impact) = save_review(ws, cfg, op)?;
+    drop(guard);
+    let hash = match epoch {
+        Some(run) => review_id(cfg, "running-manual-save", (run, hash))?,
+        None => hash,
+    };
+    Ok((hash, impact))
+}
+
+pub(crate) fn manual_command(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
+    let (label, options) = match &args[1..] {
+        [flag, label, rest @ ..] if flag == "--label" => (Some(label), rest),
+        rest => (None, rest),
+    };
+    let approval = match options {
+        [flag] if matches!(flag.as_str(), "--dry-run" | "-n") => None,
+        [flag, id] if flag == "--confirm" && bay_core::valid_digest(id) => Some(id),
+        _ => {
+            return Err(Error::Refused(
+                "checkpoint [--label TEXT] (--dry-run | --confirm PLAN)".into(),
+            ));
+        }
+    };
+    let action = label.map_or_else(
+        || "checkpoint".to_owned(),
+        |value| format!("checkpoint {value}"),
+    );
+    let active = matches!(runtime::state(ws).as_str(), "running" | "detached");
+    let (hash, impact) = manual_review(root, ws, cfg, &action, active)?;
+    if let Some(id) = approval {
+        require!(*id == hash, "Checkpoint review changed; preview again");
+        return manual_save(root, ws, cfg, &args[..args.len() - 2], false, Some(&hash));
+    }
+    let checkpoint = impact
+        .ok_or_else(|| Error::Refused("missing save impact".into()))?
+        .details(ws)?;
+    output(&serde_json::json!({
+        "workspace":cfg.id, "action":"checkpoint", "label":label, "plan_id":hash,
+        "running":active, "checkpoint":checkpoint,
+    }))
+}
+
 pub(crate) fn manual_save(
     root: &Path,
     ws: &Path,
@@ -1218,7 +1296,8 @@ pub(crate) fn manual_save(
         &direct
     };
     if active {
-        runtime::client(ws, cfg, &format!("reviewed {hash} {action}"))?;
+        let scope = if review.is_some() { "run:" } else { "" };
+        runtime::client(ws, cfg, &format!("reviewed {scope}{hash} {action}"))?;
     } else {
         let recheck = guard.is_none() || review.is_some();
         let guard = match guard {
@@ -1686,15 +1765,7 @@ fn history_listing(ws: &Path, flags: &[String], running: bool) -> Result<History
 /// Never hold a history read lock across a supervisor call or stdout.
 /// A Stop or replacement during the read discards the entire snapshot.
 pub(crate) fn running_list(ws: &Path, cfg: &Config, flags: &[String]) -> Result<()> {
-    let epoch = || {
-        runtime::require_custody(ws)?;
-        match runtime::terminals(ws, cfg).occupancy {
-            bay_execution::terminals::Occupancy::Observed { run_epoch, .. } => Ok(run_epoch),
-            _ => Err(Error::Refused(
-                "History unavailable; check Bay status".into(),
-            )),
-        }
-    };
+    let epoch = || runtime::history_epoch(ws, cfg);
     let run = epoch()?;
     let listing = history_listing(ws, flags, true)?;
     require!(epoch()? == run, "Bay restarted; reload History");

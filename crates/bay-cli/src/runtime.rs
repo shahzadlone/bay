@@ -126,6 +126,16 @@ pub(crate) fn terminals(ws: &Path, cfg: &Config) -> Observation {
         .unwrap_or_else(|| observation(cfg, Occupancy::Unavailable {}))
 }
 
+pub(crate) fn history_epoch(ws: &Path, cfg: &Config) -> Result<Uuid> {
+    require_custody(ws)?;
+    match terminals(ws, cfg).occupancy {
+        Occupancy::Observed { run_epoch, .. } => Ok(run_epoch),
+        _ => Err(Error::Refused(
+            "History unavailable; check Bay status".into(),
+        )),
+    }
+}
+
 pub(crate) struct Locks {
     workspace: File,
     _original: Option<File>,
@@ -1350,7 +1360,23 @@ impl Run<'_> {
             } else {
                 hash
             };
-            crate::actions::check_save(self.ws, &self.cfg, action, hash)?;
+            if let Some(review) = hash.strip_prefix("run:") {
+                require!(
+                    action == "checkpoint" || action.starts_with("checkpoint "),
+                    "expected manual checkpoint"
+                );
+                let (current, _) = crate::actions::save_review(self.ws, &self.cfg, action)?;
+                require!(
+                    crate::actions::review_id(
+                        &self.cfg,
+                        "running-manual-save",
+                        (self.scope.epoch, current)
+                    )? == review,
+                    "Checkpoint history or settings changed, or run replaced; review again"
+                );
+            } else {
+                crate::actions::check_save(self.ws, &self.cfg, action, hash)?;
+            }
             if action == "checkpoint" {
                 "checkpoint "
             } else {
