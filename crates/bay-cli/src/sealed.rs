@@ -204,10 +204,32 @@ pub(crate) fn local_inputs(
         .collect())
 }
 
-fn point_status(root: &Path, ws: &Path, id: Uuid, point: &str) -> Result<()> {
-    let saved = bay_history::retained_point(ws, point)?;
-    let status = local_inputs(root, ws, id, &saved)?;
-    actions::output(&json!({"point":saved.id,"references":status}))
+fn inspect(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
+    // The supervisor can own the workspace. Only the registry protects
+    // these host inventories; never retain it across a blocked output pipe.
+    let guard = store::DirectoryLock::Shared.acquire(root)?;
+    let id = config::load(root, ws)?.id;
+    match args {
+        [verb] if verb == "list" => {
+            let rows = policy_records(root, id)?;
+            drop(guard);
+            actions::output(&rows)
+        }
+        [verb, flags @ ..] if verb == "audit" => {
+            let view = audit::inspect(root, id, flags)?;
+            drop(guard);
+            actions::output(&view)
+        }
+        [verb, flag, point] if verb == "status" && flag == "--point" => {
+            let saved = bay_history::retained_point(ws, point)?;
+            let status = local_inputs(root, ws, id, &saved)?;
+            drop(guard);
+            actions::output(&json!({"point":saved.id,"references":status}))
+        }
+        _ => Err(Error::Refused(
+            "expected sealed list, audit or status --point ID".into(),
+        )),
+    }
 }
 
 // The ciphertext stays byte-identical on withdrawal. Commit separately
@@ -424,9 +446,11 @@ pub(crate) fn run(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
     if matches!(args.get(1).map(String::as_str), Some("verify" | "validate")) {
         return verify::run(root, ws, &args[1..]);
     }
-    if args.len() == 4 && args[1] == "status" && args[2] == "--point" {
-        let _registry = store::DirectoryLock::Shared.acquire(root)?;
-        return point_status(root, ws, config::load(root, ws)?.id, &args[3]);
+    if matches!(
+        args.get(1).map(String::as_str),
+        Some("list" | "audit" | "status")
+    ) {
+        return inspect(root, ws, &args[1..]);
     }
     let _workspace = store::lock(ws)?;
     let cfg = config::load(root, ws)?;
@@ -439,16 +463,12 @@ pub(crate) fn run(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
             })?;
             capture(root, ws, &cfg, opts)
         }
-        other => {
+        Some("withdraw") => {
             let _registry = store::lock(root)?;
-            match other{
-                Some("list") if args.len() == 2 => actions::output(&policy_records(root, cfg.id)?),
-                Some("audit") => audit::inspect(root, cfg.id, &args[2..]),
-                Some("withdraw") => export::withdraw(root, &cfg, &args[1..]),
-                _ => Err(Error::Refused(
-                    "expected sealed capture, list, status --point ID, audit, verify, validate, export or withdraw".into(),
-                )),
-            }
+            export::withdraw(root, &cfg, &args[1..])
         }
+        _ => Err(Error::Refused(
+            "expected sealed capture, list, status --point ID, audit, verify, validate, export or withdraw".into(),
+        )),
     }
 }

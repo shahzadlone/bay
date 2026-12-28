@@ -194,6 +194,7 @@ fn audit_intent_is_required_before_input_access_and_never_implies_success() {
     assert!(lab.list().is_empty());
     let report = lab.inventory();
     assert_eq!(report["unknown_absent"][0], events[0]["revision"]);
+    assert_eq!(report["unknown_attempts"], 1);
     assert_eq!(report["completed_missing"], serde_json::json!([]));
 }
 
@@ -369,6 +370,25 @@ fn native_age_inventory_detects_missing_publication_without_replaying_unknowns()
     );
     let report = lab.inventory();
     assert_eq!(report["completed_retained"], 1);
+    assert_eq!(report["unknown_attempts"], 0);
+    {
+        use rustix::fs::{FlockOperation, flock};
+        let ws = File::open(lab.root.join("workspaces").join(&lab.id)).unwrap();
+        flock(&ws, FlockOperation::NonBlockingLockExclusive).unwrap();
+        let registry = File::open(&lab.root).unwrap();
+        flock(&registry, FlockOperation::NonBlockingLockShared).unwrap();
+        assert_eq!(lab.inventory(), report);
+        assert_eq!(lab.audit(), original);
+        assert_eq!(lab.list()[0]["revision"], revision);
+        assert_eq!(status()["references"][0]["ciphertext"], "present");
+        assert!(!lab.capture(&lab.input, None).status.success());
+        flock(&registry, FlockOperation::NonBlockingLockExclusive).unwrap();
+        assert!(
+            !lab.run(&["sealed", "audit", "--id", &lab.id])
+                .status
+                .success()
+        );
+    }
     let dir = lab.root.join("sealed").join(&lab.id);
     let withheld = lab.dir.path().join("withheld");
     fs::rename(&dir, &withheld).unwrap();

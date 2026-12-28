@@ -64,6 +64,9 @@ pub(super) fn sealed(root: &Path, row: &Value) -> Result<String> {
         report.unknown_absent.len(),
         report.unattributed.len()
     );
+    if report.unknown_attempts != 0 {
+        writeln!(out,"Unknown outcomes (all operations): {}\nCheck before retrying: bay sealed audit --unknown --id {id}",report.unknown_attempts).unwrap();
+    }
     if !report.completed_missing.is_empty() {
         out.push_str(
             "Missing ciphertext blocks coverage review. Recover the original host records.\n",

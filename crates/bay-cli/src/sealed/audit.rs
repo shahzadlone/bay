@@ -148,6 +148,7 @@ pub(crate) struct Inventory {
     pub unknown_absent: Vec<Uuid>,
     pub unattributed: Vec<Uuid>,
     pub pending_withdrawals: Vec<Uuid>,
+    pub unknown_attempts: usize,
 }
 
 pub(crate) fn custody(root: &Path, id: Uuid) -> Result<Inventory> {
@@ -165,6 +166,9 @@ pub(super) fn reconcile(root: &Path, id: Uuid, rows: &mut [super::Revision]) -> 
     let mut captures = std::collections::BTreeMap::new();
     let mut blocked = std::collections::HashSet::new();
     for event in list(root, id)? {
+        if event.outcome == Outcome::Unknown {
+            report.unknown_attempts += 1;
+        }
         if withdrawal(&event) {
             blocked.insert(event.revision);
         } else if event.operation == Operation::Capture && event.outcome != Outcome::Denied {
@@ -219,15 +223,22 @@ fn validation_budget(revision: Uuid, events: &[Decision]) -> Budget {
     }
 }
 
-pub(super) fn inspect(root: &Path, id: Uuid, args: &[String]) -> Result<()> {
-    use crate::actions::output;
+#[derive(Serialize)]
+#[serde(untagged)]
+pub(super) enum View {
+    Events(Vec<Decision>),
+    Inventory(Inventory),
+    Budget(Budget),
+}
+
+pub(super) fn inspect(root: &Path, id: Uuid, args: &[String]) -> Result<View> {
     match args {
-        [] => output(&list(root, id)?),
-        [flag] if flag == "--inventory" => output(&custody(root, id)?),
+        [] => Ok(View::Events(list(root, id)?)),
+        [flag] if flag == "--inventory" => Ok(View::Inventory(custody(root, id)?)),
         [flag] if flag == "--unknown" => {
             let mut events = list(root, id)?;
             events.retain(|event| event.outcome == Outcome::Unknown);
-            output(&events)
+            Ok(View::Events(events))
         }
         [flag, value] if flag == "--budget" => {
             let revision = Uuid::try_parse(value)
@@ -239,7 +250,7 @@ pub(super) fn inspect(root: &Path, id: Uuid, args: &[String]) -> Result<()> {
                 "expected a retained local sealed revision"
             );
             let events = attempts(root, id, revision, Operation::Validate)?;
-            output(&validation_budget(revision, &events))
+            Ok(View::Budget(validation_budget(revision, &events)))
         }
         _ => Err(Error::Refused(
             "sealed audit [--unknown | --inventory | --budget REVISION]".into(),

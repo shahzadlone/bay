@@ -4205,6 +4205,14 @@ This is a stopped, host-only operation. No guest route, network request, persist
 
 **Before spending an attempt**, check `review.validation_budget` in the validation preview. `remaining` includes the attempt being reviewed. Use `bay sealed audit --budget REVISION --id api` to check the same counts without a record or key, even after exhaustion. `unknown` attempts count against the limit; denied requests do not. `bay sealed audit --unknown --id api` lists incomplete decisions for all sealed operations. Neither command retries anything.
 
+You can run `sealed list`, `sealed status --point ID` and `sealed audit`
+while the Bay is running. These inspect local host records, not a live
+guest filesystem. A busy registry writer can prevent inspection. The
+**Sealed inputs** view in `bay -i` and `sealed audit --inventory` count
+unknown attempts across all operations (`unknown_attempts`), including
+unfinished captures. One revision can have several attempts. A retained
+file does not prove an interrupted export or validation succeeded.
+
 For an independently recoverable copy, add `--portable` to **both** capture commands. Then approve the exact revision and a new file in a private folder outside Bay and its projects:
 
 ```sh

@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**W3/W4 · Active sealed inventory (Partial).** Linux debug
+`d4d52549173d…`: 12 sealed tests with native age enabled and five access
+tests. In a running Process Bay, two synthetic interrupted export records
+appeared as two unknown outcomes in the console without slot names,
+revision IDs or contents. With stdout blocked on each of List, point
+Status and four Audit views, a second process acquired registry,
+workspace and history writer locks. No release or retry was attempted.
+
 **W7 · Batch history contention (Partial).** Linux debug `daea49c07b36…`:
 23 Rust cases, PTY retries and disposable CLI batches. Held readers
 and writers refused cold launches. When contention began during Exec,
