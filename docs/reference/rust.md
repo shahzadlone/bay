@@ -452,6 +452,20 @@ native continuation. Both operators retain their input copies. Record
 the two hosts and accounts independently: success on one host is only
 a rehearsal, not proof of an independent restore.
 
+**Include staged tools in the rehearsal.** With a development binary
+supporting `bay tool verify --id`, add `--with-tools` to **both**
+commands. Use fresh media. Transfer `toolkit/` alongside `draft.bay`
+and `inventory.json`, preserving private permissions. The toolkit is
+**not encrypted**. It contains a recipe and a copy of `/usr/bin/true`
+as a synthetic Pi executable, not an agent, account or conversation.
+The independently transmitted inventory pin covers both the recipe pin
+and the source executable digest. The receiver verifies the complete
+bundle before import, checks that the new fork has no staged tools,
+reinstalls the exact bytes and rehashes the installation. It checks
+that startup remains a stopped offline shell without grants. This does
+not qualify executing a real agent on a different machine. Omit the
+flag on both ends for the original archive-only drill.
+
 ### What does Process cost?
 
 For a small, repeatable comparison, run this on the extracted host. `--sysroot` explicitly selects a trusted GNU/Linux x86-64 compiler. The script copies compiler files into a disposable private home, not the developer's account settings. Without it, the Rust measurement requires a working `/usr/bin/rustc`.

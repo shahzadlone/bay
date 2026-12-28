@@ -6,6 +6,16 @@
 
 ## Development checks outside the frozen kit
 
+**R1 · Cold handoff with a tool bundle (Partial).** Linux debug
+`e0260c2db6dc…`: ran [Prepare and Receive](reference/rust.md#rehearse-a-handoff-to-a-second-operator)
+with and without `--with-tools`. Copied the archive, inventory, toolkit
+and separate keys into new private directories; removed the temporary
+source copies. Wrong mode, linked toolkit, extra files, missing and
+changed manifest or executable failed. Restoring the original copies
+passed the installation hash, Git, home, history, grant isolation and
+fresh Pi conversation checks. Disposable registries removed. Single host
+only; repeat with independent operators and storage before qualification.
+
 **W3 · Saved route preflight (Partial).** Linux debug `e0260c2db6dc…`:
 five focused tests, Clippy and Dylint passed. `policy required --check`
 was silent on success; an eligible first operation could not mask a

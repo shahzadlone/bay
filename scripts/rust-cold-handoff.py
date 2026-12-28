@@ -27,7 +27,7 @@ def approve(host, *args):
     return host.run(*args, '--confirm', review['plan_id'])
 
 
-def prepare(host, media, keys):
+def prepare(host, media, keys, with_tools):
     project = host.home / 'checkout'
     project.mkdir()
     subprocess.run(['/bin/sh', '-ec', '''git init -q -b main --template=
@@ -75,15 +75,47 @@ def prepare(host, media, keys):
     require(len({beginning, saved, roots['project']}) == 3, 'indistinguishable project states')
     host.run('keygen', keys / 'archive.key')
     archive = host.backup(source, keys / 'archive.key', media / 'draft.bay')
-    return dict(schema=1, host=digest(host.binary), archive=archive, owner=host.owner, source=source,
+    data = dict(schema=1, host=digest(host.binary), archive=archive, owner=host.owner, source=source,
                 roots=roots, beginning=beginning, saved=saved, points=fingerprint(points), point=point,
                 journal=transcript, session=sid, note=note_sha)
+    if with_tools:
+        args = ['recipe', '--id', source, '--bundle', media / 'toolkit']
+        review = json.loads(host.run(*args, '-n'))
+        pins = review['review']['recipe']['tools']
+        require(pins == {'pi': digest(Path('/usr/bin/true'))}, 'unexpected source recipe')
+        host.run(*args, '--confirm', review['plan_id'])
+        data.update(schema=2, tools=pins, manifest=review['review']['manifest_sha256'])
+    return data
 
 
-def receive(host, media, keys, data):
+def reinstall(host, bundle, data, target):
+    # The archive alone must not activate a tool. Check the reviewed recipe
+    # and the installed object separately, without ever launching the tool.
+    check = ['tool', 'verify', '--id', target]
+    before = json.loads(host.run(*check))
+    require(before['complete'] and not before['staged'], 'fork inherited staged executables')
+    pin = data['manifest']
+    approve(host, 'recipe', '--id', target, '--install', bundle / 'tools.toml',
+            '--artifacts', bundle, '--manifest-sha256', pin)
+    installed = json.loads(host.run(*check))
+    require(installed['workspace'] == target and installed['complete'] and installed['staged'] == {
+        'pi': dict(kind='shared', state='verified', sha256=data['tools']['pi'])
+    }, 'installed executable differs from source')
+    plan = json.loads(host.run('plan', target))
+    require(plan['entry_kind'] == 'shell' and plan['network'] == 'off' and plan['phase'] == 'stopped'
+            and not json.loads(host.run('policy', 'list', '--id', target)), 'tool install changed access')
+
+
+def receive(host, media, keys, data, with_tools):
     archive = media / 'draft.bay'
     outer, inner = keys / 'archive.key', keys / 'session.key'
-    require(data['schema'] == 1 and data['host'] == digest(host.binary), 'wrong version or executable')
+    require(data['schema'] == (2 if with_tools else 1) and data['host'] == digest(host.binary),
+            'wrong version or executable')
+    if with_tools:
+        report = json.loads(host.run('tool', 'verify', '--bundle', media / 'toolkit',
+                                     '--sha256', data['manifest']))
+        require(report['tools'] == data['tools'] and set(data['tools']) == {'pi'}
+                and report['verified_artifacts'] == 1, 'unexpected bundle inventory')
     require(host.owner != data['owner'] and digest(archive) == data['archive'], 'owner or archive mismatch')
     fork = ['fork', 'recovered', '--sha256', data['archive'], '--key']
     host.run(*fork, inner, archive, '-n', refused='archive authentication failed')
@@ -99,6 +131,8 @@ def receive(host, media, keys, data):
             and plan['mode'] == 'copy' and plan['entry_kind'] == 'shell' and plan['binding'] is None
             and json.loads(host.run('policy', 'list', '--id', target)) == [], 'inherited launch or access')
     host.run('apply', '--id', target, '-n', refused='no approved exchange')
+    if with_tools:
+        reinstall(host, media / 'toolkit', data, target)
     for name in ('project', 'home'):
         require(tree(ws / name) == data['roots'][name], f'fork {name} differs')
     ancestry = json.loads(host.run('ancestry', '--id', target))
@@ -137,6 +171,8 @@ def main():
     parser.add_argument('--media', type=Path, required=True)
     parser.add_argument('--keys', type=Path, required=True)
     parser.add_argument('--manifest-sha256')
+    parser.add_argument('--with-tools', action='store_true',
+                        help='also transfer and reinstall the unencrypted synthetic Pi tool bundle')
     args = parser.parse_args()
     require(os.getuid() != 0, 'use an ordinary account')
     os.umask(0o077)
@@ -155,7 +191,13 @@ def main():
     manifest = media / 'inventory.json'
     if not preparing:
         for directory, names in ((media, {'draft.bay', 'inventory.json'}), (keys, {'archive.key', 'session.key'})):
-            require({f.name for f in directory.iterdir()} == names, 'unexpected handoff inventory')
+            expected = names
+            if args.with_tools and directory == media:
+                expected = names | {'toolkit'}
+                meta = (media / 'toolkit').lstat()
+                require(stat.S_ISDIR(meta.st_mode) and meta.st_uid == os.getuid()
+                        and meta.st_mode & 0o077 == 0, 'expected private toolkit directory')
+            require({f.name for f in directory.iterdir()} == expected, 'unexpected handoff inventory')
             for name in names:
                 meta = (directory / name).lstat()
                 require(stat.S_ISREG(meta.st_mode) and meta.st_uid == os.getuid() and meta.st_nlink == 1
@@ -166,9 +208,9 @@ def main():
     with tempfile.TemporaryDirectory(dir='/tmp', prefix='bay-cold-') as folder:
         host = Host(Path(folder), binary, args.operation)
         if preparing:
-            data = prepare(host, media, keys)
+            data = prepare(host, media, keys, args.with_tools)
         else:
-            receive(host, media, keys, json.loads(raw))
+            receive(host, media, keys, json.loads(raw), args.with_tools)
     require(digest(binary) == args.bay_sha256, 'executable changed')
     if preparing:
         with manifest.open('x') as out:
@@ -176,6 +218,8 @@ def main():
         print('manifest_sha256:', digest(manifest))
     else:
         print('Verified dirty Git, home, history, pin, isolated fork and synthetic Pi conversation. Temporary registry removed.')
+        if args.with_tools:
+            print('Reinstalled and verified the pinned synthetic Pi tool offline. No executable launched from media.')
 
 
 if __name__ == '__main__':
