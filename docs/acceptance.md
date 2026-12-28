@@ -6,6 +6,13 @@
 
 ## Development checks outside the frozen kit
 
+**D4 · First key after attach (Partial).** `rust-entry-exit.py` checked
+raw input at the writer and Watch banners and exact terminal restoration
+after immediate Watch detach. On a separate private PTY, sending Escape
+at the Watch banner, waiting 20 ms before the next key and splitting
+that key across another 15 ms detached for all three extended Ctrl-]
+encodings. No scheduling guarantee under host pressure.
+
 **D4 · Warm terminal input modes (Partial).** Linux debug `04f9fcdbbba9…`.
 `rust-entry-exit.py` observed focus reporting and xterm modified keys
 level 2 on reattachment after extended detach. Terminal tests covered

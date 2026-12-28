@@ -431,15 +431,20 @@ pub(crate) fn attach(
         "attachment requires a terminal"
     );
     stream.set_write_timeout(Some(Duration::from_secs(2)))?;
-    let mut title = if watch {
-        eprintln!("Bay · watching · input disabled · Ctrl-] to leave");
-        title::Title::viewer(&label)
-    } else {
-        eprintln!("Bay · attached · Ctrl-] to detach");
-        title::Title::new(label)
-    };
+    // Clients can send the first control key as soon as the banner is
+    // visible. Canonical input would echo or consume it before attachment.
     tty::enable_raw_mode()?;
     let _raw = Raw;
+    let (mut title, banner) = if watch {
+        (
+            title::Title::viewer(&label),
+            "watching · input disabled · Ctrl-] to leave",
+        )
+    } else {
+        (title::Title::new(label), "attached · Ctrl-] to detach")
+    };
+    let cr = if io::stderr().is_terminal() { "\r" } else { "" };
+    writeln!(io::stderr().lock(), "Bay · {banner}{cr}")?;
     let mut last = (0, 0);
     let mut buf = [0; 8192];
     let input = io::stdin().lock();
@@ -469,7 +474,10 @@ pub(crate) fn attach(
         };
         let (tty_ready, socket_ready) = ready(keyboard, stream.as_raw_fd(), timeout)?;
         if socket_ready {
-            let n = read_output(&mut stream, &mut buf)?;
+            let n = match read_output(&mut stream, &mut buf) {
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                result => result?,
+            };
             if n == 0 {
                 return Ok(true);
             }
@@ -480,7 +488,10 @@ pub(crate) fn attach(
             // A display flush may have crossed the deadline while the
             // remaining keyboard bytes were already waiting in the PTY.
             let added = if tty_ready || ready(keyboard, -1, 0)?.0 {
-                rustix::io::read(&input, &mut buf[pending.len..])?
+                match rustix::io::read(&input, &mut buf[pending.len..]) {
+                    Err(rustix::io::Errno::INTR) => continue,
+                    result => result?,
+                }
             } else {
                 0
             };

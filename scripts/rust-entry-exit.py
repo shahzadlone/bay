@@ -567,9 +567,13 @@ def exercise(bay, base, runsc):
             assert b'private;' not in frame
             return ui
 
+        def ready(ui):
+            expect(ui, b'Ctrl-]')
+            assert not termios.tcgetattr(ui.slave)[3] & (termios.ICANON | termios.ECHO | termios.ISIG)
+
         def primary():
             ui = client('open', '--entry', 'work')
-            expect(ui, b'Ctrl-]')
+            ready(ui)
             return ui
 
         def finish(ui, keys):
@@ -591,6 +595,10 @@ def exercise(bay, base, runsc):
             assert not json.loads(run('terminals', '--id', ident))['primary']
             idle = review(b'\r', b'No primary terminal')
             current = primary()
+            quick = client('watch')
+            ready(quick)
+            finish(quick, b'\x1d')
+            assert termios.tcgetattr(quick.slave) == quick.initial
             idle.step(b'y', b'Terminal changed')
             label = b'Current: work (Bash)'
             viewing = review(b'w', label)
