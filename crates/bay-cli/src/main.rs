@@ -91,7 +91,8 @@ const HELP: &str = "Bay · Rust Linux preview
   bay keep-running --confirm COUNTDOWN_UUID [--id ID]   restart one pending idle or empty delay
   bay attach SHELL_UUID [--id ID]        rejoin an extra shell in that workspace
   bay capacity ID                        inspect VM capacity
-  bay status | plan [ID] [--json] [--git]  inspect; --git probes a Rust workspace locally
+  bay status | plan [ID] [--json] [--git] [--conversation]
+                                         inspect local Git or stopped OMP/Pi resume metadata
   bay status [ID] --compact [--git] [--json]  one-line indicator or limited status for host clients
   bay status [ID] --tab-label        name and mode for a new tab; never rename existing tabs
   bay resources [ID] [--storage | --traffic | --recovery | --shared] [--json]
@@ -1027,8 +1028,8 @@ fn selected_action(
         "status" | "plan" => {
             require!(
                 rest.iter()
-                    .all(|v| matches!(v.as_str(), "--json" | "--git")),
-                "usage: bay {cmd} [ID] [--json] [--git]"
+                    .all(|v| matches!(v.as_str(), "--json" | "--git" | "--conversation")),
+                "usage: bay {cmd} [ID] [--json] [--git] [--conversation]"
             );
             dashboard::describe(
                 root,
@@ -1036,6 +1037,7 @@ fn selected_action(
                 &cfg,
                 cmd == "plan" || rest.iter().any(|v| v == "--json"),
                 rest.iter().any(|v| v == "--git"),
+                rest.iter().any(|v| v == "--conversation"),
             )
         }
         "stop" if rest == ["--checkpoint"] => runtime::client(&ws, &cfg, "checkpoint-stop"),

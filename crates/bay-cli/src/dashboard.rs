@@ -201,7 +201,19 @@ impl Managed {
     }
 }
 
-pub(crate) fn describe(root: &Path, ws: &Path, cfg: &Config, json: bool, git: bool) -> Result<()> {
+pub(crate) fn describe(
+    root: &Path,
+    ws: &Path,
+    cfg: &Config,
+    json: bool,
+    git: bool,
+    conversation: bool,
+) -> Result<()> {
+    require!(
+        !conversation
+            || (matches!(cfg.entry.kind.as_str(), "omp" | "pi") && !cfg.barrier.private_kernel()),
+        "--conversation requires a host-managed OMP or Pi entry"
+    );
     let mut value = local(ws, cfg, true);
     if git {
         annotate_local_git(root, &mut value, json)?;
@@ -230,9 +242,15 @@ pub(crate) fn describe(root: &Path, ws: &Path, cfg: &Config, json: bool, git: bo
     let routes = config::RouteCheck::inspect(ws, cfg, phase);
     let operator = crate::operator::Readiness::inspect(root, cfg);
     let recovery = guest_recovery(ws, cfg, phase);
-    let entry = cold_entry(root, ws, cfg, phase)?;
+    let entry = cold_entry(root, ws, cfg, phase, conversation)?;
     let next = decision(phase, block.is_some(), &managed, &routes, &operator, &entry);
     value["entry_directory"] = entry.directory.into();
+    if conversation {
+        value["conversation"] = match &entry.journal {
+            Some(journal) => journal.report(),
+            None => json!({"state":"not_checked"}),
+        };
+    }
     if let Some(command) = &entry.command {
         value["entry_command"] = json!(command);
     }
@@ -277,6 +295,14 @@ pub(crate) fn describe(root: &Path, ws: &Path, cfg: &Config, json: bool, git: bo
     }
     if let Some(message) = directory_guidance(entry.directory) {
         println!("{message}");
+    }
+    if conversation {
+        match &entry.journal {
+            Some(journal) => println!("Conversation: {}", journal.label()),
+            None => {
+                println!("Conversation not checked. Confirm Stop and recovery before inspecting.")
+            }
+        }
     }
     if let Some(command) = entry.command {
         println!("Command: {}", command.label());
@@ -380,12 +406,20 @@ fn guest_guidance(cfg: &Config, code: &str) -> String {
 struct ColdEntry {
     directory: &'static str,
     command: Option<actions::CommandReceipt>,
+    journal: Option<actions::JournalPreview>,
 }
 
-fn cold_entry(root: &Path, ws: &Path, cfg: &Config, phase: &str) -> Result<ColdEntry> {
+fn cold_entry(
+    root: &Path,
+    ws: &Path,
+    cfg: &Config,
+    phase: &str,
+    conversation: bool,
+) -> Result<ColdEntry> {
     let mut preview = ColdEntry {
         directory: "not_checked",
         command: None,
+        journal: None,
     };
     if phase != "stopped" || cfg.barrier.private_kernel() || cfg.entry.kind == "none" {
         return Ok(preview);
@@ -404,6 +438,12 @@ fn cold_entry(root: &Path, ws: &Path, cfg: &Config, phase: &str) -> Result<ColdE
     };
     if cfg.entry.kind == "exec" {
         preview.command = Some(actions::CommandReceipt::inspect(ws, &cfg.entry)?);
+    } else if conversation && matches!(cfg.entry.kind.as_str(), "omp" | "pi") {
+        preview.journal = Some(actions::JournalPreview::inspect(
+            ws,
+            &cfg.entry,
+            bay_entry::selected(ws, &cfg.entry.kind),
+        )?);
     }
     Ok(preview)
 }
@@ -445,6 +485,14 @@ fn decision(
                 .is_some_and(actions::CommandReceipt::blocked) =>
         {
             "inspect_command_before_open"
+        }
+        "stopped"
+            if entry
+                .journal
+                .as_ref()
+                .is_some_and(|journal| journal.next.is_err()) =>
+        {
+            "inspect_conversation_before_open"
         }
         "stopped" => "verify_before_cold_open",
         _ => "reconcile_before_open",

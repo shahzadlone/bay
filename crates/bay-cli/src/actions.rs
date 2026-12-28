@@ -2096,6 +2096,66 @@ pub(crate) fn conversation_issue(
     }
 }
 
+pub(crate) struct JournalPreview {
+    last: Option<String>,
+    pub next: std::result::Result<bay_entry::Conversation, (&'static str, &'static str)>,
+}
+
+impl JournalPreview {
+    pub(crate) fn inspect(
+        ws: &Path,
+        entry: &config::Entry,
+        last: bay_entry::Result<Option<String>>,
+    ) -> Result<Self> {
+        let kind = &entry.kind;
+        let next = match &last {
+            Ok(_) => bay_entry::preview(ws, kind, &entry.path()?)
+                .map_err(|e| conversation_issue(kind, &e)),
+            Err(error) => Err(conversation_issue(kind, error)),
+        };
+        Ok(Self {
+            last: last.ok().flatten(),
+            next,
+        })
+    }
+
+    pub(crate) fn report(&self) -> serde_json::Value {
+        use bay_entry::Conversation;
+        let (state, resume) = match &self.next {
+            Ok(Conversation::Resume(id)) => ("resume", Some(id)),
+            Ok(Conversation::AwaitingFirstTurn(_)) => ("awaiting_first_turn", None),
+            Ok(Conversation::New) => ("new", None),
+            Err(_) => ("unverified", None),
+        };
+        let mut value = serde_json::json!({
+            "last_selection": self.last, "will_resume": resume, "state": state,
+            "meaning": "Last launched or explicitly selected. Will resume follows the native switch on cold open."
+        });
+        if let Err((reason, guidance)) = self.next {
+            value["reason"] = reason.into();
+            value["guidance"] = guidance.into();
+        }
+        value
+    }
+
+    pub(crate) fn label(&self) -> String {
+        use bay_entry::Conversation;
+        match &self.next {
+            Ok(Conversation::New) => "New · no selection recorded. No saved turn yet.".into(),
+            Ok(Conversation::AwaitingFirstTurn(id)) => {
+                format!("Awaiting first turn · {id}\nNo saved turn yet.")
+            }
+            Ok(Conversation::Resume(id)) => match &self.last {
+                Some(last) if last != id => format!(
+                    "Last launched or selected · {last}\nWill resume · {id}\nNative switch found. Cold open commits it."
+                ),
+                _ => format!("Will resume · {id}"),
+            },
+            Err((_, guidance)) => (*guidance).into(),
+        }
+    }
+}
+
 #[derive(Serialize)]
 pub(crate) struct CommandReceipt {
     pub receipt: Option<bay_entry::OneShot>,
@@ -2724,33 +2784,13 @@ pub(crate) fn stopped_at(
                 return output(&report);
             }
             [op] if op == "status" => {
-                let mut status = serde_json::json!({
-                    "entry":cfg.entry,
-                    "omp":bay_entry::selected(ws, "omp")?,
-                    "pi":bay_entry::selected(ws, "pi")?
-                });
+                let omp = bay_entry::selected(ws, "omp")?;
+                let pi = bay_entry::selected(ws, "pi")?;
+                let mut status = serde_json::json!({"entry":cfg.entry, "omp":omp, "pi":pi});
                 if matches!(cfg.entry.kind.as_str(), "omp" | "pi") {
-                    let kind = &cfg.entry.kind;
-                    let last = &status[kind.as_str()];
-                    let preview = bay_entry::preview(ws, kind, &cfg.entry.path()?);
-                    let (state, resume) = match &preview {
-                        Ok(bay_entry::Conversation::Resume(id)) => ("resume", Some(id)),
-                        Ok(bay_entry::Conversation::AwaitingFirstTurn(_)) => {
-                            ("awaiting_first_turn", None)
-                        }
-                        Ok(bay_entry::Conversation::New) => ("new", None),
-                        Err(_) => ("unverified", None),
-                    };
-                    let mut conversation = serde_json::json!({
-                        "last_selection": last, "will_resume": resume, "state": state,
-                        "meaning": "Last launched or explicitly selected. Will resume follows the native switch on cold open."
-                    });
-                    if let Err(error) = preview {
-                        let (reason, guidance) = conversation_issue(kind, &error);
-                        conversation["reason"] = reason.into();
-                        conversation["guidance"] = guidance.into();
-                    }
-                    status["conversation"] = conversation;
+                    let last = if cfg.entry.kind == "omp" { omp } else { pi };
+                    status["conversation"] =
+                        JournalPreview::inspect(ws, &cfg.entry, Ok(last))?.report();
                 }
                 if cfg.entry.kind == "exec" {
                     status["one_shot"] = serde_json::to_value(bay_entry::one_shot(

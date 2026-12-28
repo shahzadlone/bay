@@ -1254,11 +1254,30 @@ fn native_resume_failures_do_not_replace_or_disclose_the_selected_journal() {
     let bytes = format!("{header}\nprivate transcript\n");
     fs::write(&journal, &bytes).unwrap();
     f.ok(&["entry", "select", id]);
-    let status = || f.json(&["entry", "status"]);
+    let status = || {
+        let status = f.json(&["entry", "status"]);
+        let plan = f.json(&["plan", "--conversation"]);
+        assert_eq!(plan["conversation"], status["conversation"]);
+        assert!(!plan.to_string().contains("private transcript"));
+        if status["conversation"]["state"] == "unverified" {
+            assert_eq!(plan["decision"], "inspect_conversation_before_open");
+        }
+        status
+    };
+    assert!(f.json(&["plan"]).get("conversation").is_none());
+    assert!(
+        !f.run(&["status", "--compact", "--conversation"])
+            .status
+            .success()
+    );
     let withheld = root.join("withheld-journal");
     fs::rename(&journal, &withheld).unwrap();
     let missing = status();
     assert_eq!(missing["conversation"]["reason"], "missing");
+    assert!(
+        f.ok(&["status", "--conversation"])
+            .contains("Missing history")
+    );
     assert_eq!(missing["conversation"]["last_selection"], id);
     assert!(missing["conversation"]["will_resume"].is_null());
     assert!(!journal.exists());
@@ -1280,6 +1299,18 @@ fn native_resume_failures_do_not_replace_or_disclose_the_selected_journal() {
     let resumed = status();
     assert_eq!(resumed["conversation"]["will_resume"], id);
     assert!(resumed["conversation"].get("reason").is_none());
+    assert!(
+        f.ok(&["status", "--conversation"])
+            .contains(&format!("Will resume · {id}"))
+    );
+    let marker = history.ancestors().nth(4).unwrap().join("history/capture");
+    fs::write(&marker, b"pending").unwrap();
+    let interrupted = f.json(&["plan", "--conversation"]);
+    assert_eq!(
+        interrupted["conversation"],
+        serde_json::json!({"state":"not_checked"})
+    );
+    assert_eq!(fs::read(marker).unwrap(), b"pending");
 }
 
 fn managed_pi(f: &Fixture) -> (String, &'static str, std::path::PathBuf, String) {
@@ -1318,6 +1349,44 @@ fn pi_workspace(f: &Fixture, access: &str) -> (String, &'static str, std::path::
     fs::write(ws.join("home/excluded"), "not selected").unwrap();
     f.ok(&["entry", "select", id]);
     (uuid, id, journal, bytes)
+}
+
+#[test]
+fn native_resume_previews_leave_pending_pi_switch_for_cold_launch() {
+    let f = Fixture::in_dir(tempfile::tempdir_in("/tmp").unwrap());
+    let (uuid, last, journal, bytes) = managed_pi(&f);
+    let ws = f.root.join("workspaces").join(uuid);
+    let prepare = || bay_entry::prepare(&ws, "pi", &[], "/work/repo").unwrap();
+    prepare();
+    let selection = ws.join("entry-pi.json");
+    let before = fs::read(&selection).unwrap();
+    let next = "00000000-0000-4000-8000-000000000002";
+    let switched = journal.with_file_name(format!("2026-01-02T00-00-00-000Z_{next}.jsonl"));
+    fs::write(&switched, bytes.replace(last, next)).unwrap();
+    let pointer = ws.join("home/.bay/pi-active");
+    fs::write(&pointer, next).unwrap();
+    for command in ["plan", "status"] {
+        let preview = f.json(&[command, "--conversation", "--json"]);
+        assert_eq!(preview["conversation"]["last_selection"], last);
+        assert_eq!(preview["conversation"]["will_resume"], next);
+        assert!(!preview.to_string().contains("private transcript"));
+        assert_eq!(fs::read(&selection).unwrap(), before);
+        assert_eq!(read(&pointer), next);
+    }
+    let label = f.ok(&["status", "--conversation"]);
+    assert!(label.contains(&format!("Last launched or selected · {last}")));
+    assert!(label.contains(&format!("Will resume · {next}")));
+    assert_eq!(fs::read(&selection).unwrap(), before);
+    assert!(
+        prepare()
+            .last()
+            .unwrap()
+            .ends_with(&format!("_{next}.jsonl"))
+    );
+    assert_eq!(
+        bay_entry::selected(&ws, "pi").unwrap().as_deref(),
+        Some(next)
+    );
 }
 
 #[test]
@@ -1436,7 +1505,14 @@ fn mixed_harness_verification_checks_pi_and_omp_in_one_history() {
         format!("{header}\n{message}\n"),
     )
     .unwrap();
+    assert_eq!(
+        f.json(&["plan", "--conversation"])["conversation"]["state"],
+        "new"
+    );
     f.ok(&["entry", "select", id]);
+    let preview = f.json(&["status", "--conversation", "--json"]);
+    assert_eq!(preview["conversation"]["will_resume"], id);
+    assert!(!preview.to_string().contains("private omp"));
     let second = f.ok(&["checkpoint"]);
     f.ok(&["checkpoint", "verify", &second, "--include-session"]);
     let verify = ["checkpoint", "verify", "--all", "--include-session"];

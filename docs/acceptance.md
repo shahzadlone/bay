@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**D4/BAY-17 · Explicit conversation preview (Partial).** Debug host
+`6ac566efd361…`. In a disposable registry, Plan and Status distinguished
+the committed Pi selection from a pending switch without changing either
+record. Cold launch preparation chose the new journal. Checked missing,
+ambiguous, unsupported and unfinished histories, interrupted capture,
+new and selected OMP and no message text in results. Six dashboard and
+eight focused Draft tests, mixed-history and entry PTYs, Clippy and
+code-shape checks passed. Synthetic switches, not a live model run.
+
 **W4 · Cold command eligibility (Partial).** Debug host `bbc496914a96…`.
 Checked one-shot success, nonzero exit, lost exit and missing executable;
 none permitted a repeat. A recurring command allowed its first launch

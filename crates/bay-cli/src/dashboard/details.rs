@@ -152,43 +152,25 @@ fn conversation(
         "Guest managed · not inspected".into()
     } else if phase != "stopped" {
         "Stop before checking cold history".into()
-    } else {
-        match bay_entry::preview(ws, &cfg.entry.kind, &cfg.entry.path()?) {
-            Ok(Conversation::New) => {
-                return Ok((
-                    "\nConversation: New · no selection recorded. No saved turn yet.".into(),
-                    None,
-                ));
+    } else if let Some(preview) = &entry.journal {
+        match &preview.next {
+            Ok(Conversation::New | Conversation::AwaitingFirstTurn(_)) => {
+                return Ok((format!("\nConversation: {}", preview.label()), None));
             }
-            Ok(Conversation::AwaitingFirstTurn(id)) => {
-                return Ok((
-                    format!("\nConversation: Awaiting first turn · {id}\nNo saved turn yet."),
-                    None,
-                ));
+            Ok(Conversation::Resume(id)) if cfg.checkpoints.include_session => {
+                journal = Some(id.clone());
             }
-            Ok(Conversation::Resume(id)) => {
-                let label = match bay_entry::selected(ws, &cfg.entry.kind)? {
-                    Some(last) if last != id => format!(
-                        "Last launched or selected · {last}\nWill resume · {id}\nNative switch found. Cold open commits it."
-                    ),
-                    _ => format!("Will resume · {id}"),
-                };
-                if cfg.checkpoints.include_session {
-                    journal = Some(id);
-                }
-                label
-            }
-            Err(error) => crate::actions::conversation_issue(&cfg.entry.kind, &error)
-                .1
-                .into(),
+            _ => (),
         }
+        preview.label()
+    } else {
+        "Not checked. Confirm Stop and recovery before inspecting.".into()
     };
-    let inspect =
-        if phase == "stopped" && !cfg.barrier.private_kernel() && cfg.checkpoints.include_session {
-            format!("Inspect before retrying:\nbay entry verify --id {}", cfg.id)
-        } else {
-            "Check the journal before retrying.".to_owned()
-        };
+    let inspect = if entry.journal.is_some() && cfg.checkpoints.include_session {
+        format!("Inspect before retrying:\nbay entry verify --id {}", cfg.id)
+    } else {
+        "Check the journal before retrying.".to_owned()
+    };
     Ok((
         format!(
             "\nConversation: {summary}\nLast turn: outcome unknown. {inspect}\nChanged files: not verified by a saved reply. Inspect the workspace."
@@ -215,7 +197,7 @@ fn plan(root: &Path, row: &Value, route_help: &str) -> Result<(String, Option<St
     let guidance;
     let routes = crate::config::RouteCheck::inspect(&ws, &cfg, &phase);
     let operator = crate::operator::Readiness::inspect(root, &cfg);
-    let entry = super::cold_entry(root, &ws, &cfg, &phase)?;
+    let entry = super::cold_entry(root, &ws, &cfg, &phase, true)?;
     let next: &str = if let Some(code) = super::guest_recovery(&ws, &cfg, &phase) {
         guidance = super::guest_guidance(&cfg, code);
         &guidance
@@ -229,6 +211,9 @@ fn plan(root: &Path, row: &Value, route_help: &str) -> Result<(String, Option<St
             &entry,
         ) {
             "inspect_command_before_open" => "Review bay entry status before repeating any work.",
+            "inspect_conversation_before_open" => {
+                "Review the selected conversation before opening."
+            }
             "inspect_directory_before_open" => {
                 "Check the configured working directory before opening."
             }

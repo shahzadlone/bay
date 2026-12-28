@@ -732,6 +732,19 @@ For a stopped, host-managed OMP or Pi entry, **p** checks the conversation the n
 
 **Unfinished journal** means the selected file doesn't end at a record boundary. Bay refuses a managed cold launch rather than appending to the partial record. It doesn't truncate the file, switch to another conversation or repair invalid JSON. The newline check alone cannot prove all earlier records are intact. Output printed by the harness is not proof that it saved the turn.
 
+**Check from the command line.** `bay status --conversation` explains what
+the next cold launch would select. `bay plan --conversation` adds the same
+`conversation` metadata as `bay entry status`, including `last_selection`
+and `will_resume`. This is opt-in, not part of compact status or a routine
+Git check. It reads selection and journal metadata, never sends a request
+or commits a switch. Use a private terminal: IDs can be sensitive.
+
+For stopped host-managed OMP or Pi, `unverified` gives a reason and
+guidance, not permission to choose another journal. `not_checked` means
+Bay could not establish stopped access, for example while running or
+during an interrupted Restore. Neither means a new conversation.
+Guest-managed and non-agent entries reject this option.
+
 **Check before saving.** On a stopped, host-managed OMP or Pi Bay, run `bay entry verify --id demo` to validate the conversation the next cold launch would select. Unlike `entry status`, this reads the conversation records and checks their parent links and supported attachments under your approved checkpoint preferences. It reports the conversation ID, format versions, counts and lengths, not message text. No conversation selected, capture disabled, malformed records or a package over 16 MiB? Verification refuses; the original stays in place.
 
 `"saved": false` is deliberate. This does not scan the project, test an encryption key, save a checkpoint or promise the harness will resume. To check an **existing encrypted save**, use `bay checkpoint verify POINT --include-session` instead.
