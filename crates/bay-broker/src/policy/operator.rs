@@ -383,6 +383,11 @@ impl<'a> GrantFilter<'a> {
         Ok(Self(Withdrawal::Account(alias)))
     }
 
+    pub fn route(name: &'a str) -> Result<Self> {
+        verify(super::route_name(name), "invalid grant name")?;
+        Ok(Self(Withdrawal::Name(name)))
+    }
+
     pub fn expired() -> Self {
         Self(Withdrawal::Expired(unix_time()))
     }

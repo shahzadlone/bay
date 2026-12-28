@@ -3418,6 +3418,90 @@ fn route_review_binds_session_scope_and_survives_no_intervening_policy_change() 
 }
 
 #[test]
+fn reviewed_route_withdrawal_does_not_follow_replacements_or_widen_selection() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let id = ws.file_name().unwrap().to_str().unwrap();
+    let other = f.ok(&[
+        "enroll",
+        "other",
+        "--empty",
+        "--network",
+        "balanced",
+        "--yes",
+    ]);
+    let grant = |workspace: &str, name: &str, model: &str| {
+        f.ok(&[
+            "policy",
+            "grant-model",
+            name,
+            "--id",
+            workspace,
+            "--model",
+            model,
+            "--ttl",
+            "5m",
+            "--url",
+            "https://api.example.org/v1/chat/completions",
+        ]);
+    };
+    let batch = ["policy", "withdraw", "--route", "chat", id, &other];
+    let preview = [&batch[..], &["-n"]].concat();
+    grant(id, "chat", "demo");
+    grant(id, "Chat", "demo");
+    f.bad(&preview);
+    f.bad(&["policy", "withdraw", "--route", "../chat", id, "-n"]);
+    f.bad(&[
+        "policy",
+        "withdraw",
+        "--route",
+        "chat",
+        "--expired",
+        id,
+        "-n",
+    ]);
+    grant(&other, "chat", "demo");
+    let review = f.json(&preview);
+    assert_eq!(review["route"], "chat");
+    assert!(review["account"].is_null());
+    assert_eq!(review["expired_only"], false);
+    assert!(!review.to_string().contains("example.org"));
+    let approve = ["--confirm", review["plan_id"].as_str().unwrap()];
+    f.bad(&[&batch[..5], &approve].concat());
+    f.ok(&["policy", "revoke", "chat", "--id", &other]);
+    grant(&other, "chat", "changed");
+    f.bad(&[&batch[..], &approve].concat());
+    assert_eq!(
+        f.json(&["policy", "list", "--id", id])
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    let fresh = f.json(&preview);
+    let apply = [
+        "policy",
+        "withdraw",
+        "--route",
+        "chat",
+        &other,
+        id,
+        "--confirm",
+        fresh["plan_id"].as_str().unwrap(),
+    ];
+    let receipt = f.json(&apply);
+    assert_eq!(receipt["withdrawn"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        f.json(&["policy", "list", "--id", &other]),
+        serde_json::json!([])
+    );
+    let kept = f.json(&["policy", "list", "--id", id]);
+    assert_eq!(kept.as_array().unwrap().len(), 1);
+    assert_eq!(kept[0]["name"], "Chat");
+    f.bad(&apply);
+}
+
+#[test]
 fn account_grants_bind_each_workspace_to_one_private_operation_and_revision() {
     let f = Fixture::new();
     let ws = f.enroll();
@@ -3707,6 +3791,30 @@ fn account_grants_bind_each_workspace_to_one_private_operation_and_revision() {
         assert!(!plan.to_string().contains(private));
     }
     let token = ["--confirm", plan["plan_id"].as_str().unwrap()];
+    let named = ["policy", "withdraw", "--route", "work", id];
+    let same_name = f.json(&[&named[..], &["-n"]].concat());
+    // Both selectors pick the very same grant, even with its slot removed.
+    let chat = ["policy", "withdraw", "--route", "chat", &other];
+    let by_route = f.json(&[&chat[..], &["-n"]].concat());
+    let by_account = f.json(&[&batch[..4], &[&other, "-n"]].concat());
+    assert_eq!(by_route["targets"], by_account["targets"]);
+    assert_ne!(by_route["plan_id"], by_account["plan_id"]);
+    f.bad(
+        &[
+            &chat[..],
+            &["--confirm", by_account["plan_id"].as_str().unwrap()],
+        ]
+        .concat(),
+    );
+    let account_plan = f.json(&[&batch[..5], &["-n"]].concat());
+    assert_ne!(same_name["plan_id"], account_plan["plan_id"]);
+    f.bad(
+        &[
+            &named[..],
+            &["--confirm", account_plan["plan_id"].as_str().unwrap()],
+        ]
+        .concat(),
+    );
     f.bad(&batch);
     f.bad(&[&batch[..5], &token].concat());
     f.bad(&[&batch[..5], &[id, "-n"]].concat());

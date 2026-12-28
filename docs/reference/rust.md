@@ -3131,6 +3131,24 @@ Stop the affected run and check the provider for earlier requests.
 This applies to a saved grant with a drain warning too: the new policy
 is already on disk, but earlier requests may have been delivered.
 
+**Withdraw just one named route.** Use `--route` instead of `--account`
+to remove the exact case-sensitive route name, whether direct or backed
+by an account. Inspect `bay policy list --id UUID` separately in each Bay:
+the same route name can refer to different accounts or destinations.
+The preview shows only the selected name, workspace IDs, operations,
+deadlines and revisions, not credentials or endpoints.
+
+```sh
+bay policy withdraw --route chat "$a" "$b" -n
+bay policy withdraw --route chat "$a" "$b" --confirm "$plan_id"
+```
+
+Replacing a route between review and confirmation requires fresh approval,
+even with the same name. An account approval cannot withdraw a route of
+the same name. The same interruption and partial-failure rules apply.
+Use `bay policy revoke chat --id UUID` only for immediate withdrawal
+of the current route without a reviewed revision.
+
 **Clear expired grants across Bays.** Use the same review and interruption
 procedure with `--expired` instead of `--account SLOT`. Choose 1–128 distinct
 workspace UUIDs with expired grants. This includes direct routes and all

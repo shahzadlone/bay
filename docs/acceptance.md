@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**W3 · Reviewed named route withdrawal (Partial).** Linux debug `d8ea642557ea…`.
+`cargo test -p bay-cli --test draft -- reviewed_route_withdrawal account_grants`
+passed with disposable registrations. Reordered UUIDs worked; missing,
+replaced and case-distinct routes did not widen selection. An account
+confirmation failed even when both filters selected the identical grant.
+Focused broker expiry and withdrawal cases, Clippy and Dylint passed.
+These are local policy changes, not cancellation at an upstream provider.
+
 **W7 · Transfer launcher limits (Partial).** Linux debug `c48df0f5c962…`.
 `bay-execution` progress, `bay-transfer` resume and transfer cases,
 `bay-cli` adapter transfer tests, `scripts/rust-adapter.py`,
