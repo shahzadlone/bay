@@ -6,6 +6,13 @@
 
 ## Development checks outside the frozen kit
 
+**D0/W5 · First-use retention review (Partial).** Linux debug
+`3f6608c62e97…`: 11 focused Rust cases and `rust-workspaces.py --enrollment`
+passed. Both Settings consoles showed one at-risk point without its ID
+and warned that new pins were disabled even when the proposed policy
+enabled them. Enrollment covered unlimited count, Frequent and explicit
+Open override. These checks do not replace the frozen first-use pilot.
+
 **W5 · Purge identity (Partial).** Linux debug `7823f2603a7c…`: 18 Rust
 cases, including an inconsistent birth time with matching device and
 inode, legacy recovery records and current creation-time coverage. At

@@ -4935,6 +4935,30 @@ fn enrollment_discloses_inherited_and_default_conversation_policy_once() {
 }
 
 #[test]
+fn enrollment_explains_rolling_loss_for_effective_triggers_and_unlimited_history() {
+    let f = Fixture::new();
+    let settings = f.root.join("defaults.toml");
+    let review = |values: &str| {
+        fs::write(&settings, format!("[checkpoints]\n{values}\n")).unwrap();
+        fs::set_permissions(&settings, fs::Permissions::from_mode(0o600)).unwrap();
+        let out = f.run(&["enroll", "review", "--empty", "-n"]);
+        let text = String::from_utf8(out.stderr).unwrap();
+        assert!(out.status.success(), "{text}");
+        text
+    };
+    let frequent = review("frequency='frequent'\nretain=1");
+    assert!(
+        frequent.contains("retire older manual saves") && frequent.contains("reattaching can use")
+    );
+    assert!(frequent.contains("pinned points do not use slots"));
+    let manual = review("frequency='frequent'\non_open=false\nallow_pinning=false");
+    assert!(!manual.contains("reattaching can use") && manual.contains("New pins disabled"));
+    let all = review("retain='all'\non_open=true");
+    assert!(all.contains("No count expiry") && !all.contains("retire older manual saves"));
+    assert_eq!(f.json(&["list", "--json"]), serde_json::json!([]));
+}
+
+#[test]
 fn observation_requires_a_unique_approved_profile_digest() {
     let f = Fixture::new();
     let path = f._dir.path().join("common.toml");
@@ -6277,6 +6301,30 @@ fn explain_removing_retention_override_warns_before_editing_preferences() {
     assert!(explain()["lower_retention_next_save"]["without_override"].is_null());
     assert_eq!(read(&prefs), local);
     f.ok(&["checkpoint", "verify", &second]);
+}
+
+#[test]
+fn lower_limit_guidance_uses_current_pin_authority() {
+    let f = Fixture::new();
+    let defaults = f.root.join("defaults.toml");
+    fs::write(&defaults, "[checkpoints]\nallow_pinning=false\n").unwrap();
+    fs::set_permissions(&defaults, fs::Permissions::from_mode(0o600)).unwrap();
+    let ws = f.enroll();
+    let point = f.ok(&["checkpoint"]);
+    let prefs = ws.join("bay.toml");
+    fs::write(
+        &prefs,
+        format!(
+            "{}\n[checkpoints]\nallow_pinning=true\nretain=1\n",
+            read(&prefs)
+        ),
+    )
+    .unwrap();
+    let report = f.ok(&["config", "refresh", "-n"]);
+    assert!(report.contains(&point) && report.contains("New pins disabled"));
+    assert!(!report.contains("Cancel and pin"));
+    f.bad(&["checkpoint", "pin", &point, "-n"]);
+    f.ok(&["checkpoint", "verify", &point]);
 }
 
 #[test]

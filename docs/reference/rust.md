@@ -465,6 +465,11 @@ Before approving OMP or Pi, check the `Checkpoints` line for conversation, attac
 
 The `Enrollment review:` value on stderr binds the proposed UUID, registry storage, source root and digest, resolved settings, their displayed origins and imported executable paths and digests. Repeat the same arguments, replacing `-n --inventory` with `--confirm VALUE`. Even moving an unchanged setting from built-ins to registry defaults can require another review. Regenerate earlier preview tokens. After a lost reply, check the UUID before the colon with `bay status --id UUID`; the approval cannot recreate a quarantined or purged registration. `--yes` skips review and does **not** bind an earlier preview.
 
+**How long will a manual save last?** Check History in the enrollment
+review. New saves can displace manual ones, even if named. The protected
+point and pins do not consume rolling slots. If Open saves are enabled,
+reattaching can also use a slot. Unlimited count does not reserve storage.
+
 **Who approves a folder default?** Review `opening.signatures` in the
 preview. Each still-bound previous or proposed selection with a Settings
 key signs the same plan separately, in UUID order. This includes a sole
@@ -2112,7 +2117,7 @@ Before deleting a local retention override, run `bay config explain checkpoints.
 
 In **Settings** (`i` in the library or `settings` in plain mode), a proposed reduction of the rolling count shows how many checkpoints would expire on the next ordinary save, including how many contain encrypted conversations. No labels, checkpoint IDs or transcripts appear in this warning. A busy or unsettled history means **Expiry not checked**, not zero. Reopen Settings to refresh the estimate.
 
-Before lowering `retain`, run `bay config refresh -n` in a private terminal or choose **review** on cold open. For each checkpoint at risk, Bay shows the ID, cause, workspace/host/paired coverage, encrypted conversation marker and any label. Labels are escaped, including `:` as `\x3a`. These points expire on the next ordinary save, not on adoption. Cancel and pin any you need. If the list or byte budget changes, review again. A byte budget may remove additional rolling points once the size of the new save is known.
+Before lowering `retain`, run `bay config refresh -n` in a private terminal or choose **review** on cold open. For each checkpoint at risk, Bay shows the ID, cause, workspace/host/paired coverage, encrypted conversation marker and any label. Labels are escaped, including `:` as `\x3a`. These points expire on the next ordinary save, not on adoption. Cancel and pin any you need. If the current policy disables new pins, make and verify an independent backup first. Changing the proposed policy does not enable pinning during review. If the list or byte budget changes, review again. A byte budget may remove additional rolling points once the size of the new save is known.
 
 From the host, use `bay stop --checkpoint` or **C** in `bay -i` to request one stop checkpoint even under Manual. A successful explicit save appears as `cause: stop`, `reason: operator`, `explicit_stop: true`. It never adds a second manual point. A failed capture does not silently become a successful Stop. Repair unsupported files and retry. For a stopped Bay use `bay checkpoint` instead. Independent legacy VM registrations do not support this flag.
 

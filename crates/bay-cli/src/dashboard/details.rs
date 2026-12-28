@@ -489,6 +489,9 @@ fn settings(root: &Path, row: &Value) -> Result<String> {
         .filter(|&n| n < cfg.checkpoints.limit().unwrap_or(usize::MAX))
     {
         out.push_str("Lower rolling limit. Adoption deletes nothing.\n");
+        if !cfg.checkpoints.allow_pinning {
+            out.push_str("New pins disabled. Back up important checkpoints first.\n");
+        }
         match bay_history::try_next_save(&ws, Some(limit)) {
             Ok(impact) => {
                 writeln!(

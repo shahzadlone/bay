@@ -388,6 +388,8 @@ impl Picker {
                 let tone = if [
                     "Check possible",
                     "Low checkpoint",
+                    "Expiry:",
+                    "No count expiry",
                     "Edits and",
                     "Inspect project",
                     "Live Mode",

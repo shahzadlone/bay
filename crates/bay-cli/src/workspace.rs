@@ -665,6 +665,20 @@ fn create(
             locked.entry.path()?
         )?;
     }
+    let policy = &locked.checkpoints;
+    if policy.limit().is_some() {
+        writeln!(out, "Expiry: New saves can retire older manual saves.")?;
+        if policy.open() {
+            writeln!(out, "Opening or reattaching can use a rolling slot.")?;
+        }
+    } else {
+        writeln!(out, "No count expiry. Storage can still fill up.")?;
+    }
+    if !policy.allow_pinning {
+        writeln!(out, "Protected point is separate. New pins disabled.")?;
+    } else if policy.limit().is_some() {
+        writeln!(out, "Protected and pinned points do not use slots.")?;
+    }
     let info: &mut dyn Write = if ui.is_some() {
         &mut details
     } else {
@@ -1034,7 +1048,14 @@ fn settings_review(
     if let Some(bytes) = impact.byte_budget {
         writeln!(out, "The {bytes}-byte budget may expire more points.")?;
     }
-    writeln!(out, "Cancel and pin important checkpoints before adopting.")?;
+    if cfg.checkpoints.allow_pinning {
+        writeln!(out, "Cancel and pin important checkpoints before adopting.")?;
+    } else {
+        writeln!(
+            out,
+            "New pins disabled. Back up important checkpoints before adopting."
+        )?;
+    }
     config::digest(&(next, impact))
 }
 
