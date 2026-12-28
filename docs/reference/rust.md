@@ -1517,8 +1517,10 @@ For `bay checkpoint` and `bay checkpoint --label TEXT`, below 256 MiB free or 25
 
 The answer applies to the reviewed settings and retention queue. If another client saves a point or changes the budget while you decide, inspect History and try again. This is a save of the current files, not a freeze at prompt time. For a stopped, content-bound review use `bay checkpoint create --scope workspace -n`.
 
-**Which write should I undo?** In History on a stopped Bay, press **U**
-to inspect the latest 20 restore receipts, newest first. These include
+**Which write should I undo?** In History press **U**, or type
+`history receipts` in the plain console, to see the latest 20 Restore
+receipts, newest first. You can inspect these on a running or detached
+host terminal too. Stop before previewing Undo. These include
 selected restores, Trial and peer imports, and Undo itself. Peer entries
 show the exchange UUID, not a filename or payload. Run a displayed
 `bay restore --undo … -n` preview on the host to check the exact effect

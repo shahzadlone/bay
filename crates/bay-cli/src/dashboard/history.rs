@@ -586,12 +586,6 @@ fn actions(
                 "Review Undo of the latest restore, if any."
             },
         ));
-        items.push(action(
-            "Inspect",
-            "U",
-            "Receipts",
-            "Inspect recent restore and import receipts. No Undo execution.",
-        ));
     } else if matches!(row["phase"].as_str(), Some("running" | "detached")) {
         items.push(action(
             "Inspect",
@@ -612,6 +606,17 @@ fn actions(
             "L",
             "Raise budget",
             "Raise an existing finite retention budget. No expiry or retry.",
+        ));
+    }
+    if matches!(
+        row["phase"].as_str(),
+        Some("stopped" | "running" | "detached")
+    ) {
+        items.push(action(
+            "Inspect",
+            "U",
+            "Receipts",
+            "Inspect recent restore and import receipts. No Undo execution.",
         ));
     }
     Ok(items)
@@ -663,9 +668,21 @@ fn receipt_noun(count: usize) -> &'static str {
 
 fn receipts(root: &Path, row: &Value, ws: &Path) -> Result<String> {
     const LIMIT: usize = 20;
-    let _guard = crate::runtime::inspect_stopped(ws)?;
+    let active = matches!(row["phase"].as_str(), Some("running" | "detached"));
+    let _guard = if active {
+        None
+    } else {
+        require!(row["phase"] == "stopped", "Refresh Bay status");
+        Some(crate::runtime::inspect_stopped(ws)?)
+    };
     let cfg = current(root, row)?;
-    let receipts = bay_history::receipts(ws)?;
+    let receipts = if active {
+        let run = crate::runtime::history_epoch(ws, &cfg)?;
+        crate::actions::active_snapshot(ws, &cfg, run, bay_history::settled_receipts(ws)?)?
+    } else {
+        bay_history::settled_receipts(ws)?
+    };
+    drop(_guard);
     let id = cfg.id;
     let mut out = format!("Bay: {id}\n");
     if receipts.is_empty() {
@@ -676,6 +693,9 @@ fn receipts(root: &Path, row: &Value, ws: &Path) -> Result<String> {
         out.push_str("LIVE: Undo replaces the host folder. Stop external writers first.\n");
     } else {
         out.push_str("DRAFT: Undo affects the private project.\n");
+    }
+    if active {
+        out.push_str("Stop before previewing Undo. Saved data not verified here.\n");
     }
     writeln!(out, "Newest first. Preview checks whether Undo still applies.\n{} {} · Full list:\nbay checkpoint receipts --id \\\n{id}", receipts.len(),receipt_noun(receipts.len())).unwrap();
     for receipt in receipts.iter().take(LIMIT) {
@@ -1094,6 +1114,11 @@ fn point_line(line: &mut String, point: &Point, marker: char, width: usize) {
 }
 
 pub(super) fn plain(root: &Path, row: &Value, command: &str) -> Result<()> {
+    let ws = root.join("workspaces").join(text(row, "id"));
+    if command == "history receipts" {
+        writeln!(io::stdout().lock(), "{}", receipts(root, row, &ws)?)?;
+        return Ok(());
+    }
     let filter = match command {
         "history protected" => Filter::Protected,
         "history pinned" => Filter::Pinned,
@@ -1107,7 +1132,6 @@ pub(super) fn plain(root: &Path, row: &Value, command: &str) -> Result<()> {
         _ => unreachable!(),
     };
     let cfg = current(root, row)?;
-    let ws = root.join("workspaces").join(text(row, "id"));
     let points = retained(root, row, &ws)?;
     let first = &points[0];
     let mut out = io::stdout().lock();
@@ -1412,9 +1436,10 @@ pub(super) fn show(root: &Path, row: &Value) -> Result<()> {
             KeyCode::Char('U') if (key.modifiers - KeyModifiers::SHIFT).is_empty() => {
                 match receipts(root, row, &ws) {
                     Ok(view) => pager("History / Receipts", &view)?,
-                    Err(_) => message =
-                        " Receipts unavailable. Stop, refresh and check bay checkpoint receipts."
-                            .into(),
+                    Err(_) => {
+                        message =
+                            " Receipts unavailable. Refresh or try bay checkpoint receipts.".into()
+                    }
                 }
             }
             KeyCode::Char('Z') if (key.modifiers - KeyModifiers::SHIFT).is_empty() => {

@@ -282,6 +282,24 @@ def exercise(bay, base):
         assert len(receipts) == 1 and not (ws / 'project/note').exists()
         run('start', ws.name)
         assert json.loads(cp('receipts')) == receipts
+        console = runpy.run_path(str(Path(__file__).with_name('rust-palette.py')))['Console']
+        receipt = receipts[0]['id'].encode()
+        for term in ['xterm-256color', 'dumb']:
+            ui = console(bay, base, dict(env, TERM=term), '--id', ws.name)
+            try:
+                if term == 'dumb':
+                    ui.step(None, b'| q > ')
+                    frame = ui.step(b'history receipts\r', receipt, b'| q > ')
+                else:
+                    ui.step(None, b'q quit')
+                    ui.step(b'h', b'BAY / History')
+                    frame = ui.step(b'U', b'History / Receipts', b'Stop before previewing Undo')
+                    frame += ui.step(b'jjjjj', receipt, b'bay restore --undo', b'6/6')
+                assert b'Stop before previewing Undo' in frame and b'only in Undo' not in frame
+                assert ws.name.encode() in frame and b'bay restore --undo' in frame
+            finally:
+                ui.abort()
+        assert not (ws / 'project/note').exists()
         assert json.loads(cp('receipts', '--exchange', ws.name)) == []
         cp('receipts', '--exchange', 'invalid', refused=True)
         cp('receipts', '--exchange', refused=True)

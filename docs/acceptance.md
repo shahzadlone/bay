@@ -6,6 +6,12 @@
 
 ## Development checks outside the frozen kit
 
+**W4 · Read-only receipt views (Partial).** Linux debug `f1100e2c8515…`:
+`rust-grace.py` checked **U** across a 90×13 scrolling terminal and
+`history receipts` with `TERM=dumb`. Both identified the active Draft,
+receipt and after-Stop preview without Undo or private file contents.
+The narrow Live/Draft recovery and mixed-journal console cases passed.
+
 **W5 · Undo receipts during host work (Partial).** Linux debug
 `ef0342f7c171…`: `rust-grace.py` withheld an object referenced only by
 Undo. Receipt listing and `origin` verification succeeded, while `--all`
