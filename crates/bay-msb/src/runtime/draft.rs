@@ -23,7 +23,7 @@ pub(crate) fn registration(root: &Path, vm: Uuid, image: &str) -> Result<Project
         phase: "creating".into(),
         cpus: 1,
         memory_mib: 768,
-        disk_gib: 2,
+        disk_gib: crate::DRAFT_DISK_GIB,
         entry_kind: "shell".into(),
         ..Project::default()
     };
@@ -40,6 +40,20 @@ pub fn draft_agent(root: &Path, digest: &str, kind: &str) -> Result<()> {
 pub fn draft_image(root: &Path, digest: &str) -> Result<()> {
     image::retained(root, digest)?;
     Ok(())
+}
+
+/// Stage both inactive roots on the workspace filesystem, never in a
+/// global temporary directory. Neither Draft provider needs a VM to do this.
+pub fn stage_draft(ws: &Path) -> Result<(std::fs::File, String)> {
+    let mut input = tempfile::tempfile_in(ws)?;
+    let id = bay_portable::send_to_volume(
+        &ws.join("project"),
+        &ws.join("home"),
+        &mut input,
+        crate::DRAFT_DISK_BYTES,
+    )?;
+    input.rewind()?;
+    Ok((input, id))
 }
 
 impl<'root> Draft<'root> {
@@ -64,9 +78,7 @@ impl<'root> Draft<'root> {
 
     pub(crate) fn seed_tree(&self, ws: &Path, archive: std::fs::File) -> Result<String> {
         let p = &self.project;
-        let mut input = tempfile::tempfile_in(ws)?;
-        let id = bay_portable::send(&ws.join("project"), &ws.join("home"), &mut input)?;
-        input.rewind()?;
+        let (input, id) = stage_draft(ws)?;
         let guard = exclusive(&self.native.base.join("admission.lock"))?;
         self.native.ensure_absent(p)?;
         self.native.load(p, archive)?;

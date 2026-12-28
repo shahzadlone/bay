@@ -681,7 +681,8 @@ fn run(
     updated.validate()?;
     let old_lock = store::read(&ws.join("bay.lock"))?;
     let lock = toml::to_string_pretty(&updated)?;
-    let (tree, mut startup) = crate::portable::migration_manifest(ws, cfg, &updated.barrier.kind)?;
+    let (tree, mut startup, seed_bytes) =
+        crate::portable::migration_manifest(ws, cfg, &updated.barrier.kind)?;
     if let Some(review) = &mut startup {
         // Different images of one provider may run different autoloaders.
         // Never carry startup consent across two such previews.
@@ -702,6 +703,8 @@ fn run(
         "target":updated.barrier,"network":"off","exchange":false,"mode":"copy",
         "entry":updated.entry,
         "guest_resume_directory":resume,
+        "seed_file_bytes":seed_bytes,
+        "guest_volume_bytes":updated.barrier.private_kernel().then_some(bay_msb::DRAFT_DISK_BYTES),
         "entry_override":opt.entry,
         "named_entries":compare::named_entries(cfg, updated.barrier.private_kernel()),
         "previous_entry_kind":cfg.entry.kind,

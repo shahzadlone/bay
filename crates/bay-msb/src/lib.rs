@@ -18,7 +18,7 @@ mod tests;
 
 pub use backup::backup;
 pub use enroll::create;
-pub use runtime::draft::{Draft, draft_agent, draft_image};
+pub use runtime::draft::{Draft, draft_agent, draft_image, stage_draft};
 
 use std::{
     io::{self, IsTerminal, Write},
@@ -27,6 +27,10 @@ use std::{
 };
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
+
+/// Both private-kernel Draft providers use the same volume size and admission gate.
+pub const DRAFT_DISK_GIB: u32 = 2;
+pub const DRAFT_DISK_BYTES: u64 = (DRAFT_DISK_GIB as u64) << 30;
 
 /// Apply the same KVM, disk, memory and cgroup admission gate to a Q35 Draft.
 pub fn admit_draft(root: &Path, id: uuid::Uuid, image: &str) -> Result<()> {

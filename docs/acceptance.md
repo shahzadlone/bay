@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**R3 · Guest seed size (Partial).** Linux debug `752246ef0cf8…`.
+The shared staging path rejected a sparse private cache plus project
+exactly filling a 2 GiB guest disk without copying that cache. A smaller
+replacement round-tripped. Portable tests covered repeated hard links,
+independent copies and growth between link visits. Migration, machine,
+admission and focused Draft tests, Clippy and Dylint passed. No VM boot
+or filesystem fit guarantee. A separate guest control test for forbidden
+commands reported `Broken pipe`; this is not a passing guest qualification.
+
 **D2/D4 · Interrupted entry review (Partial).** Debug `af132f4c2b54…`.
 Under an exclusive history lock, Plan withheld command eligibility and
 conversation metadata. Next open suppressed the journal action. After

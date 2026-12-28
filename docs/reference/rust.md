@@ -5560,6 +5560,16 @@ Use the [Linux x86-64 release 20261207.4](https://storage.googleapis.com/gvisor/
 
 ### Move a Draft into a microVM
 
+For microVM and Full VM targets, compare `transition.seed_file_bytes`
+with `transition.guest_volume_bytes` during `bay migrate -n`. The first
+counts regular files in the project and private home, including ignored
+files. Hard links count once; independent copies count separately. Sparse
+holes become real bytes when imported. The second is the raw disk size,
+not free space. Bay refuses a seed that fills it before starting a VM.
+The sender also checks each file before staging its contents on a cold
+start. Smaller seeds can still fail because of filesystem overhead, inode
+limits, image contents or insufficient staging space. No automatic pruning.
+
 With KVM, a pinned MSB runtime, Python 3.11+, curl and the musl Rust target, build and register the paired shell image from the checkout:
 
 ```sh

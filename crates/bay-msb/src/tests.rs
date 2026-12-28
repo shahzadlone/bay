@@ -58,6 +58,34 @@ fn lock(temp: &TempDir) -> Result<Locked<'_>> {
 }
 
 #[test]
+fn draft_staging_refuses_full_sparse_payload_and_rewinds_valid_seeds() -> Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+    let tmp = tempfile::tempdir()?;
+    let dir = tmp.path();
+    for name in ["project", "home", "received", "user"] {
+        fs::DirBuilder::new().mode(0o700).create(dir.join(name))?;
+    }
+    fs::write(dir.join("project/source"), b"abc")?;
+    let data = dir.join("home/cache");
+    fs::File::create(&data)?.set_len(crate::DRAFT_DISK_BYTES - 3)?;
+    assert!(matches!(
+        crate::stage_draft(dir),
+        Err(crate::Error::Portable(bay_portable::Error::Volume { .. }))
+    ));
+    assert_eq!(fs::read_dir(dir)?.count(), 4);
+    assert_eq!(data.metadata()?.len(), crate::DRAFT_DISK_BYTES - 3);
+    fs::write(&data, b"small")?;
+    let (seed, digest) = crate::stage_draft(dir)?;
+    assert_eq!(
+        bay_portable::receive(&dir.join("received"), &dir.join("user"), seed)?,
+        digest
+    );
+    assert_eq!(fs::read(dir.join("user/cache"))?, b"small");
+    assert_eq!(fs::read(dir.join("received/source"))?, b"abc");
+    Ok(())
+}
+
+#[test]
 fn refuses_foreign_fenced_and_ambiguous_projects_before_runtime_access() -> Result<()> {
     let mut p = project();
     let temp = fixture(&p)?;

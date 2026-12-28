@@ -60,7 +60,7 @@ impl<'root> Machine<'root> {
         require!(
             disk.is_file()
                 && disk.nlink() == 1
-                && disk.len() == 2 << 30
+                && disk.len() == bay_msb::DRAFT_DISK_BYTES
                 && disk.uid() == rustix::process::geteuid().as_raw(),
             "invalid Q35 disk"
         );
@@ -179,10 +179,8 @@ impl<'root> Machine<'root> {
         store::dir(&self.root.join("q35"))?;
         require!(!self.dir.try_exists()?, "Q35 disk already exists");
         store::dir(&self.dir)?;
-        let mut input = tempfile::tempfile_in(ws)?;
-        let digest = bay_portable::send(&ws.join("project"), &ws.join("home"), &mut input)?;
-        input.rewind()?;
-        File::create_new(self.dir.join("volume.raw"))?.set_len(2 << 30)?;
+        let (input, digest) = bay_msb::stage_draft(ws)?;
+        File::create_new(self.dir.join("volume.raw"))?.set_len(bay_msb::DRAFT_DISK_BYTES)?;
         let result = Command::new("/usr/bin/mkfs.ext4")
             .env_clear()
             .current_dir(&self.dir)

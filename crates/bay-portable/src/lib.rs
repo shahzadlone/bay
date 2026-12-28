@@ -23,7 +23,7 @@ use std::path::{Component, Path};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
-pub use capture::{send, send_cold_guest};
+pub use capture::{send, send_cold_guest, send_to_volume};
 pub use restore::receive;
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
@@ -42,6 +42,10 @@ pub enum Error {
     Changed,
     #[error("portable tree exceeds a transfer limit")]
     Limit,
+    #[error(
+        "regular files alone fill the destination volume ({capacity} bytes); reduce the project or private home before retrying"
+    )]
+    Volume { capacity: u64 },
     #[error("unsupported portable tree format")]
     Version,
     #[error("invalid portable tree structure, counts or checksum")]

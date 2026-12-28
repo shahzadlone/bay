@@ -57,6 +57,67 @@ fn cold_guest_omits_only_runtime_sockets_in_the_private_home() -> Result<()> {
 }
 
 #[test]
+fn growing_hardlink_cannot_exceed_the_charged_payload() -> Result<()> {
+    struct GrowOnWrite {
+        file: File,
+        bytes: usize,
+    }
+    impl io::Write for GrowOnWrite {
+        fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+            if self.bytes == 0 {
+                self.file.set_len(8 * BUFFER as u64)?;
+            }
+            self.bytes += data.len();
+            Ok(data.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    let (src, home) = (private()?, private()?);
+    let first = src.path().join("a");
+    let file = File::create(&first)?;
+    fs::hard_link(&first, src.path().join("z"))?;
+    // The middle payload fills the sender's buffer after the first link
+    // header, while the last link is still waiting to be visited.
+    File::create(src.path().join("m"))?.set_len(2 * BUFFER as u64)?;
+    let mut sink = GrowOnWrite { file, bytes: 0 };
+    let limit = 3 * BUFFER as u64;
+    assert!(matches!(
+        send_to_volume(src.path(), home.path(), &mut sink, limit),
+        Err(Error::Changed)
+    ));
+    assert!(sink.bytes > 0 && (sink.bytes as u64) < limit);
+    Ok(())
+}
+
+#[test]
+fn volume_counts_each_regular_inode_once_across_both_roots() -> Result<()> {
+    let (src, home) = (private()?, private()?);
+    let (src, home) = (src.path(), home.path());
+    fs::write(src.join("first"), b"abc")?;
+    fs::hard_link(src.join("first"), src.join("second"))?;
+    symlink("first", src.join("link"))?;
+    fs::write(home.join("copy"), b"abc")?;
+    for capacity in [0, 3, 5, 6] {
+        assert!(matches!(send_to_volume(src, home, io::sink(), capacity),
+            Err(Error::Volume { capacity: n }) if n == capacity));
+    }
+    let mut bytes = Vec::new();
+    let digest = send_to_volume(src, home, &mut bytes, 7)?;
+    assert_eq!(digest, send(src, home, io::sink())?);
+    assert_eq!(digest, unpack(&bytes)?);
+    File::create(src.join("000-sparse"))?.set_len(4 * BUFFER as u64)?;
+    bytes.clear();
+    assert!(matches!(
+        send_to_volume(src, home, &mut bytes, BUFFER as u64),
+        Err(Error::Volume { .. })
+    ));
+    assert!(bytes.len() < BUFFER);
+    Ok(())
+}
+
+#[test]
 fn both_roots_are_reproducible_across_fresh_destinations() -> Result<()> {
     let (src, user, dst, home) = (private()?, private()?, private()?, private()?);
     let (src, user, dst, home) = (src.path(), user.path(), dst.path(), home.path());

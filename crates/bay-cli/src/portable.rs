@@ -154,7 +154,7 @@ fn inventory(
     ws: &Path,
     cfg: &Config,
     verify: bool,
-    inspect: Option<&mut bay_history::SeedVisitor<'_>>,
+    inspect: Option<(&mut bay_history::SeedVisitor<'_>, &mut u64)>,
 ) -> Result<Value> {
     require!(
         cfg.workspace.original().is_none(),
@@ -167,11 +167,22 @@ fn inventory(
         .ok_or_else(|| crate::Error::Refused("workspace registry missing".into()))?;
     let sealed = crate::sealed::coverage(registry, cfg.id, &history.sealed)?;
     let root = ws.join("project");
-    let project = match inspect {
-        Some(visitor) => bay_history::review_seed(&root, None, visitor)?.digest,
-        None => bay_history::fingerprint(&root)?,
+    let home = ws.join("home");
+    let (project, home) = match inspect {
+        Some((visitor, bytes)) => {
+            let project = bay_history::review_seed(&root, None, visitor)?;
+            let home = bay_history::review_seed(&home, None, &mut |_| {})?;
+            *bytes = project
+                .bytes
+                .checked_add(home.bytes)
+                .ok_or_else(|| crate::Error::Refused("combined seed size overflow".into()))?;
+            (project.digest, home.digest)
+        }
+        None => (
+            bay_history::fingerprint(&root)?,
+            bay_history::fingerprint(&home)?,
+        ),
     };
-    let home = bay_history::fingerprint(&ws.join("home"))?;
     Ok(json!({
         "schema":"bay.workspace.v1", "id":cfg.id, "generation":cfg.generation,
         "source":cfg.barrier, "mode":"copy", "platform":"linux/amd64",
@@ -241,24 +252,34 @@ pub(crate) fn migration_manifest(
     ws: &Path,
     cfg: &Config,
     to: &str,
-) -> Result<(Value, Option<Value>)> {
+) -> Result<(Value, Option<Value>, u64)> {
     const NESTED_LIMIT: usize = 8;
+    let mut bytes = 0;
     let mut nested = Vec::new();
     let mut omitted = 0usize;
     let manifest = inventory(
         ws,
         cfg,
         false,
-        Some(&mut |path| {
-            if project_input(path) == Some(true) {
-                if nested.len() < NESTED_LIMIT {
-                    nested.push(format!("project/{}", path.escape_default()));
-                } else {
-                    omitted += 1;
+        Some((
+            &mut |path| {
+                if project_input(path) == Some(true) {
+                    if nested.len() < NESTED_LIMIT {
+                        nested.push(format!("project/{}", path.escape_default()));
+                    } else {
+                        omitted += 1;
+                    }
                 }
-            }
-        }),
+            },
+            &mut bytes,
+        )),
     )?;
+    if matches!(to, "microvm" | "fullvm") && bytes >= bay_msb::DRAFT_DISK_BYTES {
+        return Err(bay_portable::Error::Volume {
+            capacity: bay_msb::DRAFT_DISK_BYTES,
+        }
+        .into());
+    }
     let from = cfg.barrier.kind.as_str();
     // Changing an image can introduce a new autoloader even when the kernel
     // boundary is unchanged. Absence of known hooks is not proof of safety.
@@ -294,14 +315,14 @@ pub(crate) fn migration_manifest(
     }
     paths.extend(nested);
     if paths.is_empty() && removed.is_empty() {
-        return Ok((manifest, None));
+        return Ok((manifest, None, bytes));
     }
     let digest = config::digest(&("startup.v3", &manifest, from, to, removed, &paths, omitted))?;
     let review = json!({
         "review_id":digest, "inspect":paths, "omitted_nested_inputs":omitted, "removed":removed,
         "warning":"Inspect both private roots before switching toolchains or lowering isolation. Nested names are escaped. These hints cannot identify every startup hook. No launch until approved."
     });
-    Ok((manifest, Some(review)))
+    Ok((manifest, Some(review), bytes))
 }
 
 #[cfg(test)]
@@ -326,7 +347,10 @@ fn migration_reviews_nested_inputs_without_replacing_root_hints() -> Result<()> 
     fs::write(child.join("notpackage.json"), "")?;
     assert!(review()?.1.is_none());
     fs::write(child.join(".cargo/config.toml"), "private-value")?;
-    let (state, startup) = review()?;
+    fs::hard_link(child.join(".cargo/config.toml"), project.join("second"))?;
+    fs::write(ws.join("home/note"), "private-value")?;
+    let (state, startup, bytes) = review()?;
+    assert_eq!(bytes, 2 * "private-value".len() as u64);
     assert_eq!(state, manifest(&ws, &cfg)?);
     let startup = startup.unwrap();
     assert_eq!(
