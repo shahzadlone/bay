@@ -329,7 +329,61 @@ def manual_migration(lab, key, image):
     lab.note('manual-migration', project=ident)
 
 
-def rolling(lab, key, image, guest):
+def history_index(ws):
+    checksum, data = (ws / 'history/index').read_bytes().split(b'\n', 1)
+    require(hashlib.sha256(data).hexdigest().encode() == checksum, 'damaged history index')
+    return json.loads(data)
+
+
+def interrupt_guest_stop(lab, ws):
+    """Kill only the Stop CLI at successful rename returns, never a guessed PID."""
+    import runpy
+    interrupt = runpy.run_path(str(ROOT / 'scripts/rust-settings-crash.py'))['interrupt']
+    marker = ws / 'machine.json'
+    machine = json.loads(marker.read_bytes())['machine']
+    stage = ws / ('.capture-' + machine)
+    index = ws / 'history/index'
+    before = history_index(ws)
+    installed = None
+    for leaf, parent in [('project', stage), ('home', stage), ('index', index.parent), ('machine.json', ws)]:
+        lab.admit()
+        interrupt(lab.root, dict(lab.env, DEBUGINFOD_URLS=''), [lab.bin, 'stop', ws.name],
+                  leaf, publication=(os.fsencode(parent.name), b''))
+        record = json.loads(marker.read_bytes())
+        require(record['machine'] == machine and not record['explicit_stop'], 'changed Stop identity')
+        if leaf == 'machine.json':
+            require(record['phase'] == 'committed', 'unexpected VM commit boundary')
+        else:
+            install = record['phase']['install']
+            require((ws / 'project').stat().st_ino == install['project']
+                    and ((ws / 'home').stat().st_ino == install['home']) == (leaf != 'project'),
+                    'unexpected root exchange boundary')
+        blocked = lab.bay('start', ws.name, expect=False)
+        require(blocked.returncode == 1 and 'finish interrupted VM stop before reentry' in blocked.stderr,
+                'interrupted Stop did not fence the writer')
+        if leaf in ('project', 'home'):
+            require(history_index(ws) == before, 'Stop saved before both roots installed')
+        elif leaf == 'index':
+            current = history_index(ws)
+            latest = current['events'][-1]
+            require(current['events'][:-1] == before['events'] and current['collect']
+                    and latest['operation'] == 'vm-stop:' + machine
+                    and current['rolling'] == [*before['rolling'][1:], latest['id']],
+                    'wrong Stop event or retention decision')
+            # The first index retires the oldest point. Recovery must finish
+            # collection, changing only that bit, not append another event.
+            installed = dict(current, collect=False)
+        else:
+            require(history_index(ws) == installed, 'checkpoint replay changed the committed decision')
+        explicit = lab.bay('stop', ws.name, '--checkpoint', expect=False)
+        require(explicit.returncode == 1 and 'finish the previous VM operation' in explicit.stderr,
+                'explicit Stop replaced pending ordinary Stop')
+        require(json.loads(marker.read_bytes()) == record, 'refusal changed guest custody')
+        lab.note('interrupted-stop', boundary=leaf)
+    return installed
+
+
+def rolling(lab, key, image, guest, *, cuts=False):
     """Cold guest capture, not a live host mount. Keep the oracle outside the registry."""
     sys.path.insert(0, str(ROOT / 'scripts'))
     from rust_routes import inventory
@@ -394,8 +448,13 @@ def rolling(lab, key, image, guest):
             require(lab.guest(ident, 'sh', '-ec', 'cat tracked ~/private-note') == '4note-4',
                     'newer guest edits lost after restart')
             check_boot()
+        committed = interrupt_guest_stop(lab, ws) if cuts and n == 4 else None
         lab.admit()
         lab.stop(ident)
+        if committed:
+            require(history_index(ws) == committed, 'final cleanup duplicated Stop')
+            require(not list(ws.glob('.capture-*')) and not os.path.lexists(ws / 'history/capture'),
+                    'unfinished guest Stop cleanup')
         require(not (ws / 'machine.json').exists(), 'disk custody not released')
         for tail in [[], ['--checkpoint']]:
             retry = lab.bay('stop', ident, *tail, expect=False)
@@ -974,14 +1033,14 @@ def exercise(lab, scenario, legacy):
     if scenario == 'historical':
         historical(lab, legacy, alpha, key, archive, image)
         return
-    if scenario in ('qemu', 'routes', 'group', 'rolling-fullvm'):
+    if scenario in ('qemu', 'routes', 'group', 'rolling-fullvm', 'cuts-fullvm'):
         for name in ('BAY_QEMU', 'BAY_QEMU_LIB'):
             if os.getenv(name):
                 lab.env[name] = os.environ[name]
         boot = Path(os.environ['BAY_QEMU_BOOT']).resolve(strict=True)
         pinned = lab.bay('image', 'add', '--qemu', boot).stdout.strip()
-        if scenario == 'rolling-fullvm':
-            rolling(lab, key, pinned, 'fullvm')
+        if scenario in ('rolling-fullvm', 'cuts-fullvm'):
+            rolling(lab, key, pinned, 'fullvm', cuts=scenario == 'cuts-fullvm')
         elif scenario == 'group':
             private_group(lab, key, image, pinned, boot)
         elif scenario == 'routes':
@@ -992,8 +1051,8 @@ def exercise(lab, scenario, legacy):
             migration(lab, key, pinned, 'fullvm')
         return
     lab.bay('image', 'add', '--sha256', image, lab.image)
-    if scenario == 'rolling-microvm':
-        rolling(lab, key, image, 'microvm')
+    if scenario in ('rolling-microvm', 'cuts-microvm'):
+        rolling(lab, key, image, 'microvm', cuts=scenario == 'cuts-microvm')
         return
     if scenario == 'verdict':
         ident = lab.bay('enroll', lab.prefix + '-draft', '--empty', '--network', 'off', '--yes').stdout.strip()
@@ -1180,7 +1239,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bay', type=Path, default=ROOT / 'target/debug/bay')
     parser.add_argument('--case', choices=['all', 'backup', 'migration', 'manual-migration', 'upgrade', 'historical',
-                                           'rolling-microvm', 'rolling-fullvm',
+                                           'rolling-microvm', 'rolling-fullvm', 'cuts-microvm', 'cuts-fullvm',
                                            'omp', 'pi', 'draft-omp', 'draft-pi', 'qemu', 'routes', 'group', 'verdict'],
                         default='all')
     parser.add_argument('--legacy', type=Path, help='also round-trip a library through this Go CLI')

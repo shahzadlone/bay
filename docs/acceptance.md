@@ -6,6 +6,18 @@
 
 ## Development checks outside the frozen kit
 
+**D2/R3 · Interrupted guest Stop (Partial).** Linux x86-64 debug
+`330d4a2bbea5…`. Run the two rolling guest commands below with
+`--case cuts-microvm` and `--case cuts-fullvm` and GDB installed.
+Each guarded run killed the Stop client after project exchange, home
+exchange, history index publication and committed custody publication.
+All eight cuts fenced Start and a change to explicit Stop. Normal retry
+kept exactly one machine-bound Stop event, completed collection, removed
+staging and passed every retained extraction. The initial raw index
+comparison failed because collection legitimately clears `collect`;
+the final check permits only that change after publication. Temporary
+homes removed. These tests interrupt a process, not power to the disk.
+
 **D2/R3 · Cold guest Stop (Partial).** Linux debug `330d4a2bbea5…`,
 `python3 -IB scripts/rust-vm.py --bay target/debug/bay --case rolling-microvm`,
 then `--case rolling-fullvm` with the paired Q35 boot directory. Both
