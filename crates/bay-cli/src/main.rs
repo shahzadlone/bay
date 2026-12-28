@@ -240,6 +240,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay absorb [--path FILE] [-n [--diff] | --confirm PLAN]
   bay absorb --profile NAME [--id UUID] [-n | --confirm REVIEW_ID]  adopt one followed revision
   bay absorb --file ID [--id UUID] [-n | --confirm REVIEW_ID]  adopt one published tracked file
+  bay absorb --file ID --followers -n | --confirm REVIEW_ID  review opted-in managed text recipients
   bay resolve | undo                     review before writing
   bay resolve --direction apply|absorb [--use-source FILE] [--keep-destination FILE] [--accept-deletion FILE] -n
   bay resolve suggest                    prepare a private three-way text candidate
@@ -551,7 +552,10 @@ fn run(mut args: Vec<String>) -> Result<()> {
         }
         "catalog" => Ok(bay_catalog::run(&root, &args)?),
         "profile" if matches!(&args[1..], [verb, flag, ..] if verb == "refresh" && flag == "--followers") => {
-            followers::run(&root, &args[3..])
+            followers::run(&root, &args)
+        }
+        "absorb" if matches!(&args[1..], [flag, _, group, ..] if flag == "--file" && group == "--followers") => {
+            followers::run(&root, &args)
         }
         "profile"
             if !matches!(

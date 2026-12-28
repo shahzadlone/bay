@@ -2362,6 +2362,20 @@ bay profile refresh --followers team --dry-run
 bay profile refresh --followers team --confirm REVIEW_ID
 ```
 
+For just one published tracked data file, use its channel ID instead:
+
+```sh
+bay absorb --file team --followers -n
+bay absorb --file team --followers --confirm "$file_group_review"
+```
+
+This is a registry-wide selection, not a command for the current folder.
+Do not add `--id`. Check the listed UUIDs, destinations and exclusions.
+The same managed `.txt` restrictions below apply. The file must also
+still match its tracking grant and publication. Neither a single-Bay
+approval nor a profile-group approval authorizes this operation. If the
+source or eligible set changes, review again.
+
 Individual settings previews also release the workspace before writing
 to the terminal. At the adoption prompt another terminal can inspect,
 rename or start the Bay. If the approved settings or the reviewed

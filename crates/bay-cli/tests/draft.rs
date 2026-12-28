@@ -5679,14 +5679,74 @@ fn group_review_covers_only_the_exact_approved_data_revision_and_recipients() {
         "--confirm",
         &approved,
     ]);
-    for ws in [left, late] {
+    for ws in [&left, &late] {
         assert_eq!(read(&ws.join("home/notes.txt")), "latest");
     }
-    for ws in [individual, pinned] {
+    for ws in [&individual, &pinned] {
         assert_eq!(read(&ws.join("home/notes.txt")), "old");
     }
     assert_eq!(read(&changed), "diverged");
+
+    let track = [
+        "profile",
+        "track",
+        "--channel",
+        "team",
+        "--to",
+        "notes.txt",
+        data.to_str().unwrap(),
+    ];
+    let file = ["absorb", "--file", "team", "--followers"];
+    let group_id = |args: &[&str]| {
+        f.ok(&[args, &["-n"]].concat())
+            .split_once("Review ID: ")
+            .unwrap()
+            .1
+            .to_owned()
+    };
+    f.ok(&[&track[..], &["--confirm", &group_id(&track)]].concat());
+    publish("file update", "notes.txt");
+    let report = f.ok(&[&file[..], &["--dry-run"]].concat());
+    assert!(report.contains("2 eligible") && report.contains("notes.txt"));
+    assert!(report.contains("individual approval") && report.contains("pinned"));
+    let file_id = group_id(&file);
+    let confirm = [&file[..], &["--confirm", &file_id]].concat();
+    f.bad(&[&file[..], &["--id", "left", "-n"]].concat());
+    f.bad(&[&file[..], &["--confirm", &review()]].concat());
+    f.bad(&[
+        "profile",
+        "refresh",
+        "--followers",
+        "team",
+        "--confirm",
+        &file_id,
+    ]);
+    fs::write(&data, "changed again").unwrap();
+    f.bad(&confirm);
+    assert_eq!(read(&left.join("home/notes.txt")), "latest");
+    fs::write(&data, "file update").unwrap();
+    fs::write(late.join("transfer.hold"), "pending").unwrap();
+    f.bad(&confirm);
+    assert_eq!(read(&left.join("home/notes.txt")), "latest");
+    fs::remove_file(late.join("transfer.hold")).unwrap();
+    f.ok(&confirm);
+    f.bad(&confirm);
+    for ws in [&left, &late] {
+        assert_eq!(read(&ws.join("home/notes.txt")), "file update");
+    }
+    for ws in [&individual, &pinned] {
+        assert_eq!(read(&ws.join("home/notes.txt")), "old");
+    }
+    assert_eq!(read(&changed), "diverged");
+    publish("#!/bin/sh\n", "notes.txt");
+    assert!(
+        f.ok(&["absorb", "--file", "team", "--id", "left", "-n"])
+            .contains("Review ID:")
+    );
+    assert!(f.ok(&[&file[..], &["-n"]].concat()).contains("0 eligible"));
+    assert_eq!(read(&left.join("home/notes.txt")), "file update");
     publish("set number", ".vimrc");
+    assert!(f.ok(&[&file[..], &["-n"]].concat()).contains("0 eligible"));
     assert!(preview().contains("0 eligible"));
 }
 

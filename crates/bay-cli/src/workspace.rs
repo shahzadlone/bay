@@ -1038,10 +1038,24 @@ pub(crate) fn legacy_proposal(root: &Path, ws: &Path, cfg: &Config) -> Result<Co
 pub(crate) enum Absorb<'a> {
     Profile(&'a str),
     File(&'a str),
+    FollowerFile(&'a str),
 }
 
-fn proposal(root: &Path, ws: &Path, cfg: &Config, profile: Option<Absorb<'_>>) -> Result<Config> {
+pub(crate) fn proposal(
+    root: &Path,
+    ws: &Path,
+    cfg: &Config,
+    profile: Option<Absorb<'_>>,
+) -> Result<Config> {
     let next = match profile {
+        Some(Absorb::FollowerFile(name)) => {
+            let scoped = config::profile_candidate(root, ws, cfg, name)?;
+            require!(
+                scoped == config::refresh_candidate(root, ws, cfg)?,
+                "another profile update needs individual review"
+            );
+            scoped
+        }
         Some(Absorb::Profile(name) | Absorb::File(name)) => {
             config::profile_candidate(root, ws, cfg, name)?
         }
@@ -1143,7 +1157,7 @@ fn home_review(
     }
 }
 
-fn scoped_review(
+pub(crate) fn scoped_review(
     root: &Path,
     cfg: &Config,
     next: &Config,
@@ -1152,7 +1166,7 @@ fn scoped_review(
 ) -> Result<String> {
     match profile {
         Some(Absorb::Profile(name)) => config::digest(&("absorb-profile-v1", cfg, name, hash)),
-        Some(Absorb::File(name)) => {
+        Some(Absorb::File(name) | Absorb::FollowerFile(name)) => {
             let (old, new) = cfg
                 .pins
                 .iter()
@@ -1160,7 +1174,11 @@ fn scoped_review(
                 .find(|(a, b)| a != b)
                 .ok_or_else(|| crate::Error::Refused("no file update".into()))?;
             let binding = bay_profiles::file_review(root, old, new)?;
-            config::digest(&("absorb-file-v1", cfg, name, binding, hash))
+            let purpose = match profile {
+                Some(Absorb::FollowerFile(_)) => "absorb-follower-file-v1",
+                _ => "absorb-file-v1",
+            };
+            config::digest(&(purpose, cfg, name, binding, hash))
         }
         None => Ok(hash),
     }
@@ -1195,7 +1213,7 @@ pub(crate) fn preview(
     if let Some(scope) = profile {
         let (kind, name) = match scope {
             Absorb::Profile(name) => ("profile", name),
-            Absorb::File(name) => ("tracked file", name),
+            Absorb::File(name) | Absorb::FollowerFile(name) => ("tracked file", name),
         };
         writeln!(
             report,

@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**W2 · Tracked file followers (Partial).** Linux debug `706148a3889d…`.
+Two opted-in stopped Drafts adopted `notes.txt`. Individual, pinned and
+diverged recipients stayed unchanged. Source drift, a new transfer hold,
+replay and exchanging a profile-group approval for a file-group approval
+all failed. A script header on that same mapping required individual
+review. Six profile CLI checks, Clippy and Dylint passed. Local registry
+only; not a distributed transaction.
+
 **W2 · Tracked file Absorb (Partial).** Linux debug `db8d9aef1c03…`.
 A stopped Bay took one published managed file by tracking ID. Changing
 the source, removing tracking or rebinding to a different path with

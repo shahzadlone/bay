@@ -30,6 +30,7 @@ fn eligible(
     mut cfg: Config,
     slot: usize,
     pin: &str,
+    scope: Option<workspace::Absorb<'_>>,
     preview: bool,
 ) -> Result<(Recipient, Vec<u8>)> {
     require!(
@@ -52,11 +53,8 @@ fn eligible(
     }
     bay_profiles::verify_pins(ws, &cfg.pins)?;
     let active = config::digest(&cfg)?;
-    let next = config::resolve(
-        root,
-        &store::read(&ws.join("bay.toml"))?,
-        cfg.generation + 1,
-    )?;
+    let next = workspace::proposal(root, ws, &cfg, scope)?;
+    let review = workspace::scoped_review(root, &cfg, &next, scope, config::digest(&next)?)?;
     let prior = cfg
         .pins
         .get_mut(slot)
@@ -102,13 +100,17 @@ fn eligible(
         Recipient {
             id: cfg.id,
             active,
-            review: config::digest(&next)?,
+            review,
         },
         report,
     ))
 }
 
-fn activate(root: &Path, recipient: &Recipient) -> Result<()> {
+fn activate(
+    root: &Path,
+    recipient: &Recipient,
+    scope: Option<workspace::Absorb<'_>>,
+) -> Result<()> {
     let ws = root.join("workspaces").join(recipient.id.to_string());
     store::private(&ws)?;
     let _guard = follower_lock(&ws)?;
@@ -121,16 +123,30 @@ fn activate(root: &Path, recipient: &Recipient) -> Result<()> {
         bay_reconcile::ensure_ready(&ws)?;
     }
     bay_profiles::verify_pins(&ws, &cfg.pins)?;
-    workspace::adopt(root, &ws, &cfg, &recipient.review, None)
+    workspace::adopt(root, &ws, &cfg, &recipient.review, scope)
 }
 
 pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
-    let (name, confirm) = match args {
-        [name, flag] if flag == "-n" || flag == "--dry-run" => (name, None),
-        [name, flag, hash] if flag == "--confirm" => (name, Some(hash)),
+    let (name, options, scope) = match args {
+        [cmd, flag, name, group, rest @ ..]
+            if cmd == "absorb" && flag == "--file" && group == "--followers" =>
+        {
+            (name, rest, Some(workspace::Absorb::FollowerFile(name)))
+        }
+        [cmd, verb, group, name, rest @ ..]
+            if cmd == "profile" && verb == "refresh" && group == "--followers" =>
+        {
+            (name, rest, None)
+        }
+        _ => return Err(Error::Refused("expected a follower channel name".into())),
+    };
+    let confirm = match options {
+        [flag] if flag == "-n" || flag == "--dry-run" => None,
+        [flag, hash] if flag == "--confirm" => Some(hash),
         _ => {
             return Err(Error::Refused(
-                "profile refresh --followers NAME -n | --confirm REVIEW_ID".into(),
+                "followers require -n or --confirm REVIEW_ID; do not select an individual Bay"
+                    .into(),
             ));
         }
     };
@@ -151,7 +167,7 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
             continue;
         };
         let id = cfg.id;
-        match eligible(root, &ws, cfg, slot, &pin, confirm.is_none()) {
+        match eligible(root, &ws, cfg, slot, &pin, scope, confirm.is_none()) {
             Ok((row, report)) => {
                 out.write_all(&report)?;
                 recipients.push(row);
@@ -159,7 +175,16 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
             Err(e) => writeln!(out, "Excluded {id} · {}", e.to_string().escape_debug())?,
         }
     }
-    let hash = config::digest(&("profile-followers-v1", &pin, &recipients))?;
+    let purpose = if scope.is_some() {
+        writeln!(
+            out,
+            "Tracked file · opted-in followers only. No project files exchanged."
+        )?;
+        "file-followers-v1"
+    } else {
+        "profile-followers-v1"
+    };
+    let hash = config::digest(&(purpose, &pin, &recipients))?;
     writeln!(out, "{} eligible · {pin}", recipients.len())?;
     out.flush()?;
     let Some(confirm) = confirm else {
@@ -175,7 +200,7 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
     let mut failures = 0;
     let mut lost = false;
     for recipient in recipients {
-        let delivered = match activate(root, &recipient) {
+        let delivered = match activate(root, &recipient, scope) {
             Ok(()) => writeln!(out, "Updated {}", recipient.id),
             Err(e) => {
                 failures += 1;
