@@ -6,6 +6,16 @@
 
 ## Development checks outside the frozen kit
 
+**R2 · Trial lifecycle output (Partial).** Debug `4535adc9d0b5…`:
+prefill a 4 KiB pipe, wait for the blocked stdout write, then acquire
+independent registry, parent, Trial and applicable staging locks. Create,
+Import, Promote, Discard and both cleanup paths released custody before
+preview and confirmation delivery. In GDB make the lease directory
+read-only at cleanup with stderr on `/dev/full`: Create and Promote
+returned the committed UUID, and reviewed staging cleanup succeeded
+after permissions were restored. SHA-1 and SHA-256 folderless clone
+interruption drills passed with the same scratch lease implementation.
+
 **R2 · Keep both on Trial import (Partial).** Debug `4e66df0b8768…`:
 `scripts/rust-trials.py` preserved the divergent Draft, created a
 separate result, undid that import and later undid the preceding import.

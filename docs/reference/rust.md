@@ -3550,9 +3550,12 @@ a separate review for each file.
 bay trial compare "$attempt" --path src/lib.rs --path src/tests.rs
 ```
 
-A pending custody transfer on either side blocks comparison. Bay releases
-both workspace locks before writing the report, so a slow reader can see
-a snapshot older than the files on disk. Always preview the import again.
+A pending custody transfer on any participant blocks comparison. Bay
+releases all participants before writing the report. Create, Import,
+Promote, Discard and cleanup also release their locks before printing
+previews and receipts. A slow reader can see an older snapshot. Check
+the UUID and preview again after intervening work. Receipt delivery is
+not a lock on the resulting files.
 
 Use the `plan_id` from each separate preview. A new latest point invalidates an earlier approval. Once created, a Trial has an independent Beginning; rotating the parent history does not invalidate it. `import` accepts one regular file into a stopped Draft. For example, after selecting `src`, use `bay trial import "$attempt" --path src/lib.rs -n` to review just that file. An existing file must still match the shared input, including its permissions. A new file must be absent from the parent and either at the project root or in a directory shared at creation and still present. Hidden components, links and newly created directory trees are not imported. Promote instead to keep a larger result or work from a Live parent.
 

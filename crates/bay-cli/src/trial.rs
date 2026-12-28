@@ -33,6 +33,20 @@ struct Approval {
     #[arg(long)]
     confirm: Option<String>,
 }
+#[derive(Args)]
+struct ImportOptions {
+    #[arg(long)]
+    path: String,
+    /// Keep both versions by creating a new filename in the same directory.
+    #[arg(long = "as", value_name = "FILENAME")]
+    rename: Option<String>,
+    /// Wrap the result bundle with its exact parent Undo preview.
+    #[arg(long, requires = "confirm", conflicts_with = "dry_run")]
+    receipt: bool,
+    #[command(flatten)]
+    approval: Approval,
+}
+
 #[derive(Subcommand)]
 enum Command {
     Create {
@@ -125,16 +139,8 @@ enum Command {
     },
     Import {
         id: Uuid,
-        #[arg(long)]
-        path: String,
-        /// Keep both versions by creating a new filename in the same directory.
-        #[arg(long = "as", value_name = "FILENAME")]
-        rename: Option<String>,
-        /// Wrap the result bundle with its exact parent Undo preview.
-        #[arg(long, requires = "confirm", conflicts_with = "dry_run")]
-        receipt: bool,
         #[command(flatten)]
-        review: Approval,
+        options: ImportOptions,
     },
     Promote {
         id: Uuid,
@@ -267,12 +273,15 @@ pub(crate) fn access(ws: &Path, cfg: &Config) -> Result<Access> {
         parent: trial.parent,
     })
 }
-fn review(request: &Approval, details: Value) -> Result<Option<String>> {
+// Confirmation keeps the same custody through the mutation. Preview is
+// only a snapshot and must not block a writer on terminal or pipe output.
+fn review<G>(request: &Approval, details: Value, guard: G) -> Result<Option<(String, G)>> {
     let hash = config::digest(&details)?;
     if let Some(given) = &request.confirm {
         require!(given == &hash, "stale Trial approval; preview again");
-        return Ok(Some(hash));
+        return Ok(Some((hash, guard)));
     }
+    drop(guard);
     actions::output(&json!({"plan_id":hash,"review":details}))?;
     Ok(None)
 }
@@ -604,6 +613,7 @@ fn create(root: &Path, seed: Seed, request: Approval, operation: Option<Uuid>) -
         let mut combined = beginning;
         combined.estimated_bytes = working.saturating_add(beginning.estimated_bytes);
         combined.new_objects += inputs.iter().map(|b| b.entries.len() as u64).sum::<u64>();
+        drop(_guard);
         return actions::output(&json!({"plan_id":hash,"review":details,
             "storage":{"working_file_bytes":working,"beginning":beginning,"estimated_bytes":combined.estimated_bytes,
                 "available_bytes":space.available_bytes,"available_inodes":space.available_inodes,
@@ -653,6 +663,9 @@ fn create(root: &Path, seed: Seed, request: Approval, operation: Option<Uuid>) -
         )?;
     }
     publish(&stage, &trials, id)?;
+    drop(registry);
+    drop(_guard);
+    drop(scratch);
     if operation.is_none() {
         committed(
             id,
@@ -925,11 +938,15 @@ fn import(
     root: &Path,
     ws: &Path,
     trial: &Trial,
-    path: String,
-    rename: Option<String>,
-    request: Approval,
-    with_receipt: bool,
+    child: runtime::Locks,
+    options: ImportOptions,
 ) -> Result<()> {
+    let ImportOptions {
+        path,
+        rename,
+        approval,
+        receipt: with_receipt,
+    } = options;
     let base = result_base(trial, &path)?;
     let destination = if let Some(name) = rename {
         require!(
@@ -1004,9 +1021,10 @@ fn import(
     } else {
         json!({"action":"import","trial":trial.id,"parent":cfg.id,"before":before,"base":base,"result":bundle,"effect":"Write selected file to private Draft only; never Apply or push."})
     };
-    if review(&request, details)?.is_none() {
+    require!(now()? < trial.expires, "expired Trial");
+    let Some((_, guards)) = review(&approval, details, (child, _guard))? else {
         return Ok(());
-    }
+    };
     let addition = bay_history::Addition {
         path: target,
         bytes: &data,
@@ -1017,6 +1035,7 @@ fn import(
         require!(now()? < trial.expires, "expired Trial");
         Ok(())
     })?;
+    drop(guards);
     let preview = format!("bay restore --undo {receipt} -n --id {}", cfg.id);
     let output = if with_receipt {
         serde_json::to_string_pretty(&json!({
@@ -1033,8 +1052,15 @@ fn import(
         &format!("Do not repeat. Check Undo: {preview}"),
     )
 }
-fn promote(root: &Path, ws: &Path, trial: &Trial, name: String, request: Approval) -> Result<()> {
-    let _registry = store::lock(root)?;
+fn promote(
+    root: &Path,
+    ws: &Path,
+    trial: &Trial,
+    child: runtime::Locks,
+    name: String,
+    request: Approval,
+) -> Result<()> {
+    let registry = store::lock(root)?;
     let dest = root.join("workspaces");
     let id = trial.promotion;
     let published = dest.join(id.to_string());
@@ -1050,7 +1076,10 @@ fn promote(root: &Path, ws: &Path, trial: &Trial, name: String, request: Approva
             id,
             issue: "registration unconfirmed",
         })?;
-        return finish_promotion(ws, id);
+        finish_promotion(ws, id)?;
+        drop(registry);
+        drop(child);
+        return promoted(id);
     }
     require!(now()? < trial.expires, "expired Trial");
     require!(
@@ -1062,9 +1091,10 @@ fn promote(root: &Path, ws: &Path, trial: &Trial, name: String, request: Approva
     let project = ws.join("project");
     let digest = bay_history::fingerprint(&project)?;
     let details = json!({"action":"promote","trial":trial.id,"workspace":id,"name":name,"project":digest,"effect":"Entire current project including generated and ignored files. Fresh offline Draft, new Beginning and empty home. Trial locked until discarded."});
-    if review(&request, details)?.is_none() {
+    require!(now()? < trial.expires, "expired Trial");
+    let Some((_, guards)) = review(&request, details, (child, registry))? else {
         return Ok(());
-    }
+    };
     let scratch = staging::Scratch::create(root, id)?;
     let stage = scratch.payload();
     let result = stage.join("project");
@@ -1085,7 +1115,10 @@ fn promote(root: &Path, ws: &Path, trial: &Trial, name: String, request: Approva
     )?;
     require!(now()? < trial.expires, "expired Trial");
     store::publish_workspace(root, &stage, &File::open(dest)?, id)?;
-    finish_promotion(ws, id)
+    finish_promotion(ws, id)?;
+    drop(guards);
+    drop(scratch);
+    promoted(id)
 }
 
 fn finish_promotion(ws: &Path, id: Uuid) -> Result<()> {
@@ -1093,10 +1126,15 @@ fn finish_promotion(ws: &Path, id: Uuid) -> Result<()> {
         Error::Refused(format!(
             "Published {id}; Trial promotion marker unconfirmed. Verify the Draft with bay status --id {id}. Only if intact, repeat the original promotion confirmation to repair the marker."
         ))
-    })?;
-    promoted(id)
+    })
 }
-fn discard(root: &Path, ws: &Path, trial: &Trial, request: Approval) -> Result<()> {
+fn discard(
+    root: &Path,
+    ws: &Path,
+    trial: &Trial,
+    child: runtime::Locks,
+    request: Approval,
+) -> Result<()> {
     // A refused capture (for example, a FIFO) must not make a Trial immortal.
     // Bind review to every admitted mutation, even when a tree is unreadable.
     let journal = ws.join("operations");
@@ -1109,10 +1147,11 @@ fn discard(root: &Path, ws: &Path, trial: &Trial, request: Approval) -> Result<(
         "project":bay_history::fingerprint(&ws.join("project")).ok(),
         "home":bay_history::fingerprint(&ws.join("home")).ok(),
         "effect":"Remove this attempt including unreadable data (null digest) and local history, not the parent or promoted Draft."});
-    let Some(hash) = review(&request, details)? else {
+    let Some((hash, guard)) = review(&request, details, child)? else {
         return Ok(());
     };
     retire(root, ws, trial, &hash)?;
+    drop(guard);
     discarded(trial.id)
 }
 fn retire(root: &Path, ws: &Path, trial: &Trial, hash: &str) -> Result<()> {
@@ -1236,17 +1275,11 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
     let cfg = config::load(root, &ws)?;
     let trial = load(&ws, &cfg)?;
     match cmd {
-        Command::Discard { review, .. } => discard(root, &ws, &trial, review),
-        Command::Promote { name, review, .. } => promote(root, &ws, &trial, name, review),
-        Command::Import {
-            path,
-            rename,
-            review,
-            receipt,
-            ..
-        } => {
+        Command::Discard { review, .. } => discard(root, &ws, &trial, _guard, review),
+        Command::Promote { name, review, .. } => promote(root, &ws, &trial, _guard, name, review),
+        Command::Import { options, .. } => {
             require!(access(&ws, &cfg)?.remaining_ms > 0, "expired Trial");
-            import(root, &ws, &trial, path, rename, review, receipt)
+            import(root, &ws, &trial, _guard, options)
         }
         _ => unreachable!(),
     }
@@ -1317,6 +1350,7 @@ fn cleanup(root: &Path, id: Option<Uuid>, request: &Approval) -> Result<()> {
             }
             pending.sort_unstable();
         }
+        drop(registry);
         return actions::output(&pending);
     };
     require!(present, "no retired Trials");
@@ -1336,8 +1370,9 @@ fn cleanup(root: &Path, id: Option<Uuid>, request: &Approval) -> Result<()> {
     ))?;
     let details = json!({"action":"trial_cleanup","trial":id,"binding":binding,
         "effect":"Finish the approved discard. Permanently remove all remaining private files under this retired Trial root. No active Trial or promoted Draft is removed."});
-    if review(request, details)?.is_some() {
+    if let Some((_, guard)) = review(request, details, registry)? {
         store::discard(&path)?;
+        drop(guard);
         committed(id, "Trial cleanup", id, "Check `bay trial cleanup`.")?;
     }
     Ok(())

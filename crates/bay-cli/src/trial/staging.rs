@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::{
     fs::{self, File},
+    io::Write,
     os::unix::fs::{DirBuilderExt, MetadataExt},
     path::{Path, PathBuf},
 };
@@ -123,7 +124,7 @@ impl Lease {
     }
 }
 
-pub(crate) struct Scratch(Lease);
+pub(crate) struct Scratch(Option<Lease>);
 impl Scratch {
     pub(crate) fn create(root: &Path, destination: Uuid) -> Result<Self> {
         let attempt = Uuid::new_v4();
@@ -143,25 +144,31 @@ impl Scratch {
             payload: identity(&child(&lock, &destination.to_string())?)?,
         };
         store::put(&path.join(MARKER), &serde_json::to_vec(&receipt)?)?;
-        Ok(Self(Lease {
+        Ok(Self(Some(Lease {
             path,
             lock,
             receipt,
-        }))
+        })))
     }
     pub(crate) fn payload(&self) -> PathBuf {
-        self.0.payload()
+        self.0.as_ref().unwrap().payload()
     }
     // cp takes explicit paths, not stdin. Keep the same open file description
     // locked in the child if the host process dies while copying.
     pub(super) fn copy_guard(&self) -> Result<File> {
-        Ok(self.0.lock.try_clone()?)
+        Ok(self.0.as_ref().unwrap().lock.try_clone()?)
     }
 }
 impl Drop for Scratch {
     fn drop(&mut self) {
-        if let Err(error) = self.0.remove() {
-            eprintln!(
+        let Some(lease) = self.0.take() else { return };
+        let cleanup = lease.remove();
+        drop(lease);
+        if let Err(error) = cleanup {
+            // Publication can already be durable. A closed diagnostic stream
+            // must not unwind through Drop or suppress the committed UUID.
+            let _ = writeln!(
+                std::io::stderr().lock(),
                 "Trial staging cleanup incomplete: {error}. Inspect bay trial cleanup --staged"
             );
         }
@@ -187,8 +194,9 @@ pub(super) fn cleanup(root: &Path, id: Option<Uuid>, request: &Approval) -> Resu
     if let Some(attempt) = id {
         let lease = Lease::open(root, attempt)?;
         let details = json!({"action":"trial_staging_cleanup","attempt":attempt,"destination":lease.receipt.destination,"binding":lease.binding()?,"effect":"Remove private staging for this interrupted Trial, promotion or clone. No registered Trial, Draft or parent will be removed."});
-        if review(request, details)?.is_some() {
-            lease.remove()?;
+        if let Some((_, guard)) = review(request, details, lease)? {
+            guard.remove()?;
+            drop(guard);
             super::committed(
                 attempt,
                 "Staging cleanup",
