@@ -71,6 +71,16 @@ fn message(s: &mut UnixStream) -> Result<String> {
     }
     String::from_utf8(line).map_err(|_| Error::Refused("invalid control message".into()))
 }
+pub(crate) fn check_entry_directory(ws: &Path, cfg: &Config, entry: &config::Entry) -> Result<()> {
+    let original = cfg
+        .workspace
+        .original()
+        .map(|path| bay_history::original_directory(ws, path))
+        .transpose()?;
+    bay_sandbox::check_entry_cwd(ws, original, &entry.path()?)?;
+    Ok(())
+}
+
 pub(crate) fn state(ws: &Path) -> String {
     match crate::machine::present(ws) {
         Ok(true) => return "VM custody".into(),
@@ -1288,18 +1298,6 @@ impl Run<'_> {
             "running"
         }
     }
-    // Reject an already missing directory before a rolling Open capture,
-    // conversation selection or command claim. The launcher resolves it again.
-    fn check_directory(&self, entry: &config::Entry) -> Result<()> {
-        let original = self
-            .cfg
-            .workspace
-            .original()
-            .map(|path| bay_history::original_directory(self.ws, path))
-            .transpose()?;
-        bay_sandbox::check_entry_cwd(self.ws, original, &entry.path()?)?;
-        Ok(())
-    }
 
     fn entry(&mut self, shell: bool, name: Option<String>) -> Result<()> {
         let entry = self.cfg.entry_for(name.as_deref());
@@ -1710,7 +1708,8 @@ impl Run<'_> {
                         bay_entry::one_shot(self.ws, &entry.argv, &entry.path()?)?
                             .require_available(entry.cold_exec())?;
                     }
-                    self.check_directory(entry)?;
+                    // Check before the Open capture or claim. The launcher resolves it again.
+                    check_entry_directory(self.ws, &self.cfg, entry)?;
                     if self.cfg.checkpoints.open() {
                         self.capture("open", None)?;
                     }

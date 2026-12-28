@@ -1116,6 +1116,16 @@ a symlink, restore it or review a different `cwd`. Launch checks again:
 if the directory changes during startup, inspect the receipt before retrying.
 A warm rejoin keeps its running process, not a newly resolved directory.
 
+`bay plan` and `bay status --json` report `entry_directory` for the default
+entry. `available` means it resolved during inspection, not that Open is
+guaranteed. For `unavailable`, check the Live binding or Draft tree and
+`entry.cwd` for a moved directory, link or changed mount. `unknown` means
+stopped custody could not be checked. The next decision can be
+`inspect_directory_before_open`; other recovery work takes priority.
+`bay status` and Next open in `bay -i` show the warning too.
+Warm runs, VM guests and no automatic entry report `not_checked`.
+This preview neither starts a terminal nor validates every named preset.
+
 **When you select `shell`:**
 
 - On exit **code 0**, the attached writer gets a fresh interactive shell

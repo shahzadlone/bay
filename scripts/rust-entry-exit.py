@@ -799,6 +799,16 @@ def exercise(bay, base, runsc):
             for linked in (False, True):
                 if linked:
                     cwd.symlink_to('renamed')
+                plan = json.loads(run('plan', ident))
+                assert plan['entry_directory'] == 'unavailable', plan
+                assert plan['decision'] == 'inspect_directory_before_open', plan
+                assert 'Entry directory unavailable' in run('status', ident)
+                plain = Console(bay, base, env, '--plain', '--id', ident)
+                try:
+                    plain.step(None, b'| q > ')
+                    plain.step(b'plan\r', b'Entry directory unavailable', b'entry.cwd', b'| q > ')
+                finally:
+                    plain.abort()
                 ui = launch()
                 try:
                     expect(ui, b'working directory must be an existing directory')
@@ -810,6 +820,17 @@ def exercise(bay, base, runsc):
                 assert not (saved / 'log').exists()
             cwd.unlink()
             saved.rename(cwd)
+            marker = ws / 'history/capture'
+            with marker.open('xb') as stream:
+                stream.write(b'interrupted')
+            try:
+                pending = json.loads(run('status', ident, '--json'))
+                assert pending['entry_directory'] == 'unknown', pending
+                assert pending['decision'] != 'verify_before_cold_open', pending
+                assert marker.read_bytes() == b'interrupted'
+            finally:
+                marker.unlink()
+            assert json.loads(run('plan', ident))['entry_directory'] == 'available'
             ui = launch()
             try:
                 expect(ui, b'task-ready')
@@ -829,6 +850,7 @@ def exercise(bay, base, runsc):
             finally:
                 ui.abort()
             assert not cwd.exists() and saved.is_dir()
+            assert json.loads(run('plan', ident))['entry_directory'] == 'not_checked'
             ui = launch()
             try:
                 expect(ui, b'moved-ready')

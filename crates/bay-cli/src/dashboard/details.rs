@@ -204,11 +204,15 @@ fn plan(root: &Path, row: &Value, route_help: &str) -> Result<(String, Option<St
     let guidance;
     let routes = crate::config::RouteCheck::inspect(&ws, &cfg, &phase);
     let operator = crate::operator::Readiness::inspect(root, &cfg);
+    let cwd = super::entry_directory(&ws, &cfg, &phase);
     let next: &str = if let Some(code) = super::guest_recovery(&ws, &cfg, &phase) {
         guidance = super::guest_guidance(&cfg, code);
         &guidance
     } else {
-        match decision(&phase, block.is_some(), &managed, &routes, &operator) {
+        match decision(&phase, block.is_some(), &managed, &routes, &operator, cwd) {
+            "inspect_directory_before_open" => {
+                "Check the configured working directory before opening."
+            }
             "inspect_operator_before_open" => "Check the host start policy before opening.",
             _ if block.is_some() => "Inspect exchange receipts with bay exchange receipts --id ID.",
             "inspect_profiles_before_open" => {
@@ -232,6 +236,9 @@ fn plan(root: &Path, row: &Value, route_help: &str) -> Result<(String, Option<St
     if let Some(message) = routes.message() {
         next.push('\n');
         next.push_str(message);
+    }
+    if let Some(message) = super::directory_guidance(cwd) {
+        write!(next, "\n{message}").unwrap();
     }
     write!(next, "\n{operator}").unwrap();
     let (review, migration) = preferences(root, &ws, &cfg);

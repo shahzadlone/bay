@@ -230,7 +230,9 @@ pub(crate) fn describe(root: &Path, ws: &Path, cfg: &Config, json: bool, git: bo
     let routes = config::RouteCheck::inspect(ws, cfg, phase);
     let operator = crate::operator::Readiness::inspect(root, cfg);
     let recovery = guest_recovery(ws, cfg, phase);
-    let next = decision(phase, block.is_some(), &managed, &routes, &operator);
+    let cwd = entry_directory(ws, cfg, phase);
+    let next = decision(phase, block.is_some(), &managed, &routes, &operator, cwd);
+    value["entry_directory"] = cwd.into();
     value["decision"] = if next == "verify_guest_before_reentry" {
         recovery.unwrap_or(next)
     } else {
@@ -269,6 +271,9 @@ pub(crate) fn describe(root: &Path, ws: &Path, cfg: &Config, json: bool, git: bo
     }
     if let Some(code) = recovery {
         println!("{}", guest_guidance(cfg, code));
+    }
+    if let Some(message) = directory_guidance(cwd) {
+        println!("{message}");
     }
     println!("{operator}");
     println!("{}", cfg.checkpoints);
@@ -360,12 +365,39 @@ fn guest_guidance(cfg: &Config, code: &str) -> String {
     }
 }
 
+fn entry_directory(ws: &Path, cfg: &Config, phase: &str) -> &'static str {
+    if phase != "stopped" || cfg.barrier.private_kernel() || cfg.entry.kind == "none" {
+        return "not_checked";
+    }
+    let Ok(_guard) = runtime::history_reader(ws) else {
+        return "unknown";
+    };
+    if runtime::check_entry_directory(ws, cfg, &cfg.entry).is_ok() {
+        "available"
+    } else {
+        "unavailable"
+    }
+}
+
+fn directory_guidance(cwd: &str) -> Option<&'static str> {
+    match cwd {
+        "unavailable" => Some(
+            "Entry directory unavailable. Check the project root and entry.cwd for missing directories, links or mount changes.",
+        ),
+        "unknown" => {
+            Some("Entry directory not verified. Check stopped state and recovery before opening.")
+        }
+        _ => None,
+    }
+}
+
 fn decision(
     phase: &str,
     exchange_blocked: bool,
     managed: &Managed,
     routes: &config::RouteCheck,
     operator: &crate::operator::Readiness,
+    cwd: &str,
 ) -> &'static str {
     match phase {
         _ if exchange_blocked => "reconcile_before_open",
@@ -374,6 +406,7 @@ fn decision(
         "running" | "detached" => "attach_or_start_entry",
         "stopped" | "VM custody" if operator.blocks_cold_open() => "inspect_operator_before_open",
         "VM custody" => "verify_guest_before_reentry",
+        "stopped" if directory_guidance(cwd).is_some() => "inspect_directory_before_open",
         "stopped" => "verify_before_cold_open",
         _ => "reconcile_before_open",
     }

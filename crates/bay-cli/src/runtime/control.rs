@@ -75,7 +75,11 @@ impl Run<'_> {
             self.follow_offer = None;
             super::require_custody(self.ws)?;
             super::require_routes(&self.cfg, self.broker.as_ref())?;
-            self.check_directory(self.cfg.entry_for(self.primary_name.as_deref()))?;
+            super::check_entry_directory(
+                self.ws,
+                &self.cfg,
+                self.cfg.entry_for(self.primary_name.as_deref()),
+            )?;
             if self.cfg.checkpoints.open() {
                 self.capture("open", None)?;
             }
@@ -146,7 +150,7 @@ impl Run<'_> {
                     "extra shell limit reached"
                 );
                 super::require_routes(&self.cfg, self.broker.as_ref())?;
-                self.check_directory(&self.cfg.entry)?;
+                super::check_entry_directory(self.ws, &self.cfg, &self.cfg.entry)?;
                 if self.cfg.checkpoints.open() {
                     self.capture("open", None)?;
                 }

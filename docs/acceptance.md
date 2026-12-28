@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**W4 · Cold entry previews (Partial).** Debug host `61667f66f712…`.
+Process Draft and Live: Plan, Status and the plain console identified
+missing and linked directories. An interrupted capture left the marker
+intact and readiness unknown. Repair restored readiness. A detached
+command could move its own directory and rejoin without a cold check.
+Six dashboard and five focused Draft tests, entry PTYs, Clippy and
+code-shape checks passed. No guest filesystem inspection.
+
 **W5/W7 · Stopped history storage observer (Partial).** Debug host
 `22cfe91e9784…`. A separate host pipe reported protected and rolling
 charges and measured allocation without labels, selectors or host free
