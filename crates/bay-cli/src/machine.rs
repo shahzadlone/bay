@@ -304,6 +304,32 @@ fn configured_entry(cfg: &Config) -> bool {
     cfg.entry.kind != "shell" || !cfg.entry.argv.is_empty() || cfg.entry.cwd != "project:/"
 }
 
+// Both sides hold the workspace lock. History alone does not identify a
+// run: Manual Stop followed by a cold boot can leave it byte-for-byte equal.
+pub(crate) fn stop_review(
+    ws: &Path,
+    cfg: &Config,
+    op: &str,
+) -> Result<(String, Option<crate::actions::SaveImpact>)> {
+    require!(
+        matches!(op, "stop" | "checkpoint-stop"),
+        "expected guest Stop"
+    );
+    if !present(ws)? {
+        return Err(Error::AlreadyStopped);
+    }
+    let record = read(ws, cfg)?;
+    require!(
+        record.phase == Phase::Active,
+        "Guest recovery pending. See Next open before retrying Stop"
+    );
+    let (history, impact) = crate::actions::save_review(ws, cfg, op)?;
+    Ok((
+        crate::actions::review_id(cfg, op, (record.machine, history))?,
+        impact,
+    ))
+}
+
 pub(crate) fn handle(
     root: &Path,
     ws: &Path,
@@ -328,7 +354,10 @@ pub(crate) fn handle(
         } else {
             "checkpoint-stop"
         };
-        crate::actions::check_save(ws, &cfg, op, hash)?;
+        require!(
+            stop_review(ws, &cfg, op)?.0 == hash,
+            "Guest or save impact changed; review Stop again"
+        );
     }
     require!(
         cfg.barrier.kind != "fullvm" || command != "shell",

@@ -1377,7 +1377,12 @@ fn save_effect(
     let cfg = current(root, row)?;
     let ws = root.join("workspaces").join(text(row, "id"));
     let named = label.map(|label| format!("checkpoint {label}"));
-    let (mut hash, next) = actions::save_review(&ws, &cfg, named.as_deref().unwrap_or(op))?;
+    let (mut hash, next) = if op != "checkpoint" && row["phase"] == "VM custody" {
+        let _lock = store::DirectoryLock::Shared.acquire(&ws)?;
+        crate::machine::stop_review(&ws, &cfg, op)?
+    } else {
+        actions::save_review(&ws, &cfg, named.as_deref().unwrap_or(op))?
+    };
     let mut occupancy = String::new();
     let mut clients = false;
     if op != "checkpoint"

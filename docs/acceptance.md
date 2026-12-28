@@ -6,6 +6,17 @@
 
 ## Development checks outside the frozen kit
 
+**D2/R3 · Reviewed guest identity (Partial).** Linux debug `79086f19d508…`.
+Both guest cut runs passed and cleaned up. Each blocked `S` and `C`
+while recovering a real incomplete install. On stopped disposable
+workspaces, a 130×30 PTY also confirmed both actions after substituting
+a different offline disk UUID with unchanged Manual history. Both
+refused without changing custody or history. A live replacement boot
+outlasted the review window; the offline test isolates the identity
+check, not same-disk reboots. The combined runner timed out after both
+guest results; `rust-console.py` passed separately. CLI Clippy and
+Dylint passed.
+
 **D1/W7 · Guest attention (Partial).** Linux debug `38a99c5d50a5…`,
 both guest interruption cases below. With current preferences, active
 guests passed without alerts. After a project swap both compact JSON

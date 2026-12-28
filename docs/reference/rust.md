@@ -1994,6 +1994,15 @@ Use `bay checkpoint` to save stopped work. A retained guest disk after
 emergency shutdown is different: it still owns the latest files. Finish
 the guest Stop before trusting the host copy.
 
+Guest Stop reviews in `bay -i` apply to one private disk. If another
+terminal stops and reopens the workspace, review again even if Manual
+policy left the history unchanged. This identifies the disk, not each
+boot: emergency shutdown and repair can reuse that disk. Cancel and
+review again after either. Guest shutdown precedes capture:
+a failed save can leave the guest off with its private disk retained.
+During recovery `S` and `C` refuse a new preview. Follow Next open
+instead of authorizing a second save.
+
 **Which copy owns my work?** Check `bay plan`, `bay status` or Next open
 in `bay -i`. These read the custody record without booting a guest.
 

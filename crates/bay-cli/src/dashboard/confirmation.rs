@@ -70,7 +70,14 @@ fn summary(row: &Value, op: &str, label: Option<&str>, effect: &str) -> String {
     } else {
         body.push_str("Legacy microVM\n");
     }
-    body.push_str(consequence(op));
+    if row["version"] == 2
+        && row["phase"] == "VM custody"
+        && matches!(op, "stop" | "checkpoint-stop")
+    {
+        body.push_str("Stop the guest before capture. Unsaved process memory is lost. If capture fails, the private disk remains for recovery.");
+    } else {
+        body.push_str(consequence(op));
+    }
     if let Some(label) = label {
         let field = if op == "rename" { "New name" } else { "Label" };
         body.push_str(&format!("\n{field}: \"{}\"", label.escape_default()));

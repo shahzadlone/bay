@@ -369,6 +369,10 @@ def interrupt_guest_stop(lab, ws):
             try:
                 ui.step(b'', b'q quit', b'Finish Stop', b'1 attention')
                 ui.step(b'ffff', b'Finish Stop', b'f:attention')
+                for key in (b'S', b'C'):
+                    ui.step(key, b'Guest recovery pending', b'Next open')
+                    require(b'Guest recovery pending' not in ui.step(b'R', b'q quit', b'Finish Stop'),
+                            'prior refusal remained on screen')
                 ui.step(b':plan\r', b'BAY / Next open', b'Finish interrupted Stop',
                         f'bay stop {ws.name}'.encode(), b'Do not add --checkpoint')
                 ui.step(b'\x1b', b'q quit')
@@ -399,6 +403,44 @@ def interrupt_guest_stop(lab, ws):
         require(json.loads(marker.read_bytes()) == record, 'refusal changed guest custody')
         lab.note('interrupted-stop', boundary=leaf)
     return installed
+
+
+def stale_guest_stop(lab, ws):
+    """Substitute offline disk identities, without racing a slow boot against UI expiry."""
+    import runpy
+    console = runpy.run_path(str(ROOT / 'scripts/rust-palette.py'))['Console']
+    plan = json.loads(lab.bay('plan', ws.name).stdout)
+    before = history_index(ws)
+    marker = ws / 'machine.json'
+    record = dict(workspace=ws.name, full=plan['barrier'] == 'fullvm', generation=plan['generation'],
+                  phase='active', machine=str(uuid.uuid4()), image=plan['image'])
+    with marker.open('x') as f:
+        os.fchmod(f.fileno(), 0o600)
+        json.dump(record, f)
+    try:
+        ui = console(lab.bin, lab.root, dict(lab.env, TERM='xterm-256color'), size=(130, 30))
+        try:
+            ui.step(b'', b'q quit', b'VM custody')
+            for key, prompt, effect in [(b'S', b'Confirm stop?', b'No Stop checkpoint'),
+                                        (b'C', b'Confirm checkpoint-stop?', b'One Stop checkpoint')]:
+                ui.step(key, prompt, b'Stop the guest before capture', effect)
+                record['machine'] = str(uuid.uuid4())
+                with tempfile.NamedTemporaryFile(dir=ws, mode='w', delete=False) as tmp:
+                    json.dump(record, tmp)
+                os.replace(tmp.name, marker)
+                ui.step(b'y', b'Guest or save impact changed')
+                require(json.loads(marker.read_bytes()) == record and before == history_index(ws),
+                        'stale approval changed guest or history')
+                require(b'Guest or save impact changed' not in ui.step(b'R', b'q quit', b'VM custody'),
+                        'stale refusal remained on screen')
+        except BaseException:
+            ui.abort()
+            raise
+        ui.close()
+    finally:
+        if json.loads(marker.read_bytes()) == record:
+            marker.unlink()
+    lab.note('offline-disk-substitution', same_history=True, approvals=['stop', 'checkpoint-stop'])
 
 
 def guest_attention(lab, ident, expected):
@@ -508,6 +550,7 @@ def rolling(lab, key, image, guest, *, cuts=False):
                  distinct_boots=len(boots), interrupted=n == 4)
     if cuts:
         refresh_config(lab, ws, (ws / 'bay.toml').read_text() + '\n[checkpoints]\nfrequency="manual"\n')
+        stale_guest_stop(lab, ws)
         lab.admit()
         lab.guest(ident, 'mkfifo', 'transient')
         refusal = lab.bay('stop', ident, '--checkpoint', expect=False)
