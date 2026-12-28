@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**W4/W5 · Host recovery alerts (Partial).** Linux debug `8995642b9bab…`:
+seven Rust cases, including missing history during guest setup, both guest
+journal types, busy locks and a torn conversation. An 8 MiB disposable
+tmpfs reported low space. A private D-Bus service received no clear-scan
+notification and exactly one fixed message for busy history. A Process
+handoff remained pending after observation. A damaged custody record
+counted as both attention and unavailable without repair. The guest
+checks used custody records, not running VMs.
+
 **W6/W7 · Git shelf observer (Partial).** Linux debug `f9086072e450…`:
 typed validation covered freshness, acknowledgement consistency and
 0/512 MiB/limit+1 sizes. Three adapter tests covered scope, busy and

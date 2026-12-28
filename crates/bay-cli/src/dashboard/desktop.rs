@@ -1,5 +1,6 @@
 //! Only display data crosses this pipe. In particular never send a serialized
 //! dashboard row, configuration, checkpoint label, error or workload text.
+mod alerts;
 use super::{current, git_label, git_report, local, needs_review, preference_state};
 use crate::{Error, Result, config, resource_view, resources::State, runtime, store};
 use bay_inspector_model::{MAX_ROWS, Row, Snapshot};
@@ -236,10 +237,19 @@ impl Inventory {
 }
 
 pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
+    if let [cmd, flags @ ..] = args {
+        if cmd == "alerts" {
+            require!(
+                flags.is_empty() || flags == ["--notify"],
+                "desktop alerts [--notify]"
+            );
+            return alerts::run(root, !flags.is_empty());
+        }
+    }
     let watch = args == ["watch"];
     require!(
         watch || args == ["snapshot"] || args == ["snapshot", "--git"],
-        "desktop snapshot [--git] | desktop watch"
+        "desktop snapshot [--git] | desktop watch | desktop alerts [--notify]"
     );
     let observation = if watch {
         Observation::Watch

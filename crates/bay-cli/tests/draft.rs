@@ -253,6 +253,71 @@ fn checkpoint_provenance_follows_approved_deployment_not_unreviewed_edits() {
 }
 
 #[test]
+fn desktop_alerts_report_partial_checks_without_exporting_private_data_or_repairing() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    f.ok(&["checkpoint", "--label", "private-label-canary"]);
+    let plain = ["desktop", "alerts"];
+    let notify = ["desktop", "alerts", "--notify"];
+    let clean = f.json(&plain);
+    assert_eq!(clean["examined"], 1);
+    assert_eq!(clean["unavailable"], 0);
+    if clean["low_space"] == 0 {
+        assert_eq!(f.json(&notify), clean);
+    }
+    f.bad(&["desktop", "alerts", "--notify", "--notify"]);
+    f.bad(&["desktop", "alerts", "--git"]);
+    let pending = ws.join("history/capture");
+    fs::write(&pending, "private-unfinished").unwrap();
+    for args in [&plain[..], &notify[..]] {
+        let out = f.run(args);
+        assert!(!out.status.success());
+        let view: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(view["unavailable"], 1);
+        assert_eq!(view["examined"], 1);
+        let message = String::from_utf8(out.stderr).unwrap();
+        assert_eq!(
+            message.contains("Desktop alert unavailable"),
+            args.len() == 3
+        );
+        for private in [
+            "private-",
+            ws.file_name().unwrap().to_str().unwrap(),
+            f.src.to_str().unwrap(),
+            f.root.to_str().unwrap(),
+        ] {
+            assert!(!message.contains(private) && !view.to_string().contains(private));
+        }
+    }
+    assert_eq!(read(&pending), "private-unfinished");
+    assert!(!ws.join("control.sock").exists());
+}
+
+#[test]
+fn desktop_alerts_surface_guest_start_under_process_settings_even_without_history() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let record = serde_json::json!({
+        "workspace":ws.file_name().unwrap().to_str().unwrap(),
+        "machine":"3c509489-bf1e-49cf-8e84-5dfa61668769",
+        "image":"a".repeat(64), "generation":1, "phase":"creating"
+    });
+    let marker = ws.join("machine.json");
+    fs::write(&marker, record.to_string()).unwrap();
+    fs::set_permissions(&marker, fs::Permissions::from_mode(0o600)).unwrap();
+    let args = ["desktop", "alerts"];
+    assert_eq!(f.json(&args)["attention"], 1);
+    fs::rename(ws.join("history"), ws.join("held")).unwrap();
+    let result = f.run(&args);
+    assert!(!result.status.success());
+    let report: Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(report["unavailable"], 1);
+    assert_eq!(report["attention"], 1);
+    assert_eq!(read(&marker), record.to_string());
+    assert!(!ws.join("history").exists());
+}
+
+#[test]
 fn desktop_snapshot_never_exports_private_labels_paths_or_actions() {
     let f = Fixture::new();
     let args = ["desktop", "snapshot"];
@@ -3425,6 +3490,11 @@ fn policy_audit_distinguishes_interrupted_intents_and_rejects_untrusted_rows() {
             let lock = fs::File::open(&ws).unwrap();
             rustix::fs::flock(&lock, rustix::fs::FlockOperation::NonBlockingLockExclusive).unwrap();
             assert_eq!(f.json(&["plan"])["decision"], "guest_workspace_busy");
+            let scan = f.run(&["desktop", "alerts"]);
+            assert!(!scan.status.success());
+            let counts: Value = serde_json::from_slice(&scan.stdout).unwrap();
+            assert_eq!(counts["unavailable"], 1);
+            assert_eq!(counts["attention"], 0);
             let compact = ["status", "--compact", "--json"];
             let busy = f.json(&compact);
             // Synthetic VM locks still have Process preferences pending.
@@ -3435,6 +3505,10 @@ fn policy_audit_distinguishes_interrupted_intents_and_rejects_untrusted_rows() {
             assert_eq!(plan["decision"], decision);
             assert_eq!(plan["git"], "withheld during VM custody · see bay status");
             let needs_recovery = phase != "active";
+            assert_eq!(
+                f.json(&["desktop", "alerts"])["attention"],
+                usize::from(needs_recovery)
+            );
             let indicator = f.json(&compact);
             assert_eq!(indicator["attention"], true);
             assert_eq!(indicator["exchange_blocked"], false);
@@ -11319,6 +11393,7 @@ fn apply_protects_files_despite_torn_conversation_and_failed_diagnostics() {
         assert_eq!(points[0]["protected"], true);
         assert_eq!(points[0]["operation"], id);
         assert_eq!(points[0]["session_issue"], "unavailable");
+        assert_eq!(f.json(&["desktop", "alerts"])["incomplete_saves"], 1);
         if before != "[]" {
             assert_eq!(points[1]["operation"], format!("before:{id}"));
             assert_eq!(points[1]["session_issue"], "unavailable");

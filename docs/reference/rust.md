@@ -3821,6 +3821,28 @@ bay policy revoke local
 
 `--model` names the **parent route**, not the model ID. Every process in this Trial can send project data to that service. The broker also checks the local server's `/v1/models` endpoint for Gents readiness, returning only the approved model ID, not the rest of the catalog. Keep the loopback port under your control. Other grants, credentials and direct Internet access stay unavailable. Replacing the parent policy or changing its approved configuration invalidates the selection, even if you later restore the original text. Revoke before shutting down the service. After revocation, create a newly reviewed Trial to run again; you can still inspect and discard the old one. Promotion never carries the route into the new Draft. Trusted adapter clients must negotiate `trial_model` and pass `model: "local"` alongside the reviewed `provision` fields.
 
+## Check for recovery alerts
+
+Run `bay desktop alerts` on the host for a one-time count, or add
+`--notify` to also send at most one generic Linux desktop notification.
+The command does not subscribe to events or launch a service. Repeat
+checks can repeat a warning. Nothing is sent for a clear scan.
+
+Counts are per workspace and can overlap. `low_space` uses the checkpoint
+filesystem warning threshold (below 256 MiB or 256 available inodes).
+`incomplete_saves` flags any incomplete conversation among the latest
+five retained points. `attention` covers a supervisor problem or guest
+recovery notice. `handoffs` counts pending terminal control requests,
+not agent prompts. `unavailable` means a check was busy or could not be
+completed. Review `bay -i` before acting. This does not verify file
+contents, inspect conversations or check whether an agent finished.
+
+Low space takes notification priority, then recovery, incomplete checks
+and handoffs. Read the counts for concurrent warnings. Only fixed text
+goes to the desktop; it can be visible on a lock screen. As for profile
+alerts, a local session bus and `/usr/bin/gdbus` are required for delivery.
+A partial scan or failed delivery exits nonzero. Neither changes the Bay.
+
 ## Inspect a desktop view
 
 `bay desktop snapshot` reads the Rust registry once. Add `--git` for a local Git check, not a fetch. Pipe the result directly to **one** inspector. These experimental clients are separate from the CLI and the preview kit. Neither is required for `bay -i`.

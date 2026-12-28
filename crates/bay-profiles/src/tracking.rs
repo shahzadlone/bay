@@ -301,6 +301,10 @@ pub enum DesktopAlert {
     GrantsDue,
     GrantsExpired,
     GrantsUnavailable,
+    StorageLow,
+    RecoveryAttention,
+    TerminalRequest,
+    CheckIncomplete,
 }
 
 impl DesktopAlert {
@@ -314,6 +318,22 @@ impl DesktopAlert {
             return false;
         }
         let (title, body) = match self {
+            Self::StorageLow => (
+                "Bay storage",
+                "Checkpoint space is low. Review in the host terminal.",
+            ),
+            Self::RecoveryAttention => (
+                "Bay recovery",
+                "A session needs attention. Review in the host terminal.",
+            ),
+            Self::TerminalRequest => (
+                "Bay terminal",
+                "A handoff request is pending. Review in the host terminal.",
+            ),
+            Self::CheckIncomplete => (
+                "Bay recovery",
+                "Workspace check incomplete. Review in the host terminal.",
+            ),
             Self::ProfileUnavailable => (
                 "Bay profile",
                 "A profile source is unavailable. Approved files are unchanged.",
