@@ -265,6 +265,17 @@ remains available without a signature. Key verification and record
 validation use `sealed-verify` and `sealed-validate`. For signed
 validation, use `--record` so stdin remains available for the signer.
 
+**Raw conversation key backups.** Check `review.approval` on
+`bay checkpoint key --out ... -n` and sign `key-export` for that plan.
+For `--ancestry`, check both the current and source UUIDs and Settings
+fingerprints. A shared signer approves once. A different source signer
+must also sign `key-export-source` for the same plan using the original
+registration. If only the source has a signer, only that signature is
+required. A separate source approval needs its registration available
+locally. A changed signer invalidates the preview. These approvals govern
+Bay's export command; they cannot prevent direct access by a host user
+who can already read the registry.
+
 Under this settings gate, all `bay policy grant-model`, `grant-git` and
 `grant-package` commands require a preview and signed `grant` confirmation,
 including direct URLs on Balanced. Compare the ID against the exact endpoint,

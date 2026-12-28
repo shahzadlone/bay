@@ -1,4 +1,5 @@
 //! Host custody is separate from workspace data, checkpoints and transfers.
+mod approval;
 mod initial;
 use initial::generate;
 mod rotate;
@@ -212,7 +213,6 @@ pub(crate) fn run(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
         return recover(root, ws, &args[1..]);
     }
     let opts = Export::try_parse_from(args)?;
-    let registry = store::lock(root)?;
     let _guard = runtime::transition(ws)?;
     let cfg = config::load(root, ws)?;
     let old = opts.ancestry.then(|| fork::ancestor(ws)).transpose()?;
@@ -222,6 +222,13 @@ pub(crate) fn run(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
     } else {
         cfg.id
     };
+    let (registry, approval) = approval::authorize(root, ws, &cfg, id, opts.confirm.as_deref())?;
+    if let Some(ancestor) = &old {
+        require!(
+            fork::ancestor(ws)? == *ancestor,
+            "Ancestry changed; review again"
+        );
+    }
     let key_path = path(root, id, false)?;
     let key = source::Input::managed(&key_path)?;
     let mut reader = key.reader()?;
@@ -254,6 +261,7 @@ pub(crate) fn run(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
         "action": "checkpoint_key_export", "workspace": cfg.id, "source": id,
         "ancestry": opts.ancestry, "out": opts.out,
         "authenticated_session": proof,
+        "approval": approval,
         "effect": "Export a raw recovery key. Anyone with this key and matching checkpoints can decrypt conversations, including private notes, outside Bay. Keep it separate from backups."
     });
     let prior = cursor(root, &registry, id)?;

@@ -337,6 +337,8 @@ fn authenticate_settings(
                     | "sealed-verify"
                     | "sealed-validate"
                     | "kit-export"
+                    | "key-export"
+                    | "key-export-source"
                     | "profile-repair"
                     | "entry-reset"
                     | "entry-select"

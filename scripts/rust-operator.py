@@ -391,7 +391,59 @@ def signed_repair(root, run, interactive, transition, console, bay, base, env, g
     print('Signed repair: race, gate removal, dashboard handoff, lost output and missing file passed')
 
 
-def entry_changes(root, run, interactive, transition):
+def signed_key_copy(root, run, interactive, transition, gate, public, other, source):
+    point = run('checkpoint', '--id', source)
+    out = root.parent / 'operator-copy'
+    export = ['checkpoint', 'key', '--id', source, '--out', out]
+    direct = transition(export)
+    run(*direct, ok=False)
+    interactive(direct, 'wrong')
+    interactive(direct, 'replay')
+    interactive(direct, 'changed', before_sign=gate.unlink)
+    assert not gate.exists()
+    assert 'key export review expired' in run(*direct, ok=False)
+    assert not out.exists()
+    gate.write_bytes(public)
+    interactive(transition(export), 'ok')
+    assert json.loads(run('checkpoint', 'verify', point, '--id', source, '--key', out))['verified_sessions'] == 1
+    copy = out.read_bytes()
+    out.unlink()
+    archive = root.parent / 'with-parent.bay'
+    key = root.parent / 'fork-secret'
+    run('keygen', key)
+    run('export', '--id', source, '--out', archive, '--key', key)
+    child = run(*transition(['fork', 'child-pi', '--key', key, archive]))
+    inherited = ['checkpoint', 'key', '--id', child, '--ancestry', '--out', out]
+    preview = json.loads(run(*inherited, '-n'))['review']
+    assert preview['source'] == source and preview['approval']['separate_source_generation'] is None
+    interactive(transition(inherited), 'ok')
+    assert out.read_bytes() == copy
+    out.unlink()
+    gate.unlink()
+    parent_gate = root / f'{source}.operator-settings.pem'
+    child_gate = root / f'{child}.operator-settings.pem'
+    parent_gate.write_bytes(other)
+    source_only = transition(inherited)
+    run(*source_only, ok=False)
+    interactive(source_only, 'ok', source_only=source)
+    assert out.read_bytes() == copy
+    out.unlink()
+    child_gate.write_bytes(public)
+    review = json.loads(run(*inherited, '-n'))['review']['approval']
+    assert review['separate_source_generation'] and review['source_settings_sha256'] != review['settings_sha256']
+    command = transition(inherited)
+    interactive(command, 'wrong-source', second_source=source)
+    assert not out.exists()
+    interactive(command, 'ok', second_source=source)
+    assert out.read_bytes() == copy
+    out.unlink()
+    child_gate.unlink()
+    parent_gate.unlink()
+    gate.write_bytes(public)
+    print('Signed key export: direct, inherited, changed gate and independent source approval passed')
+
+
+def entry_changes(root, run, interactive, transition, gate, public, other):
     for kind in ('omp', 'pi'):
         uid = run('enroll', 'native-' + kind, '--empty', '--entry', kind,
                   '--' + kind + '-binary', '/usr/bin/true', '--yes')
@@ -418,8 +470,11 @@ def entry_changes(root, run, interactive, transition):
         interactive(approved, 'changed', before_sign=lambda: journal.write_text(journal.read_text() + '\n'))
         assert status() is None
         run(*approved, ok=False)
+        journal.write_text(json.dumps(header) + '\n')
         interactive(transition(select), 'ok')
         assert status() == ident
+        if kind == 'pi':
+            signed_key_copy(root, run, interactive, transition, gate, public, other, uid)
         assert json.loads(run(*reset, '-n'))['previous'] == {'state': 'selected', 'last_selection': ident}
         run(*reset, ok=False)
         interactive(transition(reset), 'replay')
@@ -902,7 +957,7 @@ def exercise(bay, base, races):
     assert not (ws / 'scope').exists()
     old = None
 
-    def interactive(args, case, host=env, before_sign=None):
+    def interactive(args, case, host=env, before_sign=None, second_source=None, source_only=None):
         nonlocal old
         master, slave = pty.openpty()
         command = [bay, *args]
@@ -927,17 +982,19 @@ def exercise(bay, base, races):
         try:
             if case != 'warm':
                 wait(b'Signature (hex)')
-                settings = args[0] in ('config', 'exchange', 'remap', 'mode', 'migrate', 'policy', 'wip', 'rename', 'operator', 'recipe', 'sealed', 'kit', 'peer', 'entry', 'profile')
+                settings = args[0] in ('config', 'exchange', 'remap', 'mode', 'migrate', 'policy', 'wip', 'rename', 'operator', 'recipe', 'sealed', 'kit', 'peer', 'entry', 'profile', 'checkpoint')
                 prefix = b'bay-settings-v1:' if settings else b'bay-start-v1:'
                 text = next(line for line in data.splitlines() if line.startswith(prefix))
                 workspace = args[args.index('--id') + 1] if '--id' in args else ident
-                assert text.split(b':')[2] == workspace.encode()
+                assert text.split(b':')[2] == (source_only or workspace).encode()
                 if settings:
                     verb = {'config': 'recover' if args[1] == 'recover' else 'adopt',
-                            'exchange': 'exchange-enable', 'policy': 'grant',
+                            'exchange': 'exchange-enable', 'policy': 'grant', 'checkpoint': 'key-export',
                             'operator': 'operator-start-current' if '--disable' in args else 'operator-start-replacement',
                             'wip': f'wip-{args[1]}'}.get(args[0], args[0])
                     plan = args[args.index('--confirm') + 1] if '--confirm' in args else args[-1].split('=', 1)[1]
+                    if source_only:
+                        verb = 'key-export-source'
                     if verb in ('kit', 'sealed', 'peer', 'entry', 'profile'):
                         verb += '-' + args[1]
                     if verb == 'recipe' and '--install' not in args:
@@ -948,7 +1005,7 @@ def exercise(bay, base, races):
                 if before_sign:
                     before_sign()
                 (base / 'message').write_bytes(text)
-                secret = 'second' if case == 'wrong' else 'operator'
+                secret = 'second' if case == 'wrong' or source_only else 'operator'
                 signature = openssl('pkeyutl', '-sign', '-rawin', '-inkey', secret, '-in', 'message').hex().encode()
                 if case == 'swap':
                     gate.write_bytes(other)
@@ -971,6 +1028,16 @@ def exercise(bay, base, races):
                     signature = b''
                 os.write(master, b'1234\x04' if case == 'partial' else signature + b'\n')
                 old = signature
+                if second_source:
+                    data.clear()
+                    wait(b'Signature (hex)')
+                    text = next(line for line in data.splitlines() if line.startswith(prefix))
+                    assert text.split(b':')[2] == second_source.encode()
+                    assert f':key-export-source:{plan}:'.encode() in text
+                    (base / 'message').write_bytes(text)
+                    secret = 'operator' if case == 'wrong-source' else 'second'
+                    signature = openssl('pkeyutl', '-sign', '-rawin', '-inkey', secret, '-in', 'message')
+                    os.write(master, signature.hex().encode() + b'\n')
             if case in ('attach', 'warm'):
                 wait(b'Ctrl-]')
                 assert (b'Signature (hex)' in data) == (case == 'attach')
@@ -1012,7 +1079,7 @@ def exercise(bay, base, races):
                 proc.wait()
             os.close(master)
             os.close(slave)
-            if host is env:
+            if host is env and args[0] != 'checkpoint':
                 gate.write_bytes(public)
     try:
         global_start = gate
@@ -1187,7 +1254,7 @@ def exercise(bay, base, races):
                 command.extend(['--approve-live', proposal['transition']['approve_live']])
             return command
 
-        entry_changes(root, run, interactive, transition)
+        entry_changes(root, run, interactive, transition, gate, public, other)
         signed_repair(root, run, interactive, transition, console, bay, base, env, gate, public)
 
         # Removing authority must not require the settings key.
