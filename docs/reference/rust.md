@@ -772,6 +772,13 @@ Hover previews the full consequence without selecting it. Click to focus, then E
 
 A connection menu ignores input while the terminal reports it is unfocused. To approve a handoff or the last writer's `on_detach = "stop"` prompt, the current writer must press plain **y** with the complete question visible. If the window is too small or changes size during review, the writer keeps control. Resize and retry with Ctrl-]. A declined handoff needs a new request.
 
+**Ctrl-] in Pi and other full-screen programs.** Bay recognizes the
+ordinary control byte, xterm `modifyOtherKeys` and CSI-u press forms.
+It waits up to 30 ms for an incomplete key while continuing to display
+output. A reported bracketed paste is not a detach command. If a terminal
+doesn't send the shortcut, inspect `bay status --compact --id UUID` in
+a host pane before deciding whether to close the view.
+
 With `on_detach = "stop"` the last writer sees whether Stop saves a
 checkpoint, how many rolling points will expire by count and how many of
 those include conversations. A byte budget may expire additional points.
@@ -2447,7 +2454,8 @@ says `detached`, use `bay herdr new` above. Review the new tab and type
 start a second agent just because the old tab disappeared.
 An unsent OMP or Pi prompt can still be editable on a warm reattach.
 Wait for the editor itself: Pi can show a model name before its first-use
-welcome screen. Do not count on recovering unsent text after Stop:
+welcome screen. To skip the Radius offer, press **Esc** and wait for the
+animation to finish. Do not count on recovering unsent text after Stop:
 it is not a saved conversation turn.
 
 Only opt in on a trusted local server with a private socket directory. No ambient session lookup, pane output inspection or command typing. No automatic server startup. Herdr controls the terminal and may persist its layout; a launch request or a focused tab does not prove that the user accepted or started a Bay. The [isolated rehearsal](../../scripts/rust-herdr.py) uses `pyte`, a disposable registry and a private Herdr server.

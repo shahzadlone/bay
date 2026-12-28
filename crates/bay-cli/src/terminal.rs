@@ -248,7 +248,7 @@ impl Drop for Raw {
         // hidden cursor or mouse reporting active in the operator terminal.
         let mut output = io::stdout().lock();
         let _ = output.write_all(b"\x18\x1b[?2026l\x1b[?1049l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1004l\x1b[?1006l\x1b[?2004l\x1b[?1l\x1b[?25h\x1b[0m");
-        let _ = output.write_all(b"\x1b[23;2t");
+        let _ = output.write_all(b"\x1b[>4;0m\x1b[23;2t");
         let _ = output.flush();
         let _ = tty::disable_raw_mode();
     }
@@ -262,10 +262,61 @@ struct DetachKey {
     matched: usize,
 }
 
+// Ctrl-] under xterm modifyOtherKeys and CSI-u. Hold only a possible
+// trailing key prefix; never block screen updates waiting for input.
+const EXTENDED_DETACH: [&[u8]; 3] = [b"\x1b[27;5;93~", b"\x1b[93;5u", b"\x1b[93;5:1u"];
+
+#[derive(Default)]
+struct PendingKey {
+    bytes: [u8; EXTENDED_DETACH[0].len()],
+    len: usize,
+    since: Option<Instant>,
+}
+
+impl PendingKey {
+    fn wait(&self, now: Instant) -> i32 {
+        self.since.map_or(250, |start| {
+            30u128.saturating_sub(now.duration_since(start).as_millis()) as i32
+        })
+    }
+
+    // The new bytes start at self.len in the shared frame buffer.
+    fn complete(&mut self, buf: &mut [u8], added: usize, now: Instant) -> usize {
+        let prior = self.len;
+        buf[..prior].copy_from_slice(&self.bytes[..prior]);
+        let n = prior + added;
+        if added != 0 {
+            if let Some(start) = buf[..n].iter().rposition(|&b| b == 0x1b) {
+                let suffix = &buf[start..n];
+                if EXTENDED_DETACH
+                    .iter()
+                    .any(|key| suffix.len() < key.len() && key.starts_with(suffix))
+                {
+                    if start >= prior {
+                        self.since = Some(now);
+                    }
+                    self.len = suffix.len();
+                    self.bytes[..self.len].copy_from_slice(suffix);
+                    return start;
+                }
+            }
+        }
+        self.len = 0;
+        self.since = None;
+        n
+    }
+}
+
 impl DetachKey {
     fn position(&mut self, input: &[u8]) -> usize {
         for (i, &byte) in input.iter().enumerate() {
-            if !self.pasting && byte == 0x1d {
+            if !self.pasting
+                && (byte == 0x1d
+                    || (byte == 0x1b
+                        && EXTENDED_DETACH
+                            .iter()
+                            .any(|key| input[i..].starts_with(key))))
+            {
                 self.matched = 0;
                 return i;
             }
@@ -306,6 +357,67 @@ fn detach_requires_a_key_outside_paste_even_across_split_delimiters() {
     }
 }
 
+#[test]
+fn extended_detach_distinguishes_pastes_other_modifiers_and_release_events() {
+    for key in EXTENDED_DETACH {
+        let mut decoder = DetachKey::default();
+        let paste = [&b"\x1b[200~"[..], key, b"\x1b[201~"].concat();
+        assert_eq!(decoder.position(&paste), paste.len());
+        for byte in paste {
+            assert_eq!(decoder.position(&[byte]), 1);
+        }
+        assert_eq!(decoder.position(&[&b"keep"[..], key, b"after"].concat()), 4);
+        for other in [&b"\x1b[93;5:3u"[..], b"\x1b[93;6u", b"\x1b[27;5;92~"] {
+            assert_eq!(decoder.position(other), other.len());
+        }
+    }
+}
+
+#[test]
+fn extended_detach_survives_split_keys_and_repeated_escape() {
+    let mut buf = [0; 8192];
+    let start = Instant::now();
+    for key in EXTENDED_DETACH {
+        for split in 1..key.len() {
+            let mut pending = PendingKey::default();
+            for i in 0..100 {
+                let now = start + Duration::from_millis(i * 20);
+                buf[pending.len] = 0x1b;
+                assert_eq!(pending.complete(&mut buf, 1, now), usize::from(i != 0));
+                assert_eq!(pending.wait(now), 30);
+            }
+            let now = start + Duration::from_millis(2000);
+            buf[1..1 + split].copy_from_slice(&key[..split]);
+            assert_eq!(pending.complete(&mut buf, split, now), 1);
+            assert_eq!(buf[0], 0x1b);
+            assert_eq!(pending.wait(now + Duration::from_micros(15_500)), 15);
+            buf[split..key.len()].copy_from_slice(&key[split..]);
+            let n = pending.complete(&mut buf, key.len() - split, now + Duration::from_millis(16));
+            assert_eq!(n, key.len());
+            assert_eq!(DetachKey::default().position(&buf[..n]), 0);
+            assert_eq!(pending.len, 0);
+        }
+    }
+}
+
+#[test]
+fn incomplete_escape_times_out_without_extending_on_each_byte() {
+    let mut pending = PendingKey::default();
+    let mut buf = *b"x\x1b[93";
+    let start = Instant::now();
+    assert_eq!(pending.complete(&mut buf, 2, start), 1);
+    buf[1..4].copy_from_slice(b"[93");
+    assert_eq!(
+        pending.complete(&mut buf, 3, start + Duration::from_millis(20)),
+        0
+    );
+    let end = start + Duration::from_millis(30);
+    assert_eq!(pending.wait(end), 0);
+    assert_eq!(pending.complete(&mut buf, 0, end), 4);
+    assert_eq!(&buf[..4], b"\x1b[93");
+    assert_eq!(pending.wait(end), 250);
+}
+
 pub(crate) fn attach(
     mut stream: UnixStream,
     watch: bool,
@@ -330,7 +442,7 @@ pub(crate) fn attach(
     let _raw = Raw;
     let mut last = (0, 0);
     let mut buf = [0; 8192];
-    let mut input = io::stdin().lock();
+    let input = io::stdin().lock();
     let mut output = io::BufWriter::new(io::stdout().lock());
     output.write_all(b"\x1b[22;2t")?;
     title.set(&mut output)?;
@@ -339,6 +451,7 @@ pub(crate) fn attach(
     // input once the writer closes, but drain the display before the outcome.
     let mut draining = false;
     let mut detach = DetachKey::default();
+    let mut pending = PendingKey::default();
     loop {
         if !watch && !draining {
             let now = tty::size()?;
@@ -349,7 +462,12 @@ pub(crate) fn attach(
             }
         }
         let keyboard = if draining { -1 } else { input.as_raw_fd() };
-        let (tty_ready, socket_ready) = ready(keyboard, stream.as_raw_fd(), 250)?;
+        let timeout = if draining {
+            250
+        } else {
+            pending.wait(Instant::now())
+        };
+        let (tty_ready, socket_ready) = ready(keyboard, stream.as_raw_fd(), timeout)?;
         if socket_ready {
             let n = read_output(&mut stream, &mut buf)?;
             if n == 0 {
@@ -358,9 +476,16 @@ pub(crate) fn attach(
             title.forward(&buf[..n], &mut output)?;
             output.flush()?;
         }
-        if tty_ready {
-            let n = input.read(&mut buf)?;
-            if n == 0 {
+        if tty_ready || (!draining && pending.wait(Instant::now()) == 0) {
+            // A display flush may have crossed the deadline while the
+            // remaining keyboard bytes were already waiting in the PTY.
+            let added = if tty_ready || ready(keyboard, -1, 0)?.0 {
+                rustix::io::read(&input, &mut buf[pending.len..])?
+            } else {
+                0
+            };
+            let n = pending.complete(&mut buf, added, Instant::now());
+            if n == 0 && added == 0 {
                 break;
             }
             let len = detach.position(&buf[..n]);
@@ -373,6 +498,7 @@ pub(crate) fn attach(
             }
             if len != n {
                 use crate::clients::Departure;
+                pending = PendingKey::default();
                 if watch {
                     break;
                 }

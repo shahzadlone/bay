@@ -6,6 +6,26 @@
 
 ## Development checks outside the frozen kit
 
+**D4/W4 · Extended detach and Pi first welcome (Partial).** Linux debug
+`03a4d012529f…`. The private Herdr 0.9.5 cold Pi view initially remained
+attached on Ctrl-]. An isolated keyboard probe observed `ESC [ 27;5;93~`
+instead of byte `0x1d` after enabling `modifyOtherKeys`. With the new
+decoder, `scripts/rust-herdr.py --bay target/debug/bay --herdr "$HERDR"
+--pi "$PI" --pi-first-use` dismissed the real Radius offer with Escape,
+waited for a settled editor, continued unsent input across abrupt tab loss
+and detached after cold reopening. Both authenticated Stop points named
+the selected Pi journal, not its sibling. Tested with synthetic existing
+journals and offline Pi `f399e8d4ac4c…`, not account setup or inference.
+Missing `--pi` refused. Returning Pi, OMP and shell controls passed.
+
+`bay-cli` terminal tests, `rust-entry-exit.py`, `rust-tmux.py --strip`,
+Clippy and Dylint passed. Watch ignored bracketed paste and detached on
+extended presses. In three disposable Watch PTYs, send Escape after the
+title, then 20 ms later send the first three bytes of `ESC [ 27;5;93~`,
+`ESC [ 93;5u` or `ESC [ 93;5:1u`, then the rest after 15 ms. All three
+exited successfully. No guarantee for arbitrary key encodings or slower
+fragmentation.
+
 **W4 · Returning Pi composer in Herdr (Partial).** Linux debug
 `77c2bb4e0a3d…`, Pi `f399e8d4ac4c…`, private 160×42 Herdr 0.9.5.
 `scripts/rust-herdr.py --bay target/debug/bay --herdr "$HERDR" --pi "$PI"`
@@ -18,7 +38,6 @@ the unsent line. The selected Pi ID survived both views and Stop; the
 competing journal was byte-identical. Encrypted verification passed and
 a session-only Restore preview identified the exact selected source.
 No inference, first-use onboarding or unsent-text recovery after Stop.
-
 
 **D4 · BAY-11/21 · Native OMP draft text in Herdr (Partial).**
 Linux debug `77c2bb4e0a3d…`, OMP `91383cac9bee…`, Herdr 0.9.5,

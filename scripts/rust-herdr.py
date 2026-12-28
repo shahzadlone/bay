@@ -38,12 +38,14 @@ def client(argv, base, env):
     screen = Screen(160, 42)
     stream = pyte.ByteStream(screen)
 
-    def see(*expected, absent=(), timeout=7):
+    def see(*expected, absent=(), timeout=7, settle=0):
         until = time.monotonic() + timeout
         while (remaining := until - time.monotonic()) > 0 and select.select([master], [], [], remaining)[0]:
             stream.feed(os.read(master, 65536))
             rows = '\n'.join(screen.display)
             if all(word in rows for word in expected) and not any(word in rows for word in absent):
+                if settle and select.select([master], [], [], settle)[0]:
+                    continue
                 return rows
         raise RuntimeError((expected, '\n'.join(s.rstrip() for s in screen.display if s.strip())[-2000:]))
 
@@ -61,7 +63,7 @@ def client(argv, base, env):
         child.wait(5)
 
 
-def exercise(base, bay, herdr, omp=None, pi=None):
+def exercise(base, bay, herdr, omp=None, pi=None, pi_first_use=False):
     env = dict(PATH='/usr/bin:/bin', SHELL='/bin/bash', LANG='C.UTF-8', TERM='xterm-256color',
                HOME=str(base), PS1='host-fixture> ', BAY_HOME=str(base / 'registry with spaces'), HERDR_DISABLE_SOUND='1')
     for key in ('CONFIG_HOME', 'CACHE_HOME', 'STATE_HOME', 'DATA_HOME', 'RUNTIME_DIR'):
@@ -144,9 +146,8 @@ def exercise(base, bay, herdr, omp=None, pi=None):
         provider = dict(api='openai-completions', baseUrl='http://127.0.0.1:48891/local/v1',
                         apiKey='offline-test-only', models=[model])
         (config / 'models.json').write_text(json.dumps(dict(providers=dict(bench=provider))))
-        # Pi can display the model before its first-run Radius overlay.
-        # Exercise a returning user, not a keystroke through that overlay.
-        (config / 'settings.json').write_text(json.dumps(dict(radiusIntroShown=True)))
+        if not pi_first_use:
+            (config / 'settings.json').write_text(json.dumps(dict(radiusIntroShown=True)))
         chosen = '00000000-0000-4000-8000-000000000001'
         for sid in (chosen, chosen[:-1] + '2'):
             header = dict(type='session', version=3, id=sid, cwd='/work/repo',
@@ -172,17 +173,25 @@ def exercise(base, bay, herdr, omp=None, pi=None):
         args = options.copy()
         args[5] = ident
 
-        def enter():
+        def enter(welcome=False):
             view = action('new', args)
             assert view['tab'] != original
             see(label, 'Type open', ident, absent=('unsent-93',))
             os.write(terminal, b'open\r')
-            see(label, ready_text, timeout=30)
+            if welcome:
+                # The model label is visible both before the offer and
+                # during its exit animation, which still consumes input.
+                see(label, 'Radius extends your Pi', timeout=30)
+                os.write(terminal, b'\x1b')
+                see(label, ready_text, 'pi-session.mjs', '/work/repo',
+                    absent=('Radius extends your Pi',), timeout=15, settle=0.25)
+            else:
+                see(label, ready_text, timeout=30)
             if kind == 'pi':
                 assert (ws / 'home/.bay/pi-active').read_text().strip() == chosen
             return view
 
-        old = enter()
+        old = enter(welcome=kind == 'pi' and pi_first_use)
         os.write(terminal, b'unsent-93')
         see(label, 'unsent-93')
         run(*herd, 'tab', 'close', old['tab'])
@@ -212,6 +221,25 @@ def exercise(base, bay, herdr, omp=None, pi=None):
             assert point['cause'] == 'stop'
             preview = run(bay, 'restore', point['id'], '--session-only', '--id', ident, '-n')
             assert json.loads(preview)['conversation'] == chosen
+            if pi_first_use:
+                enter()
+                os.write(terminal, b'cold-47')
+                see(label, ready_text, 'cold-47', absent=('unsent-93', 'Radius extends your Pi'))
+                os.write(terminal, b'\x1d')
+                see('host-fixture>', absent=('cold-47', ready_text))
+                run(bay, 'stop', ident)
+                points = json.loads(run(bay, 'checkpoint', 'list', '--sessions', '--id', ident))
+                assert len(points) == 2 and points[1]['id'] == point['id']
+                assert points[0]['cause'] == 'stop' and points[0]['id'] != point['id']
+                verified = run(bay, 'checkpoint', 'verify', '--all', '--include-session', '--id', ident)
+                assert json.loads(verified)['verified_sessions'] == 2
+                preview = run(bay, 'restore', points[0]['id'], '--session-only', '--id', ident, '-n')
+                assert json.loads(preview)['conversation'] == chosen
+                assert sibling.read_bytes() == prior
+                for journal in (home / 'sessions').rglob('*.jsonl'):
+                    data = journal.read_bytes()
+                    assert b'cold-47' not in data and b'unsent-93' not in data
+                print('Pi: dismissed first-run offer, cold reentry and both encrypted Stop identities passed')
         print(f'Herdr: native offline {kind} composer edited after abrupt tab loss; no submitted marker in journals')
 
     proc = start()
@@ -394,9 +422,13 @@ if __name__ == '__main__':
     for tool in ('omp', 'pi'):
         parser.add_argument('--' + tool, type=lambda p: Path(p).resolve(strict=True),
                             help=f'also test an offline native {tool} composer after forced tab loss')
+    parser.add_argument('--pi-first-use', action='store_true',
+                        help='require the Pi Radius welcome screen and test a second cold open')
     args = parser.parse_args()
+    if args.pi_first_use and not args.pi:
+        parser.error('--pi-first-use requires --pi')
     if not __debug__ or not os.getuid():
         parser.error('requires an unprivileged user without -O')
     os.umask(0o077)
     with tempfile.TemporaryDirectory(prefix='bay-herdr-', dir='/tmp') as lab:
-        exercise(Path(lab), args.bay, args.herdr, args.omp, args.pi)
+        exercise(Path(lab), args.bay, args.herdr, args.omp, args.pi, args.pi_first_use)
