@@ -6,6 +6,13 @@
 
 ## Development checks outside the frozen kit
 
+**W4/R2 · Trial results (Partial).** Debug `1c817369606c…`:
+`rust-trials.py` found an automatically assigned ID across two pages,
+reported running, cancelled, truncated and lost outcomes, kept sibling
+results separate and withheld missing or mismatched receipts.
+Malformed names and invalid limits failed. `rust-vm.py --case verdict`
+also passed. This is a live inventory, not an ordered event log.
+
 **W3 · Trial dashboard (Partial).** Debug `a9ad7c1918f5…`,
 `rust-palette.py` Trial PTYs: graphical and plain views showed the
 selected parent's recovery command and promotion fence, suppressed

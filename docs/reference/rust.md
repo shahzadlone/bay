@@ -3523,6 +3523,15 @@ bay trial discard "$attempt" --confirm "$discard_id"
 
 Promotion preserves the whole current project in a new offline Draft, not the Trial home or running processes. It blocks further execution in that Trial. Retrying the same promotion or discard confirmation does not duplicate the action. Discard removes only that attempt. If cleanup is interrupted after retirement, repeat the original discard confirmation. A missing entry in `bay trial list` alone does not prove cleanup finished. Each registry admits at most 16 retained Trials. `--ttl` is seconds (default 3600, maximum 86400); expiry cuts off execution, not storage. Inspect and explicitly discard expired or failed attempts. This is not a disk quota or automated cleanup service. The host adapter accepts the Trial UUID for bounded tasks, transfer, receipts and cancellation; it is not a delegated controller for an untrusted agent.
 
+**Lost the run ID?** `bay trial operations UUID` lists operation IDs,
+observed states, exit codes, signals and output truncation, not commands
+or output. Use `--limit 1` through `--limit 64` (default 32). Pass a
+non-null `next_after` as `--after RUN_ID`. IDs sort by UUID, **not time**.
+Each page is a fresh directory scan: restart from the beginning after
+concurrent work. `unavailable` means Bay couldn't read a matching receipt,
+not permission to replay. Use your own `--operation` for a run you must
+identify unambiguously. The list includes adapter operations too.
+
 **Interrupted Trial execution?** Read `bay trial receipt UUID RUN_ID`
 for the interrupted operation, not a later blocked submission.
 In `bay -i`, select the parent and press **t** (`trials` in plain mode).

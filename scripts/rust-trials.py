@@ -88,6 +88,8 @@ def run_recovery(bay, env, source, state, run, left, right, previous):
 
     child = start('started', 'sleep 30 & wait', '--operation', op)
     assert json.loads(run('trial', 'receipt', left, op))['state'] == 'running'
+    active = json.loads(run('trial', 'operations', left))['operations']
+    assert any(row['operation'] == op and row['state'] == 'running' for row in active)
     run('trial', 'storage', left, ok=False)
     run('trial', 'cancel', right, op, ok=False)
     old = json.loads(run('trial', 'cancel', left, previous))
@@ -126,6 +128,8 @@ def run_recovery(bay, env, source, state, run, left, right, previous):
         journal.chmod(0o700)
     assert json.loads(run(*lookup))['state'] == 'lost'
     assert not json.loads(run('trial', 'cancel', left, journal.name))['requested']
+    states = {row['operation']: row['state'] for row in json.loads(run('trial', 'operations', left))['operations']}
+    assert states[journal.name] == 'lost' and states[op] == 'cancelled'
     next_id = str(uuid.uuid4())
     newer = start('new-run', 'sleep 30', '--operation', next_id)
     assert json.loads(run(*lookup))['state'] == 'lost'
@@ -377,6 +381,11 @@ def exercise(bay, base):
     assert json.loads(run('trial', 'inspect', left))['trial']['id'] == left
     right = approved(*create)
     assert len({parent, left, right}) == 3
+    inventory = ('trial', 'operations', left)
+    assert json.loads(run(*inventory)) == dict(trial=left, operations=[], next_after=None)
+    for invalid in ('0', '65'):
+        run(*inventory, '--limit', invalid, ok=False)
+    assert not (state / 'trials' / left / 'operations').exists()
     operation = str(uuid.uuid4())
     bounded = ('trial', 'exec', left, '--operation', operation, '--output-limit', '3')
     args = (*bounded, '--', 'bash', '-c', 'echo once >> ~/proof; printf abc; printf def >&2')
@@ -387,6 +396,9 @@ def exercise(bay, base):
     assert receipt['state'] == 'exited' and receipt['code'] == 0
     assert receipt['usage']['stdout_bytes'] == receipt['usage']['stderr_bytes'] == 3
     assert 'once' not in json.dumps(receipt)
+    expected = dict(operation=operation, state='exited', code=0, signal=None, truncated=False)
+    assert json.loads(run(*inventory))['operations'] == [expected]
+    assert not json.loads(run('trial', 'operations', right))['operations']
     run('trial', 'receipt', right, operation, ok=False)
     run('trial', 'receipt', parent, operation, ok=False)
     run(*args, ok=False)
@@ -395,9 +407,30 @@ def exercise(bay, base):
     record.rename(base / 'withheld')
     try:
         run(*args, ok=False)
+        assert json.loads(run(*inventory))['operations'] == [dict(operation=operation, state='unavailable')]
     finally:
         (base / 'withheld').rename(record)
     assert execute(left, 'cat ~/proof; test ! -e wrong') == 'once'
+    first = json.loads(run(*inventory, '--limit', '1'))
+    cursor = first['next_after']
+    assert cursor == first['operations'][0]['operation']
+    second = json.loads(run(*inventory, '--after', cursor, '--limit', '1'))
+    assert second['next_after'] is None
+    rows = first['operations'] + second['operations']
+    assert rows == json.loads(run(*inventory))['operations'] and expected in rows
+    assert rows[0]['operation'] < rows[1]['operation']
+    auto = next(row['operation'] for row in rows if row != expected)
+    assert json.loads(run('trial', 'receipt', left, auto))['usage']['stdout_bytes'] == 5
+    with tempfile.TemporaryDirectory(dir=record.parent.parent, prefix='', suffix='') as malformed:
+        run(*inventory, ok=False)
+    wrong = record.parent.parent / str(uuid.uuid4())
+    wrong.mkdir()
+    try:
+        shutil.copyfile(record, wrong / 'receipt')
+        bad = json.loads(run(*inventory, '--limit', '64'))['operations']
+        assert [row for row in bad if row not in rows] == [dict(operation=wrong.name, state='unavailable')]
+    finally:
+        shutil.rmtree(wrong)
     for flag, value in [('--timeout-ms', '0'), ('--timeout-ms', '300001'), ('--output-limit', '8388609')]:
         run('trial', 'exec', left, flag, value, '--', 'touch', 'wrong', ok=False)
     for limit in (0, 3):
@@ -407,6 +440,8 @@ def exercise(bay, base):
         row = json.loads(run('trial','receipt',left,op))
         assert row['stdout_truncated'] and row['stderr_truncated'] == (limit == 0)
         assert row['usage']['stdout_bytes'] == limit
+        visible = json.loads(run(*inventory))['operations']
+        assert next(item for item in visible if item['operation'] == op)['truncated']
     op = str(uuid.uuid4())
     run('trial', 'exec', left, '--operation', op, '--timeout-ms', '200', '--', 'sleep', '30', ok=False)
     assert json.loads(run('trial', 'receipt', left, op))['state'] == 'timed_out'

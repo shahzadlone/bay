@@ -600,12 +600,7 @@ pub(crate) fn verdict(
     operation: Uuid,
 ) -> Result<bay_peers::Verdict> {
     use bay_peers::Verdict;
-    let mut response = Response::new(Uuid::new_v4());
-    observe(ws, cfg, operation, None, &mut response)?;
-    let receipt = response
-        .meta
-        .receipt
-        .ok_or_else(|| crate::Error::Refused("missing Trial receipt".into()))?;
+    let receipt = trial_receipt(ws, cfg, operation)?;
     require!(
         receipt.target == target(ws, cfg, Some(access))?,
         "Trial operation target changed"
@@ -622,6 +617,15 @@ pub(crate) fn verdict(
             "no definitive Trial exit verdict".into(),
         )),
     }
+}
+
+pub(crate) fn trial_receipt(ws: &Path, cfg: &Config, operation: Uuid) -> Result<Receipt> {
+    let mut response = Response::new(Uuid::new_v4());
+    observe(ws, cfg, operation, None, &mut response)?;
+    response
+        .meta
+        .receipt
+        .ok_or_else(|| crate::Error::Refused("missing Trial receipt".into()))
 }
 
 pub(crate) fn trial_operation(root: &Path, id: Uuid, operation: Uuid, cancel: bool) -> Result<()> {

@@ -90,6 +90,14 @@ enum Command {
         #[arg(last = true, required = true)]
         argv: Vec<String>,
     },
+    /// Look up run IDs and outcomes in UUID order, not execution order.
+    Operations {
+        id: Uuid,
+        #[arg(long)]
+        after: Option<Uuid>,
+        #[arg(long, default_value_t = 32, value_parser = clap::value_parser!(u8).range(1..=64))]
+        limit: u8,
+    },
     /// Read a recorded operation without starting or extending a Trial.
     Receipt {
         id: Uuid,
@@ -671,6 +679,54 @@ fn status(root: &Path, id: Uuid) -> Result<Value> {
     )
 }
 
+// Active writers create random IDs. Retain one extra key for pagination
+// rather than collecting every receipt or implying chronological order.
+fn operations(root: &Path, id: Uuid, after: Option<Uuid>, limit: usize) -> Result<()> {
+    let ws = root.join("trials").join(id.to_string());
+    store::private(&ws)?;
+    let cfg = config::load(root, &ws)?;
+    load(&ws, &cfg)?;
+    let dir = ws.join("operations");
+    let mut ids = std::collections::BTreeSet::new();
+    if workspace::present(&dir)? {
+        store::private(&dir)?;
+        for item in fs::read_dir(dir)? {
+            let name = item?.file_name();
+            let op = Uuid::try_parse_ascii(name.as_encoded_bytes())
+                .map_err(|_| Error::Refused("invalid Trial operation directory".into()))?;
+            require!(
+                name == op.to_string().as_str(),
+                "noncanonical Trial operation"
+            );
+            if after.is_some_and(|cursor| op <= cursor) {
+                continue;
+            }
+            ids.insert(op);
+            if ids.len() > limit + 1 {
+                ids.pop_last();
+            }
+        }
+    }
+    let next = if ids.len() > limit {
+        ids.pop_last();
+        ids.last().copied()
+    } else {
+        None
+    };
+    let rows: Vec<_> = ids
+        .into_iter()
+        .map(
+            |operation| match adapter::trial_receipt(&ws, &cfg, operation) {
+                Ok(receipt) => json!({"operation":operation,"state":receipt.state,
+                "code":receipt.code,"signal":receipt.signal,
+                "truncated":receipt.stdout_truncated || receipt.stderr_truncated}),
+                Err(_) => json!({"operation":operation,"state":"unavailable"}),
+            },
+        )
+        .collect();
+    actions::output(&json!({"trial":id,"operations":rows,"next_after":next}))
+}
+
 fn registrations(root: &Path) -> Result<Vec<Uuid>> {
     let mut ids = Vec::new();
     let base = root.join("trials");
@@ -1027,6 +1083,9 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
             staged,
             retired,
         } => return storage::run(root, id, staged, retired),
+        Command::Operations { id, after, limit } => {
+            return operations(root, id, after, usize::from(limit));
+        }
         Command::Receipt { id, operation } => {
             return adapter::trial_operation(root, id, operation, false);
         }
