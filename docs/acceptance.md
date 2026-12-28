@@ -6,6 +6,21 @@
 
 ## Development checks outside the frozen kit
 
+**D2/D6 · Source-free receiver rehearsal (Partial).** Linux x86-64,
+extracted `2673bf59` and development `b044066ff589`, each tested
+separately. Run [Prepare and Receive](reference/rust.md#rehearse-a-handoff-to-a-second-operator)
+in separate processes. Copy both directories, remove the temporary
+source copies, then receive from the copies alone. The independent
+inventory matched after inert import and offline fork. Beginning,
+pin-only marker and unsaved work were distinct. An altered point ID
+(`origin`, recomputed inventory pin) failed the pinned-tree check.
+Wrong inventory pin, truncated archive, unexpected file, nonempty
+preparation directory and swapped key use failed. The encrypted
+Pi-format message and earlier note recovered without replacing the
+newer note. Temporary roots were removed. Same login and host: no
+independent operator, trusted distribution, native agent or D6 pass.
+The separate runner is not part of the frozen six-control set.
+
 **W2 · Tool replies under backpressure (Partial).** Linux debug
 `b044066ff589…`: eleven tool lifecycle tests. A full pipe stalled
 inventory and both phases of add, bundle, remove and store installation.

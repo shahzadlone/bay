@@ -407,6 +407,51 @@ The drill substitutes another valid backup made with the same key and project id
 
 `--receipt` writes a new private file after temporary registries are gone and both executable digests are checked again. Compare `prior`, `candidate` and `rollback` inventory digests; separately compare `later` with `inert`. The receipt has no file names, contents or keys. The drill deletes its synthetic backups. For a real upgrade, keep both backups; a receipt cannot restore anything.
 
+### Rehearse a handoff to a second operator
+
+Use the [cold handoff drill](../../scripts/rust-cold-handoff.py) on two
+trusted Linux hosts. This creates synthetic data only. Use separate
+unprivileged accounts, Git, Python 3.11+ and independently verified
+copies of the same Bay host binary. Use the same reviewed drill source
+on each side, including `scripts/rust-rollback.py`, `scripts/rust_routes.py`
+and `tests/e2e/lab.py`. Don't run scripts from the transferred media.
+
+**Source:** choose two new, absolute, private directories on separate
+trusted storage. Keep key material out of the archive directory.
+
+```sh
+umask 077
+mkdir -m 700 "$media" "$keys"
+python3 -IB scripts/rust-cold-handoff.py prepare \
+  --bay "$preview/bay" --bay-sha256 "$host_pin" --media "$media" --keys "$keys"
+```
+
+Record `manifest_sha256` over a separate trusted channel. Only a
+successful run produces a usable handoff. The source registry is
+temporary. Transfer `draft.bay` and `inventory.json` together, then
+deliver `archive.key` and `session.key` separately from the archive.
+Use private copies, not links. Preserve the two keys separately for
+real backups; the drill uses one private key directory for convenience.
+
+**Receiver:** take the source offline. Use new private local directories
+owned by the receiver (0700, files 0600). Set `host_pin` from your
+independently verified kit and `manifest_pin` from the source operator.
+
+```sh
+python3 -IB scripts/rust-cold-handoff.py receive \
+  --bay "$preview/bay" --bay-sha256 "$host_pin" --media "$media" --keys "$keys" \
+  --manifest-sha256 "$manifest_pin"
+```
+
+The receiver checks the dirty Git tree including its index, private
+home, history, Beginning and a distinct pinned tree. The fork must be stopped, offline and
+unbound without grants. A separate conversation key restores a synthetic
+Pi journal under a fresh ID and its earlier note without replacing
+current work. Neither operation starts Pi, calls a provider or proves
+native continuation. Both operators retain their input copies. Record
+the two hosts and accounts independently: success on one host is only
+a rehearsal, not proof of an independent restore.
+
 ### What does Process cost?
 
 For a small, repeatable comparison, run this on the extracted host. `--sysroot` explicitly selects a trusted GNU/Linux x86-64 compiler. The script copies compiler files into a disposable private home, not the developer's account settings. Without it, the Rust measurement requires a working `/usr/bin/rustc`.
