@@ -38,6 +38,26 @@ pub const COMMANDS: &[Example] = &[
         "List retained points. Read-only during a host-supervised run. When stopped, may complete pending recovery.",
     ),
     (
+        "Terminal occupancy",
+        "bay terminals --id {id}",
+        "Inspect the running Bay before opening another shell. This does not attach or request control.",
+    ),
+    (
+        "Required services",
+        "bay policy required --id {id}",
+        "Check saved requirements while stopped. Only Process can require routes. Check blocked, not just the exit code.",
+    ),
+    (
+        "Active routes",
+        "bay policy runtime --id {id}",
+        "Running host-managed Bay only. Compare loaded and eligible routes. This does not test the provider.",
+    ),
+    (
+        "Broker audit capacity",
+        "bay policy audit --capacity --id {id}",
+        "Check journal space and unresolved decisions without route names. Check the provider before retrying uncertain work.",
+    ),
+    (
         "Configuration",
         "bay config explain --id {id}",
         "Requires a stopped workspace and may complete pending recovery. Output may expose paths and arguments.",

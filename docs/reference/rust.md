@@ -4616,6 +4616,13 @@ In the Linux WebKit view, **Enter** moves from search to the selected row. Orca 
 
 In either inspector, **Commands** or **Ctrl+K** opens a searchable host reference for the selected UUID. Try `history retained` or `memory`. **Page Up/Down** scrolls the reference without moving focus out of the filter or scrolling the workspace behind it. **Esc** returns to the library. A watch update that renames or removes the target closes the reference; a reorder keeps the same UUID. These are examples, not buttons to run a command. Check the registry and UUID before using them in a trusted host terminal. `plan` and `config explain` can disclose host paths or arguments. `checkpoint list` is read-only during a host-supervised run. `config explain` requires a stopped workspace. When stopped, either command may finish pending recovery.
 
+For connectivity issues, search **Required services** before starting
+a Process workspace, **Active routes** for a running host-managed Bay,
+or **Broker audit capacity** for unresolved decisions. The first report
+can show private service names. None of these checks contacts a provider.
+Search **Terminal occupancy** before opening an extra shell. The guide
+only shows the UUID-specific command; it never requests these reports.
+
 - Each row shows the workspace identity, Live or Draft, barrier, phase, settings warnings, available memory and process observations, and up to five recent checkpoint events. **VM custody** is not a guest health check. **Unavailable** is not zero. A checkpoint count is not proof of recoverability. Use `bay status` and `bay terminals` on the host to investigate warnings.
 - This is a sequence of observations, not an atomic freeze. Contradictory workspace state can leave one UUID without details. The inspector releases the registry lock during probes and output. If enrollment, retirement or a storage change invalidates the inventory, capture again. Missing workspace storage is not an empty library. No selection authorizes an operation or attaches a terminal.
 - Keep snapshots private. They include names, UUIDs and work activity, not paths, command lines, checkpoint notes, conversations, credentials or terminal output. Both clients accept only schema 1 on standard input, up to 512 rows and 2 MiB. A valid file is not proof of origin. Run trusted binaries only: read-only describes the interface, not OS isolation of a desktop program running as you.

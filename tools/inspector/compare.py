@@ -81,10 +81,14 @@ def check_guide(pid, workspace, template, *, all_commands=False, ident=None):
                   if role != 'entry' and 'Text' in node.get_interfaces()]
         # WebKit exposes both the code element and its text child.
         commands = {text for text in labels if text.startswith('bay ')}
-        count = 5 if all_commands else 1
-        if (f'{workspace} · {ident}' in labels and f'{count} of 5 commands' in labels
-                and len(commands) == count and template.format(ident) in commands
-                and all(ident in cmd for cmd in commands)):
+        # Keep the approved read-only set independent of the renderer.
+        allowed = {f'bay {command.format(ident)}' for command in (
+            'status {} --compact --git', 'plan {}', 'resources {}', 'checkpoint list --id {}',
+            'terminals --id {}', 'policy required --id {}', 'policy runtime --id {}',
+            'policy audit --capacity --id {}', 'config explain --id {}')}
+        expected = allowed if all_commands else {template.format(ident)}
+        if (f'{workspace} · {ident}' in labels and commands == expected
+                and f'{len(expected)} of {len(allowed)} commands' in labels):
             return
         if time.monotonic() >= deadline:
             raise RuntimeError(('command reference', workspace, labels))
@@ -283,6 +287,10 @@ def capture(binary, out, scale, data, theme=None, live=False, watch=False):
             image('attention', ['pine', 'pending', 'reordered'])
             x('key', 'ctrl+k')
             image('attention-guide', ['pine', 'next open'])
+            x('type', '--delay', '60', 'broker capacity')
+            image('attention-policy', ['audit', 'unresolved', 'provider'])
+            if binary.name.endswith('tauri'):
+                check_guide(child.pid, 'pine', 'bay policy audit --capacity --id {}', ident=rows[0]['id'])
             rows[0].update(attention=False, settings='current')
             publish(rows)
             image('attention-lost', ['selection', 'available'])
@@ -383,15 +391,15 @@ def capture(binary, out, scale, data, theme=None, live=False, watch=False):
                     x('key', 'ctrl+k')
                     dialog = f'commands-{height}'
                     image(dialog, ['host command', 'git and run status'], shape)
-                    x('key', *(['Page_Down'] * 6))
+                    x('key', *(['Page_Down'] * 12))
                     image(dialog + '-end', ['configuration', 'config explain'], shape)
                     check_guide(child.pid, 'atlas', 'bay config explain --id {}', all_commands=True)
                     x('key', 'Escape')
                     wait_for_library(child.pid)
                     image('returned-end-' + str(height), ['uuid', 'process'], shape)
-                    x('key', 'ctrl+k', *(['Page_Down'] * 6))
+                    x('key', 'ctrl+k', *(['Page_Down'] * 12))
                     image(dialog + '-reopened', ['configuration', 'config explain'], shape)
-                    x('key', *(['Page_Up'] * 6))
+                    x('key', *(['Page_Up'] * 12))
                     image(dialog + '-top', ['host command', 'git and run status'], shape)
                     x('type', '--delay', '100', 'memory')
                     check_guide(child.pid, 'atlas', 'bay resources {}')
