@@ -3525,6 +3525,9 @@ Promotion preserves the whole current project in a new offline Draft, not the Tr
 
 **Interrupted Trial execution?** Read `bay trial receipt UUID RUN_ID`
 for the interrupted operation, not a later blocked submission.
+In `bay -i`, select the parent and press **t** (`trials` in plain mode).
+**Recovery pending** includes the host command for just that child.
+**Busy or unknown** does not suggest interrupting a possibly active run.
 `trial inspect` and `trial list` show a `recovery` command for abandoned
 runtime files or interrupted history. They don't perform recovery.
 An abandoned socket alone blocks adapter inspection, download and new

@@ -6,6 +6,12 @@
 
 ## Development checks outside the frozen kit
 
+**W3 · Trial dashboard (Partial).** Debug `a9ad7c1918f5…`,
+`rust-palette.py` Trial PTYs: graphical and plain views showed the
+selected parent's recovery command and promotion fence, suppressed
+recovery advice under contention, and left the socket for host recovery.
+After recovery the original inspection output matched byte for byte.
+
 **W3 · Adapter admission (Partial).** Debug `709aa0f2b974…`: all 26
 adapter tests passed, including refusal of regular files and dangling
 links at each runtime endpoint. `rust-trials.py --relay` left four

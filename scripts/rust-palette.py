@@ -10,6 +10,7 @@ import pty
 import re
 import select
 import shutil
+import socket
 import struct
 import subprocess
 import tempfile
@@ -2308,6 +2309,33 @@ def trial_review(bay, base, env, run):
             assert other not in usage and private.encode() not in usage and b'trial-secret-data' not in usage
         finally:
             ui.abort()
+    trial = Path(env['BAY_HOME']) / 'trials' / child.decode()
+    with socket.socket(socket.AF_UNIX) as listener:
+        directory = os.open(trial, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            listener.bind(f'/proc/self/fd/{directory}/batch.sock')
+        finally:
+            os.close(directory)
+    for flags in ([], ['--plain']):
+        ui = Console(bay, base, dict(env, NO_COLOR='1'), *flags, '--id', parent)
+        try:
+            end = b'| q > ' if flags else QUIT
+            ui.step(None, end, parent)
+            command, tail = (b'trials' + ENTER, end) if flags else (b't', BACK)
+            frame = ui.step(command, tail, b'recovery pending', b'bay trial recover ' + child, promoted)
+            assert other not in frame and (trial / 'batch.sock').is_socket()
+            if not flags:
+                ui.step(ESC, QUIT)
+            held = os.open(trial, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                frame = ui.step(command, tail, b'busy or unknown', child)
+                assert b'bay trial recover' not in frame
+            finally:
+                os.close(held)
+        finally:
+            ui.abort()
+    run('trial', 'recover', child)
     assert run('trial', 'inspect', child) == before
     for _, attempt in children:
         approve('discard', attempt)

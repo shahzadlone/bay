@@ -771,10 +771,11 @@ pub(crate) fn overview(root: &Path, parent: Uuid) -> Result<String> {
     for entry in entries.into_iter().filter(|entry| entry.parent == parent) {
         found = true;
         let ws = root.join("trials").join(entry.id.to_string());
-        let state = if runtime::inspect_stopped(&ws).is_ok() {
-            "stopped"
-        } else {
-            "busy or unknown"
+        let pending = runtime::trial_pending(&ws);
+        let state = match pending {
+            Ok(false) => "stopped",
+            Ok(true) => "recovery pending",
+            Err(_) => "busy or unknown",
         };
         let route = if entry.model {
             "local model requested; access not verified"
@@ -783,6 +784,9 @@ pub(crate) fn overview(root: &Path, parent: Uuid) -> Result<String> {
         };
         let lease = if entry.expired { "expired" } else { "expires" };
         writeln!(out,"\n{} · {state}\nBase: {} · {lease} at {} Unix ms\n{} input roots · {} tool pins · {route}",entry.id,entry.point,entry.expires,entry.inputs,entry.tools).unwrap();
+        if matches!(pending, Ok(true)) {
+            writeln!(out, "On host: bay trial recover {}", entry.id).unwrap();
+        }
         if let Some(reason) = restriction(entry.id) {
             writeln!(out, "Launch blocked: Trial {reason}.").unwrap();
         }
