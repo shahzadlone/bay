@@ -16,7 +16,7 @@ use std::{
 };
 
 mod access;
-pub(crate) use access::{process_agent, readiness};
+pub(crate) use access::{preview as route_preview, process_agent};
 mod confirmation;
 pub(crate) mod desktop;
 mod details;
@@ -239,7 +239,7 @@ pub(crate) fn describe(
     let phase = text(&value, "phase");
     let block = exchange_block(ws, cfg, phase);
     let managed = Managed::inspect(root, ws, cfg, phase);
-    let routes = config::RouteCheck::inspect(ws, cfg, phase);
+    let (routes, agent) = access::preview(ws, cfg, phase);
     let operator = crate::operator::Readiness::inspect(root, cfg);
     let recovery = guest_recovery(ws, cfg, phase);
     let entry = cold_entry(root, ws, cfg, phase, conversation)?;
@@ -265,6 +265,9 @@ pub(crate) fn describe(
     }
     value["operator"] = json!(&operator);
     value["required_routes"] = json!(routes);
+    if let Some((_, readiness)) = agent {
+        value["agent_readiness"] = json!(readiness);
+    }
     value["managed_files"] = managed.label().into();
     if let Managed::Conflict(path) = &managed {
         value["managed_conflict"] = path.as_str().into();
@@ -315,6 +318,9 @@ pub(crate) fn describe(
     }
     println!("{operator}");
     println!("{}", cfg.checkpoints);
+    if let Some((name, readiness)) = agent {
+        println!("{name} {readiness}");
+    }
     if let Some(message) = routes.message() {
         println!("{message}");
         if routes.blocked() {

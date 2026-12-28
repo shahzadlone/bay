@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**D3/D4 · Optional model access (Partial).** Debug `07648704a183…`.
+Plan and Status distinguished no grant, eligible metadata and a withheld
+grant after settings adoption. An eligible optional model never satisfied
+a missing required name. Six focused Draft tests, requirements adapter,
+mixed-history PTY, `scripts/rust-routes.py --bay target/debug/bay --pi
+/usr/bin/true`, Clippy and code-shape passed. The staged executable
+was for metadata only. No provider request, account or live model.
+
 **D4/BAY-17 · Explicit conversation preview (Partial).** Debug host
 `6ac566efd361…`. In a disposable registry, Plan and Status distinguished
 the committed Pi selection from a pending switch without changing either

@@ -1067,10 +1067,12 @@ fn client_with_stream(ws: &Path, cfg: &Config, op: &str, stream: Option<UnixStre
         })?;
         return Ok(());
     }
-    if let ("open", Some(agent)) = (op, crate::dashboard::process_agent(cfg)) {
-        if stream.is_none() && state(ws) == "stopped" {
-            let routes = bay_broker::routes(ws).ok();
-            let readiness = crate::dashboard::readiness(ws, &cfg.entry.kind, routes.as_deref());
+    if op == "open"
+        && stream.is_none()
+        && crate::dashboard::process_agent(cfg).is_some()
+        && state(ws) == "stopped"
+    {
+        if let (_, Some((agent, readiness))) = crate::dashboard::route_preview(ws, cfg, "stopped") {
             eprintln!(
                 "{agent} {readiness}\nHost: bay -i → r for routes. Private provider: docs/reference/rust.md.\nWhen stopped: bay shell --id {} skips {agent}, not the approved network policy.",
                 cfg.id

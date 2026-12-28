@@ -3517,6 +3517,16 @@ After adoption, check `bay policy required` and `bay policy list`, withdraw
 stale grants and explicitly approve only the routes still needed. A
 required route blocks launch until the new generation has its own approval.
 
+**Will my agent have a model route?** For a stopped Process Bay configured
+to open OMP or Pi, check `bay status`, Next open (**p**) or `agent_readiness`
+in `bay plan`. `offline` means networking is off. `no_route` means there
+is no saved model route. `unavailable` means none are eligible; inspect
+expiry and withholding in Service routes (**r**). `unverified` means Bay
+couldn't check the policy. `tool_unavailable` means check staging first.
+`eligible` means at least one model route passed saved metadata checks,
+not that your chosen model or provider works. Optional access does not
+block launch. For a running Bay inspect `bay policy runtime` instead.
+
 **Which dependency is blocking launch?** On a stopped Process Bay, run
 `bay policy required --id limited` or press **r** in the console.
 The command reports only required names and operations, not URLs, account

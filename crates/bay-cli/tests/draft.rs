@@ -3848,6 +3848,89 @@ fn policy_audit_distinguishes_interrupted_intents_and_rejects_untrusted_rows() {
 }
 
 #[test]
+fn optional_model_readiness_is_not_a_requirement_or_a_provider_check() {
+    let f = Fixture::in_dir(tempfile::tempdir_in("/tmp").unwrap());
+    let (id, _, _, _) = managed_pi(&f);
+    let ws = f.root.join("workspaces").join(id);
+    let check = |expected: &str| {
+        let plan = f.json(&["plan"]);
+        assert_eq!(plan["required_routes"], "not_required");
+        assert_eq!(plan["agent_readiness"], expected);
+        assert_eq!(plan["decision"], "verify_before_cold_open");
+        assert!(!plan.to_string().contains("127.0.0.1"));
+        assert!(!plan.to_string().contains("private-model"));
+    };
+    check("no_route");
+    f.ok(&[
+        "policy",
+        "grant-model",
+        "chat",
+        "--url",
+        "http://127.0.0.1:9090/v1/chat/completions",
+        "--model",
+        "private-model",
+        "--ttl",
+        "5m",
+    ]);
+    check("eligible");
+    assert!(f.ok(&["status"]).contains("Provider not verified"));
+    assert!(
+        f.json(&["status", "--compact", "--json"])
+            .get("agent_readiness")
+            .is_none()
+    );
+    let prefs = ws.join("bay.toml");
+    fs::write(
+        &prefs,
+        format!("{}\n[checkpoints]\nretain=6\n", read(&prefs)),
+    )
+    .unwrap();
+    let review = f.ok(&["config", "refresh", "-n"]);
+    f.ok(&[
+        "config",
+        "refresh",
+        "--confirm",
+        review.split_once("Review ID: ").unwrap().1,
+    ]);
+    check("unavailable");
+    assert!(f.ok(&["status"]).contains("no eligible model route"));
+
+    let mut settings = read(&prefs).parse::<toml::Table>().unwrap();
+    settings.insert(
+        "network".into(),
+        toml::Value::Table(
+            "mode='balanced'\nrequired=['other:model.chat']"
+                .parse()
+                .unwrap(),
+        ),
+    );
+    fs::write(&prefs, toml::to_string(&settings).unwrap()).unwrap();
+    let review = f.ok(&["config", "refresh", "-n"]);
+    f.ok(&[
+        "config",
+        "refresh",
+        "--confirm",
+        review.split_once("Review ID: ").unwrap().1,
+    ]);
+    f.ok(&["policy", "revoke", "--all"]);
+    f.ok(&[
+        "policy",
+        "grant-model",
+        "optional",
+        "--url",
+        "http://127.0.0.1:9090/v1/chat/completions",
+        "--model",
+        "private-model",
+        "--ttl",
+        "5m",
+    ]);
+    let plan = f.json(&["plan"]);
+    assert_eq!(plan["agent_readiness"], "eligible");
+    assert_eq!(plan["required_routes"], "blocked");
+    assert_eq!(plan["decision"], "inspect_routes_before_open");
+}
+
+#[test]
 fn settings_adoption_warns_before_withholding_an_unchanged_required_route() {
     let f = Fixture::new();
     let defaults = f.root.join("defaults.toml");

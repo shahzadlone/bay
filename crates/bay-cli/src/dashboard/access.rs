@@ -15,28 +15,71 @@ pub(crate) fn process_agent(cfg: &crate::config::Config) -> Option<&'static str>
     }
 }
 
-pub(crate) fn readiness(
+#[derive(Clone, Copy, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Readiness {
+    ToolUnavailable,
+    Offline,
+    Unverified,
+    NoRoute,
+    Eligible,
+    Unavailable,
+}
+
+impl std::fmt::Display for Readiness {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::ToolUnavailable => "staging unverified; check the installed tool.",
+            Self::Offline => "staged · network off. No brokered model access.",
+            Self::Unverified => "staged · model routes unverified. Inspect policy on the host.",
+            Self::NoRoute => "staged · no model route. Provider not verified.",
+            Self::Eligible => "staged · model route eligible on next run. Provider not verified.",
+            Self::Unavailable => "staged · no eligible model route. Provider not verified.",
+        })
+    }
+}
+
+fn readiness(
     ws: &Path,
-    kind: &str,
+    cfg: &crate::config::Config,
     routes: Option<&[bay_broker::RouteSummary]>,
-) -> &'static str {
-    if bay_sandbox::tools::installed_file(ws, kind).is_err() {
-        return "staging unverified; check the installed tool.";
+) -> Readiness {
+    if bay_sandbox::tools::installed_file(ws, &cfg.entry.kind).is_err() {
+        return Readiness::ToolUnavailable;
+    }
+    if cfg.network.mode == "off" {
+        return Readiness::Offline;
     }
     let Some(routes) = routes else {
-        return "staged · model routes unverified. Inspect policy on the host.";
+        return Readiness::Unverified;
     };
-    let mut models = routes
-        .iter()
-        .filter(|r| r.operation == "model.chat")
-        .peekable();
-    if models.peek().is_none() {
-        "staged · no model route. Provider not verified."
-    } else if models.any(|r| r.status == "eligible") {
-        "staged · model route eligible on next run. Provider not verified."
-    } else {
-        "staged · no eligible model route. Provider not verified."
+    let mut state = Readiness::NoRoute;
+    for route in routes.iter().filter(|r| r.operation == "model.chat") {
+        if route.status == "eligible" {
+            return Readiness::Eligible;
+        }
+        state = Readiness::Unavailable;
     }
+    state
+}
+
+pub(crate) fn preview(
+    ws: &Path,
+    cfg: &crate::config::Config,
+    phase: &str,
+) -> (crate::config::RouteCheck, Option<(&'static str, Readiness)>) {
+    use crate::config::RouteCheck;
+    let Some(agent) = process_agent(cfg).filter(|_| phase == "stopped") else {
+        return (RouteCheck::inspect(ws, cfg, phase), None);
+    };
+    let routes = (cfg.network.mode != "off")
+        .then(|| bay_broker::routes(ws).ok())
+        .flatten();
+    let required = cfg.network.required.as_deref().unwrap_or_default();
+    (
+        RouteCheck::from_saved(required, routes.as_deref()),
+        Some((agent, readiness(ws, cfg, routes.as_deref()))),
+    )
 }
 
 pub(super) fn sealed(root: &Path, row: &Value) -> Result<String> {
@@ -245,7 +288,7 @@ pub(super) fn review(root: &Path, row: &Value, plain: bool) -> Result<String> {
         writeln!(
             out,
             "{agent} {}\nPrivate provider setup: docs/reference/rust.md\nWhen stopped: bay shell --id {id} skips {agent}. Same network policy.",
-            readiness(&ws, &cfg.entry.kind, Some(&routes))
+            readiness(&ws, &cfg, Some(&routes))
         )
         .unwrap();
     }

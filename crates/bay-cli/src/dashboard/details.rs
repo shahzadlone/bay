@@ -195,7 +195,7 @@ fn plan(root: &Path, row: &Value, route_help: &str) -> Result<(String, Option<St
     let block = super::exchange_block(&ws, &cfg, &phase);
     let managed = super::Managed::inspect(root, &ws, &cfg, &phase);
     let guidance;
-    let routes = crate::config::RouteCheck::inspect(&ws, &cfg, &phase);
+    let (routes, agent) = super::access::preview(&ws, &cfg, &phase);
     let operator = crate::operator::Readiness::inspect(root, &cfg);
     let entry = super::cold_entry(root, &ws, &cfg, &phase, true)?;
     let next: &str = if let Some(code) = super::guest_recovery(&ws, &cfg, &phase) {
@@ -240,6 +240,9 @@ fn plan(root: &Path, row: &Value, route_help: &str) -> Result<(String, Option<St
     if let Some(message) = routes.message() {
         next.push('\n');
         next.push_str(message);
+    }
+    if let Some((name, readiness)) = agent {
+        write!(next, "\n{name} {readiness}").unwrap();
     }
     if let Some(message) = super::directory_guidance(entry.directory) {
         write!(next, "\n{message}").unwrap();

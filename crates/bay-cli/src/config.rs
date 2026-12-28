@@ -639,12 +639,22 @@ impl RouteCheck {
         if phase != "stopped" {
             return Self::NotChecked;
         }
-        let Ok(routes) = bay_broker::routes(ws) else {
+        Self::from_saved(required, bay_broker::routes(ws).ok().as_deref())
+    }
+
+    pub(crate) fn from_saved(
+        required: &[String],
+        routes: Option<&[bay_broker::RouteSummary]>,
+    ) -> Self {
+        if required.is_empty() {
+            return Self::NotRequired;
+        }
+        let Some(routes) = routes else {
             return Self::Unavailable;
         };
         if required
             .iter()
-            .all(|spec| route_status(&routes, spec) == "eligible")
+            .all(|spec| route_status(routes, spec) == "eligible")
         {
             Self::Eligible
         } else {

@@ -1390,7 +1390,9 @@ def mixed_history(bay, base, env, run):
     try:
         panel.step(None, QUIT)
         panel.resize(116, 44)
-        frame = panel.step(b'p', b'bay entry verify --id ' + ident, b'Last turn: outcome unknown', BACK)
+        frame = panel.step(b'p', b'bay entry verify --id ' + ident, b'Last turn: outcome unknown',
+                           b'Pi staged', b'network off. No brokered model access.', BACK)
+        assert json.loads(run('plan', ident))['agent_readiness'] == 'offline'
         assert neighbor not in frame and b'private-prefix' not in frame and b'private-503' not in frame
         assert b'J journal' in frame and b'Recorded stop reason:' not in frame
         search = panel.step(b'/J-no-such-journal\r', b'BAY / Next open', b'No match', b'J journal')
