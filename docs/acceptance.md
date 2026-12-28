@@ -6,6 +6,16 @@
 
 ## Development checks outside the frozen kit
 
+**D2 · Sealed checkpoint delivery (Partial).** Linux debug `aec61c2fd19f…`:
+24 parallel-reader, sealed recovery and managed/verification cases passed.
+During ten saturated stdout replies (single/all, managed, external and
+mixed verification; paired Create and Reset previews and commits), another
+process locked the registry, workspace, history, original and key.
+`/dev/full` distinguished lost verification replies from failed integrity
+checks. Externally keyed Create and Reset each reported a committed write
+on lost output; an independent CLI read verified the resulting sessions.
+Synthetic Pi journal and disposable keys only.
+
 **D2/W5 · Checkpoint reports and Reset (Partial).** Linux debug
 `a63cddbd5d4d…`: 50 focused CLI, automatic-save and parallel-reader
 tests. During the Reset prompt in both Live and Draft, acquired workspace,

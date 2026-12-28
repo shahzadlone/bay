@@ -725,6 +725,12 @@ cannot approve the next client. If someone else is waiting, use
 
 ## Save and bring back work
 
+Verification and explicitly keyed Create and Reset finish their checks
+and release registry, workspace, host and key locks before writing the
+reply. A verification report describes what Bay checked, not a reservation
+of those points. If verification output fails, repeat the **read**. If
+a save or reset committed, inspect History instead of repeating the write.
+
 Stopped checkpoint reports describe a snapshot. Bay releases the workspace
 before delivering lists, usage, budget results, manual save IDs and Reset
 reviews. If a **budget committed** reply is lost, check `bay checkpoint

@@ -280,6 +280,36 @@ fn settled_checks_share_one_workspace_but_recovery_requires_exclusive_custody() 
 }
 
 #[test]
+fn failed_verification_output_is_not_a_panic_or_an_integrity_failure() {
+    let lab = Lab::new();
+    lab.enroll("amber");
+    for args in [
+        &["checkpoint", "verify", "origin"][..],
+        &["checkpoint", "verify", "--all"],
+        VERIFY,
+    ] {
+        let result = Command::new(env!("CARGO_BIN_EXE_bay"))
+            .env_clear()
+            .env("BAY_HOME", &lab.root)
+            .current_dir(&lab.source)
+            .args(args)
+            .stdout(File::options().write(true).open("/dev/full").unwrap())
+            .output()
+            .unwrap();
+        let error = String::from_utf8(result.stderr).unwrap();
+        assert_eq!(result.status.code(), Some(1), "{error}");
+        assert!(
+            error.contains("Verification finished but output failed"),
+            "{error}"
+        );
+        assert_eq!(
+            lab.ok(&["checkpoint", "verify", "origin"]),
+            "verified origin"
+        );
+    }
+}
+
+#[test]
 fn writer_contention_is_not_a_verification_result() {
     let lab = Lab::new();
     let (id, _) = lab.enroll("amber");

@@ -14,6 +14,50 @@ use std::{
     path::{Path, PathBuf},
 };
 
+fn verification_output_failed() -> Error {
+    Error::Refused("Verification finished but output failed. Repeat checkpoint verify to check current history.".into())
+}
+
+// Do not carry a key, plaintext conversation, or registry lease to stdout.
+enum CaptureReply {
+    Preview(serde_json::Value),
+    Saved {
+        point: String,
+        reset: Option<bay_history::ResetResult>,
+        low: Option<bay_history::Capacity>,
+    },
+}
+
+impl CaptureReply {
+    fn deliver(self, ws: &Path, cfg: &Config) -> Result<()> {
+        use std::io::Write;
+        match self {
+            Self::Preview(review) => actions::output(&review),
+            Self::Saved { point, reset, low } => {
+                let folder = ws.join("history");
+                let action = if reset.is_some() {
+                    "History reset"
+                } else {
+                    "Checkpoint"
+                };
+                let delivery = actions::history_result(cfg, &point, action);
+                if let Some(space) = low {
+                    actions::warn_space(&folder, space);
+                }
+                if let Some(result) = reset {
+                    let _ = writeln!(
+                        std::io::stderr().lock(),
+                        "{}",
+                        actions::reset_result(&result)
+                    );
+                }
+                actions::after_save(&folder);
+                delivery
+            }
+        }
+    }
+}
+
 #[derive(Parser)]
 #[command(name = "bay checkpoint create")]
 struct Create {
@@ -226,7 +270,7 @@ impl Operation {
         let verify = matches!(self, Self::Verify)
             .then(|| Verify::try_parse_from(&args[1..]))
             .transpose()?;
-        let (registry, _guard) = self.guards(root, ws, self.mode(), verify.as_ref())?;
+        let (registry, guard) = self.guards(root, ws, self.mode(), verify.as_ref())?;
         let cfg = config::load(root, ws)?;
         require!(
             !cfg.barrier.private_kernel() || matches!(self, Self::Verify),
@@ -238,7 +282,7 @@ impl Operation {
         let open = |path: Option<&Path>, ancestry| {
             Custody::acquire(root, ws, &cfg, &registry, path, ancestry, self)
         };
-        match self {
+        let reply = match self {
             Self::Verify => {
                 let opts = verify.expect("verification parsed before locking");
                 require!(
@@ -257,13 +301,19 @@ impl Operation {
                     );
                     if let Some(id) = opts.point {
                         bay_history::verify(ws, &id)?;
-                        println!("verified {id}");
-                        return Ok(());
+                        drop((guard, registry));
+                        use std::io::Write;
+                        let mut out = std::io::stdout().lock();
+                        return writeln!(out, "verified {id}")
+                            .and_then(|()| out.flush())
+                            .map_err(|_| verification_output_failed());
                     }
                     let count = bay_history::verify_all(ws)?;
+                    drop((guard, registry));
                     return actions::output(&serde_json::json!({
                         "workspace":cfg.id, "verified_points":count
-                    }));
+                    }))
+                    .map_err(|_| verification_output_failed());
                 }
                 let default = (opts.key.is_some() || opts.include_session)
                     .then(|| open(opts.key.as_deref(), opts.ancestry))
@@ -287,13 +337,15 @@ impl Operation {
                         entry.insert(open(Some(Path::new(file)), opts.ancestry)?);
                     }
                 }
-                VerificationKeys {
+                let report = VerificationKeys {
                     default,
                     managed,
                     assignments,
                     backups,
                 }
-                .verify(&opts, ws, &cfg)
+                .verify(&opts, ws, &cfg)?;
+                drop((guard, registry));
+                return actions::output(&report).map_err(|_| verification_output_failed());
             }
             Self::Reset => {
                 let opts = Reset::try_parse_from(&args[1..])?;
@@ -330,7 +382,9 @@ impl Operation {
                 )
             }
             Self::Restore => unreachable!("parsed before locking"),
-        }
+        }?;
+        drop((guard, registry));
+        reply.deliver(ws, &cfg)
     }
 }
 
@@ -591,7 +645,7 @@ impl<'a> Custody<'a> {
         name: Option<&str>,
         reset: bool,
         sealed: &[uuid::Uuid],
-    ) -> Result<()> {
+    ) -> Result<CaptureReply> {
         let cfg = self.cfg;
         let ws = self.ws;
         let host = if paired {
@@ -678,12 +732,12 @@ impl<'a> Custody<'a> {
             } else {
                 "Save project files plus the selected private conversation. Transcripts can contain secrets. Only the conversation component is encrypted. Keep the key separately. Confirming accepts any low-space warning."
             };
-            return actions::output(
-                &json!({"plan_id":hash,"workspace":cfg.id,"scope":scope,"name":name,"host":host,"comparison":base,"capture":review,"retention":retention,"reset":retiring,
+            return Ok(CaptureReply::Preview(
+                json!({"plan_id":hash,"workspace":cfg.id,"scope":scope,"name":name,"host":host,"comparison":base,"capture":review,"retention":retention,"reset":retiring,
                 "session":{"adapter":kind,"id":id,"bytes":data.len(),"cwd":cwd,"inventory":bay_entry::snapshot_summary(&data)?},
                 "storage":{"low":low,"available_bytes":space.available_bytes,"available_inodes":space.available_inodes},
                 "effect":effect}),
-            );
+            ));
         };
         require!(
             approval == &hash,
@@ -701,20 +755,15 @@ impl<'a> Custody<'a> {
         );
         require!(snapshot()? == data, "conversation changed during capture");
         self.check()?;
-        if low {
-            actions::warn_space(&folder, space);
-        }
+        let low = low.then_some(space);
         if reset {
             let result =
                 bay_history::reset_with_session(ws, host, &review, &operation, &encrypted)?;
-            use std::io::Write;
-            let _ = writeln!(
-                std::io::stderr().lock(),
-                "{}",
-                actions::reset_result(&result)
-            );
-            actions::after_save(&folder);
-            actions::history_result(cfg, "origin", "History reset")
+            Ok(CaptureReply::Saved {
+                point: "origin".into(),
+                reset: Some(result),
+                low,
+            })
         } else {
             let point = bay_history::save_session(
                 ws,
@@ -725,8 +774,11 @@ impl<'a> Custody<'a> {
                 cfg.checkpoints.limit(),
                 &encrypted,
             )?;
-            actions::after_save(&folder);
-            actions::history_result(cfg, &point, "Checkpoint")
+            Ok(CaptureReply::Saved {
+                point,
+                reset: None,
+                low,
+            })
         }
     }
 }
@@ -781,7 +833,7 @@ struct VerificationKeys<'a> {
 }
 
 impl VerificationKeys<'_> {
-    fn verify(self, opts: &Verify, ws: &Path, cfg: &Config) -> Result<()> {
+    fn verify(self, opts: &Verify, ws: &Path, cfg: &Config) -> Result<serde_json::Value> {
         let Self {
             default,
             managed,
@@ -876,8 +928,8 @@ impl VerificationKeys<'_> {
         if let Some(key) = default {
             key.check()?;
         }
-        actions::output(
-            &json!({"workspace": cfg.id, "source": source.file_name().unwrap().to_str(),
+        Ok(
+            json!({"workspace": cfg.id, "source": source.file_name().unwrap().to_str(),
             "verified_points": points, "verified_sessions": sessions}),
         )
     }
