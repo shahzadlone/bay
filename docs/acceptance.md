@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**Peer acceptance · Diagnostic backpressure (Partial).** Linux debug
+`59ada21e5049…`: 24 peer and two CLI tests passed. The `blocked-warning`
+and `lost-output` cases in `scripts/rust-peer-crash.py` passed for files,
+creates, replacements and deletions in Live and Draft. With stderr full
+after a torn synthetic Pi journal, the sender still observed `staged`,
+the receiver observed `received` and an incomplete save, and Undo
+restored the previous contents. These are local, one-way channels, not
+a remote transport test.
+
 **R3/W1 · Stalled transition replies (Partial).** Linux debug
 `4beb5d715591…`: with a full output pipe, another reader could acquire
 the registry, workspace and original during Rename preview, Remap,

@@ -287,14 +287,14 @@ enum Action<'a> {
         checkpoint: &'a str,
         kind: policy::Kind,
     },
-    AcceptFile(Uuid, Option<&'a str>, Acceptance),
+    AcceptFile(Uuid, Option<&'a str>, Acceptance<'a>),
     Change {
         channel: &'a str,
         from: &'a str,
         to: &'a str,
         diff: bool,
     },
-    AcceptChange(Uuid, Option<&'a str>, Acceptance),
+    AcceptChange(Uuid, Option<&'a str>, Acceptance<'a>),
     Compare(Uuid, &'a str),
     Projected {
         permit: &'a Projection,

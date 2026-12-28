@@ -58,12 +58,12 @@ pub(crate) fn valid_path(path: &str) -> bool {
         )
 }
 
-pub type BeforeSave = fn(&Path, &str) -> std::io::Result<()>;
+pub type BeforeSave<'callback> = &'callback dyn Fn(&Path, &str) -> std::io::Result<()>;
 
-pub struct Acceptance {
+pub struct Acceptance<'callback> {
     pub generation: u64,
     /// Called under the receiver's writer lock only after approval.
-    pub before_save: Option<BeforeSave>,
+    pub before_save: Option<BeforeSave<'callback>>,
     /// Undo may require a protected checkpoint even without pre-accept capture.
     pub save_before_restore: bool,
     pub retain: Option<usize>,
@@ -73,7 +73,7 @@ pub fn accept<G>(
     root: &Path,
     ws: &Path,
     args: &[String],
-    policy: Acceptance,
+    policy: Acceptance<'_>,
     gate: G,
 ) -> Result<Value, G::Error>
 where
@@ -117,7 +117,7 @@ pub(crate) struct Offer<'a> {
 impl Offer<'_> {
     pub fn accept(
         &self,
-        policy: Acceptance,
+        policy: Acceptance<'_>,
         confirm: Option<&str>,
         view: &mut Value,
         mut recheck: impl Recheck,

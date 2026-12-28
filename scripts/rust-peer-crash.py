@@ -1,11 +1,14 @@
 #!/usr/bin/env -S python3 -I
 """Exercise peer file writes, deletions and Undo in isolated disposable registries."""
 import argparse
+import fcntl
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
+import time
 
 
 CUTS = {
@@ -13,6 +16,7 @@ CUTS = {
     'after-swap': 'bay_history::store::Store::finish_exchange',
     'before-ack': 'bay_peers::store::Store::commit',
     'lost-output': None,
+    'blocked-warning': None,
     'lost-after-undo': 'bay_peers::store::Store::commit',
 }
 
@@ -47,7 +51,21 @@ def exercise(bay, base, live, cut, change=None):
         (state / 'defaults.toml').write_text("[checkpoints]\nbefore_write=['restore']\n")
         (original / 'gone').write_text('only in Beginning')
     mode = ['--live'] if live else []
+    if cut == 'blocked-warning':
+        (state / 'defaults.toml').write_text("[checkpoints]\nbefore_write=['peer-accept']\n")
+        shutil.copy('/usr/bin/true', base / 'pi')
+        mode += ['--entry', 'pi', '--pi-binary', base / 'pi']
     receiver = run('enroll', 'receiver', '--from', original, *mode, '--quiesced', '--yes')
+    if cut == 'blocked-warning':
+        sessions = state / 'workspaces' / receiver / 'home/.pi/agent/sessions'
+        sessions.mkdir(parents=True)
+        sid = '00000000-0000-4000-8000-000000000001'
+        journal = sessions / f'2026-01-01T00-00-00-000Z_{sid}.jsonl'
+        header = dict(type='session', id=sid, version=3, cwd='/work/repo', timestamp='2026-01-01T00:00:00.000Z')
+        message = dict(type='message', id='a', parentId=None, message=dict(role='user', content='private'))
+        journal.write_text(json.dumps(header) + '\n' + json.dumps(message) + '\n')
+        run('entry', 'select', sid, '--id', receiver)
+        journal.write_text('{')
     project = original if live else state / 'workspaces' / receiver / 'project'
     if cut == 'lost-output':
         (project / 'gone').unlink()
@@ -122,6 +140,36 @@ ttl_seconds = 300
         (project / 'other').write_bytes(b'keep')
         review = read(*accept, '-n')
     assert 'undo_preview' not in review
+    if cut == 'blocked-warning':
+        confirm = [bay, *accept, '--confirm', review['plan_id']]
+        reader, writer = os.pipe()
+        with os.fdopen(reader, 'rb', buffering=0) as pipe, os.fdopen(writer, 'wb', buffering=0) as sink:
+            size = fcntl.fcntl(writer, fcntl.F_SETPIPE_SZ, 4096)
+            assert sink.write(b'X' * size) == size
+            with subprocess.Popen(confirm, cwd=source, env=env, stdout=subprocess.PIPE, stderr=sink) as proc:
+                try:
+                    deadline = time.monotonic() + 10
+                    while 'pipe_write' not in Path(f'/proc/{proc.pid}/wchan').read_text():
+                        assert proc.poll() is None and time.monotonic() < deadline
+                        time.sleep(.01)
+                    check_file(incoming, True)
+                    # The receiver's decision remains private on the one-way channel.
+                    assert read('peer', '--id', sender, 'list', receiver)[0]['state'] == 'staged'
+                    assert read('peer', '--id', receiver, 'list', sender)[0]['state'] == 'received'
+                    points = read('checkpoint', 'list', '--id', receiver)
+                    assert points[0]['session_issue'] == 'unavailable'
+                    assert pipe.read(size) == b'X' * size
+                    reply, _ = proc.communicate(timeout=10)
+                    sink.close()
+                    assert proc.returncode == 0 and b'omit conversation' in pipe.read()
+                finally:
+                    if proc.poll() is None:
+                        proc.kill()
+        undo = ('restore', '--id', receiver, '--undo', json.loads(reply)['undo_receipt'])
+        run(*undo, '--confirm', read(*undo, '-n')['plan_id'])
+        check_file(incoming, False)
+        print(label, cut, 'both peers released, omission recorded, Undo succeeded')
+        return
     if cut == 'lost-output':
         history = state / 'workspaces' / receiver / 'history'
         origin = read('checkpoint', 'list', '--id', receiver)[0]

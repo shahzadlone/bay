@@ -866,23 +866,28 @@ fn selected_action(
                 .first()
                 .is_some_and(|v| matches!(v.as_str(), "accept-file" | "accept-change")) =>
         {
+            let omission = std::cell::Cell::new(None);
+            let save = |receiver: &std::path::Path, operation: &str| {
+                let approved = config::load(root, receiver).map_err(io::Error::other)?;
+                let report = sealed::automatic::save_prepared(
+                    receiver,
+                    &approved,
+                    "peer-accept",
+                    None,
+                    Some(operation),
+                );
+                omission.set(report.omission);
+                report.result.map(|_| ()).map_err(io::Error::other)
+            };
             let policy = bay_peers::Acceptance {
                 generation: cfg.generation,
                 save_before_restore: cfg.checkpoints.before("restore"),
-                before_save: cfg
-                    .checkpoints
-                    .before("peer-accept")
-                    .then_some(|ws, operation| {
-                        let root = ws.parent().unwrap().parent().unwrap();
-                        let cfg = config::load(root, ws).map_err(io::Error::other)?;
-                        sealed::automatic::save(ws, &cfg, "peer-accept", None, Some(operation))
-                            .map(|_| ())
-                            .map_err(io::Error::other)
-                    }),
+                before_save: cfg.checkpoints.before("peer-accept").then_some(&save),
                 retain: cfg.checkpoints.limit(),
             };
-            let result = bay_peers::accept(root, &ws, rest, policy, peer_gate)?;
-            actions::peer_file_result(&cfg, result)
+            let result = bay_peers::accept(root, &ws, rest, policy, peer_gate);
+            sealed::automatic::warn_omission(omission.get());
+            actions::peer_file_result(&cfg, result?)
         }
         "peer"
             if matches!(

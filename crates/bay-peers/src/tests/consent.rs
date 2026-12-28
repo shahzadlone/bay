@@ -391,7 +391,7 @@ fn case_alias_in_a_sibling_folder_refuses_before_retention() -> Result<()> {
             Acceptance {
                 generation: 2,
                 save_before_restore: false,
-                before_save: Some(|ws, _| {
+                before_save: Some(&|ws, _| {
                     bay_history::save(ws, "peer-accept", None, Some(1))
                         .map(|_| ())
                         .map_err(io::Error::other)
@@ -602,7 +602,7 @@ fn withdrawal_during_before_save_cannot_be_replayed_after_repair() -> Result<()>
             Acceptance {
                 generation: 2,
                 save_before_restore: false,
-                before_save: Some(|ws, operation| {
+                before_save: Some(&|ws, operation| {
                     bay_history::save_once(ws, "peer-accept", None, Some(3), operation)
                         .map_err(std::io::Error::other)?;
                     fs::write(ws.join("bay.toml"), b"withdrawn")

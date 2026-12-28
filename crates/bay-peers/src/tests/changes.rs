@@ -312,7 +312,7 @@ fn deletion_expires_before_swap_and_revocation_survives_approval_repair() -> Res
             let mut action = accept(id, plan);
             if let Action::AcceptChange(_, _, policy) = &mut action {
                 if revoke {
-                    policy.before_save = Some(|ws, _| fs::write(ws.join("bay.toml"), "withdrawn"));
+                    policy.before_save = Some(&|ws, _| fs::write(ws.join("bay.toml"), "withdrawn"));
                 }
             }
             action

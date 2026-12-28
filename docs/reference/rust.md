@@ -5749,6 +5749,13 @@ for secrets. The comparison does not establish who authored the file.
 
 ### Review a change between two saved Drafts
 
+If the receiver saves before `peer-accept` and cannot include its
+conversation, Bay records the omission on the checkpoint. A warning
+can arrive **after** the file or change has been accepted. Check
+`bay checkpoint receipts --exchange EXCHANGE_UUID` on the receiver
+before retrying. A one-way sender still sees `staged`, not the
+receiver's decision.
+
 Use `change-set.v1` only when a recipient may need to **replace or
 delete** data. For additions alone use `files.v1`. Configure this
 channel on both stopped Bays and approve it separately. The sender

@@ -1256,7 +1256,7 @@ fn recover_file_receipt(live: Option<&Path>) -> Result<()> {
     let policy = || Acceptance {
         generation: 2,
         save_before_restore: false,
-        before_save: Some(|ws, operation| {
+        before_save: Some(&|ws, operation| {
             bay_history::save_once(ws, "peer-accept", None, Some(3), operation)
                 .map(|_| ())
                 .map_err(std::io::Error::other)

@@ -485,7 +485,7 @@ impl Journal {
 enum Review<'a> {
     Release,
     Receive,
-    Import(Kind, crate::Acceptance),
+    Import(Kind, crate::Acceptance<'a>),
     Compare(&'a str),
 }
 
