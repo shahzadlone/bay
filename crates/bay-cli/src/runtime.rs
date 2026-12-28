@@ -777,7 +777,19 @@ pub(crate) fn withdraw_grants(root: &Path, owner: &str, args: &[String]) -> Resu
         }
     }
     crate::actions::output(&json!({"withdrawn":withdrawn, "uncertain":uncertain,
-        "audit_unconfirmed":audit_unconfirmed,"draining":draining}))?;
+        "audit_unconfirmed":audit_unconfirmed,"draining":draining})).map_err(|_| {
+        let inventory = if alias.is_some() {
+            "--account SLOT"
+        } else if route.is_some() {
+            "--route NAME"
+        } else {
+            "--expires-within 0"
+        };
+        Error::Refused(format!(
+            "Withdrawal receipt output failed. {} committed, {} uncertain, {} audit unconfirmed, {} drain unconfirmed. Do not replay. Check bay policy inventory {inventory} and bay policy audit --id UUID for each selected Bay. If drain is unconfirmed, stop affected runs and check earlier provider requests.",
+            withdrawn.len(), uncertain.len(), audit_unconfirmed.len(), draining.len()
+        ))
+    })?;
     require!(
         uncertain.is_empty() && audit_unconfirmed.is_empty(),
         "withdrawal, request drain or audit incomplete; check bay policy inventory before retrying"

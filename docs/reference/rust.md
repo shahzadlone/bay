@@ -3924,6 +3924,12 @@ to use the remaining grants. Publication is **not atomic across Bays**:
 after interruption, an `uncertain` result or a lost reply, inspect inventory
 again. Never regrant automatically. Review any remaining matches separately.
 
+If writing the confirmation fails, Bay exits nonzero. When stderr still
+works it reports counts, not a replacement receipt. Discard partial JSON.
+Repeat the original inventory check and `bay policy audit --id UUID` for
+each selected Bay. If drain is unconfirmed and you cannot identify the
+affected Bays, treat every selected run as affected.
+
 `withdrawn` lists committed withdrawals. `audit_unconfirmed` is the
 subset whose journal writes could not be confirmed. `uncertain` means
 the withdrawal itself could not be confirmed. Either problem gives a

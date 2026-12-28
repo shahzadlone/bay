@@ -6,6 +6,13 @@
 
 ## Development checks outside the frozen kit
 
+**W3 · Lost withdrawal report (Partial).** Linux debug `3f5cba5758e9…`.
+With stdout sent to `/dev/full`, two route removals committed, an
+unrelated case-sensitive grant remained and replay was refused. The
+command exited nonzero with counts and recovery guidance, not route
+details. Both route and account tests, Clippy and Dylint passed.
+This does not simulate an interruption between policy writes.
+
 **W5 · Input picker (Partial).** Linux debug `ecf6cdab8468…`. With
 disposable native age records, an additional capture did not change
 selected row identities. Empty, duplicate and invalid choices, Escape

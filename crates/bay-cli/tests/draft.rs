@@ -4553,6 +4553,32 @@ fn reviewed_route_withdrawal_does_not_follow_replacements_or_widen_selection() {
     assert_eq!(kept[0]["name"], "Chat");
     assert_eq!(f.json(&inventory)["matches"], serde_json::json!([]));
     f.bad(&apply);
+    for target in [id, other.as_str()] {
+        grant(target, "chat", "replacement");
+    }
+    let latest = f.json(&preview);
+    let confirm = [
+        &batch[..],
+        &["--confirm", latest["plan_id"].as_str().unwrap()],
+    ]
+    .concat();
+    let lost = Command::new(env!("CARGO_BIN_EXE_bay"))
+        .env_clear()
+        .env("BAY_HOME", &f.root)
+        .current_dir(&f.src)
+        .args(&confirm)
+        .stdout(fs::File::options().write(true).open("/dev/full").unwrap())
+        .output()
+        .unwrap();
+    assert!(!lost.status.success());
+    let message = String::from_utf8(lost.stderr).unwrap();
+    assert!(message.contains("2 committed, 0 uncertain"));
+    assert!(message.contains("Do not replay"));
+    assert!(message.contains("bay policy inventory --route NAME"));
+    assert!(!message.contains("example.org") && !message.contains("chat"));
+    assert_eq!(f.json(&inventory)["matches"], serde_json::json!([]));
+    assert_eq!(f.json(&["policy", "list", "--id", id]), kept);
+    f.bad(&confirm);
 }
 
 #[test]
