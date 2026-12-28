@@ -260,10 +260,10 @@ const HELP: &str = "Bay · Rust Linux preview
   bay default --show                      which Bay would open from here? No launch
   bay default --id DRAFT|--clear {-n | --confirm PLAN}   choose only for opening here
   bay manifest                           inspect stopped portable Draft
-  bay recipe [--install FILE --artifacts DIR [--manifest-sha256 PIN] {-n | --confirm PLAN}]
+  bay recipe [--install FILE {--artifacts DIR | --from-store} [--manifest-sha256 PIN] {-n | --confirm PLAN}]
   bay recipe --bundle NEW_DIRECTORY {-n | --confirm PLAN}
-  bay recipe --add TOOL --from FILE --sha256 PIN {-n | --confirm PLAN}
-  bay recipe --replace TOOL --from FILE --sha256 PIN {-n | --confirm PLAN}
+  bay recipe --add TOOL {--from FILE | --from-store} --sha256 PIN {-n | --confirm PLAN}
+  bay recipe --replace TOOL {--from FILE | --from-store} --sha256 PIN {-n | --confirm PLAN}
   bay recipe --remove TOOL {-n | --confirm PLAN}  remove one staged tool, keep siblings
   bay tool list | tool verify [--all] | tool prune SHA256 {-n | --confirm PLAN}
   bay tool verify --bundle DIR --sha256 MANIFEST_PIN   no registry required

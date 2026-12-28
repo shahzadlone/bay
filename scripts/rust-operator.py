@@ -631,7 +631,18 @@ def recipes(base, run, interactive, transition, ident, gate, public):
     run(*command, ok=False)
     interactive(command, 'receipt')
     assert not installed()
-    print('Signed tools: add, replace, offline install, removal, key change and lost receipts passed')
+    stored = [*common, '--add', 'pi', '--from-store', '--sha256', add[-1]]
+    command = transition(stored)
+    obj = gate.parent / 'tool-store' / add[-1]
+    held = base / 'saved-object'
+    interactive(command, 'changed', before_sign=lambda: obj.rename(held))
+    assert not installed() and not obj.exists()
+    held.rename(obj)
+    interactive(transition(stored), 'ok')
+    assert installed() == {'pi': add[-1]}
+    interactive(transition(remove), 'ok')
+    assert not installed()
+    print('Signed tools: add, replace, offline install, store withdrawal during approval, reuse, removal, key change and lost receipts passed')
 
 
 def defaults(bay, base, env, run, console, openssl):

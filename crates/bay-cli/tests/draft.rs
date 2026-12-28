@@ -8845,6 +8845,115 @@ fn single_tool_replacement_preserves_other_pins_and_requires_new_rollback_consen
 }
 
 #[test]
+fn stored_tool_reuse_binds_source_and_rechecks_bytes_before_switching() {
+    use sha2::{Digest, Sha256};
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let pin = format!("{:x}", Sha256::digest(fs::read("/usr/bin/true").unwrap()));
+    let add = ["recipe", "--add", "pi", "--from-store", "--sha256", &pin];
+    let missing = f.run(&add);
+    assert!(!missing.status.success());
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("missing artifact for pi"));
+    f.bad(&["recipe", "--from-store"]);
+    let donor = f.ok(&[
+        "enroll",
+        "donor",
+        "--empty",
+        "--pi-binary",
+        "/usr/bin/true",
+        "--omp-binary",
+        "/usr/bin/false",
+        "--yes",
+    ]);
+    let recipe = f.ok(&["recipe", "--id", &donor]);
+    let manifest = f._dir.path().join("tools.toml");
+    fs::write(&manifest, &recipe).unwrap();
+    fs::set_permissions(&manifest, fs::Permissions::from_mode(0o600)).unwrap();
+    let dir = f.root.join("tool-store");
+    for (op, target) in [("--add", "demo"), ("--replace", &donor)] {
+        f.bad(&[
+            "recipe",
+            "--id",
+            target,
+            op,
+            "omp",
+            "--artifacts",
+            dir.to_str().unwrap(),
+            "--sha256",
+            &pin,
+            "-n",
+        ]);
+    }
+    f.bad(&[
+        "recipe",
+        "--install",
+        manifest.to_str().unwrap(),
+        "--from",
+        "/usr/bin/true",
+        "-n",
+    ]);
+    let object = f.root.join("tool-store").join(&pin);
+    let review = f.json(&add);
+    assert_eq!(review["from_store"], true);
+    let approval = ["--confirm", review["plan_id"].as_str().unwrap()];
+    let file = [
+        "recipe",
+        "--add",
+        "pi",
+        "--from",
+        "/usr/bin/true",
+        "--sha256",
+        &pin,
+    ];
+    f.bad(&[&file[..], &approval].concat());
+    f.bad(&[&file[..], &["--from-store"]].concat());
+    let held = f._dir.path().join("held");
+    fs::rename(&object, &held).unwrap();
+    let confirm = [&add[..], &approval].concat();
+    f.bad(&confirm);
+    assert!(!object.exists());
+    fs::copy("/usr/bin/false", &object).unwrap();
+    fs::set_permissions(&object, fs::Permissions::from_mode(0o500)).unwrap();
+    f.bad(&confirm);
+    assert!(!ws.join("tools/pi").exists());
+    fs::rename(&held, &object).unwrap();
+    assert_eq!(f.json(&confirm)["tools"]["pi"], pin);
+    let install = [
+        "recipe",
+        "--install",
+        manifest.to_str().unwrap(),
+        "--from-store",
+    ];
+    let plan = f.json(&install);
+    f.json(
+        &[
+            &install[..],
+            &["--confirm", plan["plan_id"].as_str().unwrap()],
+        ]
+        .concat(),
+    );
+    assert_eq!(f.ok(&["recipe"]), recipe);
+    let replace = [
+        "recipe",
+        "--replace",
+        "omp",
+        "--from-store",
+        "--sha256",
+        &pin,
+    ];
+    let change = f.json(&replace);
+    let after = f.json(
+        &[
+            &replace[..],
+            &["--confirm", change["plan_id"].as_str().unwrap()],
+        ]
+        .concat(),
+    );
+    assert_eq!(after["tools"], serde_json::json!({"pi":pin,"omp":pin}));
+    assert_eq!(f.ok(&["recipe", "--id", &donor]), recipe);
+}
+
+#[test]
 fn adding_first_tool_requires_an_empty_slot_and_the_reviewed_bytes() {
     use sha2::{Digest, Sha256};
     let f = Fixture::new();

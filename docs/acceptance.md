@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**W2 · Registry-local tool reuse (Partial).** Linux debug
+`32f68cdf60fa…`: Draft and group tool tests plus `rust-operator.py`.
+Added, replaced and installed a complete recipe from existing shared
+objects. Withdrawing an object during signed approval left the slot
+empty. Missing, changed and mixed-source inputs failed. A new signed
+operation succeeded after restoration. No VM image changes, automatic
+application data rollback or online acquisition.
+
 **R3 · Migration entry directory (Partial).** Linux debug
 `1d4664bd3cb4…`: ten Rust tests and `rust-restricted.py`. Process →
 Container started an attached shell at the reviewed subdirectory and

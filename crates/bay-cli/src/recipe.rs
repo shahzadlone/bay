@@ -27,20 +27,24 @@ pub(crate) struct Recipe {
 
 #[derive(Parser)]
 #[command(name = "bay recipe")]
+#[command(group = clap::ArgGroup::new("selection").args(["add", "replace", "install"]))]
 struct Options {
     #[arg(long, conflicts_with = "install")]
     bundle: Option<PathBuf>,
-    #[arg(long, group = "slot", requires_all = ["from", "sha256"], conflicts_with_all = ["bundle", "install"])]
+    #[arg(long, group = "slot", requires_all = ["source", "sha256"], conflicts_with_all = ["bundle", "install"])]
     replace: Option<String>,
-    #[arg(long, group = "slot", requires_all = ["from", "sha256"], conflicts_with_all = ["bundle", "install"])]
+    #[arg(long, group = "slot", requires_all = ["source", "sha256"], conflicts_with_all = ["bundle", "install"])]
     add: Option<String>,
-    #[arg(long, requires = "slot")]
+    #[arg(long, group = "source", requires = "slot", conflicts_with = "install")]
     from: Option<PathBuf>,
+    /// Reuse verified objects already in this registry; never download or restore.
+    #[arg(long, group = "source", requires = "selection")]
+    from_store: bool,
     #[arg(long, requires = "slot")]
     sha256: Option<String>,
-    #[arg(long, requires = "artifacts")]
+    #[arg(long, requires = "source")]
     install: Option<PathBuf>,
-    #[arg(long, requires = "install")]
+    #[arg(long, group = "source", requires = "install", conflicts_with = "slot")]
     artifacts: Option<PathBuf>,
     #[arg(long, requires = "install")]
     manifest_sha256: Option<String>,
@@ -99,6 +103,9 @@ pub(super) fn artifact(path: &Path, name: &str, pin: &str) -> Result<File> {
 fn artifact_error(name: &str, pin: &str, error: crate::Error) -> crate::Error {
     let reason = match error {
         crate::Error::Io(err) if err.kind() == io::ErrorKind::NotFound => "missing artifact",
+        crate::Error::Sandbox(bay_sandbox::Error::File(rustix::io::Errno::NOENT)) => {
+            "missing artifact"
+        }
         _ => "unsafe or unreadable artifact",
     };
     crate::Error::Refused(format!(
@@ -283,22 +290,29 @@ pub(crate) fn run(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
     if let Some(dir) = &opt.artifacts {
         store::private(dir)?;
     }
+    let root = ws.parent().unwrap().parent().unwrap();
+    let objects = root.join("tool-store");
     let mut inputs = Vec::new();
     for (name, pin) in &next.tools {
         require!(
             bay_core::valid_digest(pin),
             "expected a SHA-256 artifact pin"
         );
-        let input = if let Some(dir) = &opt.artifacts {
-            artifact(&dir.join(pin), name, pin)?
-        } else if slot == Some(name) {
-            artifact(
-                opt.from.as_deref().expect("clap requires --from"),
+        if slot.is_some_and(|selected| selected != name) || removal.is_some() {
+            continue;
+        }
+        let input = if opt.from_store {
+            bay_sandbox::tools::verify_object(&objects, pin)
+                .map_err(|e| artifact_error(name, pin, e.into()))?;
+            None
+        } else if let Some(dir) = &opt.artifacts {
+            Some(artifact(&dir.join(pin), name, pin)?)
+        } else {
+            Some(artifact(
+                opt.from.as_deref().expect("clap requires a source"),
                 name,
                 pin,
-            )?
-        } else {
-            continue;
+            )?)
         };
         inputs.push((name, input));
     }
@@ -312,13 +326,19 @@ pub(crate) fn run(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
         "recipe"
     };
     let prior = installation(ws)?;
-    let root = ws.parent().unwrap().parent().unwrap();
     let signer = crate::operator::settings_signer(root, cfg.id)?;
     let signer_sha256 = signer.map(|key| format!("{:x}", Sha256::digest(key)));
     let plan = actions::review_id(
         cfg,
         operation,
-        (&old, &next, &prior, &opt.manifest_sha256, &signer_sha256),
+        (
+            &old,
+            &next,
+            &prior,
+            &opt.manifest_sha256,
+            &signer_sha256,
+            opt.from_store,
+        ),
     )?;
     let Some(approval) = opt.confirm else {
         let effect = if removal.is_some() {
@@ -329,7 +349,7 @@ pub(crate) fn run(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
             "Replace staged binaries. Check custom commands for dependencies. Startup and network settings stay unchanged. Review service grants again before use; every process can use an approved route."
         };
         return actions::output(
-            &serde_json::json!({"plan_id":plan,"installed":old,"proposed":next,"remove":opt.remove,"replace":opt.replace,"add":opt.add,"manifest_sha256":opt.manifest_sha256,"effect":effect,"action":operation,"settings_sha256":signer_sha256}),
+            &serde_json::json!({"plan_id":plan,"installed":old,"proposed":next,"remove":opt.remove,"replace":opt.replace,"add":opt.add,"from_store":opt.from_store,"manifest_sha256":opt.manifest_sha256,"effect":effect,"action":operation,"settings_sha256":signer_sha256}),
         );
     };
     require!(approval == plan, "recipe review expired");
@@ -371,10 +391,15 @@ pub(crate) fn run(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
         .prefix(".tools-")
         .permissions(fs::Permissions::from_mode(0o700))
         .tempdir_in(ws)?;
-    let objects = root.join("tool-store");
-    store::dir(&objects)?;
+    if !opt.from_store {
+        store::dir(&objects)?;
+    }
     for (name, input) in inputs {
-        bay_sandbox::tools::stage(&objects, stage.path(), name, input, &next.tools[name])?;
+        if let Some(file) = input {
+            bay_sandbox::tools::stage(&objects, stage.path(), name, file, &next.tools[name])?;
+        } else {
+            bay_sandbox::tools::pin_existing(&objects, stage.path(), name, &next.tools[name])?;
+        }
     }
     File::open(stage.path())?.sync_all()?;
     let target = ws.join("tools");

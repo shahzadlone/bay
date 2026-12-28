@@ -128,11 +128,25 @@ fn staged_object(store: &Path, mut input: File, digest: &str) -> Result<tempfile
 
 /// Verify one shared object from scratch, including its launch-time metadata.
 pub fn verify_object(store: &Path, digest: &str) -> Result<()> {
+    verified_stamp(store, digest).map(drop)
+}
+
+/// Pin only bytes already present in this store. Never repopulate a missing object.
+pub fn pin_existing(store: &Path, stage: &Path, name: &str, digest: &str) -> Result<()> {
+    if !NAMES.contains(&name) {
+        return Err(Error::StagedTool);
+    }
+    let stamp = verified_stamp(store, digest)?;
+    File::open(store)?.sync_all()?;
+    publish(stage, name, digest, stamp)
+}
+
+fn verified_stamp(store: &Path, digest: &str) -> Result<Stamp> {
     if !valid(digest) {
         return Err(Error::StagedTool);
     }
     let dir = private_store(store)?;
-    verify_bytes(below(&dir, Path::new(digest), READ)?, digest).map(drop)
+    verify_bytes(below(&dir, Path::new(digest), READ)?, digest)
 }
 
 fn verify_bytes(mut file: File, digest: &str) -> Result<Stamp> {

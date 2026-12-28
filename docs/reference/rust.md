@@ -4749,6 +4749,26 @@ A required route blocks normal startup until explicitly granted again.
 Inspecting a recipe, exporting a bundle or restoring missing bytes under
 the same exact pin does not change the approved tool set.
 
+**Reuse a tool already on this machine.** If another Bay in this registry
+has the version you want, or a previous shared version hasn't been pruned,
+you don't need its original installer. Check the digest against your trusted
+record first. A match in `bay tool list` alone isn't approval.
+
+```sh
+bay recipe --id demo --add pi --from-store --sha256 "$pin" -n
+bay recipe --id demo --add pi --from-store --sha256 "$pin" --confirm "$review"
+```
+
+Use `--replace` instead of `--add` for an occupied slot, including when
+rolling back. For a complete compatible recipe, substitute `--from-store`
+for `--artifacts DIR` with `--install FILE`. Review `from_store: true`
+and the proposed pins. Changing the source requires a new review. Bay
+checks the local objects at preview and activation, without downloading,
+copying executables or silently restoring missing objects. If a pin is
+missing or damaged, the installation stays unchanged. Keep independent
+backups: unreferenced versions can be pruned, and changing an executable
+does not undo changes it made to your data.
+
 **Upgrade one tool.** Stop the Bay. Keep a verified offline bundle of the
 old tools for rollback. Obtain the new executable's SHA-256 from a trusted
 source. For a tool already staged in this Bay, you need only the replacement
