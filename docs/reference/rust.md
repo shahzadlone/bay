@@ -4492,6 +4492,19 @@ later transition. It does not verify or restore the rollback archive.
 
 **Lost the terminal after confirmation?** With the Bay stopped, run `bay migrate receipts --id demo`. This lists committed barrier, mode, exchange and shortcut changes newest first. Run `bay migrate receipts 3 --id demo` for the original JSON receipt for generation 3. Generation numbers can have gaps because other settings also advance the generation. A null digest means the record has no archive pin; older receipts are not retroactively verified. The list does not access keys, verify backup availability or restore anything. Full receipts can include private host paths.
 
+**What changed at the switch?** In `bay -i`, press **T** or enter
+`transitions` in plain mode. The timeline shows the destination workspace
+mode, previous network policy, required route count and exchange change.
+A switch to Live turns off exchange but writes the original directly.
+**Rolling-limit estimate** counts the points at risk from the rolling
+limit before the switch, including how many held encrypted conversations.
+A finite `byte_budget` could expire more points even when this count is zero.
+These are not deletion receipts or a count of conversations lost.
+Inspect History to see what remains. This summary excludes paths, route
+names, entry arguments and checkpoint IDs. `migrate receipts` includes
+the same `effects` when recorded, alongside **private** archive locations.
+Older or incomplete effects are unavailable, not assumed to be zero.
+
 For a pinned mode or barrier change, **T** and `transitions` show a
 `bay migrate verify` command with the exact generation and UUID. Set
 `key` and `archive` yourself in a private host shell. The console never

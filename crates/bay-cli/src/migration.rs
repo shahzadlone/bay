@@ -7,6 +7,7 @@ use crate::{
     image, store,
 };
 pub(crate) mod compare;
+mod effects;
 pub(crate) mod mode;
 use clap::Parser;
 use serde::{Deserialize, Serialize};
@@ -283,6 +284,8 @@ struct Transition {
     operation: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     boundary: Option<Boundary>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    effects: Option<effects::Summary>,
     lock_sha256: String,
     backup: serde_json::Value,
     backup_sha256: serde_json::Value,
@@ -438,6 +441,7 @@ fn transition_index(
                     boundary: (action == "migrate")
                         .then(|| Boundary::from_receipt(&value))
                         .transpose()?,
+                    effects: effects::Summary::read(action, &value),
                     lock_sha256: digest.to_owned(),
                     backup: value["backup"].clone(),
                     backup_sha256: value["backup_sha256"].clone(),
@@ -480,6 +484,11 @@ pub(crate) fn overview(ws: &Path, cfg: &Config) -> Result<String> {
                 for lost in boundary.removed {
                     writeln!(out, "  Removed: {}", lost.label()).unwrap();
                 }
+            }
+            if let Some(effects) = entry.effects {
+                effects.describe(&mut out);
+            } else if matches!(entry.operation, "mode" | "migrate") {
+                out.push_str("  Access and save details unavailable.\n");
             }
         }
     }

@@ -468,6 +468,22 @@ max_ttl_seconds=300
         points = json.loads(run(bay, 'checkpoint', 'list', '--id', member_id))
         assert points[0]['cause'] == 'migrate' and point not in {p['id'] for p in points}
         assert json.loads(run(bay, 'policy', 'required', '--id', member_id))['required'] == {}
+        index = json.loads(run(bay, 'migrate', 'receipts', '--id', member_id))
+        effects = index[0]['effects']
+        assert effects['workspace'] == ('live' if verb == 'mode' else 'draft')
+        assert effects['previous_access'] == change['previous_access'] and not effects['exchange']
+        assert effects['pre_switch_save'] == {'expiring': 1, 'expiring_sessions': 0, 'byte_budget': None}
+        assert point not in str(effects) and 'internal:model.chat' not in str(effects)
+        ui = console(bay, base, dict(server.env, NO_COLOR='1'), '--id', member_id, size=(80, 24))
+        try:
+            ui.step(None, b'Enter open')
+            frame = ui.step(b'T', b'BAY / Transitions', b'Network: balanced -> off', b'Exchange: on -> off',
+                            b'Required routes cleared: 1', b'Rolling-limit estimate: 1', b'With conversations: 0',
+                            b'Live: original' if verb == 'mode' else b'Draft: copy')
+            assert all(private not in frame for private in (bytes(backup), bytes(key), point.encode(),
+                                                          b'internal:model.chat', bytes(tree)))
+        finally:
+            ui.abort()
     server.shutdown()
     print('Restricted Process: model, pinned package and Git clone passed; direct, wrong-model, redirect, push and revoked routes denied')
 
