@@ -183,7 +183,10 @@ impl Input {
     }
 
     pub fn replacement(path: &Path) -> Result<Self> {
-        Self::custody(path, "key.next")
+        match path.file_name().and_then(|n| n.to_str()) {
+            Some(name @ ("key.next" | "key.recover")) => Self::custody(path, name),
+            _ => Err(crate::Error::Refused("unexpected custody stage".into())),
+        }
     }
 
     fn custody(path: &Path, name: &str) -> Result<Self> {
@@ -203,7 +206,7 @@ impl Input {
             m.is_file()
                 && m.nlink() == 1
                 && m.uid() == rustix::process::geteuid().as_raw()
-                && if name == "key.next" {
+                && if name != "key" {
                     m.mode() & 0o7777 == 0o400 && m.len() <= 32
                 } else {
                     matches!(m.mode() & 0o7777, 0o400 | 0o600) && m.len() == 32

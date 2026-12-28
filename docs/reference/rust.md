@@ -1380,13 +1380,19 @@ Bay records a private key identity outside the workspace. A different key of the
 
 **Upgrading an older registry?** Pin the last managed checkpoint first. Save a conversation with its adapter and working directory or export the key to authenticate it. Even on a shell-only branch you can add `--adapter pi --cwd project:/` (substitute the original tool and directory) to both export commands. The preview names the authenticated session context. Only confirmation records the key identity. Without a local identity or retained conversation, Bay cannot authenticate an old key and will not silently adopt it.
 
-Key export and recovery each publish from an anonymous file. The Linux
-destination filesystem (backup directory for export, registry for recovery)
-must support `O_TMPFILE` and linking that file into place. If unsupported,
-choose another private backup location for export or keep using `--key`
-for matching saved conversations. Bay won't fall back to a named
-temporary key for either operation. If installation
-is interrupted, check the saved point before trying another recovery.
+Key export and ordinary registry recovery publish from an anonymous
+file. The destination filesystem must support Linux `O_TMPFILE` and
+linking that file into place. If unsupported, choose another private
+backup location or use `--key` for matching saved conversations.
+
+**Encrypted registry recovery:** gocryptfs lacks anonymous files.
+Only a verified `.bay-vault` mount uses `staging: encrypted-vault`:
+a private `key.recover` file inside encrypted custody. It is readable
+by the host owner while unlocked. If interrupted, preview again with
+the same backup. `resume: true` means the staged bytes match a prefix
+of the authenticated key. Confirmation reuses a complete stage or
+recreates an incomplete one. Conflicting data blocks recovery. Neither
+path overwrites an installed key. Verify a saved point after recovery.
 Keep your backup even after successful verification.
 
 **If the local key is missing**, stop the Bay and pin a surviving managed checkpoint before more saves can expire it. Restore local custody from the separately exported key:

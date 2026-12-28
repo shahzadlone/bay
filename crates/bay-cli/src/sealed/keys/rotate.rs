@@ -72,20 +72,24 @@ impl<'a> Held<'a> {
 
 // A process cut may leave a prefix of the replacement in this reserved slot.
 // Never unlink a symlink, an unrelated file, or a stage from another rotation.
-struct Stage {
+pub(super) struct Stage {
     input: source::Input,
     reader: File,
 }
 
 impl Stage {
-    fn inspect(path: &Path, next: &Held<'_>) -> Result<Self> {
+    pub(super) fn stamp(&self) -> &source::Stamp {
+        &self.input.stamp
+    }
+
+    pub(super) fn inspect(path: &Path, next: &File) -> Result<Self> {
         let input = source::Input::replacement(path)?;
         let reader = input.reader()?;
         let mut actual = Zeroizing::new([0u8; 32]);
         let mut expected = Zeroizing::new([0u8; 32]);
         let n = input.stamp.len as usize;
         reader.read_exact_at(&mut actual[..n], 0)?;
-        next.reader.read_exact_at(&mut expected[..n], 0)?;
+        next.read_exact_at(&mut expected[..n], 0)?;
         require!(actual == expected, "unrecognized key staging data");
         input.check_reader(&reader)?;
         input.check(path)?;
@@ -98,8 +102,48 @@ impl Stage {
         if self.input.stamp.len == 32 {
             return Ok(Some(self));
         }
-        unlinkat(parent, "key.next", AtFlags::empty())?;
+        unlinkat(parent, path.file_name().unwrap(), AtFlags::empty())?;
         Ok(None)
+    }
+}
+
+pub(super) fn prepare(
+    parent: &File,
+    path: &Path,
+    previous: Option<Stage>,
+    next: &mut File,
+) -> Result<Stage> {
+    let stage = match previous
+        .map(|s| s.complete(parent, path))
+        .transpose()?
+        .flatten()
+    {
+        Some(stage) => stage,
+        None => {
+            let mut file = File::from(openat(
+                parent,
+                path.file_name().unwrap(),
+                OFlags::CREATE | OFlags::EXCL | OFlags::WRONLY | OFlags::CLOEXEC,
+                Mode::RUSR,
+            )?);
+            require!(
+                io::copy(&mut *next, &mut file)? == 32,
+                "replacement changed"
+            );
+            file.sync_all()?;
+            drop(file);
+            Stage::inspect(path, next)?
+        }
+    };
+    require!(stage.input.stamp.len == 32, "incomplete replacement");
+    stage.reader.sync_all()?;
+    Ok(stage)
+}
+
+impl Stage {
+    pub(super) fn check(&self, path: &Path) -> Result<()> {
+        self.input.check_reader(&self.reader)?;
+        self.input.check(path)
     }
 }
 
@@ -111,33 +155,9 @@ fn install(
     old: &Held<'_>,
     next: &mut Held<'_>,
 ) -> Result<()> {
-    let stage = match previous
-        .map(|s| s.complete(parent, path))
-        .transpose()?
-        .flatten()
-    {
-        Some(stage) => stage,
-        None => {
-            let mut file = File::from(openat(
-                parent,
-                "key.next",
-                OFlags::CREATE | OFlags::EXCL | OFlags::WRONLY | OFlags::CLOEXEC,
-                Mode::RUSR,
-            )?);
-            require!(
-                io::copy(&mut next.reader, &mut file)? == 32,
-                "replacement changed"
-            );
-            file.sync_all()?;
-            drop(file);
-            Stage::inspect(path, next)?
-        }
-    };
-    require!(stage.input.stamp.len == 32, "incomplete replacement");
-    stage.reader.sync_all()?;
+    let stage = prepare(parent, path, previous, &mut next.reader)?;
     next.check()?;
-    stage.input.check_reader(&stage.reader)?;
-    stage.input.check(path)?;
+    stage.check(path)?;
     let flags = if let Some(local) = local {
         local.check()?;
         RenameFlags::empty()
@@ -194,7 +214,7 @@ pub(super) fn run(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
     let stage_path = dir.join("key.next");
     let stage = if exists(&stage_path)? {
         require!(resume && !installed, "unexpected key staging file");
-        Some(Stage::inspect(&stage_path, &next)?)
+        Some(Stage::inspect(&stage_path, &next.reader)?)
     } else {
         None
     };

@@ -428,8 +428,26 @@ fn recover(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
     };
     input.check_reader(&reader)?;
     input.check(&opts.from)?;
+    // gocryptfs lacks anonymous publication. Only the verified vault
+    // may use a named stage, separate from rotation's pending key.
+    let vault = crate::vault::admit(root)?;
+    let stage_path = root
+        .join("session-keys")
+        .join(cfg.id.to_string())
+        .join("key.recover");
+    let previous = if depth == 2 && exists(&stage_path)? {
+        require!(
+            vault.is_some() && identity.matches()?,
+            "unexpected key recovery stage"
+        );
+        Some(rotate::Stage::inspect(&stage_path, &reader)?)
+    } else {
+        None
+    };
     let review = json!({
         "action":"recover_managed_key", "workspace":cfg.id, "from":opts.from,
+        "staging":if vault.is_some() {"encrypted-vault"} else {"anonymous"},
+        "resume":previous.is_some(),
         "proof":proof, "adapter":kind, "cwd":cwd,
         "effect":"Reinstall the verified recovery key for future saves and local restores. No conversation import, workspace changes or key replacement."
     });
@@ -439,6 +457,7 @@ fn recover(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
         &review,
         prior,
         &input.stamp,
+        previous.as_ref().map(rotate::Stage::stamp),
         depth,
         &destination,
         sealed
@@ -454,17 +473,25 @@ fn recover(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
         level == depth && source::Stamp::from(&current.metadata()?) == destination,
         "key directory changed; review recovery again"
     );
-    let mut temp = recovery_file(&parent)?;
+    let mut temp = vault
+        .is_none()
+        .then(|| recovery_file(&parent))
+        .transpose()?;
     consume(root, &registry, cfg.id, prior)?;
     identity.bind(sealed.is_some())?;
     let (dir, _) = target(root, &registry, cfg.id, true)?;
     check_ancestor(&dir, depth, &parent)?;
-    require!(
-        io::copy(&mut reader, &mut temp)? == 32,
-        "recovery key changed"
-    );
-    temp.set_permissions(Permissions::from_mode(0o400))?;
-    temp.sync_all()?;
+    let staged = if let Some(file) = &mut temp {
+        require!(
+            io::copy(&mut reader, &mut *file)? == 32,
+            "recovery key changed"
+        );
+        file.set_permissions(Permissions::from_mode(0o400))?;
+        file.sync_all()?;
+        None
+    } else {
+        Some(rotate::prepare(&dir, &stage_path, previous, &mut reader)?)
+    };
     input.check_reader(&reader)?;
     input.check(&opts.from)?;
     let now = target(root, &registry, cfg.id, false)?.0.metadata()?;
@@ -475,8 +502,30 @@ fn recover(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
     );
     check_ancestor(&dir, depth, &parent)?;
     require!(identity.matches()?, "managed key identity changed");
-    publish_key(temp, &dir, "key".as_ref())?;
+    if let Some(stage) = staged {
+        stage.check(&stage_path)?;
+        renameat_with(&dir, "key.recover", &dir, "key", RenameFlags::NOREPLACE)?;
+    } else {
+        publish_key(temp.unwrap(), &dir, "key".as_ref())?;
+    }
     dir.sync_all().map_err(|_| Error::Refused("Checkpoint key installed; durability uncertain. Keep the recovery copy. Verify a matching saved conversation or the next managed save.".into()))?;
+    // NOREPLACE protects only the destination. A lease on a staged
+    // inode does not pin its name through rename.
+    let verify = || -> Result<()> {
+        let installed = stage_path.with_file_name("key");
+        let check = source::Input::managed(&installed)?;
+        let key = check.reader()?;
+        let actual = Identity::inspect(root, cfg.id, &key)?;
+        require!(
+            actual.digest == identity.digest && identity.matches()?,
+            "key identity changed"
+        );
+        check.check_reader(&key)?;
+        check.check(&installed)
+    };
+    verify().map_err(|_| Error::Refused(
+        "Checkpoint key installation unconfirmed. Keep the recovery copy. Inspect custody before saving again.".into()
+    ))?;
     actions::committed(
         &review,
         "Checkpoint key installed but output failed. Keep the recovery copy. Verify a matching saved conversation or the next managed save.",

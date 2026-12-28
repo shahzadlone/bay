@@ -18,14 +18,16 @@ def exercise(base, bay, provider, storage_only):
     old = secrets.token_hex(32).encode() + b'\n'
     new = secrets.token_hex(32).encode() + b'\n'
 
-    def run(*args, data=b'', fail=False, home=root):
+    def run(*args, data=b'', fail=False, home=root, diagnostic=None):
         # Only the mount fixture needs capability in the private namespace.
-        if storage_only and args[0] == bay:
+        if storage_only and args[0] in (bay, 'gdb'):
             args = ('setpriv', '--ambient-caps=-all', '--inh-caps=-all', '--bounding-set=-all', '--', *args)
         result = subprocess.run(args, cwd=base, env=dict(env, BAY_HOME=str(home)), input=data,
                                 stderr=subprocess.PIPE, stdout=subprocess.PIPE, timeout=25)
         if (result.returncode == 0) == fail:
             raise RuntimeError((args, result.returncode, result.stderr.decode(errors='replace')[:400]))
+        if diagnostic:
+            assert diagnostic in result.stderr, (result.stderr[-500:], result.stdout[-300:])
         return result.stdout.decode().strip()
 
     @contextmanager
@@ -35,6 +37,10 @@ def exercise(base, bay, provider, storage_only):
             yield
         finally:
             run('fusermount3', '-u', target)
+
+    def verify_session(home, *options):
+        report = json.loads(run(bay, 'checkpoint', 'verify', saved, '--id', native, *options, home=home))
+        assert report['verified_sessions'] == 1
 
     regular = base / 'ordinary'
     run(bay, 'init', '--encrypted', fail=True, home=regular)
@@ -82,6 +88,21 @@ def exercise(base, bay, provider, storage_only):
         run(bay, 'checkpoint', 'verify', '--all', '--id', restored)
         for directory in (base, root):
             assert not list(directory.glob('.bay-fork-*')) and not list(directory.glob('.bay-recover-*'))
+        native = run(bay, 'enroll', 'private-history', '--empty', '--network', 'off',
+                     '--entry', 'pi', '--pi-binary', '/usr/bin/true', '--yes')
+        journals = root / 'workspaces' / native / 'home/.pi/agent/sessions'
+        journals.mkdir(parents=True, exist_ok=True)
+        session = '00000000-0000-4000-8000-000000000001'
+        header = dict(type='session', id=session, cwd='/work/repo', version=3,
+                      timestamp='2026-01-01T00:00:00.000Z')
+        (journals / f'source_{session}.jsonl').write_text(json.dumps(header) + '\n')
+        run(bay, 'entry', 'select', session, '--id', native)
+        saved = run(bay, 'checkpoint', '--id', native)
+        verify_session(root, '--include-session')
+        backup = base / 'separate.key'
+        export = [bay, 'checkpoint', 'key', '--id', native, '--out', backup]
+        run(*export, '--confirm', json.loads(run(*export, '-n'))['plan_id'])
+        verify_session(root, '--key', backup)
         if storage_only:
             alias = base / 'alias'
             alias.mkdir()
@@ -101,9 +122,12 @@ def exercise(base, bay, provider, storage_only):
     run(bay, 'owner', fail=True)
     run(bay, 'init', fail=True)
     assert not list(root.iterdir())
+    key_bytes = backup.read_bytes()
+    assert len(key_bytes) == 32
     for path in cipher.rglob('*'):
         contents = path.read_bytes() if path.is_file() else b''
-        for value in (owner, ident, marker, 'private-label', 'sensitive-name', 'private-project', 'latest draft'):
+        assert key_bytes not in contents
+        for value in (owner, ident, marker, 'private-label', 'sensitive-name', 'private-project', 'latest draft', session, native):
             assert value not in path.name and value.encode() not in contents
     run(provider, '-q', '-passwd', cipher, data=old + new)
     run(provider, '-q', cipher, root, data=old, fail=True)
@@ -118,6 +142,90 @@ def exercise(base, bay, provider, storage_only):
     cipher.rename(base / 'withheld')
     with mounted(recovered, copy, new):
         assert run(bay, 'owner', home=recovered) == owner
+        verify_session(recovered, '--include-session')
+        custody = recovered / 'session-keys' / native / 'key'
+        custody.unlink()
+        verify_session(recovered, '--key', backup)
+        recover = [bay, 'checkpoint', 'key', 'recover', '--from', backup, '--id', native]
+        stage = custody.with_name('key.recover')
+        if storage_only and os.uname().machine == 'x86_64':
+            for event in ('cut', 'replace'):
+                plan = json.loads(run(*recover, '-n', home=recovered))
+                script = base / 'vault-cut.gdb'
+                script.write_text(f'''set confirm off
+set disable-randomization off
+catch syscall renameat2
+commands
+silent
+if $rax == -38
+  python
+import os
+from pathlib import Path
+stage = Path({str(stage)!r})
+hit = stage.exists() and stage.stat().st_size == 32
+if hit and {event == 'replace'}:
+    stage.rename(stage.with_name('displaced'))
+    stage.write_bytes(bytes(32))
+    stage.chmod(0o400)
+gdb.set_convenience_variable('hit', int(hit))
+  end
+  if $hit
+    echo publication boundary\\n
+    {"kill" if event == 'cut' else ""}
+    {"quit 0" if event == 'cut' else ""}
+  end
+end
+continue
+end
+run
+if $_exitcode == 1
+  quit 0
+end
+quit 1
+''')
+                # Capture the actual host diagnostic without dumping private keys.
+                result = run('gdb', '-nx', '-batch', '-iex', 'set auto-load off', '-x', script,
+                             '--args', *recover, '--confirm', plan['plan_id'], home=recovered,
+                             diagnostic=b'installation unconfirmed' if event == 'replace' else None)
+                assert 'publication boundary' in result and 'recover_managed_key' not in result
+                if event == 'cut':
+                    assert not custody.exists() and stage.read_bytes() == key_bytes
+                    fresh = json.loads(run(*recover, '-n', home=recovered))
+                    assert fresh['review']['resume'] and fresh['plan_id'] != plan['plan_id']
+                    run(*recover, '--confirm', plan['plan_id'], home=recovered, fail=True)
+                    run(*recover, '--confirm', fresh['plan_id'], home=recovered)
+                    verify_session(recovered, '--include-session')
+                else:
+                    assert custody.read_bytes() == bytes(32)
+                    assert stage.with_name('displaced').read_bytes() == key_bytes
+                    stage.with_name('displaced').unlink()
+                custody.unlink()
+        for partial in (None, b'', key_bytes[:13], key_bytes):
+            if partial is not None:
+                custody.unlink()
+                stage.write_bytes(b'unrelated')
+                stage.chmod(0o400)
+                run(*recover, '-n', home=recovered, fail=True)
+                assert stage.read_bytes() == b'unrelated'
+                stage.unlink()
+                stage.write_bytes(partial)
+                stage.chmod(0o400)
+            plan = json.loads(run(*recover, '-n', home=recovered))
+            assert plan['review']['staging'] == 'encrypted-vault'
+            assert plan['review']['resume'] == (partial is not None)
+            assert not custody.exists()
+            if partial == b'':
+                stage.unlink()
+                stage.write_bytes(key_bytes[:1])
+                stage.chmod(0o400)
+                run(*recover, '--confirm', plan['plan_id'], home=recovered, fail=True)
+                assert not custody.exists() and stage.read_bytes() == key_bytes[:1]
+                plan = json.loads(run(*recover, '-n', home=recovered))
+            run(*recover, '--confirm', plan['plan_id'], home=recovered)
+            verify_session(recovered, '--include-session')
+            assert not stage.exists() and custody.read_bytes() == key_bytes
+        assert {p.name for p in custody.parent.iterdir()} == {'key'}
+        print('Encrypted registry: copied Pi history and restored managed-key custody verified')
         assert (recovered / project).read_text() == 'latest draft'
         run(bay, 'checkpoint', 'verify', '--all', '--id', ident, home=recovered)
         plan = run(bay, 'restore', point, '--id', ident, '-n', home=recovered)
