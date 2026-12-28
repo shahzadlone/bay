@@ -591,6 +591,8 @@ def exercise(bay, base):
     for name in ('binary', 'empty'):
         if name == 'empty':
             (child / name).touch()
+        colliding = ('import', right, '--path', 'work', '--as', name)
+        before_addition = preview(*colliding)
         existing = {r['id'] for r in json.loads(run('checkpoint', 'receipts'))}
         args = ('import', left, '--path', name)
         run('trial', *args, '--receipt', '-n', ok=False)
@@ -598,6 +600,7 @@ def exercise(bay, base):
         assert imported['parent'] == parent and imported['trial'] == left
         assert imported['result']['path'] == name
         output = ws / 'project' / name
+        run('trial', *colliding, '--confirm', before_addition, ok=False)
         assert output.read_bytes() == (child / name).read_bytes()
         assert output.stat().st_mode == (child / name).stat().st_mode
         record, = [r for r in json.loads(run('checkpoint', 'receipts'))
@@ -608,6 +611,20 @@ def exercise(bay, base):
         run(*revert, '--confirm', json.loads(run(*revert, '-n'))['plan_id'])
         assert not output.exists()
     run('trial', 'import', right, '--path', 'work', '-n', ok=False)
+    alternate = ('import', right, '--path', 'work', '--as')
+    for name in ('work', 'private', '.hidden', '../outside', 'src/file', '', 'x' * 256):
+        assert not run('trial', *alternate, name, '-n', ok=False)
+    path = ws / 'project/work.right'
+    keep = (*alternate, path.name)
+    preserved = preview(*keep)
+    run('trial', *alternate, 'other-name', '--confirm', preserved, ok=False)
+    new = json.loads(run('trial', *keep, '--confirm', preserved, '--receipt'))
+    assert new['result']['path'] == path.name and path.read_text() == 'right'
+    assert (ws / 'project/work').read_text() == 'changed' and not (source / path.name).exists()
+    run('trial', *keep, '-n', ok=False)
+    revert = ('restore', '--undo', new['undo_receipt'])
+    run(*revert, '--confirm', json.loads(run(*revert, '-n'))['plan_id'])
+    assert not path.exists() and (ws / 'project/work').read_text() == 'changed'
     protocol = runpy.run_path(str(Path(__file__).with_name('rust-adapter.py')))
     with protocol['connect'](bay, env) as pipe:
         call = protocol['call']
@@ -1017,6 +1034,18 @@ def exercise(bay, base):
     accepted = json.loads(run('trial', *returning, '--confirm', receipt, '--receipt'))
     run(*accepted['undo_preview'].split()[1:])
     approved('discard', child_id)
+    deep = base / 'deep'
+    relative = Path('src', *(['x' * 255] * 15), 'a')
+    (deep / relative.parent).mkdir(parents=True)
+    (deep / relative).write_text('short')
+    owner = run('enroll', 'depth', '--from', deep, '--quiesced', '--yes')
+    attempt = approved('create', '--id', owner, '--path', 'src')
+    rename = ('import', attempt, '--path', str(relative), '--as')
+    preview(*rename, 'short')
+    for size in (200, 255):
+        assert not run('trial', *rename, 'y' * size, '-n', ok=False)
+        assert not (state / 'workspaces' / owner / 'history/capture').exists()
+    approved('discard', attempt)
     print('Trials: independent writes, cold recovery, expiry, stale review, nested import/undo, promotion and discard retries passed')
 
 

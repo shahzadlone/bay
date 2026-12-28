@@ -127,6 +127,9 @@ enum Command {
         id: Uuid,
         #[arg(long)]
         path: String,
+        /// Keep both versions by creating a new filename in the same directory.
+        #[arg(long = "as", value_name = "FILENAME")]
+        rename: Option<String>,
         /// Wrap the result bundle with its exact parent Undo preview.
         #[arg(long, requires = "confirm", conflicts_with = "dry_run")]
         receipt: bool,
@@ -923,11 +926,39 @@ fn import(
     ws: &Path,
     trial: &Trial,
     path: String,
+    rename: Option<String>,
     request: Approval,
     with_receipt: bool,
 ) -> Result<()> {
     let base = result_base(trial, &path)?;
+    let destination = if let Some(name) = rename {
+        require!(
+            !name.contains('/') && name.len() <= 255,
+            "--as requires a new filename, not a path"
+        );
+        let target = match path.rsplit_once('/') {
+            Some((dir, _)) => format!("{dir}/{name}"),
+            None => name,
+        };
+        require!(
+            target != path && result_base(trial, &target)?.is_none(),
+            "--as requires a different name not present in the shared inputs"
+        );
+        Some(target)
+    } else {
+        None
+    };
+    let target = destination.as_deref().unwrap_or(&path);
     let parent = root.join("workspaces").join(trial.parent.to_string());
+    require!(
+        parent
+            .join("history/restore-stage")
+            .join(target)
+            .as_os_str()
+            .len()
+            < libc::PATH_MAX as usize,
+        "Trial destination too long for restore staging"
+    );
     store::private(&parent)?;
     let _guard = runtime::transition(&parent)?;
     let cfg = config::load(root, &parent)?;
@@ -948,26 +979,36 @@ fn import(
         )?;
     }
     let mut exists = false;
-    let before = bay_history::review_seed(&project, None, &mut |item| exists |= item == path)?;
-    let current = if exists {
-        Some(download(&project, &path)?.0)
+    let before = bay_history::review_seed(&project, None, &mut |item| exists |= item == target)?;
+    if destination.is_some() {
+        require!(!exists, "destination occupied; choose another filename");
     } else {
-        None
-    };
-    require!(
-        base == current,
-        "parent diverged or file was not shared; promote instead"
-    );
-    let (bundle, data) = download(&ws.join("project"), &path)?;
+        let matches = match (&base, exists) {
+            (None, false) => true,
+            (Some(expected), true) => download(&project, &path)?.0 == *expected,
+            _ => false,
+        };
+        require!(
+            matches,
+            "parent diverged or file was not shared; use --as FILENAME to keep both or promote instead"
+        );
+    }
+    let (mut bundle, data) = download(&ws.join("project"), &path)?;
     let [Entry::File { mode, .. }] = bundle.entries.as_slice() else {
         return Err(Error::Refused("select a regular file".into()));
     };
-    let details = json!({"action":"import","trial":trial.id,"parent":cfg.id,"before":before,"base":base,"result":bundle,"effect":"Write selected file to private Draft only; never Apply or push."});
+    let details = if destination.is_some() {
+        target.clone_into(&mut bundle.path);
+        json!({"action":"import-as","trial":trial.id,"parent":cfg.id,"before":before,
+            "source":path,"result":bundle,"effect":"Create a separate file in the private Draft. Keep the existing path unchanged. Never Apply or push."})
+    } else {
+        json!({"action":"import","trial":trial.id,"parent":cfg.id,"before":before,"base":base,"result":bundle,"effect":"Write selected file to private Draft only; never Apply or push."})
+    };
     if review(&request, details)?.is_none() {
         return Ok(());
     }
     let addition = bay_history::Addition {
-        path: &path,
+        path: target,
         bytes: &data,
         before: &before,
         source: &format!("trial:{}", trial.id),
@@ -1199,12 +1240,13 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
         Command::Promote { name, review, .. } => promote(root, &ws, &trial, name, review),
         Command::Import {
             path,
+            rename,
             review,
             receipt,
             ..
         } => {
             require!(access(&ws, &cfg)?.remaining_ms > 0, "expired Trial");
-            import(root, &ws, &trial, path, review, receipt)
+            import(root, &ws, &trial, path, rename, review, receipt)
         }
         _ => unreachable!(),
     }

@@ -3554,7 +3554,22 @@ A pending custody transfer on either side blocks comparison. Bay releases
 both workspace locks before writing the report, so a slow reader can see
 a snapshot older than the files on disk. Always preview the import again.
 
-Use the `plan_id` from each separate preview. A new latest point invalidates an earlier approval. Once created, a Trial has an independent Beginning; rotating the parent history does not invalidate it. `import` accepts one regular file into a stopped Draft. For example, after selecting `src`, use `bay trial import "$attempt" --path src/lib.rs -n` to review just that file. An existing file must still match the shared input, including its permissions. A new file must be absent from the parent and either at the project root or in a directory shared at creation and still present. Hidden components, links and newly created directory trees are not imported. Promote instead to keep a larger result. Review changes to the parent or result again. Import preserves the reviewed file permissions, including executable bits. Bay stages the result under the parent's recovery journal and checks expiry immediately before replacing the Draft. If interrupted, run `bay checkpoint receipts` on the stopped parent before retrying. A committed import has a `trial:UUID` source and an Undo ID. Nothing reaches the original without Apply. For a Live parent or divergent work, keep an independent alternative instead:
+Use the `plan_id` from each separate preview. A new latest point invalidates an earlier approval. Once created, a Trial has an independent Beginning; rotating the parent history does not invalidate it. `import` accepts one regular file into a stopped Draft. For example, after selecting `src`, use `bay trial import "$attempt" --path src/lib.rs -n` to review just that file. An existing file must still match the shared input, including its permissions. A new file must be absent from the parent and either at the project root or in a directory shared at creation and still present. Hidden components, links and newly created directory trees are not imported. Promote instead to keep a larger result or work from a Live parent.
+
+Import preserves the reviewed file permissions, including executable bits. Bay stages the result under the parent's recovery journal and checks expiry immediately before replacing the Draft. If interrupted, run `bay checkpoint receipts` on the stopped parent before retrying. A committed import has a `trial:UUID` source and an Undo ID. Nothing reaches the original without Apply.
+
+**Keep both versions.** When the Draft has moved on, supply a new
+filename, not a path. This example creates `src/alternative.rs` in the
+Draft. It never replaces `src/lib.rs`, changes the Trial or touches the
+host original. The new name cannot be hidden, already occupied, or an
+original shared input, even if that input was later deleted. Review the
+source and `result.path` before confirming. To reverse the import, use
+the receipt's `undo_preview` and review its effects first.
+
+```sh
+bay trial import "$attempt" --path src/lib.rs --as alternative.rs -n
+bay trial import "$attempt" --path src/lib.rs --as alternative.rs --confirm "$plan_id" --receipt
+```
 
 `import` checks retained parent manifests and Undo records before staging
 the file. Repair missing history before trying again. Add `--receipt`

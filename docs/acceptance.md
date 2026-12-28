@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**R2 · Keep both on Trial import (Partial).** Debug `4e66df0b8768…`:
+`scripts/rust-trials.py` preserved the divergent Draft, created a
+separate result, undid that import and later undid the preceding import.
+It refused a changed destination, a competing addition and overly long
+restore-stage paths before capture. A nested rehearsal also rejected a
+deleted shared input as a new name, an occupied link and a stale source.
+Executable mode survived. No automatic conflict resolution or host write.
+
 **R2 · Sibling Trial comparison (Partial).** Debug `ed8ec375a4bd…`:
 `scripts/rust-trials.py` compared equal, mode-only, deleted and divergent
 outcomes, then matched one import against its conflicting sibling.
