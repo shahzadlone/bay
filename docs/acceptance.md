@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**D4 · Selected OMP continuity (Partial).** `rust-herdr.py --omp PATH
+--omp-resume` uses a private Herdr server and network-off Draft. The native
+OMP view displayed the selected older message, not the newer sibling,
+before and after forced tab loss and on cold reopen. Pending input remained
+editable only on warm rejoin. Both encrypted Stop captures verified and
+each session-only Restore preview identified the selected UUID. The sibling
+was byte-identical; neither unsent marker appeared in the journals. Also
+exercised with `--pi PATH --pi-first-use`. Synthetic journals, no inference.
+
 **D4 · First key after attach (Partial).** `rust-entry-exit.py` checked
 raw input at the writer and Watch banners and exact terminal restoration
 after immediate Watch detach. On a separate private PTY, sending Escape

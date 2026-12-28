@@ -63,7 +63,7 @@ def client(argv, base, env):
         child.wait(5)
 
 
-def exercise(base, bay, herdr, omp=None, pi=None, pi_first_use=False):
+def exercise(base, bay, herdr, omp=None, pi=None, pi_first_use=False, omp_resume=False):
     env = dict(PATH='/usr/bin:/bin', SHELL='/bin/bash', LANG='C.UTF-8', TERM='xterm-256color',
                HOME=str(base), PS1='host-fixture> ', BAY_HOME=str(base / 'registry with spaces'), HERDR_DISABLE_SOUND='1')
     for key in ('CONFIG_HOME', 'CACHE_HOME', 'STATE_HOME', 'DATA_HOME', 'RUNTIME_DIR'):
@@ -137,10 +137,9 @@ def exercise(base, bay, herdr, omp=None, pi=None, pi_first_use=False):
             frame = ui.step(b'\x1b[6~', b'BAY / Review', wid.encode(), b'Esc to cancel')
         assert b'Confirm herdr-' + verb in frame and b'Socket:' in frame, frame
 
-    def configure_pi(ws, ident):
+    def configure_pi(ws):
         config = ws / 'home/.pi/agent'
-        sessions = config / 'sessions'
-        sessions.mkdir(parents=True)
+        config.mkdir(parents=True, exist_ok=True)
         model = dict(id='qwen', name='qwen', contextWindow=32768, maxTokens=64, input=['text'],
                      reasoning=False, cost=dict(input=0, output=0, cacheRead=0, cacheWrite=0))
         provider = dict(api='openai-completions', baseUrl='http://127.0.0.1:48891/local/v1',
@@ -148,14 +147,26 @@ def exercise(base, bay, herdr, omp=None, pi=None, pi_first_use=False):
         (config / 'models.json').write_text(json.dumps(dict(providers=dict(bench=provider))))
         if not pi_first_use:
             (config / 'settings.json').write_text(json.dumps(dict(radiusIntroShown=True)))
+        return config
+
+    def select_older(home, ident, kind):
+        sessions = home / 'sessions'
+        if kind == 'omp':
+            sessions /= '--work-repo--'
+        sessions.mkdir(parents=True, exist_ok=True)
         chosen = '00000000-0000-4000-8000-000000000001'
-        for sid in (chosen, chosen[:-1] + '2'):
-            header = dict(type='session', version=3, id=sid, cwd='/work/repo',
-                          timestamp='2026-01-01T00:00:00.000Z')
-            path = sessions / f'2026-01-01T00-00-00-000Z_{sid}.jsonl'
-            path.write_text(json.dumps(header) + '\n')
+        for day, sid in enumerate((chosen, chosen[:-1] + '2'), 1):
+            stamp = f'2026-01-0{day}T00:00:00.000Z'
+            records = [dict(type='session', version=3, id=sid, cwd='/work/repo', timestamp=stamp)]
+            if kind == 'omp':
+                marker = 'selected-72' if sid == chosen else 'sibling-84'
+                records.append(dict(type='message', id='ab123456', parentId=None, timestamp=stamp,
+                                    message=dict(role='user', content=[dict(type='text', text=marker)],
+                                                 timestamp=1767225600000 + (day - 1) * 86400000)))
+            path = sessions / f'2026-01-0{day}T00-00-00-000Z_{sid}.jsonl'
+            path.write_text(''.join(json.dumps(r) + '\n' for r in records))
         run(bay, 'entry', 'select', chosen, '--id', ident)
-        return config, chosen, path, path.read_bytes()
+        return chosen, path, path.read_bytes()
 
     def offline_composer(terminal, see, original, kind, binary):
         name, ready_text, argv = (
@@ -166,10 +177,13 @@ def exercise(base, bay, herdr, omp=None, pi=None, pi_first_use=False):
                     f'--{kind}-binary', binary, '--entry', kind, '--yes', '--', kind, *argv, timeout=90)
         ws = Path(env['BAY_HOME']) / 'workspaces' / ident
         if kind == 'pi':
-            home, chosen, sibling, prior = configure_pi(ws, ident)
+            home = configure_pi(ws)
         else:
             configure = runpy.run_path(str(Path(__file__).with_name('rust-daily.py')))['configure_daily']
             home, _ = configure(ws)
+        selected = kind == 'pi' or omp_resume
+        if selected:
+            chosen, sibling, prior = select_older(home, ident, kind)
         args = options.copy()
         args[5] = ident
 
@@ -185,6 +199,8 @@ def exercise(base, bay, herdr, omp=None, pi=None, pi_first_use=False):
                 os.write(terminal, b'\x1b')
                 see(label, ready_text, 'pi-session.mjs', '/work/repo',
                     absent=('Radius extends your Pi',), timeout=15, settle=0.25)
+            elif kind == 'omp' and selected:
+                see(label, ready_text, 'selected-72', absent=('sibling-84',), timeout=30)
             else:
                 see(label, ready_text, timeout=30)
             if kind == 'pi':
@@ -212,16 +228,16 @@ def exercise(base, bay, herdr, omp=None, pi=None, pi_first_use=False):
         run(bay, 'stop', ident)
         for journal in (home / 'sessions').rglob('*.jsonl'):
             assert b'unsent-93' not in journal.read_bytes()
-        if kind == 'pi':
+        if selected:
             assert sibling.read_bytes() == prior
-            assert json.loads(run(bay, 'entry', 'status', '--id', ident))['pi'] == chosen
+            assert json.loads(run(bay, 'entry', 'status', '--id', ident))[kind] == chosen
             verified = run(bay, 'checkpoint', 'verify', '--all', '--include-session', '--id', ident)
             assert json.loads(verified)['verified_sessions'] == 1
             point, = json.loads(run(bay, 'checkpoint', 'list', '--sessions', '--id', ident))
             assert point['cause'] == 'stop'
             preview = run(bay, 'restore', point['id'], '--session-only', '--id', ident, '-n')
             assert json.loads(preview)['conversation'] == chosen
-            if pi_first_use:
+            if kind == 'omp' or pi_first_use:
                 enter()
                 os.write(terminal, b'cold-47')
                 see(label, ready_text, 'cold-47', absent=('unsent-93', 'Radius extends your Pi'))
@@ -239,7 +255,7 @@ def exercise(base, bay, herdr, omp=None, pi=None, pi_first_use=False):
                 for journal in (home / 'sessions').rglob('*.jsonl'):
                     data = journal.read_bytes()
                     assert b'cold-47' not in data and b'unsent-93' not in data
-                print('Pi: dismissed first-run offer, cold reentry and both encrypted Stop identities passed')
+                print(f'{kind}: cold reentry and both encrypted Stop identities passed')
         print(f'Herdr: native offline {kind} composer edited after abrupt tab loss; no submitted marker in journals')
 
     proc = start()
@@ -424,11 +440,15 @@ if __name__ == '__main__':
                             help=f'also test an offline native {tool} composer after forced tab loss')
     parser.add_argument('--pi-first-use', action='store_true',
                         help='require the Pi Radius welcome screen and test a second cold open')
+    parser.add_argument('--omp-resume', action='store_true',
+                        help='select an older OMP conversation and verify two encrypted Stop captures')
     args = parser.parse_args()
+    if args.omp_resume and not args.omp:
+        parser.error('--omp-resume requires --omp')
     if args.pi_first_use and not args.pi:
         parser.error('--pi-first-use requires --pi')
     if not __debug__ or not os.getuid():
         parser.error('requires an unprivileged user without -O')
     os.umask(0o077)
     with tempfile.TemporaryDirectory(prefix='bay-herdr-', dir='/tmp') as lab:
-        exercise(Path(lab), args.bay, args.herdr, args.omp, args.pi, args.pi_first_use)
+        exercise(Path(lab), args.bay, args.herdr, args.omp, args.pi, args.pi_first_use, args.omp_resume)
