@@ -422,7 +422,8 @@ pub(crate) fn show(ws: &Path, cfg: &Config) -> Result<()> {
         };
         let page = usize::from(height.saturating_sub(3));
         scroll = scroll.min(rows.len().saturating_sub(page));
-        let pinned = if chart { 3 } else { 0 };
+        // Scrolled counters must still say when they were last measured.
+        let pinned = if chart { 3 } else { 1 };
         let visible = rows[..pinned].iter().chain(rows[pinned + scroll..].iter());
         let mode = if frozen { "Frozen" } else { "Latest" };
         let mut out = io::stdout().lock();

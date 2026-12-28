@@ -375,6 +375,28 @@ def exercise(bay, root, delegated):
                 fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack('HHHH', 8, 50, 0, 0))
                 os.kill(viewer, signal.SIGWINCH)
                 view(b'Frozen 2/2', b'Cursor', b'Run CPU', b'Read only')
+                # A second inspector stays live while the first is frozen.
+                # Neither viewer owns the run or can resume the other.
+                with pane('-i', '--id', ident) as (other, observe, _, second_pid):
+                    observe(b'Enter open')
+                    other(b'z')
+                    epoch = first['run_epoch'].encode()
+                    observe(b'Latest 1/1', epoch, b'Read only')
+                    baseline = [ticks(pid) for pid in (supervisor, viewer, second_pid)]
+                    observe(b'Latest 2/2', epoch, b'Read only')
+                    observe(b'Latest 3/3', epoch, b'Read only')
+                    assert not select.select([master], [], [], 0)[0], 'second viewer resumed the first'
+                    print('Two refreshes CPU ticks (supervisor/frozen/live):',
+                          [ticks(pid) - t for pid, t in zip((supervisor, viewer, second_pid), baseline)])
+                    other(b'q')
+                    observe(b'Enter open')
+                    other(b'q')
+                keys(b't')
+                view(b'Frozen 2/2', b'Stale', b'age ', b'Host available', b'Read only')
+                keys(b'jjjjjjjjjjjjjjjj')
+                view(b'Frozen 2/2', b'Stale', b'age ', epoch, b'not measured', b'Read only')
+                keys(b't')
+                view(b'Frozen 2/2', b'Cursor', b'Run CPU', b'Read only')
                 keys(b'jj')
                 view(b'Frozen 2/2', b'Cursor', b'age ', b'\x1b[5;1H Run RAM',
                      b'\x1b[6;1H    at ^ ', b'peak', b'Read only')
