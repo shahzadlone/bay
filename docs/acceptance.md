@@ -3845,7 +3845,15 @@ rebuild, trusted signature, input approval or permission to launch.
 
 No prior receipt transfers to this build. Do not reuse an older manifest.
 
-**Local regressions · Partial.** All checks below used that extraction,
+**Same-host reproduction only.** A second source extraction with empty
+targets produced byte-identical archive, host and image. The verifier
+accepted a disposable test signature with the three expected pins.
+It refused a wrong namespace, wrong principal, each incorrect digest,
+writable signer policy and occupied extraction path. The rollback drill
+also passed on that second extraction. The two builds shared a machine,
+toolchain and dependency inputs. The test signer is not a release signer.
+
+**Local regressions · Partial.** These checks used the first extraction,
 disposable data and the source above. Run as an unprivileged operator
 with a delegated scope. Pass `--bay "$KIT/bay"` to the named scripts.
 These checks use no inference server or real accounts.
@@ -3904,6 +3912,39 @@ native_resume_failures resetting_paired_history lost_apply_receipt apply_protect
 partial_apply_allows saved_apply_stages protection_moves_without fork_approval_cannot
 verified_export_records compare_export_checks extraction_publishes_only
 ```
+
+**Recovery and rollback · Partial.** [Rehearse an upgrade and rollback](reference/rust.md#rehearse-an-upgrade-and-rollback)
+with historical `2673bf59` solely as the old version and `73996b78`
+as the successor. Four disposable registry owners, no shared writer.
+The old backup recovered in the successor and in a separate old
+installation. Both verified the two inherited points and extracted the
+distinct pinned tree. Neither inherited grants. Wrong key, substituted
+archive, wrong archive pin, occupied name and host Apply were refused.
+Newer work recovered inertly from a separate successor backup. Cleanup
+passed. Using the archive hash as a host pin refused before receipt
+creation. This is not in-place rollback or proof the old host can
+read a new archive.
+
+On the successor, verify the index checksum and run `checkpoint verify
+--all` after each step: enroll a paired Draft (index 5), approve file
+deduplication and save (6), save with a synthetic sealed reference (7),
+Reset with that reference (8), then Reset without it (still 8).
+The old reader's 1–4 and successor's 1–8 limits are source contracts,
+not a tested matrix of all combinations.
+
+[Cold handoff](reference/rust.md#rehearse-a-handoff-to-a-second-operator)
+passed in separate processes on this **same** host and login. Remove
+the synthetic source copies after copying media and keys separately.
+The second process recovered the dirty Git index, private home, history,
+pinned tree, synthetic Pi journal and historical note without changing
+current work. Also passed with `--compare-import`. Wrong inventory pin,
+altered point, truncated archive and extra file refused. These drills
+are not independent-device evidence.
+
+**Still blocked:** independent provenance and trusted distribution,
+independent restore, fresh approved fixture manifest, six guarded
+controls, workload cost comparison, operator identity separation and
+explicit review. No local evidence here authorizes a model run or pilot.
 
 #### Why the pilot needs a successor
 

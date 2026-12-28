@@ -386,7 +386,22 @@ Check `verified_signer` in the result. `null` is a digest-only verification, not
 
 ### Rehearse an upgrade and rollback
 
-**History compatibility:** new checkpoints record deployment provenance and require history index version 5 or newer. Whole-file storage requires version 6, even for Undo. This includes Beginning and automatic saves. Older controllers cannot manage the upgraded history. Make a verified backup **before** first use, not after the first Stop.
+**History compatibility.** Make and verify an independent backup
+**before** first use, not after the first Stop. The successor at
+`de3b194` recognizes history index versions 1–8. The historical
+`7464a8d` reader recognizes only 1–4. An index version alone does
+not establish compatibility with every archive, configuration or guest.
+
+| What you save | Minimum history index version |
+|---|---|
+| Deployment provenance, including a new Beginning or automatic checkpoint | 5 |
+| Whole-file storage, including Undo data | 6 |
+| A manual checkpoint with sealed input references | 7 |
+| A Reset Beginning with sealed input references | 8 |
+
+These are minimums, not a downgrade procedure. Removing references or
+resetting history does not make a newer registry safe for an older
+controller. Use the [tested rollback boundary](../acceptance.md#local-successor--73996b78--independent-run-blocked).
 
 For a **stopped Process Draft**, keep the prior verified executable and its registry intact. Do not run two releases against the same registry or point an older binary at a registry written by a newer version. From the old version, export a full encrypted backup and verify it. Keep the key separately. Record the selected conversation, tool recipe, private notes and retained checkpoint IDs for comparison.
 
