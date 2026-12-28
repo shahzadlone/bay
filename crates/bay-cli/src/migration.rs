@@ -343,6 +343,10 @@ pub(crate) fn command(
     let mut omission = None;
     let result = match args[0].as_str() {
         "mode" => mode::run(root, ws, cfg, args, &mut omission),
+        "migrate" if args.get(1).is_some_and(|op| op == "check") => {
+            require!(args.len() == 2, "usage: bay migrate check [--id ID]");
+            compare::check(root, ws, cfg)
+        }
         "migrate" if matches!(args.get(1).map(String::as_str), Some("verify" | "identify")) => {
             verify_rollback(ws, cfg, &args[1..])
         }

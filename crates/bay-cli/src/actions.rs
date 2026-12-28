@@ -2685,7 +2685,7 @@ pub(crate) fn stopped_at(
     let saved_only = matches!(args,[cmd,sub,..] if cmd=="checkpoint" && matches!(sub.as_str(),"list"|"receipts"|"extract"));
     let preview_extract = matches!(args,[cmd,sub,rest @ ..] if cmd=="checkpoint" && sub=="extract"
         && rest.iter().any(|arg| matches!(arg.as_str(), "-n" | "--dry-run")));
-    let rollback = matches!(args, [cmd, op, ..] if cmd == "migrate" && matches!(op.as_str(), "verify" | "identify"));
+    let migration_review = matches!(args, [cmd, op, ..] if cmd == "migrate" && matches!(op.as_str(), "verify" | "identify" | "check"));
     let comparing = args[0] == "export"
         && args
             .iter()
@@ -2775,7 +2775,7 @@ pub(crate) fn stopped_at(
         || bounded_history
         || managed
         || explaining
-        || rollback
+        || migration_review
         || sampling
         || ancestry
         || comparing
@@ -2807,10 +2807,17 @@ pub(crate) fn stopped_at(
         generation.is_none_or(|g| g == cfg.generation),
         "Workspace changed; review again"
     );
-    if explaining || inventory || rollback || sampling || ancestry || comparing || preview_extract {
+    if explaining
+        || inventory
+        || migration_review
+        || sampling
+        || ancestry
+        || comparing
+        || preview_extract
+    {
         runtime::require_custody(ws)?;
     }
-    if rollback {
+    if migration_review {
         return crate::migration::command(root, ws, &cfg, args, _guard);
     }
     if inventory {

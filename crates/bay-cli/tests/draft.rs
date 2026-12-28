@@ -8422,6 +8422,56 @@ fn checkpoint_review_resolves_presets_and_replaces_write_triggers() {
 }
 
 #[test]
+fn migration_check_reports_simultaneous_blockers_without_exposing_or_changing_policy() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let check = ["migrate", "check"];
+    let first = f.json(&check);
+    assert_eq!(first["local_blockers"], serde_json::json!([]));
+    assert_eq!(
+        first["comparison"],
+        f.json(&["config", "explain", "barrier"])["comparison"]
+    );
+    f.ok(&[
+        "policy",
+        "grant-model",
+        "private-route",
+        "--model",
+        "demo",
+        "--url",
+        "https://example.org/v1/chat/completions",
+        "--ttl",
+        "5m",
+    ]);
+    let policy = ws.join("broker.json");
+    let grants = read(&policy);
+    let prefs = ws.join("bay.toml");
+    fs::write(&prefs, "[private-candidate").unwrap();
+    let report = f.json(&["migrate", "check", "--id", "demo"]);
+    assert_eq!(
+        report["local_blockers"],
+        serde_json::json!(["local_edits", "saved_grants"])
+    );
+    assert_eq!(report["comparison"]["local_edits"], true);
+    assert_eq!(report["generation"], first["generation"]);
+    assert!(report.get("plan_id").is_none());
+    for private in [
+        "private-route",
+        "private-candidate",
+        "example.org",
+        ws.to_str().unwrap(),
+    ] {
+        assert!(!report.to_string().contains(private));
+    }
+    f.bad(&["migrate", "check", "--confirm", "anything"]);
+    assert_eq!(read(&policy), grants);
+    assert_eq!(read(&prefs), "[private-candidate");
+    fs::write(&policy, "invalid").unwrap();
+    f.bad(&check);
+    assert_eq!(read(&policy), "invalid");
+}
+
+#[test]
 fn settings_explanations_leave_interrupted_work_and_stale_socket_intact() {
     let f = Fixture::new();
     let ws = f.enroll();
@@ -8432,6 +8482,8 @@ fn settings_explanations_leave_interrupted_work_and_stale_socket_intact() {
         &["config", "explain", "--sources"],
         &["config", "explain", "checkpoints.retain"],
         &["config", "explain", "entry"],
+        &["migrate", "check"],
+        &["migrate", "check", "--id", "demo"],
     ] {
         f.ok(args);
         assert!(socket.exists());
@@ -10890,6 +10942,8 @@ fn mode_switch_preserves_identity_without_applying_divergent_work() {
     set(
         "[[peers.channels]]\npeer='7fe52cde-0919-45e6-9220-3c1c38a7d122'\nchannel='notes'\ndirection='out'\ntype='note.v1'\nreview='each'\nttl_seconds=30\nmax_bytes=512\n",
     );
+    let blockers = || f.json(&["migrate", "check", "--id", id])["local_blockers"].take();
+    assert_eq!(blockers(), serde_json::json!(["peer_channels"]));
     f.bad(&["trash", "put", id, "-n"]);
     f.bad(&[
         "mode",
@@ -11021,6 +11075,7 @@ fn mode_switch_preserves_identity_without_applying_divergent_work() {
     );
     assert!(!ws.join("project").exists() && ws.join("original.json").is_file());
     restricted();
+    assert_eq!(blockers(), serde_json::json!(["live_workspace"]));
     let network = f.json(&["config", "explain", "network.mode", "--id", id]);
     assert_eq!(network["active_source"], "bay.toml");
     assert_eq!(network["pending"], false);

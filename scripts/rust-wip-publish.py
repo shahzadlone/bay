@@ -427,6 +427,14 @@ max_ttl_seconds = 600
         run(*group, '--confirm', json.loads(run(*group, '-n'))['plan_id'])
         backup = [bay,'group','backup','private','--key',key,'--out',output]
         def coverage(state):
+            check = [bay, 'migrate', 'check', '--id', wid]
+            if state == 'unknown':
+                run(*check, denied=True)
+            else:
+                report = json.loads(run(*check))
+                assert ('recurring_upload' in report['local_blockers']) == (state != 'disabled')
+                for private in (url, tick[-1], 'daily-', str(auth)):
+                    assert private not in str(report)
             manifest = json.loads(run(bay, 'manifest', '--id', wid))
             review = json.loads(run(*backup, '-n'))
             report = review['review']['members'][0]['git_wip']

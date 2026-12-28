@@ -136,6 +136,42 @@ pub(crate) fn comparison(active: &Config, local_edits: bool) -> Result<Value> {
     }))
 }
 
+/// Advisory only. Migration takes fresh policy and upload leases before cutover.
+pub(super) fn check(
+    root: &std::path::Path,
+    ws: &std::path::Path,
+    cfg: &Config,
+) -> Result<super::Reply> {
+    if cfg.workspace.exchange {
+        bay_reconcile::ensure_ready(ws)?;
+    }
+    let local = crate::store::read(&ws.join("bay.toml"))?;
+    let edited = crate::config::digest_source(&local) != cfg.digest;
+    let granted = match bay_broker::check_ungranted(ws) {
+        Ok(()) => false,
+        Err(bay_broker::Error::Granted) => true,
+        Err(error) => return Err(error.into()),
+    };
+    let scheduled = crate::wip::pending_schedule(root, cfg.id, false)?;
+    let blockers: Vec<_> = [
+        (cfg.workspace.original().is_some(), "live_workspace"),
+        (edited, "local_edits"),
+        (!cfg.peers.disabled(), "peer_channels"),
+        (granted, "saved_grants"),
+        (scheduled, "recurring_upload"),
+    ]
+    .into_iter()
+    .filter_map(|(blocked, reason)| blocked.then_some(reason))
+    .collect();
+    Ok(super::Reply::Report(json!({
+        "workspace": cfg.id,
+        "generation": cfg.generation,
+        "local_blockers": blockers,
+        "comparison": comparison(cfg, edited)?,
+        "next": "Not approval. Review the chosen target with bay migrate ... -n."
+    })))
+}
+
 pub(crate) fn summary(active: &Config, plain: bool) -> Result<String> {
     use std::fmt::Write;
     let mut out = format!(

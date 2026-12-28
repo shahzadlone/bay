@@ -6155,6 +6155,28 @@ different pin. `no_migration` means there's no same-provider switch.
 `incompatible_settings` lists effective timer, detach and handoff
 settings to review before moving to a VM, including inherited values.
 
+**What needs to change before I switch?** In a bound folder run
+`bay migrate check`, or use `bay migrate check --id demo` from elsewhere.
+Stop first. No key, backup path or image is needed. Check `local_blockers`:
+
+- `live_workspace`: review conversion to Draft first.
+- `local_edits`: save the edited `bay.toml` separately and resolve the
+  differences. Even an invalid edit is detected without interpreting it.
+- `peer_channels`: disable sharing and clear channel definitions, then
+  review and approve the settings.
+- `saved_grants`: inspect `bay policy list` and withdraw grants, including
+  expired or withheld ones. Nothing is revoked by Check.
+- `recurring_upload`: inspect `bay wip status --id UUID`. Even a paused
+  schedule counts. Stop the external timer and disable the reviewed
+  schedule with `bay wip unschedule --id UUID --policy POLICY_UUID`.
+
+The same report compares targets using approved settings. A successful
+command means the inspection ran, **not** that the list is empty. An
+unreadable policy or pending recovery can prevent inspection. Check does
+not repair state, contact a provider, validate history or approve a
+switch. Even with `local_blockers: []`, inspect the chosen target with
+`bay migrate ... -n`; its checks run again against current state.
+
 **What would a VM need?** Both private-kernel Draft targets show
 `guest_budget`. The guest gets one vCPU, 768 MiB RAM and a 2 GiB volume.
 The start check asks for 2,304 MiB free disk including a separate
