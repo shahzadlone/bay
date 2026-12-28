@@ -1,7 +1,7 @@
 //! Publish exactly one verified Git save, never the mutable project tree.
 use super::{MAX, Save};
 use crate::{
-    Error, Result, actions,
+    Error, Result,
     config::{self, Config},
     store, workspace,
 };
@@ -255,7 +255,7 @@ pub(super) fn run(
     save: &Save,
     opts: Options,
     signer: super::Signer,
-) -> Result<()> {
+) -> Result<Value> {
     require!(
         opts.dry_run || opts.confirm.is_some(),
         "preview with -n, then confirm the exact plan"
@@ -278,7 +278,7 @@ pub(super) fn run(
         "disclosure":"Create a new remote ref with the saved working tree and all reachable history. Verify the repository is private. This does not authorize pushes by the workspace."});
     let plan_id = config::digest(&("publish-v2", signer.revision(&route)?, &record, &review))?;
     if opts.dry_run {
-        return actions::output(&json!({"plan_id":plan_id,"review":review}));
+        return Ok(json!({"plan_id":plan_id,"review":review}));
     }
     require!(
         opts.confirm.as_ref() == Some(&plan_id),

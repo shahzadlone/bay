@@ -3074,6 +3074,13 @@ Schedule **only the third command** on the trusted host. Use the workspace UUID 
 
 A changed destination, credential rotation or missing acknowledgement can leave the schedule `paused`. Check `bay wip status` and inspect the remote before reviewing a replacement. A replacement gives you a new policy UUID, so update the host timer. Remove that timer and run `unschedule` to disable future ticks. This doesn't cancel an upload already sent, delete local or remote data, or change checkpoint defaults.
 
+**What if the terminal stops reading?** A slow receipt does not hold
+the Git shelf or registry lock. If output fails after a save, upload,
+authorization or cancellation, read the diagnostic and check `bay wip
+status --id UUID` in a private terminal. The receipt describes that
+operation, not a guarantee that another operator has not acted since.
+Do not repeat an upload or install a timer based on a missing reply.
+
 **What travels?** `git_wip` in `bay manifest`, migration state, mode
 previews and group backup members reports the local shelf and schedule
 state only. A present directory is not proof of an intact bundle. A null
@@ -3271,6 +3278,9 @@ not remove local saves, contact Git, withdraw broker routes or stop a
 timer outside Bay. Writes are **not atomic across Bays**. Check `disabled`
 and `uncertain`; after any interruption inspect inventory and each affected
 `bay wip status --id UUID` before reviewing remaining schedules again.
+If the result cannot be printed, the diagnostic gives disabled and
+uncertain counts only. Check every selected UUID, even if none were
+reported uncertain.
 
 **Withdraw an account from selected Bays.** Copy 1–128 distinct full
 workspace UUIDs from inventory. Never use a folder default for this action.

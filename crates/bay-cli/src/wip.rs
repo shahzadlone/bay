@@ -13,7 +13,7 @@ pub(crate) use recurring::{
     transition_guard,
 };
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File},
@@ -233,7 +233,7 @@ fn install(dir: &Path, cfg: &Config, save: &Save, staged: tempfile::NamedTempFil
     Ok(())
 }
 
-fn report(dir: &Path, save: Option<&Save>, outcome: &str) -> Result<()> {
+fn report(dir: &Path, save: Option<&Save>, outcome: &str) -> Result<Value> {
     let path = save.map(|s| dir.join(format!("{}.bundle", s.bundle_sha256)));
     let mut report = publish::status(dir, save).unwrap_or_else(|_|json!({
         "publication":"unavailable",
@@ -246,7 +246,7 @@ fn report(dir: &Path, save: Option<&Save>, outcome: &str) -> Result<()> {
     }
     report["latest"] = json!(save);
     report["bundle"] = json!(path);
-    actions::output(&report)
+    Ok(report)
 }
 
 fn epoch(ws: &Path, cfg: &Config) -> Result<Option<Uuid>> {
@@ -346,7 +346,7 @@ fn archive(dir: &Path, save: &Save) -> Result<()> {
 
 // Catalog candidates, not verified saves. A damaged pointer must not hide
 // older recovery numbers or trigger reads of arbitrary bundle payloads.
-fn list(dir: Option<&Path>, cfg: &Config, before: Option<u64>) -> Result<()> {
+fn list(dir: Option<&Path>, cfg: &Config, before: Option<u64>) -> Result<Value> {
     const LIMIT: usize = 20;
     let mut numbers = std::collections::BTreeSet::new();
     let mut latest = None;
@@ -394,7 +394,7 @@ fn list(dir: Option<&Path>, cfg: &Config, before: Option<u64>) -> Result<()> {
     } else {
         None
     };
-    actions::output(&json!({
+    Ok(json!({
         "latest_receipt": if unknown {"unavailable"} else if latest.is_some() {"recorded"} else {"absent"},
         "latest_sequence": latest,
         "archived_candidates": numbers.into_iter().rev().collect::<Vec<_>>(),
@@ -419,13 +419,11 @@ fn selected(dir: &Path, seq: u64) -> Result<Save> {
     Ok(save)
 }
 
-fn inspect(dir: &Path, cfg: &Config, seq: u64) -> Result<()> {
+fn inspect(dir: &Path, cfg: &Config, seq: u64) -> Result<Value> {
     let _lock = store::DirectoryLock::Shared.acquire(dir)?;
     let save = selected(dir, seq)?;
     save.verify(dir, cfg)?;
-    actions::output(
-        &json!({"save":save,"bundle":dir.join(format!("{}.bundle",save.bundle_sha256))}),
-    )
+    Ok(json!({"save":save,"bundle":dir.join(format!("{}.bundle",save.bundle_sha256))}))
 }
 
 pub(crate) struct Recovery {
@@ -620,6 +618,24 @@ impl Upload {
 }
 
 pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
+    // A stalled consumer must not prevent cancellation or hold the registry.
+    let receipt = transact(root, ws, cfg, args)?;
+    actions::output(&receipt).map_err(|error| {
+        let outcome = match receipt["outcome"].as_str() {
+            Some("disabled") => "WIP schedule disabled or absent",
+            Some("authorized") => "WIP schedule authorized",
+            Some("published") => "Git upload confirmed",
+            Some("saved" | "saved-offline" | "saved-too-early") => "Git save committed locally without upload",
+            _ => return error,
+        };
+        Error::Refused(format!(
+            "{outcome} but output failed. Do not repeat. Inspect bay wip status --id {} before scheduling or publishing.",
+            cfg.id
+        ))
+    })
+}
+
+fn transact(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Result<Value> {
     let (status, changed) = match args {
         [s] if s == "list" => (true, false),
         [s, f, _] if s == "list" && f == "--before" => (true, false),
@@ -773,7 +789,7 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
             .ok_or_else(|| Error::Refused("no recorded Git save to compare".into()))?;
         let (parent, tree) = sample(ws, cfg)?;
         revalidate()?;
-        return actions::output(&json!({"workspace":cfg.id,"sequence":save.sequence,
+        return Ok(json!({"workspace":cfg.id,"sequence":save.sequence,
             "parent_matches":save.parent==parent,"tree_matches":save.tree==tree,
             "remote_checked":false,"active":active}));
     }

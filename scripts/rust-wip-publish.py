@@ -99,6 +99,13 @@ def exercise(base, private, bay, fmt):
         if not denied:
             return json.loads(raw)
 
+    def lost_reply(*args, expected):
+        with open('/dev/full', 'wb') as full:
+            sent = subprocess.run([bay, 'wip', *args], cwd=repo, env=env, stdout=full,
+                                  stderr=subprocess.PIPE, text=True, timeout=12)
+        assert sent.returncode and expected in sent.stderr, sent.stderr
+        assert marker not in sent.stderr and str(auth) not in sent.stderr and url not in sent.stderr
+
     console = runpy.run_path(str(Path(__file__).with_name('rust-palette.py')))['Console']
 
     def inspect(*expected, plain=False, busy=False):
@@ -561,7 +568,9 @@ max_ttl_seconds = 600
         wip('unschedule', '--if-match', original_pin, denied=True)
         current_pin = inventory('ready')
         assert current_pin != original_pin
-        assert wip('unschedule', '--if-match', current_pin)['outcome'] == 'disabled'
+        lost_reply('unschedule', '--id', wid, '--if-match', current_pin,
+                   expected='WIP schedule disabled or absent but output failed')
+        assert wip('status')['schedule']['state'] == 'disabled'
         stamp = policy_file.stat()
         assert wip('unschedule', '--if-match', current_pin)['outcome'] == 'disabled'
         assert os.path.samestat(stamp, policy_file.stat())
@@ -690,6 +699,9 @@ max_ttl_seconds = 600
         statuses = [wip('status', ident=ident) for ident in members]
         assert [s['schedule']['state'] for s in statuses] == ['disabled', 'disabled', 'ready']
         assert [s['latest'] for s in statuses] == saved
+        lost_reply(*batch[2:], c, '--confirm', json.loads(run(*batch, c, '-n'))['plan_id'],
+                   expected='1 disabled, 0 uncertain')
+        assert wip('status', ident=c)['schedule']['state'] == 'disabled'
         assert len(server.requests) == before
         server.shutdown()
     print(fmt, 'smart HTTP: exact commit, off, stale approvals, occupied ref, disconnect and no replay passed')

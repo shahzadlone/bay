@@ -249,9 +249,9 @@ pub(super) fn disable(
     lock: &std::fs::File,
     cfg: &Config,
     expected: Option<Cancellation<'_>>,
-) -> Result<()> {
+) -> Result<Value> {
     disable_locked(dir, lock, cfg.id, expected)?;
-    actions::output(&disabled(cfg))
+    Ok(disabled(cfg))
 }
 
 fn disabled(cfg: &Config) -> Value {
@@ -349,7 +349,11 @@ pub(crate) fn cancel_account(root: &Path, owner: &str, args: &[String]) -> Resul
         }
     }
     drop(registry);
-    actions::output(&json!({"disabled":disabled, "uncertain":uncertain}))?;
+    let result = json!({"disabled":disabled, "uncertain":uncertain});
+    actions::output(&result).map_err(|_| Error::Refused(format!(
+        "WIP cancellation output failed: {} disabled, {} uncertain. Check bay policy inventory and bay wip status for each selected UUID before retrying.",
+        disabled.len(), uncertain.len()
+    )))?;
     require!(
         uncertain.is_empty(),
         "cancellation incomplete; check bay policy inventory and bay wip status before retrying"
@@ -364,7 +368,7 @@ pub(super) fn schedule(
     save: &Save,
     opts: Options,
     signer: super::Signer,
-) -> Result<()> {
+) -> Result<Value> {
     require!(
         opts.dry_run || opts.confirm.is_some(),
         "review the recurring policy with -n first"
@@ -393,7 +397,7 @@ pub(super) fn schedule(
         "disclosure":"Authorize future changed Git trees including untracked nonignored files and reachable history. Verify private ACLs and reconcile prior attempts first. Only explicit host ticks, no upload queue. Replaces the previous timer authorization."});
     let plan_id = config::digest(&("bay-recurring-v1", &revision, &old, &review))?;
     if opts.dry_run {
-        return actions::output(&json!({"plan_id":plan_id,"review":review}));
+        return Ok(json!({"plan_id":plan_id,"review":review}));
     }
     require!(
         opts.confirm.as_ref() == Some(&plan_id),
@@ -416,8 +420,8 @@ pub(super) fn schedule(
     };
     signer.check(dir)?;
     policy.put(dir)?;
-    actions::output(
-        &json!({"outcome":"authorized","policy":policy.id,"interval_seconds":policy.interval_seconds}),
+    Ok(
+        json!({"outcome":"authorized","policy":policy.id,"interval_seconds":policy.interval_seconds}),
     )
 }
 
@@ -444,7 +448,7 @@ pub(super) fn tick(
     cfg: &Config,
     save: &Save,
     policy_id: &str,
-) -> Result<()> {
+) -> Result<Value> {
     let mut policy = read(dir)?
         .ok_or_else(|| Error::Refused("saved locally; no recurring authorization".into()))?;
     require!(

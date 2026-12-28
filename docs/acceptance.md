@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**W6 · Git shelf receipts (Partial).** Linux debug `62e74fde9e93…`:
+while each of Status, Save, unchanged Save, List, Compare, Inspect and
+Unschedule was blocked on a full pipe, another process could exclusively
+lock the registry, workspace and shelf. `/dev/full` after local Save
+reported a committed save; Status verified sequence 1. Local smart HTTP
+covered lost single and account cancellation replies with SHA-1 and
+SHA-256 repositories. Both formats passed `rust-wip.py --cuts`, including
+offline recovery of an older bundle. No live remote or external scheduler.
+
 **D0/W5 · First-use retention review (Partial).** Linux debug
 `3f6608c62e97…`: 11 focused Rust cases and `rust-workspaces.py --enrollment`
 passed. Both Settings consoles showed one at-risk point without its ID
