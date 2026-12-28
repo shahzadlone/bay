@@ -431,6 +431,55 @@ fn corrupted_object_or_manifest_cannot_modify_live_or_empty_review_root() -> Res
 }
 
 #[test]
+fn sparse_recovery_keeps_boundaries_aliases_and_trailing_length_in_both_layouts() -> Result<()> {
+    use bay_history::BeforeRestore;
+    use std::os::unix::fs::FileExt;
+
+    for layout in ["file", "chunked"] {
+        let (tmp, ws) = workspace()?;
+        set_layout(&ws, layout)?;
+        let project = ws.join("project");
+        let image = project.join("image");
+        let length = (2 << 20) + 8193;
+        let file = File::create(&image)?;
+        file.set_len(length)?;
+        let sparse = file.metadata()?.blocks() * 512 < length / 2;
+        file.write_all_at(b"span", (1 << 16) - 1)?;
+        file.write_all_at(b"middle", (1 << 20) - 2)?;
+        fs::hard_link(&image, project.join("alias"))?;
+        File::create(project.join("blank"))?.set_len(131073)?;
+        File::create(project.join("empty"))?;
+        let original = fs::read(&image)?;
+        save(&ws, "origin", None, None)?;
+        file.write_all_at(b"end", length - 3)?;
+        drop(file);
+        let changed = fs::read(&image)?;
+        let verify_files = |dir: &Path, bytes: &[u8]| -> Result<()> {
+            let path = dir.join("image");
+            let meta = path.metadata()?;
+            assert_eq!(meta.ino(), dir.join("alias").metadata()?.ino());
+            assert_eq!(fs::read(path)?, bytes);
+            assert_eq!(fs::read(dir.join("blank"))?, vec![0; 131073]);
+            assert_eq!(dir.join("empty").metadata()?.len(), 0);
+            if sparse {
+                assert!(meta.blocks() * 512 < length / 2);
+            }
+            Ok(())
+        };
+        let dest = tmp.path().join("review");
+        private(&dest)?;
+        materialize(&ws, "origin", &dest)?;
+        verify_files(&dest, &original)?;
+        bay_history::restore(&ws, "origin", false, None)?;
+        verify_files(&project, &original)?;
+        let receipt = bay_history::receipts(&ws)?.remove(0);
+        bay_history::undo_restore(&ws, &receipt.id, BeforeRestore::Skip)?;
+        verify_files(&project, &changed)?;
+    }
+    Ok(())
+}
+
+#[test]
 fn repeated_chunks_keep_multiplicity_and_a_short_tail() -> Result<()> {
     let (tmp, ws) = workspace()?;
     let path = ws.join("project/image");

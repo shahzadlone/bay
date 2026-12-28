@@ -6,10 +6,53 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fs::{self, File, Metadata, OpenOptions};
 use std::io;
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt, symlink};
+use std::os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 
 type Entries = BTreeMap<String, Entry>;
+
+// Only for newly created files. Holes read as zeroes, but never clear
+// prior data. Coalesce adjacent nonzero blocks into a single write.
+struct SparseFile {
+    file: File,
+    offset: u64,
+    trailing_hole: bool,
+}
+
+impl io::Write for SparseFile {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        const ZERO: &[u8] = &[0; 64 << 10];
+        let mut start = 0;
+        for (index, block) in bytes.chunks(ZERO.len()).enumerate() {
+            if block.len() < 4096 || block != &ZERO[..block.len()] {
+                continue;
+            }
+            let end = index * ZERO.len();
+            if start < end {
+                self.file
+                    .write_all_at(&bytes[start..end], self.offset + start as u64)?;
+            }
+            start = end + block.len();
+        }
+        if start < bytes.len() {
+            self.file
+                .write_all_at(&bytes[start..], self.offset + start as u64)?;
+            self.trailing_hole = false;
+        } else if !bytes.is_empty() {
+            self.trailing_hole = true;
+        }
+        self.offset += bytes.len() as u64;
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        if self.trailing_hole {
+            self.file.set_len(self.offset)?;
+            self.trailing_hole = false;
+        }
+        Ok(())
+    }
+}
 
 // Only for one locked pass over retained file trees in the same object store.
 // No paths, plaintext, session objects or cross-invocation trust.
@@ -1050,12 +1093,18 @@ impl Tree {
                 Kind::Symlink(text) => symlink(text, path)?,
                 Kind::Hardlink(target) => fs::hard_link(dest.join(target), path)?,
                 Kind::File(content) => {
-                    let mut file = OpenOptions::new()
+                    let file = OpenOptions::new()
                         .write(true)
                         .create_new(true)
                         .mode(0o600)
                         .open(&path)?;
-                    content.stream(objects, self.layout(name), &mut file)?;
+                    let mut output = SparseFile {
+                        file,
+                        offset: 0,
+                        trailing_hole: false,
+                    };
+                    content.stream(objects, self.layout(name), &mut output)?;
+                    io::Write::flush(&mut output)?;
                 }
             }
         }

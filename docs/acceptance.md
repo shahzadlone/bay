@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**W5 · Sparse recovery (Partial).** Linux debug `5a5377ae279f…`.
+A 4,194,441-byte synthetic file with two short nonzero regions in `/tmp`
+used 4,198,400 allocated bytes before capture and 135,168 after extraction
+(`st_blocks × 512`); the bytes matched. This is not a typical-space
+estimate. File and chunked history tests covered Restore, Undo, hard
+links, interior and trailing zeroes, empty files and corrupt input.
+Four CLI recovery tests plus history Clippy and Dylint passed.
+
 **W4 · Expected conversation identity (Partial).** Linux debug `75afe3764a96…`.
 Six native CLI cases and six dashboard tests passed, plus the isolated
 `returned_guest` (plain command replay and 70 columns) and `mixed_history`
