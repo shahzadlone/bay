@@ -6,6 +6,16 @@
 
 ## Development checks outside the frozen kit
 
+**W5 · Stop and Save loss details (Partial).** Linux debug `e5294931da8d…`:
+`rust-grace.py` checked three rolling losses in CLI JSON and both
+60-column terminal reviews, including a UUID inside a label. A separate
+60×12 PTY test paged through a synthetic encrypted Pi loss, kept the
+native session UUID out of the review and cancelled. The 60-column
+History budget drill, `rust-console.py --stop-review`, focused retention
+tests, Clippy and Dylint passed. Detail expansion refused a changed
+pin set and left a capture marker untouched. Additional expiry under a
+byte limit still depends on the data actually captured.
+
 **R3 · Same-disk Stop expiry (Partial).** Linux debug `ef8865a15bec…`:
 the offline machine test read legacy microVM and Full VM records, rotated
 admission twice and rejected reuse of both review IDs without changing

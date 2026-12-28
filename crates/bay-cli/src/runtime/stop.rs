@@ -70,8 +70,13 @@ pub(crate) fn command(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> 
         }
         return super::client(ws, cfg, &format!("reviewed {hash} {op}"));
     }
+    let details = save
+        .as_ref()
+        .map(|impact| impact.next.expiring_details(ws))
+        .transpose()?;
     let checkpoint = save.map(|impact| serde_json::json!({
         "history_id":impact.next.history_id, "expiring":impact.next.expiring,
+        "expiring_details":details,
         "expiring_sessions":impact.next.expiring_sessions, "byte_budget":impact.next.byte_budget,
         "additional_expiry_possible":impact.next.byte_budget.is_some(),
         "low_space":impact.space.low(), "available_bytes":impact.space.available_bytes,

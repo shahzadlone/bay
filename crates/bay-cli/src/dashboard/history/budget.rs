@@ -4,9 +4,9 @@ use crossterm::terminal;
 use serde_json::Value;
 use std::path::Path;
 
-pub(super) fn losses(
+pub(in crate::dashboard) fn losses(
     lines: &mut Vec<String>,
-    width: u16,
+    usable_width: u16,
     ids: &[String],
     details: &std::collections::BTreeMap<String, bay_history::Expiry>,
 ) {
@@ -18,14 +18,18 @@ pub(super) fn losses(
             ""
         };
         lines.push(format!("{id}{session}"));
-        lines.push(format!("{} / {}", loss.cause, loss.coverage));
+        lines.push(format!(
+            "{} / {}",
+            loss.cause.escape_default(),
+            loss.coverage
+        ));
         if let Some(label) = &loss.label {
             let escaped = label.escape_default().to_string();
             let mut parts = Vec::new();
             super::super::details::wrap(
                 &mut parts,
                 &escaped,
-                usize::from(width.saturating_sub(9).max(1)),
+                usize::from(usable_width.saturating_sub(7).max(1)),
             );
             for (index, part) in parts.into_iter().enumerate() {
                 let prefix = if index == 0 { "Label: " } else { "| " };
@@ -117,7 +121,12 @@ pub(super) fn review(root: &Path, row: &Value, ws: &Path) -> Result<Option<Strin
             lines.push(format!("Unreferenced: {} encoded bytes.", bytes - held));
         }
     }
-    losses(&mut lines, size.0, &usage.expiring, &usage.expiring_details);
+    losses(
+        &mut lines,
+        size.0.saturating_sub(2),
+        &usage.expiring,
+        &usage.expiring_details,
+    );
     lines.push(format!("Review: {hash}"));
     if !confirm_pages(
         size,

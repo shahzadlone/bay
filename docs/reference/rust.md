@@ -2230,7 +2230,10 @@ the primary terminal, viewers, extra shells and pending handoff that
 Stop will end. Guest disks have no host terminal census (`terminals:
 null`). `checkpoint: null` means no new point. Otherwise `expiring` lists
 the IDs at risk by count, with encrypted conversations identified by
-`expiring_sessions`. A byte budget can retire more after capture.
+`expiring_sessions`. In a private terminal, check `expiring_details`
+for the cause, label and file coverage of each ID. The **S**, **C** and
+**c** reviews in `bay -i` also show these losses, oldest first. Page Down
+to see the remaining entries. A byte budget can retire more after capture.
 On a host-supervised terminal, pin anything important first and preview
 again. To override Manual, put `--checkpoint` before `-n` and again before
 `--confirm`. A changed review is refused, not silently replaced. This

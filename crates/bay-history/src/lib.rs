@@ -370,6 +370,36 @@ pub struct NextSave {
     retention_sha256: String,
 }
 
+impl NextSave {
+    /// Expand a compact Stop/Save forecast only for an operator. Do not
+    /// load private labels in the supervisor or trust a replaced timeline.
+    pub fn expiring_details(&self, ws: &Path) -> Result<BTreeMap<String, Expiry>> {
+        let mut details = BTreeMap::new();
+        if self.expiring.is_empty() {
+            return Ok(details);
+        }
+        let store = without_restore_stage(Store::try_read(ws)?)?;
+        check(
+            store.state.history_id == self.history_id
+                && store.state.rolling.starts_with(&self.expiring)
+                && store.state.max_storage == self.byte_budget
+                && retention_digest(&store)? == self.retention_sha256,
+            "expiry changed; review again",
+        )?;
+        let sessions = store.expiring_sessions(self.expiring.len(), Some(&mut details))?;
+        check(
+            sessions == self.expiring_sessions,
+            "conversation coverage changed",
+        )?;
+        Ok(details)
+    }
+}
+
+fn retention_digest(store: &Store) -> Result<String> {
+    let state = &store.state;
+    disk::digest(&(&state.protected, &state.pins, &state.rolling))
+}
+
 pub fn next_save(ws: &Path, retain: Option<usize>) -> Result<NextSave> {
     next_save_in(Store::read(ws)?, retain, None)
 }
@@ -408,7 +438,7 @@ fn next_save_in(
     let state = &store.state;
     // A budget can reach beyond the oldest point. Bind the entire eligible
     // queue and its exemptions, not just the count-based expiry estimate.
-    let retention_sha256 = disk::digest(&(&state.protected, &state.pins, &state.rolling))?;
+    let retention_sha256 = retention_digest(&store)?;
     let keep = retain.unwrap_or(usize::MAX).saturating_sub(1);
     let count = state.rolling.len().saturating_sub(keep);
     let expiring_sessions = store.expiring_sessions(count, details)?;

@@ -1,5 +1,6 @@
 pub(super) mod apply;
 mod budget;
+pub(super) use budget::losses;
 mod conversation;
 pub(super) use conversation::confirm_pages;
 mod recovery;
@@ -106,7 +107,12 @@ fn change_pin(root: &Path, row: &Value, ws: &Path, point: &Point) -> Result<Stri
         format!("Checkpoint: {}", point.id),
         format!("Checkpoints expiring now: {}", expired.len()),
     ];
-    budget::losses(&mut lines, size.0, &expired, &expiring_details);
+    budget::losses(
+        &mut lines,
+        size.0.saturating_sub(2),
+        &expired,
+        &expiring_details,
+    );
     lines.push(format!("Review: {hash}"));
     if !conversation::confirm_with_key(size, "History", verb, effect, &lines, 'y')? {
         return Ok(" Cancelled".into());

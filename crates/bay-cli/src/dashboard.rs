@@ -1421,6 +1421,17 @@ fn save_effect(
             cfg.checkpoints.include_attachments, cfg.checkpoints.include_private_notes
         ));
     }
+    if !next.expiring.is_empty() {
+        let details = next.expiring_details(&ws)?;
+        let mut lines = Vec::new();
+        // The confirmation can resize between this forecast and its first
+        // render. Preserve label prefixes even at the minimum 60 columns.
+        history::losses(&mut lines, 60 - 3, &next.expiring, &details);
+        for line in lines {
+            effect.push('\n');
+            effect.push_str(&line);
+        }
+    }
     if !next.expiring_sessions.is_empty() {
         effect.push_str(&format!(
             "\r\n Encrypted sessions expiring by count: {}. Cancel to review in History.",

@@ -329,6 +329,15 @@ fn save_review_identifies_only_rolling_conversations_lost_by_count() -> Result<(
         serde_json::to_value(&review)?,
         serde_json::to_value(&compact)?
     );
+    let marker = ws.join("history/capture");
+    fs::write(&marker, b"1")?;
+    let pending = bay_history::try_stop_impact(&ws, Some(2))?;
+    assert_eq!(
+        serde_json::to_value(pending.expiring_details(&ws)?)?,
+        serde_json::to_value(&details)?
+    );
+    assert_eq!(fs::read(&marker)?, b"1");
+    fs::remove_file(marker)?;
     assert!(details[&first].session);
     assert_eq!(details[&ordinary].label.as_deref(), Some("before release"));
     assert!(!details[&ordinary].session);
@@ -345,6 +354,9 @@ fn save_review_identifies_only_rolling_conversations_lost_by_count() -> Result<(
     );
     let all = bay_history::next_save(&ws, Some(1))?.expiring_sessions;
     assert!(all.len() == 2 && all.contains(&first) && all.contains(&last));
+    bay_history::pin(&ws, &last, true, false, None)?;
+    assert!(review.expiring_details(&ws).is_err());
+    bay_history::pin(&ws, &last, false, false, None)?;
     save(&ws, "manual", None, Some(2))?;
     assert_eq!(session_bytes(&ws, &pinned)?, b"sealed");
     assert_eq!(session_bytes(&ws, &last)?, b"sealed");

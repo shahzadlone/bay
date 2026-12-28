@@ -126,7 +126,8 @@ def exercise(bay, base):
         def cp(*args, **kwargs):
             return run('checkpoint', *args, '--id', ws.name, **kwargs)
 
-        older = [cp('--label', label) for label in ('one', 'two')]
+        boundary = '12345678901234 ' + ws.name
+        older = [cp('--label', label) for label in ('one', boundary)]
         point = cp('--label', 'keep through Stop')
         config = ws / 'bay.toml'
         config.write_text(config.read_text() + '\n[checkpoints]\nretain=1\n')
@@ -148,6 +149,19 @@ def exercise(bay, base):
         assert review['workspace'] == ws.name and review['terminals']['primary']
         assert not review['terminals']['writer'] and not review['guest']
         assert review['checkpoint']['expiring'] == [*older, point]
+        losses = review['checkpoint']['expiring_details']
+        assert [losses[i]['label'] for i in [*older, point]] == ['one', boundary, 'keep through Stop']
+        assert all(row['cause'] == 'manual' and not row['session'] for row in losses.values())
+        console = runpy.run_path(str(Path(__file__).with_name('rust-palette.py')))['Console']
+        ui = console(bay, base, dict(env, NO_COLOR='1'), '--id', ws.name, size=(60, 42))
+        try:
+            ui.step(None, b'q quit')
+            for key, prompt in [(b'S', b'Confirm stop?'), (b'c', b'Confirm checkpoint?')]:
+                ui.step(key, prompt, b'Label: one', b'| ' + ws.name.encode(),
+                        b'Label: keep through Stop', *[i.encode() for i in [*older, point]])
+                ui.step(b'n', b'q quit')
+        finally:
+            ui.abort()
         assert not review['checkpoint']['additional_expiry_possible']
         assert before == (ws / 'history/index').read_bytes()
         run(*stop, '--checkpoint', '--confirm', review['plan_id'], refused=True)
