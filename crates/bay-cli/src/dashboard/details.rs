@@ -149,7 +149,16 @@ fn conversation(
     }
     let mut journal = None;
     let summary = if cfg.barrier.private_kernel() {
-        "Guest managed · not inspected".into()
+        if let Some(selection) = &entry.returned {
+            if let crate::actions::ReturnedSelection::Recorded { id } = selection {
+                if cfg.checkpoints.include_session {
+                    journal = Some(id.clone());
+                }
+            }
+            selection.label()
+        } else {
+            "Guest managed · not inspected".into()
+        }
     } else if phase != "stopped" {
         "Stop before checking cold history".into()
     } else if let Some(preview) = &entry.journal {
@@ -166,11 +175,12 @@ fn conversation(
     } else {
         "Not checked. Confirm Stop and recovery before inspecting.".into()
     };
-    let inspect = if entry.journal.is_some() && cfg.checkpoints.include_session {
-        format!("Inspect before retrying:\nbay entry verify --id {}", cfg.id)
-    } else {
-        "Check the journal before retrying.".to_owned()
-    };
+    let inspect =
+        if (entry.journal.is_some() || journal.is_some()) && cfg.checkpoints.include_session {
+            format!("Inspect before retrying:\nbay entry verify --id {}", cfg.id)
+        } else {
+            "Check the journal before retrying.".to_owned()
+        };
     Ok((
         format!(
             "\nConversation: {summary}\nLast turn: outcome unknown. {inspect}\nChanged files: not verified by a saved reply. Inspect the workspace."
@@ -344,10 +354,6 @@ fn inspect_current(root: &Path, row: &Value, id: &str) -> Result<String> {
     })?;
     let cfg = current(root, row)
         .map_err(|_| crate::Error::Refused("Workspace changed; refresh and reselect".into()))?;
-    require!(
-        !cfg.barrier.private_kernel(),
-        "Guest conversation not available"
-    );
     if cfg.workspace.exchange {
         bay_reconcile::ensure_ready(&ws).map_err(|_| {
             crate::Error::Refused("Check exchange receipts before inspecting the journal.".into())
@@ -359,8 +365,13 @@ fn inspect_current(root: &Path, row: &Value, id: &str) -> Result<String> {
             cfg.id
         ))
     })?;
+    let source = if cfg.barrier.private_kernel() {
+        "Returned by guest"
+    } else {
+        "Will resume"
+    };
     Ok(format!(
-        "Will resume: {id}\nRecorded stop reason: {}\nLast turn: outcome unknown. No request was sent.\nChanged files: not checked.\nSaved: no checkpoint made. Selection unchanged.\n\nCurrent package sizes and versions:\n{}",
+        "{source}: {id}\nRecorded stop reason: {}\nLast turn: outcome unknown. No request was sent.\nChanged files: not checked.\nSaved: no checkpoint made. Selection unchanged.\n\nCurrent package sizes and versions:\n{}",
         report["recorded_stop_reason"].as_str().unwrap_or("unknown"),
         serde_json::to_string_pretty(&report["inventory"])?
     ))

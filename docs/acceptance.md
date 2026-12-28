@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**W4 · Returned journal inspection (Partial).** Linux debug `46b1e5389c2b…`.
+Plain and full-screen PTYs showed the stopped guest selection, not a
+resume claim. **p → J** verified a synthetic Pi package. Switching the
+returned ID between those keys refused inspection without displaying the
+replacement ID or message. The isolated `rust-palette.py` guest case also
+passed with a neighboring Bay. Dashboard and CLI checks, Clippy and
+Dylint passed. No guest boot or model call.
+
 **R3 · Cold terminal directory (Partial).** Linux debug `c119451c8af0…`.
 With a disposable stopped microVM record pointing to a missing directory,
 plain Plan and full-screen Next open warned and PTY Open refused without

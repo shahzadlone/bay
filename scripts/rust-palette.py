@@ -1361,6 +1361,50 @@ def history_budget(bay, base, env, run):
         ui.abort()
 
 
+def returned_guest(bay, base, env, run):
+    # Synthetic cold guest home. No image installation, KVM or native launch.
+    ident = run('enroll', 'returned', '--empty', '--network', 'off', '--yes')
+    ws = base / 'state/workspaces' / ident.decode()
+    lock = ws / 'bay.lock'
+    lock.write_text(lock.read_text().replace('kind = "process"', 'kind = "microvm"\nimage = "' + 'a' * 64 + '"')
+                    .replace('kind = "shell"', 'kind = "pi"'))
+    record = ws / 'home/.bay/terminal.json'
+    record.parent.mkdir(mode=0o700, exist_ok=True)
+    sessions = ws / 'home/.pi/agent/sessions'
+    sessions.mkdir(parents=True)
+    index = ws / 'history/index'
+    before = index.read_bytes()
+
+    def select(sid):
+        header = dict(type='session', version=3, id=sid, cwd='/work/repo', timestamp='2026-01-01T00:00:00.000Z')
+        message = dict(type='message', id='a', parentId=None, message=dict(role='user', content='private-canary'))
+        path = sessions / f'2026-01-01T00-00-00-000Z_{sid}.jsonl'
+        path.write_text(json.dumps(header) + '\n' + json.dumps(message) + '\n')
+        record.write_text(json.dumps(dict(Config=dict(mode='pi', cwd='/work/repo', argv=[]),
+                                          LastCwd='/work/repo', ID=sid, Verified=True, IdleStopped=False)))
+        record.chmod(0o600)
+
+    first = '00000000-0000-4000-8000-000000000001'
+    second = '00000000-0000-4000-8000-000000000002'
+    select(first)
+    ui = Console(bay, base, env, '--id', ident, size=(116, 44))
+    try:
+        ui.step(None, QUIT)
+        frame = ui.step(b'p', b'Returned by guest', first.encode(), b'J journal', BACK)
+        assert b'Will resume' not in frame and b'private-canary' not in frame
+        report = ui.step(b'J', b'Returned by guest:', first.encode(), b'Selection unchanged', BACK)
+        assert b'Will resume' not in report and b'private-canary' not in report
+        ui.step(ESC, b'J journal', BACK)
+        select(second)
+        refused = ui.step(b'J', b'Conversation changed', QUIT)
+        assert second.encode() not in refused and b'private-canary' not in refused
+        assert b'Current package sizes' not in refused
+        assert json.loads(record.read_text())['ID'] == second and index.read_bytes() == before
+        assert not (ws / 'machine.json').exists()
+    finally:
+        ui.abort()
+
+
 def mixed_history(bay, base, env, run):
     # Stage a local executable only to enroll. Never launch it or a model.
     tool = base / 'program'
@@ -3075,6 +3119,7 @@ def exercise(bay, base):
     history_budget(bay, base, env, run)
     history_reset(bay, base, env, run)
     mixed_history(bay, base, env, run)
+    returned_guest(bay, base, env, run)
     history_extract(bay, base, env, run)
     narrow_recovery(bay, base, env, run)
     guided_resolve(bay, base, env, run)

@@ -724,7 +724,7 @@ If an individual `bay.lock` is unreadable, the console shows **Unavailable** and
 
 Press **p** on a Rust workspace to preview the next open. Check which files edits affect, the approved network and entry type, pending preferences, checkpoint policy and shutdown settings. **Pending** does not mean adopted. Inspect whether the primary terminal has a controller, viewer and extra shell counts, and the latest and protected checkpoint IDs. The preview reads the index without waiting for a capture. It does not verify objects or repair interrupted saves; use History for verification. It hides command arguments and terminal contents, does not start or attach anything, and cannot approve the next open. Use the arrows or Page Up/Down to scroll, **Esc** to return. For a legacy VM use `bay plan ID`.
 
-For a stopped, host-managed OMP or Pi entry, **p** checks the conversation the next cold launch would select. **Resume** shows the native conversation UUID, not the Bay ID. This can differ from the last committed `bay entry status` after an in-app switch. **Awaiting first turn** is an OMP reservation, not saved messages. **Missing history** does not switch to the newest file. Preview checks metadata, the selected header and the final newline, not attachments or message contents. It never commits a switch. Guest-managed and running sessions are not inspected.
+For a stopped, host-managed OMP or Pi entry, **p** checks the conversation the next cold launch would select. **Resume** shows the native conversation UUID, not the Bay ID. This can differ from the last committed `bay entry status` after an in-app switch. **Awaiting first turn** is an OMP reservation, not saved messages. **Missing history** does not switch to the newest file. Preview checks metadata, the selected header and the final newline, not attachments or message contents. It never commits a switch. Running sessions are not inspected. For stopped microVMs, **Returned by guest** identifies the last recorded selection, not a resume prediction.
 
 **Review who will be disconnected.** For a running Process, Container or gVisor Bay, **S** (Stop) and **C** (Checkpoint & Stop) show primary control, viewers, extra shells and pending handoff. When clients are connected, press **d** to acknowledge disconnection, then **y** to confirm. Successful Stop ends detached shells too. A changed writer, viewer, shell attachment or pending request invalidates the review. Reopen it before stopping. This review belongs to the console, not the noninteractive `bay stop ID` or emergency shutdown. Before pausing work, ordinary Stop cancels pending handoffs and sends a best-effort notice to connected terminals. If capture fails, request control again.
 
@@ -743,7 +743,10 @@ For stopped host-managed OMP or Pi, `unverified` gives a reason and
 guidance, not permission to choose another journal. `not_checked` means
 Bay could not establish stopped access, for example while running or
 during an interrupted Restore. Neither means a new conversation.
-Guest-managed and non-agent entries reject this option.
+For a stopped microVM with native OMP or Pi, `--conversation` reports
+`returned_selection` instead of a host resume prediction. While guest
+custody or recovery is pending it reports `not_checked`. Non-agent
+entries reject this option.
 
 If the history index is busy, unreadable or awaiting collection,
 `inspect_history_before_open` withholds the conversation or one-shot
@@ -762,6 +765,11 @@ trusted for this entry. Run `bay entry verify` to check the actual package
 before saving. Neither command predicts what the next guest boot will
 launch or selects an older host conversation. Both require guest custody
 to have ended.
+
+In `bay -i`, press **p** to see the returned guest ID. With conversation
+capture enabled, press **J** to check that exact journal. If another
+terminal changes the selection, close and reopen the preview. The check
+does not start the guest, import a session or promise a future resume.
 
 **Did the last answer finish?** A saved reply can be a partial stream. In `bay -i` press **p** for Next open. For a stopped host-managed OMP or Pi Bay with conversation capture enabled, **J** checks the displayed resume journal, like `bay entry verify`. If the selected conversation changed, reopen the preview. Escape returns to a refreshed plan. No save or launch occurs. To check an encrypted checkpoint instead, use **h** → **J** or `bay checkpoint browse POINT --conversation`. Neither preview reads messages for this purpose until you request the check.
 

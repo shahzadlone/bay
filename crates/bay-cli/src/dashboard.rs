@@ -210,9 +210,8 @@ pub(crate) fn describe(
     conversation: bool,
 ) -> Result<()> {
     require!(
-        !conversation
-            || (matches!(cfg.entry.kind.as_str(), "omp" | "pi") && !cfg.barrier.private_kernel()),
-        "--conversation requires a host-managed OMP or Pi entry"
+        !conversation || matches!(cfg.entry.kind.as_str(), "omp" | "pi"),
+        "--conversation requires an OMP or Pi entry"
     );
     let mut value = local(ws, cfg, true);
     if git {
@@ -245,7 +244,12 @@ pub(crate) fn describe(
     let entry = cold_entry(root, ws, cfg, phase, conversation)?;
     let next = decision(phase, block.is_some(), &managed, &routes, &operator, &entry);
     value["entry_directory"] = entry.directory.into();
-    if conversation {
+    if conversation && cfg.barrier.private_kernel() {
+        value["returned_selection"] = match &entry.returned {
+            Some(selection) => json!(selection),
+            None => json!({"state":"not_checked"}),
+        };
+    } else if conversation {
         value["conversation"] = match &entry.journal {
             Some(journal) => journal.report(),
             None => json!({"state":"not_checked"}),
@@ -303,11 +307,12 @@ pub(crate) fn describe(
         println!("{message}");
     }
     if conversation {
-        match &entry.journal {
-            Some(journal) => println!("Conversation: {}", journal.label()),
-            None => {
-                println!("Conversation not checked. Confirm Stop and recovery before inspecting.")
-            }
+        if let Some(selection) = &entry.returned {
+            println!("Conversation: {}", selection.label());
+        } else if let Some(journal) = &entry.journal {
+            println!("Conversation: {}", journal.label());
+        } else {
+            println!("Conversation not checked. Confirm Stop and recovery before inspecting.");
         }
     }
     if let Some(command) = entry.command {
@@ -416,6 +421,7 @@ struct ColdEntry {
     directory: &'static str,
     command: Option<actions::CommandReceipt>,
     journal: Option<actions::JournalPreview>,
+    returned: Option<actions::ReturnedSelection>,
     index: Option<bay_history::Result<bay_history::IndexSummary>>,
 }
 
@@ -442,6 +448,7 @@ fn cold_entry(
         directory: "not_checked",
         command: None,
         journal: None,
+        returned: None,
         index: None,
     };
     let guest = crate::machine::uses_guest_directory(cfg);
@@ -462,6 +469,12 @@ fn cold_entry(
         } else {
             "guest_unavailable"
         };
+        if conversation && matches!(cfg.entry.kind.as_str(), "omp" | "pi") {
+            preview.index = Some(bay_history::index_summary(ws));
+            if preview.history_warning().is_none() {
+                preview.returned = Some(actions::ReturnedSelection::inspect(ws, &cfg.entry)?);
+            }
+        }
         return Ok(preview);
     }
     preview.directory = if runtime::check_entry_directory(ws, cfg, &cfg.entry).is_ok() {

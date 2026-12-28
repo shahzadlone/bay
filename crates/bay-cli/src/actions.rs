@@ -2096,6 +2096,39 @@ pub(crate) fn conversation_issue(
     }
 }
 
+/// A returned terminal record is not evidence of a successful next boot.
+#[derive(Serialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub(crate) enum ReturnedSelection {
+    Recorded { id: String },
+    None,
+    Unverified,
+}
+
+impl ReturnedSelection {
+    pub(crate) fn inspect(ws: &Path, entry: &config::Entry) -> Result<Self> {
+        Ok(
+            match bay_entry::guest_selected(ws, &entry.kind, &entry.path()?) {
+                Ok(Some(id)) => Self::Recorded { id },
+                Ok(None) => Self::None,
+                Err(_) => Self::Unverified,
+            },
+        )
+    }
+
+    pub(crate) fn label(&self) -> String {
+        match self {
+            Self::Recorded { id } => {
+                format!("Returned by guest · {id}\nJournal and next launch not verified.")
+            }
+            Self::None => "Guest returned no saved selection. Next launch unknown.".into(),
+            Self::Unverified => {
+                "Guest selection unverified. Check the returned terminal record.".into()
+            }
+        }
+    }
+}
+
 pub(crate) struct JournalPreview {
     last: Option<String>,
     pub next: std::result::Result<bay_entry::Conversation, (&'static str, &'static str)>,
@@ -2765,13 +2798,8 @@ pub(crate) fn stopped_at(
             );
             let mut status = serde_json::json!({"entry":cfg.entry,"state":"guest"});
             if matches!(cfg.entry.kind.as_str(), "omp" | "pi") {
-                // The returned record is not a promise about the next guest boot.
                 status["returned_selection"] =
-                    match bay_entry::guest_selected(ws, &cfg.entry.kind, &cfg.entry.path()?) {
-                        Ok(Some(id)) => serde_json::json!({"state":"recorded","id":id}),
-                        Ok(None) => serde_json::json!({"state":"none"}),
-                        Err(_) => serde_json::json!({"state":"unverified"}),
-                    };
+                    serde_json::to_value(ReturnedSelection::inspect(ws, &cfg.entry)?)?;
             }
             drop(_guard);
             return output(&status);

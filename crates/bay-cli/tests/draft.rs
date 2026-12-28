@@ -1408,6 +1408,19 @@ fn strict_guest_checkpoint_uses_only_the_stopped_native_selection() {
     f.bad(&check);
     f.bad(&save);
     select(guest_id, true);
+    for command in ["status", "plan"] {
+        let ordinary = f.json(&[command, "--json"]);
+        assert!(ordinary.get("returned_selection").is_none());
+        let preview = f.json(&[command, "--conversation", "--json"]);
+        assert_eq!(preview["returned_selection"], status());
+        assert!(preview.get("conversation").is_none());
+        assert!(!preview.to_string().contains(host_id));
+        assert!(!preview.to_string().contains("private transcript"));
+    }
+    assert!(
+        f.ok(&["status", "--conversation"])
+            .contains(&format!("Returned by guest · {guest_id}"))
+    );
     let verified = f.json(&check);
     assert_eq!(verified["id"], guest_id);
     assert_eq!(verified["saved"], false);
@@ -1435,6 +1448,10 @@ fn strict_guest_checkpoint_uses_only_the_stopped_native_selection() {
     let custody = ws.join("machine.json");
     fs::write(&custody, "unresolved").unwrap();
     f.bad(&check);
+    assert_eq!(
+        f.json(&["plan", "--conversation"])["returned_selection"],
+        serde_json::json!({"state":"not_checked"})
+    );
     f.bad(&["entry", "status"]);
     f.bad(&confirm);
     fs::remove_file(&custody).unwrap();
