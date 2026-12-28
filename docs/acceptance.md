@@ -6,6 +6,16 @@
 
 ## Development checks outside the frozen kit
 
+**D4 · BAY-11/21 · Lost tmux window during input (Partial).** Linux
+debug `77c2bb4e0a3d…`, tmux 3.8. `scripts/rust-tmux.py` passed with
+and without `--strip` on disposable sockets. At 122×32 Draft and
+72×32 LIVE, killing the active window halfway through shell input
+left the Bay detached. Stale focus refused. A new approved view showed
+the unfinished line, retained the shell variable, completed the exact
+line and accepted a distinct second input. All 26 sampled status rows
+showed the expected mode and label. Cleanup reported inactive. Not a
+test of OMP composer state, machine failure or a custom tmux layout.
+
 **R1 · Stable verification inputs (Partial).** Linux debug `77c2bb4e0a3d…`:
 `verified_receipt` refused replaced and missing key material. All four
 `scripts/rust-cold-git.py` paths passed; extra links refused before a

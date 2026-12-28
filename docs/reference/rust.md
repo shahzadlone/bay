@@ -2485,6 +2485,12 @@ bay tmux focus --socket "$socket" --session '$0' --id "$id" --expect "$owner" "$
 
 `focus` selects only the latest registered window for that socket, session and workspace. It cannot reattach a closed pane. Splitting, linking, replacing the pane, restarting tmux or changing the approved generation invalidates focus. After **Ctrl-]**, use `new` to review another attachment; closing a window is not Stop. Requires `/usr/bin/timeout` and `/usr/bin/tmux` or an explicit `--bin /trusted/path/to/tmux`. Only use a server and configuration you trust. The server controls the child environment and window hooks. The optional [private PTY drill](../../scripts/rust-tmux.py) uses a disposable socket, not your active server.
 
+**Lost a window while typing?** Check `bay status --id "$id" --compact`.
+If it says `detached`, use `bay tmux new` with the reviewed arguments
+above. After `open`, check the workspace label and unfinished line
+before pressing Enter. Do not paste the command again automatically.
+A stopped Bay has no running shell input buffer to reattach to.
+
 **Zellij 0.46.1 on Linux.** Use a dedicated local session with one interactive client. Zellij routes actions to the last person who typed. Use your intended client first, then pass the absolute path of that server's socket, **not** its display name. If you don't know the socket, use `bay open` in your existing pane instead of guessing.
 
 ```sh

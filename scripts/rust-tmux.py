@@ -127,6 +127,39 @@ def exercise(base, bay, tmux, env, strip=False):
                 visible('repaint', b'idle=45')
                 os.write(terminal, b"printf 'continued=%s\\n' \"$BAY_TEST_STATE\"\r")
                 visible('warm', b'continued=119')
+                # Destroy the actual Bay client while the confined shell has
+                # an unfinished input line. Do not send Enter during recovery.
+                os.write(terminal, b"printf 'waiting=%s\\n' $((7*8)); read -r reply; "
+                         b"printf 'answer=%s:<%s>\\n' \"$BAY_TEST_STATE\" \"$reply\"; "
+                         b"read -r check; printf 'next=<%s>\\n' \"$check\"\r")
+                visible('waiting', b'waiting=56')
+                os.write(terminal, b'unfinished-')
+                visible('typing', b'unfinished-')
+                lost = current()
+                assert lost != '@0'
+                mux('kill-window', '-t', lost)
+                see(b'0:duplicate*')
+                deadline = time.monotonic() + 5
+                while 'detached' not in run(bay, 'status', ident, '--compact'):
+                    if time.monotonic() >= deadline:
+                        raise RuntimeError('lost client did not detach')
+                    time.sleep(0.05)
+                action('focus', args, refused=True)
+                assert current() == '@0'
+                replacement = action('new', args)
+                assert replacement['window'] != lost
+                visible('loss review', b'Type open')
+                os.write(terminal, b'open\r')
+                visible('pending input', b'unfinished-')
+                assert 'answer=119:' not in '\n'.join(screen.display)
+                os.write(terminal, b'line\r')
+                visible('completed line', b'answer=119:<unfinished-line>')
+                os.write(terminal, b'next-input\r')
+                visible('next read', b'next=<next-input>')
+                rows = [row.rstrip() for row in screen.display]
+                assert [row for row in rows if row.startswith('answer=119:')] == [
+                    'answer=119:<unfinished-line>']
+                assert [row for row in rows if row.startswith('next=<')] == ['next=<next-input>']
                 detach()
             run(bay, 'emergency-stop', '--all')
         return
