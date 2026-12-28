@@ -46,7 +46,7 @@ pub(crate) fn purged(root: &Path, key: &str) -> Result<bool> {
 }
 
 fn decision(root: &Path, key: &str) -> Result<String> {
-    let text = store::read(&receipt(root, key))?;
+    let mut text = store::read(&receipt(root, key))?;
     let (binding, proof) = text
         .rsplit_once(':')
         .ok_or_else(|| Error::Refused("invalid purge record".into()))?;
@@ -54,6 +54,7 @@ fn decision(root: &Path, key: &str) -> Result<String> {
         proof == config::digest(&(store::owner(root)?, key, binding))?,
         "invalid purge record"
     );
+    text.truncate(binding.len());
     Ok(text)
 }
 
@@ -282,7 +283,7 @@ fn unfinished_receipts(root: &Path, detailed: bool, rows: &mut Vec<Value>) -> Re
         let (hash, tail) = proof
             .split_once(':')
             .ok_or_else(|| Error::Refused("invalid purge record".into()))?;
-        if !tail.starts_with("done:") {
+        if tail != "done" {
             rows.push(pending(&id, hash, detailed));
         }
     }
@@ -313,10 +314,7 @@ fn entries(root: &Path, detailed: bool) -> Result<Vec<Value>> {
             if dir == "purging" {
                 let decision = decision(root, &id)?;
                 let hash = decision.split(':').next().unwrap();
-                require!(
-                    decision.starts_with(&format!("{}:", binding(&path, hash)?)),
-                    "purge directory changed"
-                );
+                bound_identity(&_lock, hash, &decision)?;
                 rows.push(pending(&id, hash, detailed));
             } else {
                 let cfg = config::load(root, &path)?;
@@ -363,7 +361,30 @@ fn relocate(ws: &Path, dest: &Path) -> Result<()> {
 
 fn binding(ws: &Path, hash: &str) -> Result<String> {
     let meta = ws.symlink_metadata()?;
-    Ok(format!("{hash}:{}:{}", meta.dev(), meta.ino()))
+    full_binding(&meta, hash)
+}
+
+fn full_binding(meta: &fs::Metadata, hash: &str) -> Result<String> {
+    let identity = format!("{hash}:{}:{}", meta.dev(), meta.ino());
+    // The inode can be reused after the final unlink but before the
+    // completion record. Birth time survives both rename and child removal.
+    match meta.created() {
+        Ok(stamp) => Ok(format!("{identity}:{}", config::digest(&stamp)?)),
+        Err(_) => Ok(identity),
+    }
+}
+
+fn bound_identity(directory: &File, hash: &str, decision: &str) -> Result<(u64, u64)> {
+    let meta = directory.metadata()?;
+    // Old records and filesystems without birth time have only dev/inode.
+    // Never downgrade a record which had a timestamp.
+    let expected = if decision.split(':').count() == 3 {
+        format!("{hash}:{}:{}", meta.dev(), meta.ino())
+    } else {
+        full_binding(&meta, hash)?
+    };
+    require!(decision == expected, "purge directory changed");
+    Ok((meta.dev(), meta.ino()))
 }
 
 fn record(root: &Path, key: &str, owner: &str, binding: &str) -> Result<()> {
@@ -387,7 +408,7 @@ fn finish(root: &Path, key: &str, hash: &str, replay: bool) -> Result<Value> {
     let dest = dir.join(key);
     let present = exists(&dest).map_err(pending)?;
     let done = format!("{hash}:done");
-    if decision.starts_with(&format!("{done}:")) {
+    if decision == done {
         require!(!present, "purge directory changed");
         // A previous reply can have failed after publishing the final
         // decision but before syncing its containing directory.
@@ -398,14 +419,18 @@ fn finish(root: &Path, key: &str, hash: &str, replay: bool) -> Result<Value> {
     }
     let expected = if present {
         store::private(&dest).map_err(pending)?;
-        let meta = dest
-            .symlink_metadata()
-            .map_err(|error| pending(error.into()))?;
-        require!(
-            decision.starts_with(&format!("{hash}:{}:{}:", meta.dev(), meta.ino())),
-            "purge directory changed"
-        );
-        Some((meta.dev(), meta.ino()))
+        // Pin this inode through discard_at, including across replay syncs.
+        let directory = rustix::fs::open(
+            &dest,
+            rustix::fs::OFlags::DIRECTORY
+                | rustix::fs::OFlags::NOFOLLOW
+                | rustix::fs::OFlags::CLOEXEC,
+            rustix::fs::Mode::empty(),
+        )
+        .map(File::from)
+        .map_err(|e| pending(std::io::Error::from(e).into()))?;
+        let identity = bound_identity(&directory, hash, &decision).map_err(pending)?;
+        Some((directory, identity))
     } else {
         None
     };
@@ -420,7 +445,7 @@ fn finish(root: &Path, key: &str, hash: &str, replay: bool) -> Result<Value> {
             parent.sync_all()?;
             File::open(trash)?.sync_all()?;
         }
-        if let Some(identity) = expected {
+        if let Some((_directory, identity)) = expected {
             inventory(&dest)?;
             store::discard_at(&parent, key.as_ref(), Some(identity))?;
         }
@@ -710,6 +735,35 @@ fn transact(
     }
     relocate(ws, if action == "put" { &cold } else { &active })?;
     Ok(details)
+}
+
+#[test]
+fn purge_refuses_same_inode_with_different_recorded_creation_time() -> Result<()> {
+    let temp = tempfile::tempdir_in("/tmp")?;
+    let root = temp.path().join("state");
+    let owner = store::init(&root)?;
+    let id = Uuid::new_v4();
+    store::remember(&root, id)?;
+    let key = id.to_string();
+    let cold = root.join("trash").join(&key);
+    let retired = root.join("purging").join(&key);
+    store::dir(cold.parent().unwrap())?;
+    store::dir(&cold)?;
+    let plan = config::digest(&key)?;
+    let meta = cold.metadata()?;
+    let legacy = format!("{plan}:{}:{}", meta.dev(), meta.ino());
+    let current = binding(&cold, &plan)?;
+    assert_eq!(current != legacy, meta.created().is_ok());
+    let changed = format!("{legacy}:{}", config::digest(&std::time::UNIX_EPOCH)?);
+    record(&root, &key, &owner, &changed)?;
+    relocate(&cold, &retired)?;
+    fs::write(retired.join("keep"), "independent")?;
+    assert!(entries(&root, true).is_err());
+    assert!(finish(&root, &key, &plan, true).is_err());
+    assert_eq!(fs::read(retired.join("keep"))?, b"independent");
+    record(&root, &key, &owner, &legacy)?;
+    assert_eq!(entries(&root, true)?[0]["retry_confirmation"], plan);
+    Ok(())
 }
 
 #[test]

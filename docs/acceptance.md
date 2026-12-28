@@ -6,6 +6,13 @@
 
 ## Development checks outside the frozen kit
 
+**W5 · Purge identity (Partial).** Linux debug `7823f2603a7c…`: 18 Rust
+cases, including an inconsistent birth time with matching device and
+inode, legacy recovery records and current creation-time coverage. At
+`discard_at` a replay still held the exact retired directory open. Repeated
+the final-unlink, parent and receipt sync, inventory and owner-read drills
+below. Older decisions retain their weaker device/inode check.
+
 **W5 · Interrupted Purge (Partial).** Linux debug `a9b8897a283d…`:
 17 focused Rust cases. Killed before cleanup and again in a separate
 run after last unlink, before the completion record. Both CLI listings

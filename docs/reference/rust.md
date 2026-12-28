@@ -1221,6 +1221,9 @@ to obtain its `retry_confirmation`. For that same UUID only, resume
 with `bay trash purge UUID --confirm RETRY_CONFIRMATION`. This finishes
 the existing decision, not a new approval. A replacement directory blocks
 cleanup. Do not recreate missing directories or remove registration files.
+New decisions also compare directory creation time when the filesystem
+provides it. A previously recorded time must remain available and match.
+Older decisions and filesystems without that value use device and inode.
 If the completion receipt became visible but its final directory sync
 failed, the entry may already be absent. After resolving the storage
 error, retry the original confirmation for that same UUID to sync it.
