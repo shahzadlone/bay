@@ -12114,6 +12114,47 @@ fn fork_recovers_both_paired_components_without_a_host_binding() {
     let pair = ["checkpoint", "create", "--scope", "paired", "--quiesced"];
     let plan = f.json(&pair);
     let id = f.ok(&[&pair[..], &["--confirm", plan["plan_id"].as_str().unwrap()]].concat());
+    let listing = |scope: &str| f.json(&["checkpoint", "list", "--scope", scope]);
+    let host_points = listing("host");
+    assert_eq!(host_points.as_array().unwrap().len(), 1);
+    assert_eq!(host_points[0]["id"], host_id);
+    let pair_points = listing("paired");
+    assert_eq!(pair_points[0]["id"], id);
+    let workspace_points = listing("workspace");
+    assert_eq!(
+        host_points.as_array().unwrap().len()
+            + pair_points.as_array().unwrap().len()
+            + workspace_points.as_array().unwrap().len(),
+        3
+    );
+    let page = f.json(&["checkpoint", "list", "--limit", "1", "--scope", "host"]);
+    assert_eq!(page["points"], serde_json::json!([]));
+    let cursor = page["next"].as_str().unwrap();
+    assert_eq!(
+        f.json(&[
+            "checkpoint",
+            "list",
+            "--limit",
+            "1",
+            "--cursor",
+            cursor,
+            "--scope",
+            "host"
+        ])["points"],
+        host_points
+    );
+    f.bad(&[
+        "checkpoint",
+        "list",
+        "--limit",
+        "1",
+        "--cursor",
+        cursor,
+        "--scope",
+        "paired",
+    ]);
+    f.bad(&["checkpoint", "list", "--scope", "all"]);
+    f.bad(&["checkpoint", "list", "--scope", "paired", "--pinned"]);
     fs::write(ws.join("project/hello"), "current").unwrap();
     f.ok(&["keygen", "../key"]);
     f.ok(&["export", "--key", "../key", "--out", "../copy.bay"]);
@@ -12138,6 +12179,17 @@ fn fork_recovers_both_paired_components_without_a_host_binding() {
         false
     );
     f.bad(&["checkpoint", "pin", "origin", "--id", "recovered", "-n"]);
+    for (scope, expected) in [
+        ("host", host_points),
+        ("paired", pair_points),
+        ("workspace", workspace_points),
+    ] {
+        assert_eq!(
+            f.json(&["ancestry", "--scope", scope, "--id", "recovered"])["points"],
+            expected
+        );
+    }
+    f.bad(&["ancestry", "--scope", "--verify", "--id", "recovered"]);
     assert_eq!(
         f.json(&["ancestry", "--id", "recovered"])["points"][0]["id"],
         id

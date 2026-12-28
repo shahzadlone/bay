@@ -170,6 +170,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay checkpoint browse ID --conversation [--compare-import UUID] [--key KEY] [--adapter omp|pi --cwd project:/PATH]
   bay checkpoint extract ID --out NEW_DIRECTORY [--host | --paired | --receipt]   recover files separately
   bay checkpoint list [--point ID | --latest | --cause CAUSE | --protected | --pinned | --automatic | --sessions | --session-issues | --sealed [REVISION]]
+  bay checkpoint list --scope workspace|host|paired   match the saved file trees exactly
   bay checkpoint list --limit N [--cursor TOKEN] [FILTER]   inspect 1..100 points; repeat the same filter
   bay checkpoint lookup HISTORY_UUID POINT   retained or expired in that history (index only)
   bay checkpoint diff ID [--parent | --paired | TO [--host]]   compare current or saved files
@@ -340,6 +341,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay combine --key KEY --base ARCHIVE --delta DELTA --sha256 DELTA_PIN --compare EXISTING_ARCHIVE
   bay fork NAME --key KEY ARCHIVE [--sha256 DIGEST] [--member UUID] [--defer-images] [--budget SIZE|unlimited] [-n | --confirm PLAN]
   bay ancestry [--verify | --receipts | ID --out EMPTY_PRIVATE_DIR [--host | --receipt]] --id NAME
+  bay ancestry --scope workspace|host|paired --id NAME   match inherited file coverage
   bay ancestry compare ARCHIVE --key KEY --sha256 DIGEST --id NAME
   bay ancestry extract ID --out NEW_DIRECTORY [--host | --paired | --receipt]
   bay ancestry browse ID [--host] [--text FILE]   inspect inherited files only

@@ -92,7 +92,7 @@ pub(in crate::dashboard) fn browse(
         "Bay / Read-only library. /text filters by name, ID, entry, preset or tag. / clears. r refreshes."
     );
     println!(
-        "Cycle filters: f state, m mode, v barrier. Inspect history [protected | beginning | manual | automatic | pinned | sessions | issues | sealed | receipts]."
+        "Cycle filters: f state, m mode, v barrier. Inspect history [protected | beginning | manual | automatic | pinned | workspace | host | paired | sessions | issues | sealed | receipts]."
     );
     list(&inventory, &selection);
     let mut input = String::new();
@@ -147,7 +147,8 @@ pub(in crate::dashboard) fn browse(
             | "channels verify" | "transitions" | "barriers" | "trials" | "trials storage"
             | "groups" | "coverage" | "tools" | "history" | "history sessions"
             | "history issues" | "history protected" | "history pinned" | "history beginning"
-            | "history manual" | "history automatic" | "history sealed" | "history receipts" => {
+            | "history workspace" | "history host" | "history paired" | "history manual"
+            | "history automatic" | "history sealed" | "history receipts" => {
                 let Some(row) = selection.index.map(|i| &inventory.items[i]) else {
                     println!("No selection. Use / followed by a full ID.");
                     continue;

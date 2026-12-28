@@ -474,9 +474,16 @@ pub(crate) fn ancestry(ws: &Path, args: &[String], guard: crate::runtime::Locks)
     let old = ancestor(ws)?;
     let source = old.file_name().unwrap().to_str().unwrap();
     match args {
-        [] => {
-            let points = bay_history::settled_points(&old)?;
+        flags if flags.is_empty() || matches!(flags, [flag, _] if flag == "--scope") => {
+            let filter = flags
+                .get(1)
+                .map(|scope| actions::scope_filter(scope))
+                .transpose()?;
+            let mut points = bay_history::settled_points(&old)?;
             drop(guard);
+            if let Some(filter) = filter {
+                points.retain(|point| filter.includes(point));
+            }
             actions::output(&json!({"source":source,"points":points}))
         }
         [flag] if flag == "--verify" => {

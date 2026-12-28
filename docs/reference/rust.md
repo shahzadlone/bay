@@ -1603,9 +1603,20 @@ starts a restore. Refresh with **R** to include new saves.
 | **m** | Manual saves, regardless of label | `--cause manual` |
 | **g** | Automatic events, including Stop (even explicitly requested) and matched Apply | `--automatic` |
 | **I** | Pinned points, whether protected or not | `--pinned` |
+| **1** | Workspace tree without a separate Host tree | `--scope workspace` |
+| **2** | Host tree without a Workspace tree | `--scope host` |
+| **3** | Both trees from the same save, even if different | `--scope paired` |
 | **E** | Points referencing sealed inputs, even if no longer local | `--sealed` |
 
 Repeat a key to show all. Filters replace each other. Protection can move after a matching Apply; Beginning never redirects to the new point. If Beginning expired, the CLI returns an empty list and the full-screen view explains why it returned to all points. **P** filters; lowercase **p** reviews changing a pin.
+
+Use `history workspace`, `history host` or `history paired` in the plain
+console. Scope matches the exact trees saved, not where you work now.
+A paired checkpoint is not listed under either single-tree filter.
+Conversation coverage is independent. For inherited points after a fork,
+use `bay ancestry --scope paired --id recovered` (or `workspace` or `host`).
+Use `bay checkpoint diff POINT --paired` to compare both sides before
+extracting them; for inherited points substitute `ancestry` for `checkpoint`.
 
 **What was saved most recently?** Next open reports conversation coverage from the newest retained index entry, not the protected checkpoint or the journal that will resume. Older indexes can say unknown. `bay checkpoint list --latest` reads only that entry's manifest and returns one list row with its event, label and coverage. A newer files-only save does not inherit an older conversation. A missing newest manifest or pending cleanup is an error, not a reason to substitute an older save. This shortcut does not check other manifests or file data; use `bay checkpoint verify --all` before relying on the history.
 

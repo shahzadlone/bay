@@ -1701,6 +1701,18 @@ fn compare_saved(root: &Path, ws: &Path, args: &[String], generation: Option<u64
     output(&diff)
 }
 
+pub(crate) fn scope_filter(scope: &str) -> Result<bay_history::PointFilter<'static>> {
+    use bay_history::PointFilter as Filter;
+    match scope {
+        "workspace" => Ok(Filter::Workspace),
+        "host" => Ok(Filter::Host),
+        "paired" => Ok(Filter::Paired),
+        _ => Err(Error::Refused(
+            "Expected --scope workspace|host|paired".into(),
+        )),
+    }
+}
+
 fn history_filter(args: &[String]) -> Result<bay_history::PointFilter<'_>> {
     use bay_history::PointFilter as Filter;
     Ok(match args {
@@ -1708,6 +1720,7 @@ fn history_filter(args: &[String]) -> Result<bay_history::PointFilter<'_>> {
         [flag] if flag == "--protected" => Filter::Protected,
         [flag] if flag == "--pinned" => Filter::Pinned,
         [flag] if flag == "--automatic" => Filter::Automatic,
+        [flag, scope] if flag == "--scope" => scope_filter(scope)?,
         [flag] if flag == "--sessions" => Filter::Sessions,
         [flag] if flag == "--session-issues" => Filter::Issues,
         [flag] if flag=="--sealed"=>Filter::Sealed(None),
@@ -1717,7 +1730,7 @@ fn history_filter(args: &[String]) -> Result<bay_history::PointFilter<'_>> {
             require!(cause.split('-').all(|word| !word.is_empty() && word.bytes().all(|b| b.is_ascii_lowercase())), "expected a checkpoint cause");
             Filter::Cause(cause)
         }
-        _ => return Err(Error::Refused("checkpoint list [--point ID | --latest | --limit N [--cursor TOKEN] [FILTER] | FILTER]; use one of --cause CAUSE, --protected, --pinned, --automatic, --sessions, --session-issues, --sealed [REVISION]".into())),
+        _ => return Err(Error::Refused("checkpoint list [--point ID | --latest | --limit N [--cursor TOKEN] [FILTER] | FILTER]; use one of --scope workspace|host|paired, --cause CAUSE, --protected, --pinned, --automatic, --sessions, --session-issues, --sealed [REVISION]".into())),
     })
 }
 

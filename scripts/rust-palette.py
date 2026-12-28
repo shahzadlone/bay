@@ -1005,12 +1005,32 @@ def history_extract(bay, base, env, run):
     run(*save, '--confirm', json.loads(run(*save, '-n'))['plan_id'])
     private.write_text('current draft')
     host.write_text('current host')
+    def plain_scopes(expected):
+        plain_ui = Console(bay, base, env, '--plain', '--id', ident)
+        try:
+            plain_ui.step(None, b'| q > ')
+            points = json.loads(run('checkpoint', 'list', '--id', ident))
+            assert expected in {point['coverage'] for point in points}
+            for scope in ('workspace', 'host', 'paired'):
+                frame = plain_ui.step(b'history ' + scope.encode() + ENTER, b'index only', b'| q > ')
+                for point in points:
+                    assert (b'ID: ' + point['id'].encode() in frame) == (point['coverage'] == scope)
+            plain_ui.send(b'q\r')
+            assert plain_ui.process.wait(timeout=5) == 0
+        finally:
+            plain_ui.abort()
+
+    plain_scopes('paired')
     out = base / 'new parent'
     out.mkdir(mode=0o700)
     ui = Console(bay, base, dict(env, NO_COLOR='1'), '--id', ident, size=(100, 18))
     try:
         ui.step(None, QUIT)
         ui.step(b'h', b'BAY / History')
+        ui.palette(b':filter paired', b'Paired trees')
+        ui.step(ENTER, b'Paired file trees')
+        ui.step(b'3', b'History   1/2')
+        ui.step(b'2', b'No host-only checkpoints')
         ui.palette(b':extract host', b'Extract host')
         ui.step(ENTER, b'New absolute directory')
         ui.step(os.fsencode(out / 'host') + ENTER, b'Saved Host tree', b'Y confirm extract')
@@ -1059,6 +1079,11 @@ def history_extract(bay, base, env, run):
         assert not (out / 'stale').exists()
         assert private.read_text() == 'current draft' and host.read_text() == 'current host'
         ui.step(b'j', b'ID: origin')
+        plain_scopes('workspace')
+        ui.step(b'R', b'History   ')
+        ui.step(b'1', b'Workspace files only')
+        ui.step(b'1', b'History   ')
+        ui.step(b'\x1b[F', b'ID: origin')
         review(b'e', 'old-origin')
         reset = ('checkpoint', 'reset', '--id', ident)
         plan = run(*reset, '-n').rsplit(b'Review ID: ', 1)[1].split()[0]
@@ -1067,8 +1092,11 @@ def history_extract(bay, base, env, run):
         assert not (out / 'old-origin').exists()
         save = ('checkpoint', 'create', '--id', ident, '--scope', 'host', '--quiesced')
         run(*save, '--confirm', json.loads(run(*save, '-n'))['plan_id'])
+        plain_scopes('host')
         ui.step(ESC, QUIT)
         ui.step(b'h', b'BAY / History')
+        ui.step(b'2', b'Host files only', b'1/1')
+        ui.step(b'2', b'History   1/2')
         ui.step(b'e', b'No saved Workspace')
         ui.step(b'b', b'Select a paired checkpoint')
         ui.resize(60, 12)
