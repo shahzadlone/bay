@@ -184,6 +184,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay entry --preset KIND [--cwd DIR] [--resume-id UUID] VM_ID [-- args...]
   bay policy list | revoke NAME|--account SLOT|--expired|--all
   bay policy required [--id ID]         stopped: check required routes without endpoint details
+  bay policy required --check [--id ID]  silent success only if all saved requirements pass
   bay policy runtime                       this run's route counts, not saved approvals
   bay policy inventory --account SLOT        saved grants and separate WIP schedules
   bay policy inventory --route NAME          exact saved route across registered Bays
@@ -818,7 +819,7 @@ fn selected_action(
             cmd,
             "watch" | "terminals" | "keep-running" | "attach" | "policy"
         ) || (cmd == "policy" && rest.first().is_some_and(|verb| verb == "audit")),
-        "microVM Draft supports open, shell, start, exec and stop; no process terminal or network grants"
+        "VM Draft supports open, shell, start, exec and stop; no process terminal or network grants"
     );
     if let Some(op) = session {
         return op.run(root, &ws, &args);
@@ -980,7 +981,9 @@ fn selected_action(
             runtime::client(&ws, &cfg, &format!("keep-running {token}"))
         }
         "resources" => resource_view::report(&ws, &cfg, rest),
-        "policy" if rest == ["required"] => runtime::routes::required(root, &ws),
+        "policy" if rest == ["required"] || rest == ["required", "--check"] => {
+            runtime::routes::required(root, &ws, rest.len() == 2)
+        }
         "policy" if rest == ["runtime"] => {
             actions::output(&runtime::routes::Reading::read(&ws, &cfg)?)
         }

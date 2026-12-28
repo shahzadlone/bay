@@ -3778,6 +3778,16 @@ fn settings_adoption_warns_before_withholding_an_unchanged_required_route() {
     fs::write(&defaults, "[network]\nrequired=['chat:model.chat']\n").unwrap();
     fs::set_permissions(&defaults, fs::Permissions::from_mode(0o600)).unwrap();
     let ws = f.enroll();
+    let check = ["policy", "required", "--check"];
+    let assert_blocked = || {
+        let result = f.run(&check);
+        assert!(!result.status.success());
+        assert!(result.stdout.is_empty());
+        let message = String::from_utf8(result.stderr).unwrap();
+        assert!(message.contains("Review bay policy required"));
+        assert!(!message.contains("chat") && !message.contains("127.0.0.1"));
+    };
+    assert_blocked();
     f.ok(&[
         "policy",
         "grant-model",
@@ -3791,6 +3801,17 @@ fn settings_adoption_warns_before_withholding_an_unchanged_required_route() {
     ]);
     let status = || f.json(&["policy", "required"]);
     assert_eq!(status()["blocked"], false);
+    let passed = f.run(&check);
+    assert!(passed.status.success());
+    assert!(passed.stdout.is_empty() && passed.stderr.is_empty());
+    assert_eq!(f.ok(&["policy", "required", "--id", "demo", "--check"]), "");
+    let lock = fs::File::open(&ws).unwrap();
+    rustix::fs::flock(&lock, rustix::fs::FlockOperation::NonBlockingLockExclusive).unwrap();
+    f.bad(&check);
+    drop(lock);
+    fs::write(ws.join("transfer.hold"), "pending").unwrap();
+    f.bad(&check);
+    fs::remove_file(ws.join("transfer.hold")).unwrap();
     let policy = ws.join("bay.toml");
     fs::write(
         &policy,
@@ -3809,6 +3830,44 @@ fn settings_adoption_warns_before_withholding_an_unchanged_required_route() {
     ]);
     assert_eq!(status()["blocked"], true);
     assert_eq!(f.json(&["policy", "list"])[0]["status"], "withheld");
+    assert_blocked();
+}
+
+#[test]
+fn required_check_is_not_a_test_of_connectivity_or_an_optional_route() {
+    let f = Fixture::new();
+    let check = ["policy", "required", "--check"];
+    f.ok(&["enroll", "offline", "--empty", "--network", "off", "--yes"]);
+    assert_eq!(
+        f.ok(&["policy", "required", "--check", "--id", "offline"]),
+        ""
+    );
+    let defaults = f.root.join("defaults.toml");
+    fs::write(
+        &defaults,
+        "[network]\nrequired=['first:model.chat','private:git.fetch']\n",
+    )
+    .unwrap();
+    fs::set_permissions(&defaults, fs::Permissions::from_mode(0o600)).unwrap();
+    f.enroll();
+    for (name, expected) in [("first", "missing"), ("private", "wrong_operation")] {
+        f.ok(&[
+            "policy",
+            "grant-model",
+            name,
+            "--url",
+            "http://127.0.0.1:9090/v1/chat/completions",
+            "--model",
+            "demo",
+            "--ttl",
+            "5m",
+        ]);
+        let report = f.json(&["policy", "required"]);
+        assert_eq!(report["required"]["first:model.chat"], "eligible");
+        assert_eq!(report["required"]["private:git.fetch"], expected);
+        f.bad(&check);
+    }
+    f.bad(&["policy", "required", "--check", "--check"]);
 }
 
 #[test]

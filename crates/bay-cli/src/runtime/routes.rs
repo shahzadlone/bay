@@ -161,12 +161,25 @@ pub(crate) fn deadlines(root: &Path, seconds: &str, desktop: bool) -> Result<()>
     Ok(())
 }
 
-pub(crate) fn required(root: &Path, ws: &Path) -> Result<()> {
+pub(crate) fn required(root: &Path, ws: &Path, check: bool) -> Result<()> {
     let guard = super::inspect_stopped(ws)?;
     super::require_custody(ws)?;
     let cfg = config::load(root, ws)?;
+    require!(
+        !check || !cfg.barrier.private_kernel(),
+        "guest network policy is not a Process grant"
+    );
     let specs = cfg.network.required.as_deref().unwrap_or_default();
     let routes = saved(ws, specs)?;
+    if check {
+        require!(
+            specs
+                .iter()
+                .all(|spec| config::route_status(&routes, spec) == "eligible"),
+            "Required service unavailable. Review bay policy required on the host."
+        );
+        return Ok(());
+    }
     let mut blocked = false;
     let mut required = BTreeMap::new();
     for spec in specs {

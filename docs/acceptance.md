@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**W3 · Saved route preflight (Partial).** Linux debug `e0260c2db6dc…`:
+five focused tests, Clippy and Dylint passed. `policy required --check`
+was silent on success; an eligible first operation could not mask a
+missing or mismatched second one. Withheld, busy, pending transfer,
+active Process and synthetic guest cases refused. A two-second local
+grant passed before expiry, then failed without naming the route. No
+provider or credentials used; not an online service check.
+
 **X4 · One dispatch per epoch (Partial).** Linux placement lab
 `0cea61a4fb88…`: 14 tests, Clippy, Dylint and build passed. The
 coordinator fenced unsolicited grades before and after retirement,

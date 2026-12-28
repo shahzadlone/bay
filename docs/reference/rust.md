@@ -3326,6 +3326,14 @@ metadata check, not a provider test. Inspect `blocked`, not the exit code:
 a completed report can list blockers. No requirements means `{}` and
 `blocked: false`, even offline. For a running Bay use `bay policy runtime`.
 
+**For scripts**, `bay policy required --check --id limited` exits silently
+with success when every required operation is eligible. A missing, expired,
+withheld or mismatched grant, an incomplete inspection, a running Bay or a
+VM image returns nonzero. Use the ordinary report on the host for names.
+No requirements passes even offline. Optional grants do not count. This
+checks saved metadata only: it neither reserves a grant nor replaces the
+checks at launch.
+
 `bay plan` and full `bay status --json` show `required_routes`: `not_required`, `eligible`, `blocked`, `unavailable` or `not_checked`. The last means the workspace isn't known to be stopped. Saved routes can't tell you what an existing supervisor admitted. **Next open** (`p`) points to **Service routes** (`r`) when a cold launch is blocked. Resolve interrupted exchanges and managed file conflicts first.
 
 Before a fresh launch or new terminal, Bay checks the run's actual broker policy and credential pins. A missing, expired, revoked or wrong-operation route blocks launch even for shell and batch commands. Press **r** in `bay -i` to check saved eligibility without reading credential contents. This does not test the provider. Revocation cuts off requests, not an existing process; reattaching does not reissue a grant. For offline recovery, stop first, explicitly clear the requirements and set `mode = "off"` in private preferences, then review and confirm `bay config refresh` from the host.
