@@ -55,6 +55,10 @@ struct Schedule {
     last_label: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     last_confirmed: Option<String>,
+    // Historical evidence only. Each upload still validates the current
+    // account and its entire publication window through Publication.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    account_expires_unix_seconds: Option<u64>,
 }
 
 fn read(dir: &Path) -> Result<Option<Schedule>> {
@@ -128,7 +132,8 @@ pub(crate) fn account_schedule(root: &Path, workspace: Uuid, alias: &str) -> Res
         return Ok(None);
     }
     Ok(Some(
-        json!({"id":workspace,"state":policy.state,"cancel_sha256":policy.cancellation_pin()?}),
+        json!({"id":workspace,"state":policy.state,"cancel_sha256":policy.cancellation_pin()?,
+            "account_expires_unix_seconds":policy.account_expires_unix_seconds}),
     ))
 }
 
@@ -234,6 +239,7 @@ pub(super) fn overview(dir: &Path, workspace: Uuid) -> bay_execution::wip::Sched
 pub(super) fn status(dir: &Path) -> Value {
     match read(dir) {
         Ok(Some(p)) => json!({"id":p.id,"state":p.state,"account":p.account,"url":p.url,
+            "account_expires_unix_seconds":p.account_expires_unix_seconds,
             "prefix":p.prefix,"interval_seconds":p.interval_seconds,"next_allowed":p.next_allowed,"last_label":p.last_label}),
         Ok(None) => Value::Null,
         Err(_) => json!({"state":"unavailable"}),
@@ -414,6 +420,7 @@ pub(super) fn schedule(
         interval_seconds: opts.interval_seconds,
         next_allowed: 0,
         revision,
+        account_expires_unix_seconds: destination.account_expiry(),
         credential: destination.pin()?,
         state: State::Ready,
         last_label: None,

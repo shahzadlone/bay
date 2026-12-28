@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**W3/W6 · Scheduled Git account deadlines (Partial).** Linux debug
+`0ad8bb1ced08…`. `rust-wip-publish.py` checked the original deadline
+after removing the private binding and replacing it with an expired one.
+The next changed-tree tick paused without contacting the server. A
+schedule without expiry reported null; damaged expiry metadata made the
+shelf unavailable. SHA-1 and SHA-256 local HTTP publication and
+`rust-wip.py --cuts` recovery passed. No hosted account or renewal.
+
 **W4 · Occupied import comparison (Partial).** Linux debug `eefe4df06adf…`.
 The 60×12 mixed History PTY opened **J** then **M** on a refused repeat
 import. The comparison matched before edits, withheld a match after an

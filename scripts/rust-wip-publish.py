@@ -378,16 +378,22 @@ max_ttl_seconds = 600
             wip(*schedule, '300', '--confirm', plan, denied=True)
             return ['tick', '--policy', policy]
 
-        def inventory(expected, alias='backup', unavailable=False):
+        def inventory(expected, alias='backup', unavailable=False, expiry=deadline):
             report = json.loads(run(bay, 'policy', 'inventory', '--account', alias, denied=unavailable))
             pin = report['wip_schedules'][0].pop('cancel_sha256') if expected else None
             if expected:
                 assert len(pin) == 64 and bytes.fromhex(pin) and tick[-1] not in pin
             assert report == dict(examined=2, matches=[], unavailable=[],
-                                  wip_schedules=[dict(id=wid, state=expected)] if expected else [],
+                                  wip_schedules=[dict(id=wid, state=expected, account_expires_unix_seconds=expiry)] if expected else [],
                                   wip_unavailable=[wid] if unavailable else [])
             return pin
 
+        bounded = slot.read_text()
+        slot.write_text(template)
+        tick = authorize()
+        inventory('ready', expiry=None)
+        assert wip('status')['schedule']['account_expires_unix_seconds'] is None
+        slot.write_text(bounded)
         tick = authorize()
         original_pin = inventory('ready')
         wip('tick', '--policy', original_pin, denied=True)
@@ -441,6 +447,10 @@ max_ttl_seconds = 600
             fence.unlink()
         run(bay, 'trash', 'put', wid, '-n', denied=True)
         invalid = json.loads(original_schedule)
+        invalid[1]['account_expires_unix_seconds'] += 1
+        schedule_path.write_text(json.dumps(invalid))
+        inventory(None, unavailable=True)
+        invalid = json.loads(original_schedule)
         invalid[1]['state'] = marker
         schedule_path.write_text(json.dumps(invalid))
         inventory(None, unavailable=True)
@@ -466,16 +476,19 @@ max_ttl_seconds = 600
             file.write(b'broken')
         partial = json.loads(run(bay, 'policy', 'inventory', '--account', 'backup', denied=True))
         assert partial['unavailable'] == [wid] and partial['wip_unavailable'] == []
-        assert partial['wip_schedules'] == [dict(id=wid, state='ready', cancel_sha256=original_pin)]
+        assert partial['wip_schedules'] == [dict(id=wid, state='ready', cancel_sha256=original_pin,
+                                                  account_expires_unix_seconds=deadline)]
         broker.unlink()
         active_slot = slot.read_text()
         slot.unlink()
         inventory('ready')
+        assert wip('status')['schedule']['account_expires_unix_seconds'] == deadline
         slot.write_text(template + 'expires_unix_seconds=1\n')
         (project / 'data').write_text('expired account')
         wip(*tick, denied=True)
         assert wip('status')['schedule']['state'] == 'paused' and len(server.requests) == before
         assert inventory('paused') == original_pin
+        assert wip('status')['schedule']['account_expires_unix_seconds'] == deadline
         run(bay, 'trash', 'put', wid, '-n', denied=True)
         paused_schedule = schedule_path.read_bytes()
         transitions_blocked()

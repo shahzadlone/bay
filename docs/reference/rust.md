@@ -3580,6 +3580,15 @@ cannot start an upload. It stays valid across ticks and pauses but not
 replacement. Both forms refuse a missing or replaced policy. Retrying
 against the same disabled policy is safe.
 
+`bay wip status` and the matching `wip_schedules` row include
+`account_expires_unix_seconds` from the approved schedule. It stays visible
+if the account is replaced or removed. `null` means no recorded deadline
+(older schedule or no expiry), **not** permanent access. The deadline
+doesn't extend the grant. Each upload still needs the current approved
+binding to cover the full two-minute publication window. Older builds
+cannot read a schedule with this new field. Stop external timers before
+downgrading; use the writing version for cancellation and inspection.
+
 **Disable recurring uploads in several Bays.** Stop their external timers
 first. Select 1–128 distinct full UUIDs from `wip_schedules`, not the
 broker `matches` list. Run from the host, even after removing the account.
