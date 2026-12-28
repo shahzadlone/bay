@@ -6773,6 +6773,109 @@ fn changing_a_budget_invalidates_approval_even_without_expiry() {
 }
 
 #[test]
+fn preset_effects_keep_explicit_overrides_and_reject_invalid_fallbacks() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let policy = ws.join("bay.toml");
+    let lock = read(&ws.join("bay.lock"));
+    let base = read(&policy);
+    let defaults = f.root.join("defaults.toml");
+    fs::write(
+        &defaults,
+        "[checkpoints]\nfrequency='frequent'\n[lifecycle]\nempty_preset='gentrix'\n",
+    )
+    .unwrap();
+    fs::set_permissions(&defaults, fs::Permissions::from_mode(0o600)).unwrap();
+    let frequency = ["config", "explain", "checkpoints.frequency"];
+    let grace = ["config", "explain", "lifecycle.empty_preset"];
+    assert!(f.json(&frequency)["preset_effects"]["without_override"].is_null());
+    let proposed = format!(
+        "{base}\n[checkpoints]\nfrequency='manual'\non_stop=false\nbefore_write=[]\ninterval_minutes=3\n[lifecycle]\nempty_preset='standalone'\n"
+    );
+    fs::write(&policy, &proposed).unwrap();
+    let effects = &f.json(&frequency)["preset_effects"];
+    assert_eq!(effects["active"]["on_stop"], true);
+    assert_eq!(effects["candidate"]["on_open"], false);
+    let inherited = &effects["without_override"];
+    assert_eq!(inherited["on_open"], true);
+    assert_eq!(inherited["on_handoff"], true);
+    assert_eq!(inherited["on_stop"], false);
+    assert_eq!(inherited["before_write"], serde_json::json!([]));
+    assert_eq!(inherited["interval_minutes"], 3);
+    let delay = &f.json(&grace)["preset_effects"];
+    assert_eq!(delay["candidate"]["effective_seconds"], 0);
+    assert_eq!(delay["without_override"]["effective_seconds"], 600);
+    fs::write(&policy, format!("{proposed}empty_grace_seconds=0\n")).unwrap();
+    assert_eq!(
+        f.json(&grace)["preset_effects"]["without_override"]["effective_seconds"],
+        0
+    );
+    fs::write(&policy, format!("{proposed}on_empty='keep'\n")).unwrap();
+    assert_eq!(
+        f.json(&grace)["preset_effects"]["without_override"]["inactive_reason"],
+        "on_empty=keep"
+    );
+    fs::write(
+        &defaults,
+        "[checkpoints]\nfrequency='bad'\n[lifecycle]\nempty_preset='bad'\n",
+    )
+    .unwrap();
+    for args in [frequency, grace] {
+        assert!(f.json(&args)["preset_effects"]["without_override"]["error"].is_string());
+    }
+    fs::write(&defaults, "checkpoints=false\nlifecycle=false\n").unwrap();
+    fs::write(&policy, format!("{base}\n[checkpoints]\nfrequency='manual'\nretain=2\n[lifecycle]\non_empty='stop'\nempty_preset='gentrix'\n")).unwrap();
+    assert!(f.json(&frequency)["preset_effects"]["without_override"]["error"].is_string());
+    assert_eq!(
+        f.json(&grace)["preset_effects"]["without_override"]["effective_seconds"],
+        0
+    );
+    assert_eq!(read(&ws.join("bay.lock")), lock);
+}
+
+#[test]
+fn preset_effects_distinguish_guest_custody_from_immediate_empty_stop() {
+    let f = Fixture::new();
+    let id = f.ok(&[
+        "enroll",
+        "proposed",
+        "--from",
+        ".",
+        "--quiesced",
+        "--network",
+        "off",
+        "--yes",
+    ]);
+    let policy = f.root.join("workspaces").join(id).join("bay.toml");
+    let mut proposed = read(&policy).parse::<toml::Table>().unwrap();
+    for kind in ["microvm", "fullvm"] {
+        proposed.insert(
+            "barrier".into(),
+            toml::Value::Table(toml::Table::from_iter([
+                ("kind".into(), toml::Value::String(kind.into())),
+                ("image".into(), toml::Value::String("a".repeat(64))),
+            ])),
+        );
+        fs::write(
+            &policy,
+            format!(
+                "{}\n[lifecycle]\nempty_preset='standalone'\n",
+                toml::to_string(&proposed).unwrap()
+            ),
+        )
+        .unwrap();
+        let report = f.json(&["config", "explain", "lifecycle.empty_preset"]);
+        assert_eq!(report["migration_required"], true);
+        let effects = &report["preset_effects"];
+        assert_eq!(effects["active"]["effective_seconds"], 0);
+        for field in ["candidate", "without_override"] {
+            assert_eq!(effects[field]["inactive_reason"], "guest_managed");
+            assert!(effects[field]["effective_seconds"].is_null());
+        }
+    }
+}
+
+#[test]
 fn checkpoint_review_resolves_presets_and_replaces_write_triggers() {
     let f = Fixture::new();
     let ws = f.enroll();

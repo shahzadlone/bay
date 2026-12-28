@@ -6,6 +6,13 @@
 
 ## Development checks outside the frozen kit
 
+**W1 · Preset inheritance (Partial).** Linux debug `0d2eeec8f885…`:
+six focused configuration tests passed. Removing just the local frequency
+or empty preset preserved explicit false, empty write lists, the timer,
+zero grace and Keep. Invalid or missing inheritance was distinguished
+from no override. Offline microVM and Full VM proposals reported
+guest-managed shutdown; no image or guest execution was involved.
+
 **W4 · Read-only receipt views (Partial).** Linux debug `f1100e2c8515…`:
 `rust-grace.py` checked **U** across a 90×13 scrolling terminal and
 `history receipts` with `TERM=dumb`. Both identified the active Draft,

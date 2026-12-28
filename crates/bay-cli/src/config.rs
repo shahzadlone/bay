@@ -1154,6 +1154,42 @@ fn explain_section(
     Ok(report)
 }
 
+// Simulate removal in the already resolved candidate, preserving explicit
+// event and delay overrides. Never reload a potentially different profile.
+fn preset_effects(
+    active: &Config,
+    mut candidate: Config,
+    field: &str,
+    inherited: &serde_json::Value,
+) -> serde_json::Value {
+    let frequency = field == "checkpoints.frequency";
+    let view = |config: &Config| {
+        if frequency {
+            config.checkpoints.effective()
+        } else {
+            config.shutdown_summary()
+        }
+    };
+    let current = view(&candidate);
+    let fallback = (!inherited.is_null()).then(|| {
+        let value = &inherited["value"];
+        if let Some(preset) = value.as_str() {
+            if frequency {
+                preset.clone_into(&mut candidate.checkpoints.frequency);
+            } else {
+                candidate.lifecycle.empty_preset = Some(preset.into());
+            }
+            if candidate.validate_fields(true).is_ok() {
+                return view(&candidate);
+            }
+        }
+        serde_json::json!({"error":"inherited preset incompatible with proposed settings"})
+    });
+    serde_json::json!({
+        "active":view(active), "candidate":current, "without_override":fallback
+    })
+}
+
 pub(crate) fn explain_sources(
     root: &Path,
     ws: &Path,
@@ -1198,6 +1234,10 @@ pub(crate) fn explain_sources(
         if source == Some("bay.toml") && !matches!(section, "entry" | "barrier") {
             if let Some(previous) = sources.layers.iter().rev().nth(1) {
                 without_override = previous.clone();
+            } else if let Some(value) = implicit_layer(key) {
+                without_override = serde_json::json!({"source":"built-in","value":value});
+            } else if key == "checkpoints.frequency" {
+                without_override = serde_json::json!({"error":"missing inherited frequency"});
             } else if key == "lifecycle.empty_grace_seconds" {
                 without_override = serde_json::json!({
                     "source":"lifecycle.empty_preset",
@@ -1226,6 +1266,9 @@ pub(crate) fn explain_sources(
         });
         if migration_required {
             report["migration_required"] = true.into();
+        }
+        if matches!(key, "checkpoints.frequency" | "lifecycle.empty_preset") {
+            report["preset_effects"] = preset_effects(active, candidate, key, &without_override);
         }
         if key == "checkpoints.retain" {
             report["lower_retention_next_save"] = serde_json::json!({

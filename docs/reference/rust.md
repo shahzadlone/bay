@@ -1913,6 +1913,16 @@ The host-owned `$BAY_HOME/workspaces/UUID/bay.toml` is the candidate, not the ap
 
 **Approved versus proposed.** `active_sources` records the winning policy sources at enrollment or the last approved refresh. `candidate_sources` reports today’s inputs. For one field, compare `active_source` with `source`. A change of winner can mark settings pending even if the value is unchanged. Changes to a hidden default are not a change of winner. This is a record of effective values and sources, not a copy of every defaults file. `pending` compares the full configuration, not just the displayed sections. Reading it never approves, installs or launches anything.
 
+**What if I remove just the preset?** Run `bay config explain checkpoints.frequency`
+or `bay config explain lifecycle.empty_preset`. Compare `preset_effects.active`,
+`candidate` and `without_override`. For example, inheriting Frequent can
+enable Open and Handoff saves while `on_stop = false` and `before_write = []`
+still suppress those events. An explicit zero-second grace overrides Gentrix;
+`on_empty = "keep"` makes the delay inactive. `guest_managed` means the
+host does not monitor an empty guest terminal. A null fallback means no
+workspace preset to remove. An error means the inherited choice cannot
+be used with the proposal. Nothing is edited or adopted.
+
 An older lock without provenance reports `active_sources: null`. Bay does not guess the original sources or rewrite the lock on discovery. Use individual `config refresh -n` and confirm after review to begin recording them. If an input is malformed or missing, plain `bay config explain` still prints the approved lock. `[origins]` is reserved for the lock; a project file named `bay.toml` is never a policy source. A migration records its forced offline setting as a workspace override. A recovery fork records the new offline preferences, not the source computer’s authority. Older previews can reject new locks; keep registries separate and use the [rollback procedure](#rehearse-an-upgrade-and-rollback).
 
 For one field, run `bay config explain checkpoints.retain`. Compare `active` with `candidate`; `layers` lists explicit values from lowest to highest precedence, discarding replaced sections. If a workspace override hides an earlier value, `without_override` shows that source and value. For a checkpoint trigger without an earlier override, it shows the selected frequency’s behavior. `null` means no individual fallback is shown, not permission to remove a required field. Entry and barrier selections must be reviewed as a unit. Use `bay config refresh -n` after editing to see the full adoption impact.
