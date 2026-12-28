@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**D2/D4 · Interrupted entry review (Partial).** Debug `af132f4c2b54…`.
+Under an exclusive history lock, Plan withheld command eligibility and
+conversation metadata. Next open suppressed the journal action. After
+release the original selection was visible. A committed index awaiting
+collection stayed untouched and did not authorize a resume prediction.
+Dashboard and focused Draft tests, mixed-history and entry PTYs, Clippy
+and code-shape checks passed. This checks the index, not object integrity.
+
 **D3/D4 · Optional model access (Partial).** Debug `07648704a183…`.
 Plan and Status distinguished no grant, eligible metadata and a withheld
 grant after settings adoption. An eligible optional model never satisfied

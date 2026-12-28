@@ -1418,6 +1418,21 @@ def mixed_history(bay, base, env, run):
             assert os.fsencode(base) not in frame and b'/workspaces/' not in frame
         finally:
             os.close(lock)
+        # The previous refusal refreshed the library while the workspace
+        # was busy. Observe its stopped phase before testing the index lock.
+        panel.step(b'R', b'ID: ' + ident, b'stopped', QUIT)
+        lock = os.open(project.parent / 'history', os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            preview = json.loads(run('plan', ident, '--conversation'))
+            assert preview['decision'] == 'inspect_history_before_open', preview
+            assert preview['conversation'] == {'state': 'not_checked'}
+            frame = panel.step(b'p', b'History busy or unavailable', b'Entry prediction withheld', BACK)
+            assert b'J journal' not in frame and sid.encode() not in frame
+            panel.step(ESC, QUIT)
+        finally:
+            os.close(lock)
+        assert json.loads(run('plan', ident, '--conversation'))['conversation']['will_resume'] == sid
     finally:
         panel.abort()
     saved = run('checkpoint', '--id', ident, '--label', 'covered')

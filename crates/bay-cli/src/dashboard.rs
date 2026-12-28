@@ -299,6 +299,9 @@ pub(crate) fn describe(
     if let Some(message) = directory_guidance(entry.directory) {
         println!("{message}");
     }
+    if let Some(message) = entry.history_warning() {
+        println!("{message}");
+    }
     if conversation {
         match &entry.journal {
             Some(journal) => println!("Conversation: {}", journal.label()),
@@ -413,6 +416,19 @@ struct ColdEntry {
     directory: &'static str,
     command: Option<actions::CommandReceipt>,
     journal: Option<actions::JournalPreview>,
+    index: Option<bay_history::Result<bay_history::IndexSummary>>,
+}
+
+impl ColdEntry {
+    fn history_warning(&self) -> Option<&'static str> {
+        match self.index.as_ref()? {
+            Ok(index) if index.interrupted => Some(
+                "Checkpoint cleanup pending. Check history before relying on entry predictions.",
+            ),
+            Err(_) => Some("History busy or unavailable. Retry after the current operation."),
+            _ => None,
+        }
+    }
 }
 
 fn cold_entry(
@@ -426,6 +442,7 @@ fn cold_entry(
         directory: "not_checked",
         command: None,
         journal: None,
+        index: None,
     };
     if phase != "stopped" || cfg.barrier.private_kernel() || cfg.entry.kind == "none" {
         return Ok(preview);
@@ -442,6 +459,13 @@ fn cold_entry(
     } else {
         "unavailable"
     };
+    if cfg.entry.kind == "exec" || (conversation && matches!(cfg.entry.kind.as_str(), "omp" | "pi"))
+    {
+        preview.index = Some(bay_history::index_summary(ws));
+        if preview.history_warning().is_some() {
+            return Ok(preview);
+        }
+    }
     if cfg.entry.kind == "exec" {
         preview.command = Some(actions::CommandReceipt::inspect(ws, &cfg.entry)?);
     } else if conversation && matches!(cfg.entry.kind.as_str(), "omp" | "pi") {
@@ -481,6 +505,7 @@ fn decision(
         "running" | "detached" => "attach_or_start_entry",
         "stopped" | "VM custody" if operator.blocks_cold_open() => "inspect_operator_before_open",
         "VM custody" => "verify_guest_before_reentry",
+        "stopped" if entry.history_warning().is_some() => "inspect_history_before_open",
         "stopped" if directory_guidance(entry.directory).is_some() => {
             "inspect_directory_before_open"
         }

@@ -89,8 +89,8 @@ fn occupancy(ws: &Path, cfg: &crate::config::Config, phase: &str) -> String {
     summary
 }
 
-fn history(ws: &Path) -> String {
-    let Ok(index) = bay_history::index_summary(ws) else {
+fn history(index: bay_history::Result<bay_history::IndexSummary>) -> String {
+    let Ok(index) = index else {
         return "History busy or unavailable · retry after the current operation".into();
     };
     let warning = if index.interrupted {
@@ -197,7 +197,7 @@ fn plan(root: &Path, row: &Value, route_help: &str) -> Result<(String, Option<St
     let guidance;
     let (routes, agent) = super::access::preview(&ws, &cfg, &phase);
     let operator = crate::operator::Readiness::inspect(root, &cfg);
-    let entry = super::cold_entry(root, &ws, &cfg, &phase, true)?;
+    let mut entry = super::cold_entry(root, &ws, &cfg, &phase, true)?;
     let next: &str = if let Some(code) = super::guest_recovery(&ws, &cfg, &phase) {
         guidance = super::guest_guidance(&cfg, code);
         &guidance
@@ -210,6 +210,9 @@ fn plan(root: &Path, row: &Value, route_help: &str) -> Result<(String, Option<St
             &operator,
             &entry,
         ) {
+            "inspect_history_before_open" => {
+                "Check history before opening. Entry prediction withheld."
+            }
             "inspect_command_before_open" => "Review bay entry status before repeating any work.",
             "inspect_conversation_before_open" => {
                 "Review the selected conversation before opening."
@@ -256,7 +259,12 @@ fn plan(root: &Path, row: &Value, route_help: &str) -> Result<(String, Option<St
         next.push_str(text(row, "id"));
     }
     let terminal = occupancy(&ws, &cfg, &phase);
-    let history = history(&ws);
+    let history = history(
+        entry
+            .index
+            .take()
+            .unwrap_or_else(|| bay_history::index_summary(&ws)),
+    );
     let (conversation, journal) = conversation(&ws, &cfg, &phase, &entry)?;
     current(root, row)?;
     let policy = &cfg.lifecycle;

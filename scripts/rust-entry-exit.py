@@ -1,6 +1,7 @@
 #!/usr/bin/env -S python3 -I
 """Check successful entry-to-shell transitions and failure boundaries in disposable Drafts."""
 import argparse
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -346,6 +347,14 @@ def exercise(bay, base, runsc):
         ident = run('enroll', 'recurring', '--empty', '--network', 'off', '--yes')
         ws = state / 'workspaces' / ident
         count = ws / 'project/count'
+        lock = os.open(ws / 'history', os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            busy = json.loads(run('plan', ident))
+            assert 'entry_command' not in busy and busy['decision'] == 'inspect_history_before_open'
+            assert not list(ws.glob('entry-exec-*'))
+        finally:
+            os.close(lock)
         fresh = json.loads(run('plan', ident))
         assert fresh['entry_when'] == 'cold-open'
         assert fresh['entry_command'] == dict(receipt=dict(state='unclaimed'), eligible=True)

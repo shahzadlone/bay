@@ -745,6 +745,11 @@ Bay could not establish stopped access, for example while running or
 during an interrupted Restore. Neither means a new conversation.
 Guest-managed and non-agent entries reject this option.
 
+If the history index is busy, unreadable or awaiting collection,
+`inspect_history_before_open` withholds the conversation or one-shot
+prediction. Retry inspection after any writer finishes. A pending cleanup
+is not evidence that a save was lost. Preview does not repair it.
+
 **Check before saving.** On a stopped, host-managed OMP or Pi Bay, run `bay entry verify --id demo` to validate the conversation the next cold launch would select. Unlike `entry status`, this reads the conversation records and checks their parent links and supported attachments under your approved checkpoint preferences. It reports the conversation ID, format versions, counts and lengths, not message text. No conversation selected, capture disabled, malformed records or a package over 16 MiB? Verification refuses; the original stays in place.
 
 `"saved": false` is deliberate. This does not scan the project, test an encryption key, save a checkpoint or promise the harness will resume. To check an **existing encrypted save**, use `bay checkpoint verify POINT --include-session` instead.

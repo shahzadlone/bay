@@ -1360,6 +1360,33 @@ fn native_resume_previews_leave_pending_pi_switch_for_cold_launch() {
     prepare();
     let selection = ws.join("entry-pi.json");
     let before = fs::read(&selection).unwrap();
+    let index = ws.join("history/index");
+    let committed = fs::read(&index).unwrap();
+    let mut state: serde_json::Value = serde_json::from_slice(&committed[65..]).unwrap();
+    state["collect"] = true.into();
+    let interrupted = serde_json::to_vec(&state).unwrap();
+    use sha2::{Digest, Sha256};
+    fs::remove_file(&index).unwrap();
+    fs::write(
+        &index,
+        [
+            format!("{:x}\n", Sha256::digest(&interrupted)).into_bytes(),
+            interrupted,
+        ]
+        .concat(),
+    )
+    .unwrap();
+    fs::set_permissions(&index, fs::Permissions::from_mode(0o600)).unwrap();
+    assert!(bay_history::index_summary(&ws).unwrap().interrupted);
+    let blocked = f.json(&["plan", "--conversation"]);
+    assert_eq!(blocked["decision"], "inspect_history_before_open");
+    assert_eq!(blocked["conversation"]["state"], "not_checked");
+    assert!(
+        f.ok(&["status", "--conversation"])
+            .contains("Checkpoint cleanup pending")
+    );
+    assert!(bay_history::index_summary(&ws).unwrap().interrupted);
+    fs::write(&index, committed).unwrap();
     let next = "00000000-0000-4000-8000-000000000002";
     let switched = journal.with_file_name(format!("2026-01-02T00-00-00-000Z_{next}.jsonl"));
     fs::write(&switched, bytes.replace(last, next)).unwrap();
