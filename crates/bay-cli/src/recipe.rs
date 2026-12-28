@@ -228,7 +228,41 @@ fn advance_revision(ws: &Path, prior: &Installation) -> Result<()> {
     )
 }
 
-pub(crate) fn run(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
+enum Report {
+    Inventory(Recipe),
+    Preview(serde_json::Value),
+    Installed(Recipe),
+    Bundle(serde_json::Value),
+}
+
+pub(crate) fn run(
+    ws: &Path,
+    cfg: &Config,
+    args: &[String],
+    guard: crate::runtime::Locks,
+) -> Result<()> {
+    let report = prepare(ws, cfg, args)?;
+    drop(guard);
+    match report {
+        Report::Inventory(recipe) => {
+            use std::io::Write;
+            let mut stdout = io::stdout().lock();
+            stdout.write_all(toml::to_string_pretty(&recipe)?.as_bytes())?;
+            Ok(stdout.flush()?)
+        }
+        Report::Preview(value) => actions::output(&value),
+        Report::Installed(recipe) => actions::output(&recipe).map_err(|_| crate::Error::Refused(format!(
+            "Tool change committed but output failed. Check bay recipe --id {}; do not repeat confirmation.",
+            cfg.id
+        ))),
+        Report::Bundle(review) => actions::committed(
+            &review,
+            "Tool bundle published but output failed. Use bay tool verify --bundle with the reviewed manifest pin; do not repeat confirmation.",
+        ),
+    }
+}
+
+fn prepare(ws: &Path, cfg: &Config, args: &[String]) -> Result<Report> {
     let opt = Options::try_parse_from(args)?;
     let old = current(ws, cfg)?;
     if let Some(out) = opt.bundle {
@@ -261,8 +295,7 @@ pub(crate) fn run(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
                 !opt.dry_run && opt.confirm.is_none(),
                 "select --install, --add, --replace, --remove or --bundle"
             );
-            print!("{}", toml::to_string_pretty(&old)?);
-            return Ok(());
+            return Ok(Report::Inventory(old));
         }
     };
     require!(
@@ -348,9 +381,9 @@ pub(crate) fn run(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
         } else {
             "Replace staged binaries. Check custom commands for dependencies. Startup and network settings stay unchanged. Review service grants again before use; every process can use an approved route."
         };
-        return actions::output(
-            &serde_json::json!({"plan_id":plan,"installed":old,"proposed":next,"remove":opt.remove,"replace":opt.replace,"add":opt.add,"from_store":opt.from_store,"manifest_sha256":opt.manifest_sha256,"effect":effect,"action":operation,"settings_sha256":signer_sha256}),
-        );
+        return Ok(Report::Preview(
+            serde_json::json!({"plan_id":plan,"installed":old,"proposed":next,"remove":opt.remove,"replace":opt.replace,"add":opt.add,"from_store":opt.from_store,"manifest_sha256":opt.manifest_sha256,"effect":effect,"action":operation,"settings_sha256":signer_sha256}),
+        ));
     };
     require!(approval == plan, "recipe review expired");
     require!(
@@ -372,20 +405,13 @@ pub(crate) fn run(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
             ))
         })
     };
-    let report = || {
-        actions::output(&next).map_err(|_| crate::Error::Refused(format!(
-        "Tool change committed but output failed. Check bay recipe --id {}; do not repeat confirmation.",
-        cfg.id
-    )))
-    };
-    let policy = bay_broker::require_ungranted(ws).map_err(withdrawal)?;
+    let _policy = bay_broker::require_ungranted(ws).map_err(withdrawal)?;
     if let Some(name) = removal {
         let target = ws.join("tools");
         advance_revision(ws, &prior)?;
         fs::remove_file(target.join(name))?;
         sync_change(&target)?;
-        drop(policy);
-        return report();
+        return Ok(Report::Installed(next));
     }
     let stage = tempfile::Builder::new()
         .prefix(".tools-")
@@ -433,8 +459,7 @@ pub(crate) fn run(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
         renameat_with(CWD, stage.path(), CWD, target, flags)?;
     }
     sync_change(ws)?;
-    drop(policy);
-    report()
+    Ok(Report::Installed(next))
 }
 
 fn read_recipe(path: &Path, expected: Option<&str>) -> Result<Recipe> {
@@ -545,7 +570,7 @@ fn bundle(
     recipe: &Recipe,
     out: &Path,
     approval: Option<&str>,
-) -> Result<()> {
+) -> Result<Report> {
     use std::{io::Write, os::fd::AsRawFd};
 
     require!(
@@ -578,9 +603,9 @@ fn bundle(
         (&review, installation(ws)?, meta.dev(), meta.ino()),
     )?;
     let Some(id) = approval else {
-        drop(_profiles);
-        drop(registry);
-        return actions::output(&serde_json::json!({"plan_id":plan,"review":review}));
+        return Ok(Report::Preview(
+            serde_json::json!({"plan_id":plan,"review":review}),
+        ));
     };
     require!(id == plan, "bundle review expired");
     let dir = format!("/proc/self/fd/{}", parent.as_raw_fd());
@@ -654,10 +679,5 @@ fn bundle(
     verify().map_err(|_| crate::Error::Refused(format!(
         "Tool bundle published but final verification failed. Preserve both copies. Check the destination and bay tool verify --bundle with --sha256 {expected}; do not repeat confirmation."
     )))?;
-    drop(_profiles);
-    drop(registry);
-    actions::committed(
-        &review,
-        "Tool bundle published but output failed. Use bay tool verify --bundle with the reviewed manifest pin; do not repeat confirmation.",
-    )
+    Ok(Report::Bundle(review))
 }

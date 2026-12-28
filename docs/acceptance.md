@@ -6,6 +6,13 @@
 
 ## Development checks outside the frozen kit
 
+**W2 · Tool replies under backpressure (Partial).** Linux debug
+`b044066ff589…`: eleven tool lifecycle tests. A full pipe stalled
+inventory and both phases of add, bundle, remove and store installation.
+Another inventory completed in each case. A confined batch ran before
+the add receipt drained. `/dev/full` failed without an inventory panic.
+No concurrent mutation was requested.
+
 **R3 · Named entries across barriers (Partial).** Linux debug
 `2510004ee58b…`: ten focused Rust tests, including settings comparisons
 for all provider pairs. `rust-restricted.py` preserved one approved

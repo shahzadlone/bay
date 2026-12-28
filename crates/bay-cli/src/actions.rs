@@ -2463,7 +2463,7 @@ pub(crate) fn stopped_at(
             return output(&report);
         }
         "task" => return crate::task::run(root, &cfg, args),
-        "recipe" => return crate::recipe::run(ws, &cfg, args),
+        "recipe" => return crate::recipe::run(ws, &cfg, args, _guard),
         "kit" => return crate::kit::export(root, ws, &cfg, rest),
         "remap" => return crate::portable::remap(root, ws, &cfg, rest),
         "exchange" => return crate::migration::exchange(ws, &cfg, rest),
