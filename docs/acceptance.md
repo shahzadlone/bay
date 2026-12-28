@@ -6,6 +6,13 @@
 
 ## Development checks outside the frozen kit
 
+**W3 · Named route inventory (Partial).** Linux debug `9745d70e0172…`.
+`cargo test -p bay-cli --test draft -- reviewed_route_withdrawal account_grants policy_audit route_review`
+passed five cases, plus Clippy and Dylint. A malformed policy gave a partial
+report with the other registration intact. Removing a binding did not hide
+its saved routes. Withdrawal cleared the exact selection but preserved a
+case-distinct sibling. Local saved approvals only, not active leases.
+
 **W3 · Reviewed named route withdrawal (Partial).** Linux debug `d8ea642557ea…`.
 `cargo test -p bay-cli --test draft -- reviewed_route_withdrawal account_grants`
 passed with disposable registrations. Reordered UUIDs worked; missing,

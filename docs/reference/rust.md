@@ -3131,6 +3131,14 @@ Stop the affected run and check the provider for earlier requests.
 This applies to a saved grant with a drain warning too: the new policy
 is already on disk, but earlier requests may have been delivered.
 
+**Where is a route saved?** `bay policy inventory --route chat` checks
+each registered Bay for that exact, case-sensitive name. It lists workspace
+UUIDs, operations and deadlines, including expired or withheld grants.
+It does not open credentials, check account bindings, scan WIP schedules
+or prove the route is usable. A partial report lists `unavailable` UUIDs
+and exits nonzero. Repeat after withdrawal; a missing match in a partial
+report is not proof that the route is gone.
+
 **Withdraw just one named route.** Use `--route` instead of `--account`
 to remove the exact case-sensitive route name, whether direct or backed
 by an account. Inspect `bay policy list --id UUID` separately in each Bay:

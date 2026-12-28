@@ -647,8 +647,17 @@ pub(crate) fn withdraw_grants(root: &Path, owner: &str, args: &[String]) -> Resu
     Ok(())
 }
 
-pub(crate) fn account_inventory(root: &Path, alias: &str) -> Result<()> {
-    let filter = bay_broker::GrantFilter::account(alias)?;
+#[derive(Clone, Copy)]
+pub(crate) enum InventoryTarget<'a> {
+    Account(&'a str),
+    Route(&'a str),
+}
+
+pub(crate) fn grant_inventory(root: &Path, target: InventoryTarget<'_>) -> Result<()> {
+    let filter = match target {
+        InventoryTarget::Account(alias) => bay_broker::GrantFilter::account(alias)?,
+        InventoryTarget::Route(name) => bay_broker::GrantFilter::route(name)?,
+    };
     let paths = store::workspaces(root)?;
     let mut matches = Vec::new();
     let mut unavailable = Vec::new();
@@ -656,13 +665,15 @@ pub(crate) fn account_inventory(root: &Path, alias: &str) -> Result<()> {
     let mut wip_unavailable = Vec::new();
     for ws in &paths {
         let id = ws.file_name().unwrap().to_str().unwrap();
-        // A damaged broker policy must not hide a separate host authorization.
-        let workspace =
-            Uuid::parse_str(id).map_err(|_| Error::Refused("invalid workspace ID".into()))?;
-        match crate::wip::account_schedule(root, workspace, alias) {
-            Ok(Some(schedule)) => wip_schedules.push(schedule),
-            Ok(None) => (),
-            Err(_) => wip_unavailable.push(id),
+        if let InventoryTarget::Account(alias) = target {
+            // A damaged broker policy must not hide a separate host authorization.
+            let workspace =
+                Uuid::parse_str(id).map_err(|_| Error::Refused("invalid workspace ID".into()))?;
+            match crate::wip::account_schedule(root, workspace, alias) {
+                Ok(Some(schedule)) => wip_schedules.push(schedule),
+                Ok(None) => (),
+                Err(_) => wip_unavailable.push(id),
+            }
         }
         let result = config::load(root, ws).and_then(|_| Ok(filter.inventory(ws)?));
         match result {
@@ -677,6 +688,16 @@ pub(crate) fn account_inventory(root: &Path, alias: &str) -> Result<()> {
         store::workspaces(root)? == paths,
         "workspace inventory changed; retry"
     );
+    if let InventoryTarget::Route(_) = target {
+        crate::actions::output(&serde_json::json!({
+            "examined":paths.len(), "matches":matches, "unavailable":unavailable,
+        }))?;
+        require!(
+            unavailable.is_empty(),
+            "route inventory incomplete; check unavailable workspaces"
+        );
+        return Ok(());
+    }
     crate::actions::output(&serde_json::json!({
         "examined":paths.len(), "matches":matches, "unavailable":unavailable,
         "wip_schedules":wip_schedules,"wip_unavailable":wip_unavailable,

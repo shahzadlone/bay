@@ -3449,6 +3449,26 @@ fn reviewed_route_withdrawal_does_not_follow_replacements_or_widen_selection() {
     let preview = [&batch[..], &["-n"]].concat();
     grant(id, "chat", "demo");
     grant(id, "Chat", "demo");
+    let inventory = ["policy", "inventory", "--route", "chat"];
+    f.bad(&["policy", "inventory", "--route", "../chat"]);
+    f.bad(&[
+        "policy",
+        "inventory",
+        "--route",
+        "chat",
+        "--account",
+        "chat",
+    ]);
+    let one = f.json(&inventory);
+    assert_eq!(one["examined"], 2);
+    assert_eq!(one["matches"].as_array().unwrap().len(), 1);
+    assert_eq!(one["matches"][0]["id"], id);
+    let saved = &one["matches"][0]["saved"];
+    assert_eq!(saved.as_array().unwrap().len(), 1);
+    assert_eq!(saved[0]["operation"], "model.chat");
+    assert!(saved[0]["expires"].is_u64());
+    assert!(one.get("wip_schedules").is_none());
+    assert!(!one.to_string().contains("example.org"));
     f.bad(&preview);
     f.bad(&["policy", "withdraw", "--route", "../chat", id, "-n"]);
     f.bad(&[
@@ -3461,6 +3481,16 @@ fn reviewed_route_withdrawal_does_not_follow_replacements_or_widen_selection() {
         "-n",
     ]);
     grant(&other, "chat", "demo");
+    assert_eq!(f.json(&inventory)["matches"].as_array().unwrap().len(), 2);
+    let policy = ws.join("broker.json");
+    let bytes = fs::read(&policy).unwrap();
+    fs::write(&policy, b"{").unwrap();
+    let partial = f.run(&inventory);
+    assert!(!partial.status.success());
+    let report: Value = serde_json::from_slice(&partial.stdout).unwrap();
+    assert_eq!(report["unavailable"], serde_json::json!([id]));
+    assert_eq!(report["matches"][0]["id"], other);
+    fs::write(&policy, bytes).unwrap();
     let review = f.json(&preview);
     assert_eq!(review["route"], "chat");
     assert!(review["account"].is_null());
@@ -3498,6 +3528,7 @@ fn reviewed_route_withdrawal_does_not_follow_replacements_or_widen_selection() {
     let kept = f.json(&["policy", "list", "--id", id]);
     assert_eq!(kept.as_array().unwrap().len(), 1);
     assert_eq!(kept[0]["name"], "Chat");
+    assert_eq!(f.json(&inventory)["matches"], serde_json::json!([]));
     f.bad(&apply);
 }
 
@@ -3793,6 +3824,11 @@ fn account_grants_bind_each_workspace_to_one_private_operation_and_revision() {
     let token = ["--confirm", plan["plan_id"].as_str().unwrap()];
     let named = ["policy", "withdraw", "--route", "work", id];
     let same_name = f.json(&[&named[..], &["-n"]].concat());
+    let routes = f.json(&["policy", "inventory", "--route", "chat"]);
+    assert_eq!(routes["matches"].as_array().unwrap().len(), 2);
+    for private in ["host-only", "work", "example.org", "fixture-secret"] {
+        assert!(!routes.to_string().contains(private));
+    }
     // Both selectors pick the very same grant, even with its slot removed.
     let chat = ["policy", "withdraw", "--route", "chat", &other];
     let by_route = f.json(&[&chat[..], &["-n"]].concat());
