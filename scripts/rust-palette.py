@@ -696,7 +696,7 @@ def marked_exchange(bay, base, env, run):
             guide.step(b'\x14\x1b[B\x14', b'2 marked')
             guide.step(ENTER, b'File 1 of 2', b'p Keep destination')
             guide.step(b'p', b'File 2 of 2', b's Use source')
-            guide.step(b's', b'Enter show command (no write)')
+            guide.step(b's', b'1 write / Stage: 9 B / Undo: 6 B', b'Enter show command (no write)')
             guide.step(ENTER, b'--confirm ', ident)
             assert guide.process.wait(3) == 0 and snapshot() == before and not receipts()
         finally:
@@ -733,7 +733,7 @@ def marked_exchange(bay, base, env, run):
             decide()
             ui.step(b's', b'Destination: ' + destination, b'4 marked files', b'DELETE destination: remove',
                     b'Keep destination (no write): keep', b'Use source over independent edit: take',
-                    key.upper() + b' confirm ')
+                    b'3 writes / Stage: 21 B / Undo: 23 B', key.upper() + b' confirm ')
             (target / 'keep').write_text('later\n')
             ui.step(key.upper(), b'stale', QUIT)
             (target / 'keep').write_bytes(before['keep'])
@@ -745,7 +745,7 @@ def marked_exchange(bay, base, env, run):
             log = receipts()
             assert len(log) == 1 and log[0]['writes'] == 3
             ui.step(b'e', b'Exchange receipts', b'3 planned writes')
-            ui.step(b'u', b'U confirm')
+            ui.step(b'u', b'3 writes / Stage: 23 B / Undo: 21 B', b'U confirm')
             ui.step(b'U', b'Undo committed')
             assert snapshot() == before and len(receipts()) == 2
         finally:
@@ -757,7 +757,9 @@ def marked_exchange(bay, base, env, run):
     for name in ('one', 'two'):
         (project / name).write_text('saved')
     saved = run('checkpoint', '--id', ident)
-    (project / 'two').write_text('newer')
+    (project / 'two').write_text('longer unsaved edit')
+    preview = json.loads(run('apply', '--id', ident, '--from', saved, '--path', 'one', '--path', 'two', '-n', '--json'))
+    assert (preview['writes'], preview['stage_bytes'], preview['undo_bytes']) == (2, 10, 0)
     ui = Console(bay, base, env, '--id', ident, size=(140, 40))
     try:
         ui.step(None, QUIT)
@@ -766,9 +768,9 @@ def marked_exchange(bay, base, env, run):
         ui.step(b'\x14\x1b[B\x14', b'2 marked')
         ui.step(ENTER, b'Checkpoint ' + saved, b'File 1 of 2')
         ui.step(ENTER, b'File 2 of 2')
-        ui.step(ENTER, b'2 marked files', b'A confirm Apply')
+        ui.step(ENTER, b'2 marked files', b'2 writes / Stage: 10 B / Undo: 0 B', b'A confirm Apply')
         ui.step(b'A', b'Receipt:')
-        assert (project / 'two').read_text() == 'newer'
+        assert (project / 'two').read_text() == 'longer unsaved edit'
         assert all((host / name).read_text() == 'saved' for name in ('one', 'two'))
         ui.step(ESC, QUIT)
         for name in ('one', 'two'):
@@ -971,7 +973,8 @@ def narrow_exchange(bay, base, env, run):
             ui.step(b'\t', b'> ' + proposed)
             edited = proposed + b'.review'
             ui.step(b'.review\t', b'> ' + edited)
-            ui.step(ENTER, b'Add incoming file to ' + destination + b': ' + edited, confirm)
+            ui.step(ENTER, b'Add incoming file to ' + destination + b': ' + edited,
+                    b'1 write / Stage: 8 B / Undo: 0 B', confirm)
             assert not (target / edited.decode()).exists()
             ui.step(key.upper(), message)
             assert not (target / proposed.decode()).exists()

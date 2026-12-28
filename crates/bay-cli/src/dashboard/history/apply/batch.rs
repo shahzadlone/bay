@@ -106,6 +106,7 @@ pub(super) fn review(
     if let Some(impact) = approval.checkpoints {
         summary.extend(impact.notices());
     }
+    summary.push(approval.cost.to_string());
     summary.push(format!("Review: {}", approval.id));
     Ok(matches!(
         approve(&summary, Stage::Summary, absorb, preview_only, None)?,

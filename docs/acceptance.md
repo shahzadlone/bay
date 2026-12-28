@@ -6,6 +6,16 @@
 
 ## Development checks outside the frozen kit
 
+**D5 · Review totals (Partial).** Linux debug `7f1cd58176a7`.
+`rust-palette.py` checked a four-file review in both directions: one
+skipped, one deleted and two replaced. The actual three writes showed
+21 bytes staged and 23 for reversal; Undo showed 23 and 21. An edited
+Keep both sibling needed no preimage. Saved Apply showed ten bytes
+despite a longer current Draft, matching the flat CLI JSON fields.
+`rust-workspaces.py --exchange-only`, transfer, interrupted recovery
+and filtered Draft tests, Clippy and Dylint passed. Logical payloads
+exclude filesystem allocation, journals and any checkpoint costs.
+
 **D5 · Existing entry spelling (Partial).** Linux `7.3.8-1-cachyos`,
 debug `c7c50d06e5c2`. In a private mount namespace with the caller's
 mapped UID and a fresh tmpfs, run:

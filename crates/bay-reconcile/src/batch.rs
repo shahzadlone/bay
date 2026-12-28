@@ -26,6 +26,7 @@ pub enum BatchChoice {
 }
 
 pub struct BatchApproval {
+    pub cost: crate::TransferCost,
     pub id: String,
     pub checkpoints: Option<CheckpointImpact>,
 }
@@ -150,6 +151,7 @@ impl BatchReview {
             policy.checkpoints(expected.request.direction.command(), false)?;
         expected.issued = cli::now()?;
         Ok(Some(BatchApproval {
+            cost: expected.cost(),
             id: store.remember(&expected)?,
             checkpoints: expected.request.checkpoints,
         }))

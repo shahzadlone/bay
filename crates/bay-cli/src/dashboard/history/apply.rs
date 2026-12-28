@@ -491,6 +491,7 @@ fn transfer(
             .plan_id
             .as_ref()
             .ok_or_else(|| Error::Refused("No executable change".into()))?;
+        lines.push(plan.cost().to_string());
         lines.push(format!("Review: {id}"));
         if !matches!(decide(&lines, &plan)?, Decision::Confirm) {
             return Ok(" Cancelled".into());

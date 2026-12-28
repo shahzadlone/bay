@@ -4,6 +4,7 @@ use crate::{Error, Result, Store};
 use std::path::Path;
 
 pub struct UndoReview {
+    pub cost: crate::TransferCost,
     pub id: String,
     pub direction: &'static str,
     pub recovery: bool,
@@ -67,6 +68,7 @@ pub fn review_undo(
         })
         .collect();
     Ok(UndoReview {
+        cost: plan.cost(),
         id: store.remember(&plan)?,
         checkpoints: plan.request.checkpoints,
         direction: direction.command(),

@@ -427,6 +427,27 @@ pub enum Resolution {
     Merge(PathBuf),
 }
 
+/// Logical file payloads, not filesystem allocation or free-space estimates.
+#[derive(Default, serde::Serialize)]
+pub struct TransferCost {
+    pub writes: usize,
+    pub undo_bytes: u64,
+    pub stage_bytes: u64,
+}
+
+impl std::fmt::Display for TransferCost {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{} write{} / Stage: {} B / Undo: {} B",
+            self.writes,
+            if self.writes == 1 { "" } else { "s" },
+            self.stage_bytes,
+            self.undo_bytes
+        )
+    }
+}
+
 /// One exact file. Confirmation reuses the ordinary Apply or Absorb plan.
 pub struct FileReview {
     plan: review::Plan,
@@ -444,6 +465,10 @@ pub struct FileReview {
 }
 
 impl FileReview {
+    pub fn cost(&self) -> TransferCost {
+        self.plan.cost()
+    }
+
     pub fn checkpoints(&self) -> Option<&CheckpointImpact> {
         self.plan.request.checkpoints.as_ref()
     }

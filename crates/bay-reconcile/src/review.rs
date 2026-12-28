@@ -155,6 +155,16 @@ pub(crate) fn operation(source: &Option<Image>, before: &Option<Image>) -> Actio
 }
 
 impl Plan {
+    pub(crate) fn cost(&self) -> crate::TransferCost {
+        let mut cost = crate::TransferCost::default();
+        for row in self.entries.iter().filter(|entry| entry.writes()) {
+            cost.writes += 1;
+            cost.undo_bytes += row.before.as_ref().map_or(0, |i| i.bytes);
+            cost.stage_bytes += row.source.as_ref().map_or(0, |i| i.bytes);
+        }
+        cost
+    }
+
     pub fn build(
         pair: &Pair,
         state: &State,

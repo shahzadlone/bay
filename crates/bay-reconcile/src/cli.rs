@@ -138,9 +138,8 @@ struct Preview<'a> {
     selected_draft: Option<crate::SelectedDraft<'a>>,
     plan_id: Option<&'a str>,
     confirm_with: &'a str,
-    writes: usize,
-    undo_bytes: u64,
-    stage_bytes: u64,
+    #[serde(flatten)]
+    cost: crate::TransferCost,
     warning: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     diff: Option<Diffs<'a>>,
@@ -266,10 +265,10 @@ impl Preview<'_> {
             writeln!(
                 out,
                 "{} write{} · {} bytes staged · {} bytes for undo",
-                self.writes,
-                if self.writes == 1 { "" } else { "s" },
-                self.stage_bytes,
-                self.undo_bytes
+                self.cost.writes,
+                if self.cost.writes == 1 { "" } else { "s" },
+                self.cost.stage_bytes,
+                self.cost.undo_bytes
             )?;
             write!(
                 out,
@@ -525,30 +524,23 @@ pub(crate) fn run<G>(
         } else {
             None
         };
-        let mut preview = Preview {
+        let preview = Preview {
             selected_draft: policy.and_then(|policy| policy.selected_draft()),
             plan_id: id.as_deref(),
             confirm_with: confirmation(&plan),
-            writes: 0,
-            undo_bytes: 0,
-            stage_bytes: 0,
+            cost: plan.cost(),
             warning: CONSENT,
             diff: show_diff
                 .then(|| Diffs::new(&pair, &store, &plan))
                 .transpose()?,
             plan: &plan,
         };
-        for row in plan.entries.iter().filter(|e| e.writes()) {
-            preview.writes += 1;
-            preview.undo_bytes += row.before.as_ref().map_or(0, |i| i.bytes);
-            preview.stage_bytes += row.source.as_ref().map_or(0, |i| i.bytes);
-        }
         drop(pair);
         drop(store);
         drop(state);
         drop(guard.take());
         preview.print(json)?;
-        let writes = preview.writes;
+        let writes = preview.cost.writes;
         let verb = confirmation(&plan);
         let Some(id) = id else {
             return Ok(Step::Reviewed);

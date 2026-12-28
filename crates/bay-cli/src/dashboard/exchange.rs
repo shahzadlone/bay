@@ -195,6 +195,8 @@ fn approve(
         body.push_str(change);
         body.push('\n');
     }
+    body.push_str(&plan.cost.to_string());
+    body.push('\n');
     body.push_str("Review: ");
     body.push_str(&plan.id);
     let lines = wrap(body.lines(), width)?;

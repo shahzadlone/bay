@@ -1343,6 +1343,13 @@ In `bay -i`, select a stopped Draft with approved host exchange. Press **a** to 
 
 **Finding a file:** press **Ctrl-F** and type a case-sensitive substring. Only matching suggestions are selectable; an empty result does not turn your query into a file path. Press **Ctrl-F** again to clear the filter and return to exact entry. Use **Home/End**, **Page Up/Down** or the wheel to navigate. **Left/Right** steps through the escaped name when two long paths end the same way. Hover previews without changing the `>` selection; the first Enter while hovering another row returns to the selection. Click to select, then **Enter** for the full review.
 
+**Read the totals before confirming.** `3 writes / Stage: 21 B / Undo: 23 B`
+means three destination files will change. Bay stages 21 bytes of incoming
+content and protects 23 bytes of existing content for reversal. Deletions
+need no staged file; a new sibling has no prior bytes. Skipped files count
+toward neither total. Undo shows the costs of the reverse operation.
+These are logical bytes, not allocated disk space or checkpoint overhead.
+
 **Several files, one receipt.** Mark paths with **Ctrl-T** or right-click. `+` marks stay selected across filters. **Enter** reviews only the marked files, including marks hidden by a filter, in path order. For two or more files:
 
 1. Review each file. **Enter** includes an ordinary add or replacement. For independent edits choose **s** to use the source or **p** to preserve the destination. Only uppercase **D** selects a deletion. Use a single-file review for Keep both or a staged merge.
