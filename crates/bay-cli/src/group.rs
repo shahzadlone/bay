@@ -103,7 +103,13 @@ enum Command {
         confirm: Option<String>,
     },
     Show(Target),
-    Writers(Target),
+    Writers {
+        #[command(flatten)]
+        target: Target,
+        /// Count distinct writers reached through other registered writers, too.
+        #[arg(long)]
+        closure: bool,
+    },
     /// List only matching selections, even for a quarantined or missing UUID.
     Memberships {
         workspace: Uuid,
@@ -297,8 +303,13 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
                 guard,
             )
         }
-        Command::Writers(target) => {
-            report(&writers::inspect(root, target.select(&registry)?)?, guard)
+        Command::Writers { target, closure } => {
+            let group = target.select(&registry)?;
+            if closure {
+                report(&writers::closure(root, group)?, guard)
+            } else {
+                report(&writers::inspect(root, group)?, guard)
+            }
         }
         Command::Show(target) => {
             report(&Inventory::inspect(root, target.select(&registry)?)?, guard)

@@ -66,7 +66,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay group tools GROUP [--revision N]   check staged tools; use UUID for pinned selection
   bay group exports GROUP --max-age-seconds N   compare historical export receipts, not archives
   bay group observations GROUP --max-age-ms MS [--defra]
-  bay group writers GROUP                check overlaps with other approved host writers
+  bay group writers GROUP [--closure]    inspect direct overlaps or count all reachable registered writers
   bay group backup GROUP --key KEY --out NEW_ARCHIVE -n
   bay group compare GROUP --key KEY --sha256 DIGEST ARCHIVE   check current Drafts against a group kit
   bay group fork --key KEY --sha256 DIGEST --out NEW_REGISTRY ARCHIVE [--defer-images] [-n | --confirm PLAN]

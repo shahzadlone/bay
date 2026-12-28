@@ -5273,6 +5273,19 @@ permissions or readiness. It is not an approval or a lock between
 commands. Backup still requires a matching plan; Compare still checks
 the archive digest and current Drafts.
 
+**Who else can write through overlapping folders?** Run
+`bay group writers UUID --revision N --closure`. Suppose two selected
+Drafts can Apply into `src/`. An outside Bay can write the parent
+repository, and another can write `tests/` in that repository. The
+parent counts once in `direct_outside`, not once per Draft. The sibling
+counts once in `indirect_outside` because it overlaps the parent. Neither
+outside name, path nor UUID appears. Drafts without exchange don't count
+as host writers. `unobserved_roots` counts reached writers whose root
+couldn't be confirmed against enrollment. Missing roots still participate
+by configured path. Zero outside writers means **unknown**, not exclusive
+access: external programs, mount aliases and actual activity are unproven.
+No membership changes, locks on outside writers or permission to move.
+
 **Are this group’s staged tools intact?** Run `bay group tools backend`
 or `bay group tools UUID --revision N` for the exact membership. Bay
 inspects stopped members individually and checks each shared digest

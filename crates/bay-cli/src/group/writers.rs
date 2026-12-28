@@ -103,12 +103,116 @@ fn registry(root: &Path, group: &Group) -> Result<Vec<Writer>> {
     Ok(writers)
 }
 
-pub(super) fn inspect<'a>(root: &Path, group: &'a Group) -> Result<Report<'a>> {
-    let declared = registry(root, group).map_err(|_| {
+fn inventory(root: &Path, group: &Group) -> Result<Vec<Writer>> {
+    registry(root, group).map_err(|_| {
         Error::Refused(
             "cannot establish registered writer inventory; check local workspace health".into(),
         )
-    })?;
+    })
+}
+
+// Path ordering puts a parent before all its descendants, contiguously.
+// One edge to the outermost writer is enough for reachability, even when
+// many roots coincide. Keep exact directory aliases as independent edges.
+fn connections(sorted: &[Writer]) -> Vec<Vec<usize>> {
+    let mut aliases = std::collections::BTreeMap::new();
+    let mut edges = vec![Vec::new(); sorted.len()];
+    let mut outer = 0;
+    for (i, writer) in sorted.iter().enumerate() {
+        let mut link = |j: usize| {
+            edges[i].push(j);
+            edges[j].push(i);
+        };
+        if i > 0 && writer.root.path.starts_with(&sorted[outer].root.path) {
+            link(outer);
+        } else {
+            outer = i;
+        }
+        if let Some(key) = writer.root.object {
+            if let Some(previous) = aliases.insert(key, i) {
+                link(previous);
+            }
+        }
+    }
+    edges
+}
+
+pub(super) fn closure(root: &Path, group: &Group) -> Result<serde_json::Value> {
+    Ok(reach(group, inventory(root, group)?))
+}
+
+fn reach(group: &Group, mut writers: Vec<Writer>) -> serde_json::Value {
+    writers.sort_unstable_by(|a, b| a.root.path.cmp(&b.root.path));
+    let selected: Vec<_> = writers
+        .iter()
+        .enumerate()
+        .filter_map(|(i, w)| group.members.binary_search(&w.id).is_ok().then_some(i))
+        .collect();
+    let mut seen = vec![false; writers.len()];
+    let edges = connections(&writers);
+    let mut pending = selected.clone();
+    while let Some(i) = pending.pop() {
+        if !std::mem::replace(&mut seen[i], true) {
+            pending.extend(edges[i].iter().copied());
+        }
+    }
+    let mut direct = 0usize;
+    let mut indirect = 0usize;
+    let mut unobserved = 0;
+    for (i, w) in writers.iter().enumerate().filter(|(i, _)| seen[*i]) {
+        unobserved += usize::from(!w.observed);
+        if selected.binary_search(&i).is_ok() {
+            continue;
+        }
+        if selected.iter().any(|&j| w.root.overlaps(&writers[j].root)) {
+            direct += 1;
+        } else {
+            indirect += 1;
+        }
+    }
+    serde_json::json!({
+        "schema":"bay.group.writer-closure.v1", "group":group.id, "revision":group.revision,
+        "selected_writers":selected.len(), "direct_outside":direct, "indirect_outside":indirect,
+        "unobserved_roots":unobserved,
+        "writer_closure":if direct > 0 { "outside_selection" } else { "unknown" },
+        "move_supported":false,
+        "unknown":["external_writers","mount_aliases","current_writer_activity","volume_generations"]
+    })
+}
+
+#[test]
+fn writer_directory_identity_connects_disjoint_paths_and_their_descendants() {
+    let writer = |path: &str, device, inode| Writer {
+        id: Uuid::new_v4(),
+        root: WriterRoot {
+            path: path.into(),
+            object: Some((device, inode)),
+        },
+        live: false,
+        observed: true,
+    };
+    let member = writer("/selected", 1, 41);
+    let group = Group {
+        id: Uuid::new_v4(),
+        name: "test".into(),
+        revision: 1,
+        members: vec![member.id],
+    };
+    let result = reach(
+        &group,
+        vec![
+            writer("/outside/sub", 1, 42),
+            member,
+            writer("/outside", 1, 41),
+            writer("/outside-2", 2, 41),
+        ],
+    );
+    assert_eq!(result["direct_outside"], 1);
+    assert_eq!(result["indirect_outside"], 1);
+}
+
+pub(super) fn inspect<'a>(root: &Path, group: &'a Group) -> Result<Report<'a>> {
+    let declared = inventory(root, group)?;
     let selected = |id: Uuid| group.members.binary_search(&id).is_ok();
     let mut writers = Vec::new();
     for current in declared.iter().filter(|w| selected(w.id)) {

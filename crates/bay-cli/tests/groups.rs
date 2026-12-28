@@ -2256,6 +2256,65 @@ fn writer_observation_follows_enrollment_not_a_reused_path() {
 }
 
 #[test]
+fn writer_closure_counts_an_outside_bridge_once_and_redacts_its_neighbors() {
+    let h = Host::new();
+    let root = h.dir.path().join("private-root");
+    let enroll = |name: &str, leaf: &str| {
+        let path = root.join(leaf);
+        fs::create_dir_all(&path).unwrap();
+        h.ok(&[
+            "enroll",
+            name,
+            "--from",
+            path.to_str().unwrap(),
+            "--quiesced",
+            "--allow-exchange",
+            "--yes",
+        ])
+    };
+    let a = enroll("alpha", "left");
+    let b = enroll("beta", "left/sub");
+    let outside = enroll("sibling", "right");
+    let unrelated = enroll("neighbor", "../private-root-2");
+    let change = h.group(&["create", "pair", &a, &b, "-n"]);
+    let group = h.group(&[
+        "create",
+        "pair",
+        &a,
+        &b,
+        "--confirm",
+        change["plan_id"].as_str().unwrap(),
+    ]);
+    let id = group["id"].as_str().unwrap();
+    let read = || h.group(&["writers", id, "--revision", "1", "--closure"]);
+    let before = read();
+    assert_eq!(before["selected_writers"], 2);
+    assert_eq!(before["direct_outside"], 0);
+    assert_eq!(before["indirect_outside"], 0);
+    assert_eq!(before["writer_closure"], "unknown");
+    let bridge = enroll("bridge", "");
+    let report = read();
+    assert_eq!(report["direct_outside"], 1);
+    assert_eq!(report["indirect_outside"], 1);
+    assert_eq!(report["writer_closure"], "outside_selection");
+    assert_eq!(report["move_supported"], false);
+    assert_eq!(report["unobserved_roots"], 0);
+    for secret in [
+        &outside[..],
+        &bridge,
+        &unrelated,
+        "private-root",
+        "sibling",
+        "neighbor",
+    ] {
+        assert!(!report.to_string().contains(secret));
+    }
+    fs::rename(root.join("right"), root.join("gone")).unwrap();
+    assert_eq!(read()["unobserved_roots"], 1);
+    h.reject(&["group", "writers", id, "--revision", "2", "--closure"]);
+}
+
+#[test]
 fn writer_review_distinguishes_nested_targets_from_private_copies() {
     let h = Host::new();
     let parent = h.dir.path().join("private-root");
