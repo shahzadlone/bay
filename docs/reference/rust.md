@@ -2037,7 +2037,11 @@ If a cold `bay` open needs that catalog, it refuses with `[profiles_busy]`
 rather than risk missing a pending barrier change. Reattaching to an
 existing run does not refresh its settings.
 
-For a trusted status integration, `bay status --id UUID --compact --json` returns a schema-1 snapshot: `workspace_id`, generation, name, mode (`original` or `copy`), barrier, phase, settings review and attention. Unlike full status it excludes launch arguments, host paths, account references and the owner record. The name is still visible. `attention` flags unknown state, pending or unavailable settings, or an exchange blocking a stopped workspace. It is not proof that Open will succeed.
+For a trusted status integration, `bay status --id UUID --compact --json` returns a schema-1 snapshot: `workspace_id`, generation, name, mode (`original` or `copy`), barrier, phase, settings review and attention. Unlike full status it excludes launch arguments, host paths, account references and the owner record. The name is still visible. `attention` flags unknown state, pending or unavailable settings, guest recovery or an exchange blocking a stopped workspace. It is not proof that Open will succeed.
+
+During VM custody a normal active guest or a busy transition alone does not raise this alert. The desktop and `bay -i` Attention filter flag interrupted setup, capture, Stop or unreadable custody. Use Next open or full `bay status` for the recovery command. Compact output never carries a disk ID or recovery command.
+
+Adapter readers must require `workspace_status_guest_attention_v1` **alongside** `workspace_status_v1` or `workspace_status_git_v1` to include guest recovery in `attention`. Older readers keep their original attention rule and must check VM custody separately. Requiring the extra capability on an older server fails at handshake; it never enables Git.
 
 Git is opt-in. With `--git`, check `git_state` before using `git`: only `observed` carries a report. `not_requested`, `guest_custody` and `unavailable` mean no observation, not a clean tree. Check `kind` before interpreting `dirty`, and use `ahead` and `behind` only for `tracking: "tracked"`. `source: "local"` uses local references. If guest custody changes during inspection, discard the failed snapshot and refresh. Recheck identity and freshness before acting; this snapshot does not authorize input or focus.
 

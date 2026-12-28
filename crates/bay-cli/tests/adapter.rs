@@ -54,6 +54,9 @@ impl Host {
         self.pipe(&[], "batch")
     }
     fn pipe(&self, args: &[&str], feature: &str) -> Pipe {
+        self.negotiated(args, vec![feature.into()])
+    }
+    fn negotiated(&self, args: &[&str], required: Vec<String>) -> Pipe {
         let mut child = self
             .command()
             .arg("adapter")
@@ -65,7 +68,7 @@ impl Host {
         let client = Client::connect(
             child.stdout.take().unwrap(),
             child.stdin.take().unwrap(),
-            vec![feature.into()],
+            required,
         )
         .unwrap();
         Pipe { child, client }
@@ -267,7 +270,31 @@ fn status_observers_pin_generation_and_cannot_opt_into_a_git_probe() {
     observed.status.barrier = "process".into();
     assert!(valid(&observed, 0));
     observed.status.exchange_blocked = false;
+    assert!(!valid(&observed, 0));
     observed.status.attention = false;
+    let marker = host.workspace().join("machine.json");
+    fs::write(&marker, "unresolved").unwrap();
+    let prior = read(&mut git, true).unwrap();
+    assert!(!prior.status.attention);
+    assert_eq!(prior.status.git_state, "guest_custody");
+    for (args, feature) in [
+        (&["status", &id][..], FEATURE),
+        (&["status", &id, "--git"][..], GIT_FEATURE),
+    ] {
+        let mut recovery = host.negotiated(
+            args,
+            vec![
+                feature.into(),
+                bay_execution::status::GUEST_ATTENTION.into(),
+            ],
+        );
+        let snapshot = read(&mut recovery, feature == GIT_FEATURE).unwrap();
+        assert!(snapshot.status.attention && snapshot.status.git.is_none());
+    }
+    let mut pending = prior;
+    pending.status.settings_review = "pending".into();
+    assert!(!pending.valid_for(host.id, target.generation, true, pending.monotonic_ms));
+    fs::remove_file(marker).unwrap();
     observed.status.git.as_mut().unwrap().dirty = 1;
     assert!(!valid(&observed, 0));
     observed.status.git.as_mut().unwrap().dirty = 0;

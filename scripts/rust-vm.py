@@ -363,10 +363,12 @@ def interrupt_guest_stop(lab, ws):
                 and f'bay stop {ws.name}' in lab.bay('status', ws.name).stdout,
                 'missing interrupted Stop guidance')
         if leaf == 'project':
+            guest_attention(lab, ws.name, True)
             console = runpy.run_path(str(ROOT / 'scripts/rust-palette.py'))['Console']
             ui = console(lab.bin, lab.root, dict(lab.env, TERM='xterm-256color'), size=(110, 30))
             try:
-                ui.step(b'', b'q quit')
+                ui.step(b'', b'q quit', b'Finish Stop', b'1 attention')
+                ui.step(b'ffff', b'Finish Stop', b'f:attention')
                 ui.step(b':plan\r', b'BAY / Next open', b'Finish interrupted Stop',
                         f'bay stop {ws.name}'.encode(), b'Do not add --checkpoint')
                 ui.step(b'\x1b', b'q quit')
@@ -397,6 +399,15 @@ def interrupt_guest_stop(lab, ws):
         require(json.loads(marker.read_bytes()) == record, 'refusal changed guest custody')
         lab.note('interrupted-stop', boundary=leaf)
     return installed
+
+
+def guest_attention(lab, ident, expected):
+    status = json.loads(lab.bay('status', ident, '--compact', '--json').stdout)
+    require(status['settings_review'] == 'current' and status['attention'] is expected
+            and not status['exchange_blocked'], 'wrong guest indicator')
+    rows = json.loads(lab.bay('desktop', 'snapshot').stdout)['rows']
+    row = next(r for r in rows if r['id'] == ident)
+    require(row['phase'] == 'VM custody' and row['attention'] is expected, 'wrong desktop indicator')
 
 
 def rolling(lab, key, image, guest, *, cuts=False):
@@ -456,6 +467,7 @@ def rolling(lab, key, image, guest, *, cuts=False):
         check_boot()
         require((ws / 'machine.json').is_file(), 'guest did not take disk custody')
         if n == 4:
+            guest_attention(lab, ident, False)
             lab.bay('emergency-stop', ident)
             require((ws / 'machine.json').is_file(), 'disk authority lost after emergency stop')
             require(lab.bay('checkpoint', 'list', '--id', ident, expect=False).returncode,

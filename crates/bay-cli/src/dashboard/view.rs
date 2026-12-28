@@ -347,7 +347,9 @@ impl View {
             };
             (
                 name(row),
-                text(row, "phase"),
+                row["guest_attention"]
+                    .as_str()
+                    .unwrap_or_else(|| text(row, "phase")),
                 mode,
                 barrier,
                 text(row, "network"),

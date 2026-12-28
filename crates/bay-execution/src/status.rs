@@ -5,6 +5,7 @@ use uuid::Uuid;
 
 pub const FEATURE: &str = "workspace_status_v1";
 pub const GIT_FEATURE: &str = "workspace_status_git_v1";
+pub const GUEST_ATTENTION: &str = "workspace_status_guest_attention_v1";
 pub const MAX_AGE_MS: u64 = 2000;
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -108,8 +109,10 @@ impl Observation {
                 && (s.phase != "stopped"
                     || s.mode != "copy"
                     || matches!(s.barrier.as_str(), "microvm" | "fullvm")))
-            || s.attention
-                != (s.phase == "unknown" || s.exchange_blocked || s.settings_review != "current")
+            // Guest custody may need recovery even with current preferences.
+            // The read-only indicator withholds the private journal details.
+            || (s.attention != (s.phase == "unknown" || s.exchange_blocked || s.settings_review != "current")
+                && !(s.attention && s.phase == "VM custody"))
         {
             return false;
         }
@@ -147,7 +150,13 @@ where
             },
             Error::Status,
         )?;
-        if !value.valid_for(workspace, generation, git, resources::now_ms()) {
+        let s = &value.status;
+        if !value.valid_for(workspace, generation, git, resources::now_ms())
+            || (s.phase == "VM custody"
+                && s.attention
+                && s.settings_review == "current"
+                && !self.welcome.features.iter().any(|f| f == GUEST_ATTENTION))
+        {
             return Err(Error::Frame);
         }
         Ok(value)

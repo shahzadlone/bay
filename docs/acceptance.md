@@ -6,6 +6,17 @@
 
 ## Development checks outside the frozen kit
 
+**D1/W7 · Guest attention (Partial).** Linux debug `38a99c5d50a5…`,
+both guest interruption cases below. With current preferences, active
+guests passed without alerts. After a project swap both compact JSON
+and desktop snapshots raised attention; the 110×30 PTY showed
+`Finish Stop` under the Attention filter and opened recovery guidance.
+Six focused Draft and adapter tests covered pending settings during a
+busy operation and legacy versus negotiated readers with Git withheld.
+`rust-resources.py` passed its resource, traffic and display checks
+without a memory controller. CLI and execution Clippy/Dylint passed.
+Not a desktop graphics or cross-host acceptance run.
+
 **D1/R3 · Guest recovery guidance (Partial).** Linux debug `352077881de4…`,
 both interrupted guest commands below. Plan and Status pointed to the
 same plain Stop at all eight cuts. At each first root swap a real

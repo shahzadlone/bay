@@ -3324,10 +3324,22 @@ fn policy_audit_distinguishes_interrupted_intents_and_rejects_untrusted_rows() {
             let lock = fs::File::open(&ws).unwrap();
             rustix::fs::flock(&lock, rustix::fs::FlockOperation::NonBlockingLockExclusive).unwrap();
             assert_eq!(f.json(&["plan"])["decision"], "guest_workspace_busy");
+            let compact = ["status", "--compact", "--json"];
+            let busy = f.json(&compact);
+            // Synthetic VM locks still have Process preferences pending.
+            assert_ne!(busy["settings_review"], "current");
+            assert_eq!(busy["attention"], true);
             drop(lock);
             let plan = f.json(&["plan", "--git"]);
             assert_eq!(plan["decision"], decision);
             assert_eq!(plan["git"], "withheld during VM custody · see bay status");
+            let needs_recovery = phase != "active";
+            let indicator = f.json(&compact);
+            assert_eq!(indicator["attention"], true);
+            assert_eq!(indicator["exchange_blocked"], false);
+            let desktop = f.json(&["desktop", "snapshot"]);
+            let settings = desktop["rows"][0]["settings"].as_str().unwrap();
+            assert_eq!(settings.contains(" · "), needs_recovery);
             assert_eq!(read(&marker), record.to_string());
             fs::remove_file(marker).unwrap();
         }

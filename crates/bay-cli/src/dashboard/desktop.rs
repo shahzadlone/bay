@@ -140,6 +140,11 @@ fn project(root: &Path, ws: &Path, owner: &str, observation: Observation) -> Res
     let prefs = preference_state(root, ws, &cfg);
     row.settings = prefs.into();
     row.attention = prefs != "current" || row.phase == "unknown";
+    if let Some(label) = super::recovery_label(ws, &cfg, &row.phase) {
+        row.attention = true;
+        row.settings.push_str(" · ");
+        row.settings.push_str(label);
+    }
     if matches!(row.phase.as_str(), "running" | "detached") {
         use bay_execution::terminals::Occupancy;
         let warning = match runtime::terminals(ws, &cfg).occupancy {

@@ -125,6 +125,16 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
     let mut reader = io::stdin().lock();
     let mut writer = io::stdout().lock();
     let hello: Hello = api::read_json(&mut reader)?;
+    let guest_attention = matches!(features, [api::status::FEATURE | api::status::GIT_FEATURE])
+        && hello
+            .required
+            .iter()
+            .any(|s| s == api::status::GUEST_ATTENTION);
+    let features: &[&str] = if guest_attention {
+        &[features[0], api::status::GUEST_ATTENTION]
+    } else {
+        features
+    };
     require!(
         hello.major == 1
             && (advance.is_none() || hello.required.iter().any(|s| s == features[1]))
@@ -312,6 +322,7 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
                                     ws,
                                     cfg,
                                     *feature == api::status::GIT_FEATURE,
+                                    guest_attention,
                                 )
                                 .ok()
                                 .map(|status| {

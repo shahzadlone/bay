@@ -50,13 +50,13 @@ pub(crate) fn indicator(
     structured: bool,
 ) -> Result<()> {
     if structured {
-        return actions::output(&indicator_snapshot(root, ws, cfg, git)?);
+        return actions::output(&indicator_snapshot(root, ws, cfg, git, true)?);
     }
-    let status = compact_status(root, ws, cfg, git)?;
+    let status = compact_status(root, ws, cfg, git, true)?;
     use std::fmt::Write;
     let mut label = crate::clients::tab_label(cfg);
     write!(label, " | {} | {}", cfg.barrier.kind, status.phase).unwrap();
-    if status.blocked || status.phase == "unknown" {
+    if status.blocked || status.guest_attention || status.phase == "unknown" {
         label.push_str(" | check status");
     }
     if status.settings != "current" {
@@ -78,17 +78,25 @@ struct CompactStatus {
     phase: String,
     settings: &'static str,
     blocked: bool,
+    guest_attention: bool,
     git_state: &'static str,
     git: Option<bay_core::git::Report>,
 }
 
-fn compact_status(root: &Path, ws: &Path, cfg: &Config, git: bool) -> Result<CompactStatus> {
+fn compact_status(
+    root: &Path,
+    ws: &Path,
+    cfg: &Config,
+    git: bool,
+    include_recovery: bool,
+) -> Result<CompactStatus> {
     let mut row = local(ws, cfg, true);
     row["owner"] = cfg.owner.as_str().into();
     let phase = text(&row, "phase");
     let blocked = exchange_block(ws, cfg, phase).is_some();
     let settings = preference_state(root, ws, cfg);
     let guest = phase == "VM custody";
+    let guest_attention = include_recovery && recovery_label(ws, cfg, phase).is_some();
     let (state, report) = if !git {
         ("not_requested", None)
     } else if guest {
@@ -113,19 +121,27 @@ fn compact_status(root: &Path, ws: &Path, cfg: &Config, git: bool) -> Result<Com
         phase,
         settings,
         blocked,
+        guest_attention,
         git_state: state,
         git: report,
     })
 }
 
-pub(crate) fn indicator_snapshot(root: &Path, ws: &Path, cfg: &Config, git: bool) -> Result<Value> {
+pub(crate) fn indicator_snapshot(
+    root: &Path,
+    ws: &Path,
+    cfg: &Config,
+    git: bool,
+    include_recovery: bool,
+) -> Result<Value> {
     let CompactStatus {
         phase,
         settings,
         blocked,
+        guest_attention,
         git_state: state,
         git,
-    } = compact_status(root, ws, cfg, git)?;
+    } = compact_status(root, ws, cfg, git, include_recovery)?;
     let report = git.as_ref().map(local_git).transpose()?;
     // Only explicitly public indicator fields. The dashboard row and
     // full status include host paths, launch arguments and owner data.
@@ -133,7 +149,7 @@ pub(crate) fn indicator_snapshot(root: &Path, ws: &Path, cfg: &Config, git: bool
         "schema":1, "workspace_id":cfg.id, "generation":cfg.generation,
         "name":cfg.name, "mode":cfg.workspace.mode, "barrier":cfg.barrier.kind,
         "phase":phase, "settings_review":settings,
-        "attention":phase == "unknown" || blocked || settings != "current",
+        "attention":phase == "unknown" || blocked || guest_attention || settings != "current",
         "exchange_blocked":blocked,
         "git_state":state, "git":report,
     }))
@@ -309,6 +325,18 @@ fn guest_recovery(ws: &Path, cfg: &Config, phase: &str) -> Option<&'static str> 
     crate::machine::reentry(ws, cfg)
 }
 
+// Fixed labels fit the library's 13-column State cell. Keep the actual
+// phase unchanged for selection, filtering and live action guards.
+fn recovery_label(ws: &Path, cfg: &Config, phase: &str) -> Option<&'static str> {
+    match guest_recovery(ws, cfg, phase)? {
+        "guest_workspace_busy" => None,
+        "finish_guest_stop" => Some("Finish Stop"),
+        "retry_explicit_guest_capture" | "retry_guest_capture" => Some("Retry save"),
+        "discard_incomplete_guest_seed" => Some("Setup cut"),
+        _ => Some("Check disk"),
+    }
+}
+
 fn guest_guidance(cfg: &Config, code: &str) -> String {
     let id = cfg.id;
     match code {
@@ -410,6 +438,9 @@ fn rows(
         let mut value = local(&ws, &cfg, live);
         if interactive {
             value["settings_review"] = preference_state(root, &ws, &cfg).into();
+            if let Some(label) = recovery_label(&ws, &cfg, text(&value, "phase")) {
+                value["guest_attention"] = label.into();
+            }
             if !cfg.entries.is_empty() {
                 value["settings_pin"] = config::digest(&cfg)?.into();
             }
@@ -686,7 +717,8 @@ impl Filters {
     const BARRIERS: [&str; 6] = ["all", "process", "container", "gvisor", "microvm", "fullvm"];
 
     fn attention(row: &Value) -> bool {
-        matches!(text(row, "phase"), "unknown" | "failed" | "maintenance")
+        row["guest_attention"].is_string()
+            || matches!(text(row, "phase"), "unknown" | "failed" | "maintenance")
             || matches!(
                 text(row, "settings_review"),
                 "pending" | "unavailable" | "interrupted"
