@@ -23,7 +23,11 @@ def server(base, env, cmd, screen=None):
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 32, width, 0, 0))
     if screen is not None:
         import pyte
-        stream = pyte.ByteStream(screen)
+        # tmux batches scrolls using CSI Ps S, absent from pyte's CSI table.
+        class ClientStream(pyte.ByteStream):
+            csi = {**pyte.ByteStream.csi, 'S': 'scroll_up'}
+
+        stream = ClientStream(screen)
     proc = subprocess.Popen([*cmd, '-f', '/dev/null', 'new-session', '-s', 'test', '-n', 'duplicate',
                              '/bin/cat', '-u'], cwd=base, env=env, stdin=slave, stdout=slave, stderr=slave)
     os.close(slave)
@@ -82,6 +86,16 @@ def exercise(base, bay, tmux, env, strip=False):
         import pyte
 
         class ClientScreen(pyte.Screen):
+            def scroll_up(self, count=1, private=False):
+                if private:
+                    return
+                top, bottom = self.margins or (0, self.lines - 1)
+                saved_y = self.cursor.y
+                self.cursor.y = bottom
+                for _ in range(min(count or 1, bottom - top + 1)):
+                    self.index()
+                self.cursor.y = saved_y
+
             def report_device_status(self, mode, private=False):
                 if not private:
                     super().report_device_status(mode)
@@ -156,10 +170,10 @@ def exercise(base, bay, tmux, env, strip=False):
                 visible('completed line', b'answer=119:<unfinished-line>')
                 os.write(terminal, b'next-input\r')
                 visible('next read', b'next=<next-input>')
-                rows = [row.rstrip() for row in screen.display]
-                assert [row for row in rows if row.startswith('answer=119:')] == [
-                    'answer=119:<unfinished-line>']
-                assert [row for row in rows if row.startswith('next=<')] == ['next=<next-input>']
+                pane = mux('capture-pane', '-p', '-t', replacement['pane']).splitlines()
+                for rows in (screen.display, pane):
+                    replies = [row.rstrip() for row in rows if row.startswith(('answer=119:', 'next=<'))]
+                    assert replies == ['answer=119:<unfinished-line>', 'next=<next-input>'], replies
                 detach()
             run(bay, 'emergency-stop', '--all')
         return
