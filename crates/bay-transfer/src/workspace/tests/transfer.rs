@@ -839,6 +839,89 @@ fn transfer_rejects_modified_journal_and_invalid_kits() -> Result<()> {
 }
 
 #[test]
+fn publish_only_cannot_fill_a_torn_tail_repair_or_replace_a_destination() -> Result<()> {
+    let f = Fixture::new(MIB + 37)?;
+    assert!(matches!(
+        f.options(&["--publish-only"]),
+        Err(Error::Usage(_))
+    ));
+    let pending = f.copy(None, "1")?;
+    let id = pending["transfer_id"].as_str().unwrap();
+    let payload = f.stage(id).join("payload");
+    let bytes = fs::read(&f.source)?;
+    let publish = ["--resume", id, "--publish-only"];
+    let preview = ["--resume", id, "--publish-only", "-n"];
+    for option in [
+        "--cancel",
+        "--repair",
+        "--inspect",
+        "--stage-only",
+        "--max-chunks",
+        "--through-chunk",
+        "--bytes-per-second",
+    ] {
+        let mut flags = publish.to_vec();
+        flags.push(option);
+        if matches!(
+            option,
+            "--max-chunks" | "--through-chunk" | "--bytes-per-second"
+        ) {
+            flags.push("1");
+        }
+        assert!(matches!(f.options(&flags), Err(Error::Usage(_))));
+    }
+    let file = File::options().write(true).open(&payload)?;
+    file.write_all_at(&bytes[MIB..MIB + 7], MIB as u64)?;
+    for args in [&preview[..], &publish[..]] {
+        assert!(matches!(f.options(args), Err(Error::NotStaged)));
+        assert_eq!(fs::read(&payload)?, bytes[..MIB + 7]);
+        assert!(!f.out.exists());
+    }
+    // Even a damaged prefix should not trigger a full scan when the
+    // length already proves the payload is incomplete.
+    file.write_all_at(&[bytes[0] ^ 1], 0)?;
+    assert!(matches!(f.options(&preview), Err(Error::NotStaged)));
+    file.write_all_at(&bytes[..1], 0)?;
+    file.write_all_at(&bytes[MIB..], MIB as u64)?;
+    let plan = f.options(&preview)?;
+    assert_eq!(plan["would_publish"], true);
+    assert_eq!(plan["invocation_bytes"], 0);
+    assert_eq!(plan["current"]["phase"], "staged");
+    assert!(!f.out.exists());
+    file.write_all_at(&[bytes[0] ^ 1], 0)?;
+    assert!(f.options(&publish).is_err());
+    assert_ne!(fs::read(&payload)?[0], bytes[0]);
+    file.write_all_at(&bytes[..1], 0)?;
+    drop(file);
+    fs::write(&f.out, b"unrelated")?;
+    assert!(f.options(&publish).is_err());
+    assert_eq!(fs::read(&f.out)?, b"unrelated");
+    fs::remove_file(&f.out)?;
+    let inode = payload.metadata()?.ino();
+    let done = f.options(&publish)?;
+    assert_eq!(done["phase"], "complete");
+    assert_eq!(done["copied_bytes"], 0);
+    assert_eq!(done["reused_bytes"], bytes.len());
+    assert_eq!(f.out.metadata()?.ino(), inode);
+    assert_eq!(f.options(&publish)?, done);
+    assert_eq!(f.options(&preview)?["would_publish"], false);
+    assert_eq!(fs::read(&f.out)?, bytes);
+    Ok(())
+}
+
+#[test]
+fn publication_does_not_revive_cancelled_staging() -> Result<()> {
+    let f = Fixture::new(0)?;
+    let ready = f.options(&["--stage-only"])?;
+    let id = ready["transfer_id"].as_str().unwrap();
+    let cancelled = f.options(&["--resume", id, "--cancel"])?;
+    assert_eq!(cancelled["phase"], "cancelled");
+    assert_eq!(f.options(&["--resume", id, "--publish-only"])?, cancelled);
+    assert!(!f.out.exists());
+    Ok(())
+}
+
+#[test]
 fn stage_only_keeps_the_verified_copy_private_until_an_explicit_resume() -> Result<()> {
     for size in [0, MIB + 97] {
         let f = Fixture::new(size)?;

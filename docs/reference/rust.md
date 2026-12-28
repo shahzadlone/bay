@@ -2370,19 +2370,26 @@ does not repair, copy or publish. Repeat any original `--sha256` pin.
 copy, Resume or Repair. This works even for a one-chunk archive. Look
 for `paused` if chunks remain or `staged` when the full archive has been
 verified inside the private journal. No destination file is created.
-Keep the source and journal. A separate ordinary Resume verifies again
-and publishes without recopying the staged payload. Inspect and Cancel
+Keep the source and journal. Use `--publish-only` to verify the whole
+stage again and publish without permission to fill gaps. Inspect and Cancel
 are separate commands. An already published copy still reports `complete`.
 
 ```sh
 bay transfer --key "$key" --out "$dest" --sha256 "$pin" --stage-only "$archive"
-bay transfer --key "$key" --out "$dest" --sha256 "$pin" --resume "$transfer_id" -n "$archive"
-bay transfer --key "$key" --out "$dest" --sha256 "$pin" --resume "$transfer_id" "$archive"
+bay transfer --key "$key" --out "$dest" --sha256 "$pin" --resume "$transfer_id" --publish-only -n "$archive"
+bay transfer --key "$key" --out "$dest" --sha256 "$pin" --resume "$transfer_id" --publish-only "$archive"
 ```
 
 Check `would_publish` on new, resumed and repair previews. The hold
 applies to **this invocation**, not to the journal or other operators.
 Repeat `--stage-only` on every step that must not publish.
+
+`--publish-only` requires Resume and accepts no copy limits, Repair,
+Stage-only, Inspect or Cancel flags. A short or damaged file fails even
+after a successful preview. An unrelated destination is never replaced.
+A retry verifies an existing publication or reports a cancelled copy
+without reviving it. Ordinary Resume, unlike Publish-only, can finish
+an interrupted copy by writing missing bytes.
 
 **Lost progress output?** Keep the journal and use the ID from stderr
 or the UUID you saved before Begin. Repeat only the same paths, key and

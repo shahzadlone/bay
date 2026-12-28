@@ -154,6 +154,10 @@ pub enum Error {
     TransferReply(Uuid),
     #[error("transfer exceeds the authorized chunk range")]
     ProgressLimit,
+    #[error(
+        "transfer not fully staged; inspect with --resume ID --inspect before authorizing more writes"
+    )]
+    NotStaged,
     #[error("transfer chunk failed its length or checksum check; staging not published")]
     Chunk,
 }

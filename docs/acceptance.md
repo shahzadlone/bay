@@ -6,6 +6,8 @@
 
 ## Development checks outside the frozen kit
 
+**R1 · Publish-only Resume (Partial).** Linux debug `e2f2f9994343…`. Targeted transfer and adapter tests, `scripts/rust-adapter.py`, `scripts/rust-settings-crash.py --transfer`, Clippy and Dylint passed. Short, damaged and occupied targets refused publication. Repeated publication preserved the inode and copied zero bytes. Failed staging sync left no destination. Displacing the journal during directory sync withheld success even when the file was already visible. Local storage only.
+
 **R1/W7 · Hold publication (Partial).** Linux debug `1dd9955f8732…`. 25 transfer tests plus the pinned progress and observer adapter tests passed. A one-chunk and multi-chunk copy, including repair after damage, reached `staged` without a destination. The restricted pipe refused publication after reconnect; a separately authorized launcher published the same bytes. `scripts/rust-adapter.py`, `scripts/rust-settings-crash.py --transfer`, Clippy and Dylint passed. A local archive copy, not a two-device custody transfer. `--stage-only` is an invocation limit, not a durable policy.
 
 **R3/W4 · Historical switch effects (Partial).** Linux debug `7bd1bbd65676…`. `scripts/rust-restricted.py` exercised the **T** timeline after actual Draft → Live and Process → Container transitions. Both displayed one point at risk, the cleared route count and exchange loss without the private route name, paths or point ID. Targeted migration tests covered inconsistent receipts and a finite byte budget with zero rolling-limit losses. `scripts/rust-operator.py`, Clippy and Dylint passed. No claim of archive availability or of actual bytes reclaimed.

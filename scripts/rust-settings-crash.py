@@ -520,10 +520,14 @@ quit 1""")
     assert destination.read_bytes() == b'unrelated' and payload.read_bytes() == archive
     destination.unlink()
     assert json.loads(run(*resume, '--inspect'))['phase'] == 'staged'
+    publish = [*resume, '--publish-only']
+    interrupt_sync(publish, payload)
+    assert not destination.exists() and payload.read_bytes() == archive
+    assert json.loads(run(*publish, '-n'))['would_publish']
     # Publication succeeds, but the receipt disappears during its final
     # directory sync. Both first completion and replay must withhold success.
-    for _ in range(2):
-        interrupt_sync(resume, payload.parent, move=True)
+    for command in (publish, publish, resume):
+        interrupt_sync(command, payload.parent, move=True)
         assert destination.read_bytes() == archive and not payload.parent.exists()
         (base / 'displaced-journal').rename(payload.parent)
     assert json.loads(run(*resume))['phase'] == 'complete'

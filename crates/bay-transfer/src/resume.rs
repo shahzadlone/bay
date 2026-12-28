@@ -52,6 +52,9 @@ pub(super) struct Args {
     /// Verify the full copy but leave publication to a separate Resume.
     #[arg(long, conflicts_with_all = ["inspect", "cancel"])]
     stage_only: bool,
+    /// Publish a complete verified stage; never append or repair payload bytes.
+    #[arg(long, requires = "resume", conflicts_with_all = ["stage_only", "inspect", "cancel", "repair", "max_chunks", "through_chunk", "bytes_per_second"])]
+    publish_only: bool,
     /// Pause after at most N additional 1 MiB chunks (default: finish).
     #[arg(long, value_name = "N")]
     max_chunks: Option<NonZeroU64>,
@@ -155,6 +158,7 @@ impl TransferObserver {
             repair: false,
             inspect: true,
             stage_only: false,
+            publish_only: false,
             bytes_per_second: None,
             max_chunks: None,
             through_chunk: None,
@@ -732,6 +736,14 @@ impl Stage {
         Ok(())
     }
 
+    fn publication_metadata(&self, plan: &Plan, args: &Args) -> Result<Metadata> {
+        let meta = self.payload.metadata()?;
+        if args.publish_only && !self.published && meta.len() != plan.size {
+            return Err(Error::NotStaged);
+        }
+        Ok(meta)
+    }
+
     fn publish_step(
         mut self,
         plan: &Plan,
@@ -739,9 +751,6 @@ impl Stage {
         key: &[u8; 32],
         present: u64,
     ) -> Result<Progress> {
-        if self.published {
-            return self.observe(plan, args, key);
-        }
         let mut progress = self.copy(plan, args, present)?;
         if progress.missing_bytes == 0 && !args.stage_only {
             self.finish(plan, args, key)?;
@@ -946,7 +955,7 @@ fn preview_resume(plan: &Plan<'_>, args: &Args, key: &[u8; 32]) -> Result<Outcom
     if args.repair {
         return preview_repair(stage, plan, args, key);
     }
-    let before = stage.payload.metadata()?;
+    let before = stage.publication_metadata(plan, args)?;
     let current = stage.observe(plan, args, key)?;
     stage.check_name(&before, plan)?;
     let present = before.len();
@@ -1079,23 +1088,31 @@ pub(super) fn transfer(root: &Path, args: &Args) -> Result<Outcome> {
 fn copy(root: &Path, args: &Args, key: &[u8; 32], plan: Plan<'_>) -> Result<Progress> {
     let observe = args.inspect || (args.begin.is_some() && plan.stage.try_exists()?);
     let mut stage = if args.resume.is_some() || observe {
-        Stage::resume(&plan, key, observe)?
+        Stage::resume(&plan, key, observe || args.publish_only)?
     } else {
         Stage::begin(root, args, &plan, key)?
     };
     if stage.cancelled || (args.cancel && !stage.published) {
         return stage.retire(&plan, args, key);
     }
-    if observe || args.cancel {
+    if observe || args.cancel || stage.published {
         return stage.observe(&plan, args, key);
+    }
+    if args.publish_only {
+        stage.publication_metadata(&plan, args)?;
+        plan.out.check_space(0)?;
+        // A previous invocation may have died before the final data sync.
+        // The read-only payload handle cannot append or repair a single byte.
+        stage.payload.sync_all()?;
+        stage.finish(&plan, args, key)?;
+        return Ok(Progress::new(plan.id, plan.size, plan.size, plan.size));
     }
     let present = stage.payload.metadata()?.len();
     // An earlier call may have reached the ceiling or left a torn suffix
     // beyond it. Recheck the durable prefix without truncating or publishing.
-    if !stage.published
-        && args
-            .through_chunk
-            .is_some_and(|limit| required_chunk(present, plan.size) > limit.get())
+    if args
+        .through_chunk
+        .is_some_and(|limit| required_chunk(present, plan.size) > limit.get())
     {
         return stage.observe(&plan, args, key);
     }
