@@ -1039,7 +1039,8 @@ fn settings_review(
     let Some(out) = explain else {
         return config::digest(&(next, bay_history::next_save(ws, limit)?));
     };
-    let (impact, details) = bay_history::next_save_review(ws, limit)?;
+    let review = bay_history::next_save_review(ws, limit)?;
+    let impact = review.impact;
     writeln!(
         out,
         "Lower rolling limit: adoption deletes nothing. Next ordinary save would expire by count: {}",
@@ -1051,7 +1052,7 @@ fn settings_review(
         } else {
             ""
         };
-        let loss = &details[id];
+        let loss = &review.details[id];
         writeln!(
             out,
             "  {id}{session} · {} / {}",
@@ -1066,6 +1067,19 @@ fn settings_review(
                 label.escape_default().to_string().replace(':', "\\x3a")
             )?;
         }
+    }
+    if !impact.expiring.is_empty() {
+        let total = review.retiring_charge_bytes;
+        let undo = review.retained_by_undo_bytes;
+        writeln!(
+            out,
+            "Count expiry: {total} charged bytes, including {undo} still needed by Undo."
+        )?;
+        writeln!(
+            out,
+            "Up to {} encoded bytes could retire before new data. Not free disk space.",
+            total - undo
+        )?;
     }
     if let Some(bytes) = impact.byte_budget {
         writeln!(out, "The {bytes}-byte budget may expire more points.")?;

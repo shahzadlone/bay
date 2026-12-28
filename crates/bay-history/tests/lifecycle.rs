@@ -506,6 +506,10 @@ fn budget_counts_duplicate_undo_bytes_only_after_the_last_point_expires() -> Res
     let held = usage.charged_bytes - floor - unreferenced;
     assert!(held > 0);
     assert_eq!(all.usage().retained_by_undo_bytes, Some(held));
+    let count = bay_history::next_save_review(&ws, Some(1))?;
+    assert_eq!(count.retained_by_undo_bytes, held);
+    assert_eq!(count.retiring_charge_bytes - held, unreferenced);
+    assert_eq!(bay_history::usage(&ws)?.charged_bytes, usage.charged_bytes);
     let after = bay_history::set_budget(&ws, &all)?;
     assert_eq!(after.retained_by_undo_bytes, Some(held));
     assert_eq!(bay_history::receipts(&ws)?.len(), 2);

@@ -401,19 +401,53 @@ fn retention_digest(store: &Store) -> Result<String> {
 }
 
 pub fn next_save(ws: &Path, retain: Option<usize>) -> Result<NextSave> {
-    next_save_in(Store::read(ws)?, retain, None)
+    next_save_in(Store::read(ws)?, retain)
+}
+
+pub struct CountReview {
+    pub impact: NextSave,
+    pub details: BTreeMap<String, Expiry>,
+    pub retiring_charge_bytes: u64,
+    pub retained_by_undo_bytes: u64,
+}
+
+fn expiring_count(store: &Store, retain: Option<usize>) -> usize {
+    let keep = retain.unwrap_or(usize::MAX).saturating_sub(1);
+    store.state.rolling.len().saturating_sub(keep)
 }
 
 /// Only explicit host reviews request private labels. Keep the review digest
 /// identical to the compact estimate used during adoption and recovery.
-pub fn next_save_review(
-    ws: &Path,
-    retain: Option<usize>,
-) -> Result<(NextSave, BTreeMap<String, Expiry>)> {
+pub fn next_save_review(ws: &Path, retain: Option<usize>) -> Result<CountReview> {
     validate_retain(retain)?;
-    let mut details = BTreeMap::new();
-    let impact = next_save_in(Store::read(ws)?, retain, Some(&mut details))?;
-    Ok((impact, details))
+    let store = Store::read(ws)?;
+    let count = expiring_count(&store, retain);
+    if count == 0 {
+        return Ok(CountReview {
+            impact: next_save_in(store, retain)?,
+            details: BTreeMap::new(),
+            retiring_charge_bytes: 0,
+            retained_by_undo_bytes: 0,
+        });
+    }
+    let usage = store.count_expiry(count)?;
+    let retention_sha256 = retention_digest(&store)?;
+    Ok(CountReview {
+        impact: NextSave {
+            history_id: store.state.history_id,
+            expiring: usage.expiring,
+            expiring_sessions: usage.expiring_sessions.into_iter().collect(),
+            byte_budget: usage.max_storage,
+            retention_sha256,
+        },
+        details: usage.expiring_details,
+        retiring_charge_bytes: usage
+            .retiring_charge_bytes
+            .ok_or(Error::Invalid("missing expiry charge"))?,
+        retained_by_undo_bytes: usage
+            .retained_by_undo_bytes
+            .ok_or(Error::Invalid("missing Undo estimate"))?,
+    })
 }
 
 /// Review Stop against the committed queue without blocking the supervisor.
@@ -421,27 +455,21 @@ pub fn next_save_review(
 /// Reading its committed index neither performs cleanup nor verifies files.
 pub fn try_stop_impact(ws: &Path, retain: Option<usize>) -> Result<NextSave> {
     validate_retain(retain)?;
-    next_save_in(Store::try_read(ws)?, retain, None)
+    next_save_in(Store::try_read(ws)?, retain)
 }
 
 /// Estimate count losses without waiting for publication or repairing history.
 pub fn try_next_save(ws: &Path, retain: Option<usize>) -> Result<NextSave> {
     validate_retain(retain)?;
-    next_save_in(Store::try_settled(ws)?, retain, None)
+    next_save_in(Store::try_settled(ws)?, retain)
 }
 
-fn next_save_in(
-    mut store: Store,
-    retain: Option<usize>,
-    details: Option<&mut BTreeMap<String, Expiry>>,
-) -> Result<NextSave> {
-    let state = &store.state;
+fn next_save_in(mut store: Store, retain: Option<usize>) -> Result<NextSave> {
     // A budget can reach beyond the oldest point. Bind the entire eligible
     // queue and its exemptions, not just the count-based expiry estimate.
     let retention_sha256 = retention_digest(&store)?;
-    let keep = retain.unwrap_or(usize::MAX).saturating_sub(1);
-    let count = state.rolling.len().saturating_sub(keep);
-    let expiring_sessions = store.expiring_sessions(count, details)?;
+    let count = expiring_count(&store, retain);
+    let expiring_sessions = store.expiring_sessions(count, None)?;
     store.state.rolling.truncate(count);
     Ok(NextSave {
         history_id: store.state.history_id,

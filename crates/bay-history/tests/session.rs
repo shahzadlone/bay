@@ -324,7 +324,9 @@ fn save_review_identifies_only_rolling_conversations_lost_by_count() -> Result<(
     let ordinary = save(&ws, "manual", Some("before release"), None)?;
     let last = capture("last")?;
     let review = bay_history::next_save(&ws, Some(2))?;
-    let (compact, details) = bay_history::next_save_review(&ws, Some(2))?;
+    let estimate = bay_history::next_save_review(&ws, Some(2))?;
+    let compact = estimate.impact;
+    let details = estimate.details;
     assert_eq!(
         serde_json::to_value(&review)?,
         serde_json::to_value(&compact)?
@@ -481,7 +483,26 @@ fn budget_and_reset_track_shared_ciphertext_until_last_reference() -> Result<()>
         both.charged_bytes - used.charged_bytes,
         manifest.metadata()?.len()
     );
+    let finite = Some(both.charged_bytes);
+    bay_history::set_budget(&ws, &bay_history::review_budget(&ws, finite)?)?;
     let plan = bay_history::review_budget(&ws, Some(both.charged_bytes - 1))?;
+    let estimate = bay_history::next_save_review(&ws, Some(2))?;
+    assert_eq!(estimate.impact.byte_budget, finite);
+    assert_eq!(
+        serde_json::to_value(&estimate.impact)?,
+        serde_json::to_value(bay_history::next_save(&ws, Some(2))?)?
+    );
+    assert_eq!(estimate.impact.expiring, [first.as_str()]);
+    assert_eq!(
+        Some(estimate.retiring_charge_bytes),
+        plan.usage().retiring_charge_bytes
+    );
+    assert!(estimate.retiring_charge_bytes < bytes.len() as u64);
+    let all = bay_history::next_save_review(&ws, Some(1))?;
+    assert!(all.retiring_charge_bytes >= bytes.len() as u64);
+    let none = bay_history::next_save_review(&ws, Some(3))?;
+    assert_eq!(none.retiring_charge_bytes, 0);
+    assert!(none.impact.expiring.is_empty());
     assert_eq!(both.session_points, 2);
     assert_eq!(plan.usage().expiring, [first.as_str()]);
     assert_eq!(plan.usage().expiring_sessions, [first.as_str()]);

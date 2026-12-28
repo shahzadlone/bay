@@ -6,6 +6,13 @@
 
 ## Development checks outside the frozen kit
 
+**W5 · Count reduction estimate (Partial).** Debug host `ca24cc556587…`.
+14 history, 11 configuration and nine Draft cases passed, including a
+committed exact-fit byte budget, shared ciphertext, pins, repeated Undo
+dependencies, stale approval and compatibility with compact recovery
+records. Clippy and code-shape checks passed. Estimates precede new
+data; they are not filesystem release measurements.
+
 **W4 · Approved interactive shell (Partial).** Linux debug host
 `08a2e3bafd47b0bb6fccbee6de26445812756a305d752a37cc04941094874e02`.
 `scripts/rust-entry-exit.py` verified `/bin/sh` inside a Process Draft

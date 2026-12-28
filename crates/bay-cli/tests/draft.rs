@@ -6791,6 +6791,14 @@ fn reducing_retention_requires_review_of_the_actual_rolling_order() {
     assert!(stale.contains("manual / workspace"));
     assert!(stale.contains(r"Label: Review ID\x3a misleading\u{202e}"));
     assert!(stale.contains("Label: keep me private"));
+    let rolling = f.json(&["checkpoint", "usage"])["rolling_only_bytes"]
+        .as_u64()
+        .unwrap();
+    assert!(rolling > 0);
+    assert!(stale.contains(&format!(
+        "Count expiry: {rolling} charged bytes, including 0 still needed by Undo."
+    )));
+    assert!(stale.contains(&format!("Up to {rolling} encoded bytes could retire")));
     assert!(!report.to_string().contains("keep me private"));
     assert_eq!(
         report["lower_retention_next_save"]["candidate"]["expiring"],
@@ -6818,6 +6826,11 @@ fn reducing_retention_requires_review_of_the_actual_rolling_order() {
     let fresh = preview();
     assert!(fresh.contains(&first) && fresh.contains(&third) && !fresh.contains(&second));
     assert!(!fresh.contains("keep me private"));
+    let remaining = f.json(&["checkpoint", "usage"])["rolling_only_bytes"]
+        .as_u64()
+        .unwrap();
+    assert!(remaining < rolling);
+    assert!(fresh.contains(&format!("Up to {remaining} encoded bytes could retire")));
     let before = f.json(&["checkpoint", "list"]);
     f.ok(&[
         "config",

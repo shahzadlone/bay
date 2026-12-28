@@ -2350,6 +2350,13 @@ In **Settings** (`i` in the library or `settings` in plain mode), a proposed red
 
 Before lowering `retain`, run `bay config refresh -n` in a private terminal or choose **review** on cold open. For each checkpoint at risk, Bay shows the ID, cause, workspace/host/paired coverage, encrypted conversation marker and any label. Labels are escaped, including `:` as `\x3a`. These points expire on the next ordinary save, not on adoption. Cancel and pin any you need. If the current policy disables new pins, make and verify an independent backup first. Changing the proposed policy does not enable pinning during review. If the list or byte budget changes, review again. A byte budget may remove additional rolling points once the size of the new save is known.
 
+The review estimates the charge removed by **count alone**, subtracting
+data still needed by Undo. It counts shared objects once, and only if
+the last retained reference would expire. This is an upper bound on
+encoded data retired from those points, not a prediction of free disk
+space. A new checkpoint can reuse the objects or cost more than it
+retires. Adopting the setting itself frees no space.
+
 From the host, use `bay stop --checkpoint` or **C** in `bay -i` to request one stop checkpoint even under Manual. A successful explicit save appears as `cause: stop`, `reason: operator`, `explicit_stop: true`. It never adds a second manual point. A failed capture does not silently become a successful Stop. Repair unsupported files and retry. For a stopped Bay use `bay checkpoint` instead. Independent legacy VM registrations do not support this flag.
 
 **Review before ending work.** Plain `bay stop` still acts immediately.

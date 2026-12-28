@@ -82,10 +82,19 @@ fn plus(a: u64, b: u64) -> Result<u64> {
 /// reclaims a chunk that remains in another protected, paired or rolling point.
 impl Store {
     pub fn budget(&self, newest: Option<&str>) -> Result<Usage> {
-        self.measure(newest, false)
+        self.measure(newest, false, None)
     }
 
-    fn measure(&self, newest: Option<&str>, inventory: bool) -> Result<Usage> {
+    pub(super) fn count_expiry(&self, count: usize) -> Result<Usage> {
+        self.measure(None, false, Some(count))
+    }
+
+    fn measure(
+        &self,
+        newest: Option<&str>,
+        inventory: bool,
+        count: Option<usize>,
+    ) -> Result<Usage> {
         let space = disk::capacity(&self.dir)?;
         let mut usage = Usage {
             max_storage: self.state.max_storage,
@@ -139,10 +148,15 @@ impl Store {
                 },
             );
         }
-        if let Some(limit) = usage.max_storage {
+        // A count preview releases exactly the selected prefix, regardless
+        // of the budget. The next save's new objects are not yet known.
+        if count.is_some() || usage.max_storage.is_some() {
             let before = usage.charged_bytes;
+            let limit = usage.max_storage.unwrap_or(u64::MAX);
             for id in &self.state.rolling {
-                if usage.charged_bytes <= limit || Some(id.as_str()) == newest {
+                let satisfied =
+                    count.map_or(usage.charged_bytes <= limit, |n| usage.expiring.len() == n);
+                if satisfied || Some(id.as_str()) == newest {
                     break;
                 }
                 let (expired, charge) = charges
@@ -171,7 +185,7 @@ impl Store {
             if !usage.expiring.is_empty() {
                 usage.retiring_charge_bytes = Some(before - usage.charged_bytes);
             }
-            if usage.charged_bytes > limit {
+            if count.is_none() && usage.charged_bytes > limit {
                 let (protected_and_pinned, _) = self.partition(&mut refs, charges)?;
                 return Err(Error::Budget {
                     limit,
@@ -355,12 +369,12 @@ pub fn reset_impact(ws: &Path, host: Option<&Path>) -> Result<ResetImpact> {
 }
 
 pub fn usage(ws: &Path) -> Result<Usage> {
-    Store::read(ws)?.measure(None, true)
+    Store::read(ws)?.measure(None, true, None)
 }
 
 /// Inspect allocation and cleanup status without waiting for a writer.
 pub fn try_usage(ws: &Path) -> Result<Usage> {
-    crate::without_restore_stage(Store::try_read(ws)?)?.measure(None, true)
+    crate::without_restore_stage(Store::try_read(ws)?)?.measure(None, true, None)
 }
 
 pub struct BudgetReview {
