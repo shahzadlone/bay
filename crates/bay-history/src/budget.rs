@@ -380,7 +380,7 @@ pub struct BudgetIncrease {
 
 impl BudgetIncrease {
     pub fn review(ws: &Path, proposed: Option<u64>) -> Result<Self> {
-        let (store, revision) = Store::budget_index(ws, false)?;
+        let (store, revision) = Store::retention_index(ws, false)?;
         let previous = store.state.max_storage.ok_or(Error::Invalid(
             "checkpoint budget already unlimited; stop before setting a limit",
         ))?;
@@ -400,7 +400,7 @@ impl BudgetIncrease {
     }
 
     pub fn apply(self, ws: &Path) -> Result<()> {
-        let (mut store, revision) = Store::budget_index(ws, true)?;
+        let (mut store, revision) = Store::retention_index(ws, true)?;
         check(
             revision == self.revision,
             "history changed since budget review",

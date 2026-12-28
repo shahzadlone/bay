@@ -121,6 +121,87 @@ def exercise(bay, base):
             time.sleep(.05)
         return json.loads(run('checkpoint', 'list', '--id', ws.name))
 
+    def pin_before_stop():
+        ws = enroll('pin-active', 'on_empty="keep"')
+        def cp(*args, **kwargs):
+            return run('checkpoint', *args, '--id', ws.name, **kwargs)
+
+        older = [cp('--label', label) for label in ('one', 'two')]
+        point = cp('--label', 'keep through Stop')
+        config = ws / 'bay.toml'
+        config.write_text(config.read_text() + '\n[checkpoints]\nretain=1\n')
+        args = ['config', 'refresh', '--id', ws.name]
+        review = run(*args, '-n').split('Review ID: ')[1].split()[0]
+        run(*args, '--confirm', review)
+        pin = ['pin', point]
+        cold = json.loads(cp(*pin, '-n'))['plan_id']
+        terminal(ws, b'\x1d')
+        epoch = terminals(ws)['shutdown']['epoch']
+        cp(*pin, '--confirm', cold, refused=True)
+        cp(*pin, '--confirm', 'preview', refused=True)
+        preview = json.loads(cp(*pin, '-n'))
+        assert preview['running'] and preview['point'] == point and preview['expire'] == []
+        approve = [*pin, '--confirm', preview['plan_id']]
+        lock = os.open(ws / 'history', os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            cp(*pin, '-n', refused=True)
+            fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            cp(*approve, refused=True)
+            assert terminals(ws)['primary']
+        finally:
+            os.close(lock)
+        assert json.loads(cp(*pin, '-n')) == preview
+        cp(*approve)
+        for saved in older:
+            assert json.loads(cp('pin', saved, '-n'))['expire'] == []
+        cp(*approve, refused=True)
+        cp('unpin', point, '-n', refused=True)
+        assert terminals(ws)['shutdown']['epoch'] == epoch
+        old = json.loads(cp('pin', 'origin', '-n'))['plan_id']
+        cp('--label', 'advance')
+        cp('pin', 'origin', '--confirm', old, refused=True)
+        run('stop', ws.name)
+        retained = wait_stopped(ws, 5)
+        assert [r['cause'] for r in retained] == ['stop', 'manual', 'beginning']
+        assert retained[1]['id'] == point and retained[1]['pinned']
+        cp('verify', '--all')
+        frozen = enroll('no-pins', 'on_empty="keep"\n[checkpoints]\nallow_pinning=false')
+        run('start', frozen.name)
+        run('checkpoint', 'pin', 'origin', '--id', frozen.name, '-n', refused=True)
+        run('stop', frozen.name)
+        active_pin_review()
+
+    def active_pin_review():
+        ws = enroll('pin-manual', 'on_empty="keep"\n[checkpoints]\nfrequency="manual"')
+        point = run('checkpoint', '--label', 'milestone', '--id', ws.name)
+        pin = ['checkpoint', 'pin', point, '--id', ws.name]
+        run('start', ws.name)
+        stale = json.loads(run(*pin, '-n'))['plan_id']
+        index = ws / 'history/index'
+        unchanged = index.read_bytes()
+        run('stop', ws.name)
+        run('start', ws.name)
+        assert index.read_bytes() == unchanged
+        run(*pin, '--confirm', stale, refused=True)
+        plan = json.loads(run(*pin, '-n'))['plan_id']
+        console = runpy.run_path(str(Path(__file__).with_name('rust-palette.py')))['Console']
+        ui = console(bay, base, dict(env, NO_COLOR='1'), '--id', ws.name, size=(96, 25))
+        try:
+            ui.step(None, b'q quit')
+            ui.step(b'h', b'BAY / History', b'milestone')
+            ui.step(b'p', b'Keep this point', b'y confirm history', plan.encode())
+            ui.step(b'Y', b'Cancelled')
+            assert index.read_bytes() == unchanged
+            ui.step(b'p', b'y confirm history')
+            ui.step(b'y', b'Saved: pin', b'Pinned')
+            ui.step(b'p', b'Stop before unpinning')
+        finally:
+            ui.abort()
+        run('stop', ws.name)
+        assert wait_stopped(ws, 4)[0]['pinned']
+        print('Running pin: stale review, contention, expiry, disabled pins and pre-stop retention passed')
+
     def budget_recovery():
         ws = enroll('limited', 'on_empty="keep"')
         def cp(*args, **kwargs):
@@ -227,6 +308,7 @@ def exercise(bay, base):
 
     run('init')
     try:
+        pin_before_stop()
         budget_recovery()
         active = enroll('active', 'empty_preset="gentrix"')
         run('start', active.name)

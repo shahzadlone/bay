@@ -59,6 +59,32 @@ pub(super) fn review_key(size: (u16, u16)) -> Result<Option<KeyCode>> {
 }
 
 fn change_pin(root: &Path, row: &Value, ws: &Path, point: &Point) -> Result<String> {
+    if matches!(row["phase"].as_str(), Some("running" | "detached")) {
+        use crate::runtime::pin;
+        if point.pinned {
+            return Ok(" Stop before unpinning. Other points may expire.".into());
+        }
+        let cfg = current(root, row)?;
+        let hash = pin::protect(ws, &cfg, &point.id, Some(point), None)?;
+        let lines = [
+            format!("Bay: {}", point.workspace),
+            format!("Checkpoint: {}", point.id),
+            "Nothing expires. Future saves may need more space.".into(),
+            format!("Review: {hash}"),
+        ];
+        if !conversation::confirm_with_key(
+            terminal::size()?,
+            "History",
+            "pin",
+            "Keep this point while work continues.",
+            &lines,
+            'y',
+        )? {
+            return Ok(" Cancelled".into());
+        }
+        pin::protect(ws, &cfg, &point.id, Some(point), Some(&hash))?;
+        return Ok(format!(" Saved: pin {}", point.id));
+    }
     let crate::actions::PinReview {
         plan_id: hash,
         expire: expired,
@@ -552,6 +578,14 @@ fn actions(
             "Inspect recent restore and import receipts. No Undo execution.",
         ));
     } else if matches!(row["phase"].as_str(), Some("running" | "detached")) {
+        if !point.pinned && current(root, row)?.checkpoints.allow_pinning {
+            items.push(action(
+                "Storage",
+                "p",
+                "Pin",
+                "Keep this checkpoint through Stop. No points expire.",
+            ));
+        }
         items.push(action(
             "Storage",
             "L",
@@ -1516,7 +1550,12 @@ pub(super) fn show(root: &Path, row: &Value) -> Result<()> {
                         Err(crate::Error::Busy(_)) => {
                             " Pin review failed: workspace busy. Stop or wait.".into()
                         }
-                        Err(e @ crate::Error::PinsDisabled) => format!(" {e}"),
+                        Err(e @ (crate::Error::PinsDisabled | crate::Error::PinUnconfirmed)) => {
+                            format!(" {e}")
+                        }
+                        Err(crate::Error::History(bay_history::Error::Filesystem(
+                            rustix::io::Errno::AGAIN,
+                        ))) => " History busy. Wait and reload.".into(),
                         Err(_) => " Pin review failed. Check settings and refresh.".into(),
                     };
                 }

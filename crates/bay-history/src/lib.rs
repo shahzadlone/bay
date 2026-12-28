@@ -33,8 +33,9 @@ pub use store::{
     inherited_recovery_counts, page, recent_events, recovery_counts, try_reconcile,
 };
 pub use store::{
-    Point, RetentionRecord, SessionCapture, latest_session, lookup, retained_point, session_bytes,
-    session_issue, try_latest_session, verified_point, verify_sessions,
+    Point, RetentionRecord, SessionCapture, latest_session, lookup, retained_point,
+    review_running_pin, running_pin, session_bytes, session_issue, try_latest_session,
+    verified_point, verify_sessions,
 };
 
 use rustix::fs::{CWD, RenameFlags, renameat_with};

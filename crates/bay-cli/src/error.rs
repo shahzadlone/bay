@@ -41,6 +41,8 @@ pub(crate) enum Error {
     StopSuperseded { reason: String, point: String },
     #[error("New checkpoint pins disabled by approved settings")]
     PinsDisabled,
+    #[error("Pin unconfirmed. Refresh History and check pinned points before a new review.")]
+    PinUnconfirmed,
     #[error("busy: {0:?}")]
     Busy(std::path::PathBuf),
     #[error("Imported conversation {id}. {outcome}")]

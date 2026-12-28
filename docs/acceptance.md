@@ -6,6 +6,16 @@
 
 ## Development checks outside the frozen kit
 
+**W5 · Pin before Stop (Partial).** Linux debug `39744743cdce9124baf715204e0508360d8e677668784aae95caf6f0f152f775`,
+`scripts/rust-grace.py` in a disposable delegated scope: a detached shell
+kept its run epoch and both older points despite a reduced rolling count.
+After a later save and Stop, the selected manual point remained pinned
+and all retained contents verified. With manual frequency and identical
+index bytes across restart, the old approval failed. History matched the
+CLI plan, cancelled uppercase Y, accepted lowercase y, and refused active
+Unpin. Tested history contention, disabled pins and lost/uncertain replies
+(the latter by unit test). Not guest-runtime or power-loss evidence.
+
 **X3 · Inspect a prepared poll (Partial).** Linux debug `a470e7e5b946…`:
 21 peer device tests and two private registries. With local PINC and
 Vera helper pins, `peer requests --direct` returned no rows before

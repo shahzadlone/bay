@@ -1416,6 +1416,16 @@ Use **Home** or **End** to select the newest or oldest matching checkpoint. Clic
 
 In History, **S** shows points with encrypted conversations; **!** shows recorded conversation capture failures. Repeat the same key to show all, or press **R** to refresh the active filter. An empty result returns to all points with a notice. The CLI equivalents are `bay checkpoint list --sessions` and `bay checkpoint list --session-issues`; each returns `[]` if empty. These read metadata, not message text. Files-only saves with no attempted capture aren't failures. A saved conversation still needs its key for recovery.
 
+**Keep a checkpoint before Stop.** On a running or detached Process,
+Container or gVisor Bay, select the saved point in History and press
+**p**, or use the same `bay checkpoint pin POINT -n` and `--confirm`
+commands from the host. This verifies the saved data and protects that
+point from rolling expiry without stopping the shell, saving new work
+or expiring another point. A new run, save or changed history invalidates
+the review. If the reply is lost, refresh History and press **I** to
+check the pins before trying again. Pins still count toward storage;
+unpinning can expire other points and requires a stopped Bay.
+
 In History, press **p** on a stopped Bay to review Pin or Unpin. Space advances through the expiring IDs, causes, coverage and labels. A `|` continues a label, not a new loss. Only lowercase **y** on the last page confirms. The review ID matches `bay checkpoint pin POINT -n` or `bay checkpoint unpin POINT -n`. Pinning keeps the point outside rolling retention; it still counts toward storage. Unpinning a protected checkpoint does not remove its protection. CLI previews include `expiring_details` keyed by checkpoint ID when a point would expire.
 
 For a checkpoint with an encrypted conversation, History shows whether it is **rolling**, **pinned** or **protected**. Unpinning puts an unprotected point back in the queue. That can immediately expire a *different* conversation. Look for `+ encrypted session` beside each affected checkpoint ID. Cancel with **Esc** to pin the other point first.

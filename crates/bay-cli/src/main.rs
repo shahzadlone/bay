@@ -156,7 +156,9 @@ const HELP: &str = "Bay · Rust Linux preview
   bay checkpoint lookup HISTORY_UUID POINT   retained or expired in that history (index only)
   bay checkpoint diff ID [--parent | --paired | TO [--host]]   compare current or saved files
   bay checkpoint receipts [--exchange EXCHANGE_UUID]
-  bay checkpoint usage|pin ID|unpin ID
+  bay checkpoint usage
+  bay checkpoint pin ID [-n | --confirm PLAN]    also while running under a host supervisor
+  bay checkpoint unpin ID [-n | --confirm PLAN]  stopped only; review possible expiry
   bay checkpoint verify ID|--all [--include-session | --key KEY] [--ancestry] [--adapter omp|pi --cwd project:/PATH]
   bay checkpoint verify --all [--key DEFAULT | --include-session] --point-key POINT=FILE ... [--ancestry]
   bay checkpoint verify --all (--include-session | --key KEY | --point-key POINT=FILE ...) --point-context POINT=pi:project:/PATH ...
@@ -1010,6 +1012,17 @@ fn selected_action(
                 "usage: bay exec [ID] -- COMMAND ..."
             );
             runtime::execute(&ws, &cfg, &rest[1..])
+        }
+        "checkpoint"
+            if !vm
+                && matches!(rest,[cmd,_,..] if cmd=="pin" || cmd=="unpin")
+                && matches!(runtime::state(&ws).as_str(), "running" | "detached") =>
+        {
+            require!(
+                rest[0] == "pin",
+                "Stop before unpinning; other checkpoints may expire"
+            );
+            runtime::pin::command(&ws, &cfg, &rest[1], &rest[2..])
         }
         "checkpoint"
             if !vm

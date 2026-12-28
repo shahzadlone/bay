@@ -5,6 +5,7 @@ mod control;
 mod durability;
 pub(crate) use durability::{batch_capture, finish, retired};
 mod empty;
+pub(crate) mod pin;
 pub(crate) mod routes;
 mod stop;
 mod target;
@@ -1366,6 +1367,10 @@ impl Run<'_> {
         };
         match op {
             "status" => writeln!(s, "{}", self.phase())?,
+            query if query.starts_with("pin-point ") => {
+                let hash = pin::handle(self.ws, &self.cfg, self.scope.epoch, query)?;
+                writeln!(s, "{hash}")?;
+            }
             query if query.starts_with("raise-budget ") => {
                 let reply = budget::handle(self.ws, &self.cfg, self.scope.epoch, query)?;
                 writeln!(s, "{}", serde_json::to_string(&reply)?)?;

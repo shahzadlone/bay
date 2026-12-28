@@ -480,6 +480,34 @@ pub fn verified_point(ws: &Path, history: &str, id: &str) -> Result<Point> {
     store.point(store.verified_at(index)?, &store.state.events[index].digest)
 }
 
+/// The host client verifies saved objects outside the terminal event loop.
+pub fn review_running_pin(ws: &Path, id: &str) -> Result<(Point, String)> {
+    let (store, revision) = Store::retention_index(ws, false)?;
+    let store = crate::without_restore_stage(store)?;
+    check(!store.cleanup_pending()?, "history cleanup pending")?;
+    let index = store.state.locate(id)?;
+    check(!store.state.pins.contains(id), "checkpoint already pinned")?;
+    let point = store.point(store.verified_at(index)?, &store.state.events[index].digest)?;
+    Ok((point, revision))
+}
+
+/// The supervisor may only retain more, never unpin, expire or repair.
+/// The reviewed index binds the history identity and every manifest digest.
+pub fn running_pin(ws: &Path, id: &str, revision: &str, apply: bool) -> Result<()> {
+    let (store, current) = Store::retention_index(ws, apply)?;
+    let mut store = crate::without_restore_stage(store)?;
+    check(!store.cleanup_pending()?, "history cleanup pending")?;
+    check(current == revision, "history changed since pin review")?;
+    store.state.locate(id)?;
+    check(!store.state.pins.contains(id), "checkpoint already pinned")?;
+    if apply {
+        store.state.pins.insert(id.to_owned());
+        store.state.rolling.retain(|other| other != id);
+        store.publish(false)?;
+    }
+    Ok(())
+}
+
 /// Restore recovery collects objects using every retained manifest and Undo
 /// tree. A pre-Restore checkpoint also verifies the protected contents.
 /// Check those prerequisites before an accompanying journal import can commit.
@@ -1055,7 +1083,7 @@ impl Store {
 
     // The active controller can lift a retention ceiling without settling an
     // abandoned capture. Never exchange roots or collect in this path.
-    pub(crate) fn budget_index(ws: &Path, write: bool) -> Result<(Self, String)> {
+    pub(crate) fn retention_index(ws: &Path, write: bool) -> Result<(Self, String)> {
         let mode = if write {
             FlockOperation::NonBlockingLockExclusive
         } else {
@@ -1064,7 +1092,7 @@ impl Store {
         let (store, digest) = Self::locked_index(ws, mode)?;
         check(
             store.state.pending.is_none() && !store.state.collect && !store.state.events.is_empty(),
-            "settle pending history decisions before changing the budget",
+            "settle pending history decisions before changing retention",
         )?;
         Ok((store, digest))
     }
