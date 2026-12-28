@@ -3824,10 +3824,19 @@ checks. Do not retry model controls on the original host.
 
 #### Why the pilot needs a successor
 
-Frozen source `9b2c3342e61f1fb0ec247ecd5e2177c1279f9054` is for a clean,
-offline build and local regression checks **only**. It is not authorized
-for model runs, independent evaluation or a pilot. Verify the following
-D0–D5 cases on one extraction. They are separate from the six controls:
+**Package gate failed · `9b2c3342e61f1fb0ec247ecd5e2177c1279f9054`.**
+The initial guest cache lacked `diffy`. After fetching locked inputs,
+a clean offline build reached the extracted-host PTY check but expected
+the old Storage footer. A separate rehearsal also expected Quit on the
+first help page. The revised checks use Esc to return from the Storage
+editor and End to read the full help warning. The workspace rehearsal,
+narrow Live and Draft receipt views and 19 daily-card tests passed.
+This did not publish a kit. Changing the workspace test changes the
+runner digest; use a new source revision, extraction and approval
+manifest. No model run, independent evaluation or pilot is authorized.
+
+Verify the following D0–D5 cases on one extraction. They are separate
+from the six controls:
 
 | Gate | Post-freeze changes to verify |
 |---|---|

@@ -1185,7 +1185,7 @@ def narrow_recovery(bay, base, env, run):
                 assert b'Keeping ' + number + b' restore ' + noun + b' for extraction' in preview
                 ui.step(b'U', b'History / Receipts', label + b' ' + '· Full list:'.encode())
                 ui.step(ESC, b'BAY / History')
-                storage = ui.step(b's', b'Undo only:', b'(' + label + b')', b'Any key returns')
+                storage = ui.step(b's', b'Undo only:', b'(' + label + b')', b'F frequency  D data  Esc back')
                 assert all(len(line) < width for line in storage.splitlines())
                 ui.step(ESC, b'BAY / History')
 
