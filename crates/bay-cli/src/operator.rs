@@ -339,6 +339,8 @@ fn authenticate_settings(
                     | "kit-export"
                     | "key-export"
                     | "key-export-source"
+                    | "key-recover"
+                    | "key-rotate"
                     | "profile-repair"
                     | "entry-reset"
                     | "entry-select"

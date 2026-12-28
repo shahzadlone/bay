@@ -276,6 +276,15 @@ locally. A changed signer invalidates the preview. These approvals govern
 Bay's export command; they cannot prevent direct access by a host user
 who can already read the registry.
 
+**Changing local conversation keys.** The same Settings gate covers
+`checkpoint key recover` (`key-recover`) and `checkpoint key rotate`
+(`key-rotate`). Check `review.approval.settings_sha256` and the paths
+before signing. An interrupted rotation requires a fresh preview and
+approval with the same backup pair, even if the new key is installed.
+Keep the signing capability separate from the registry. If it becomes
+unavailable, you can still verify a checkpoint with its external
+`--key` without reinstalling that key.
+
 Under this settings gate, all `bay policy grant-model`, `grant-git` and
 `grant-package` commands require a preview and signed `grant` confirmation,
 including direct URLs on Balanced. Compare the ID against the exact endpoint,

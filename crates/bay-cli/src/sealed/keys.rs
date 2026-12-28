@@ -222,7 +222,8 @@ pub(crate) fn run(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
     } else {
         cfg.id
     };
-    let (registry, approval) = approval::authorize(root, ws, &cfg, id, opts.confirm.as_deref())?;
+    let (registry, approval) =
+        approval::authorize(root, ws, &cfg, id, "key-export", opts.confirm.as_deref())?;
     if let Some(ancestor) = &old {
         require!(
             fork::ancestor(ws)? == *ancestor,
@@ -384,9 +385,16 @@ fn check_ancestor(dir: &File, depth: usize, reviewed: &File) -> Result<()> {
 
 fn recover(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
     let opts = Recover::try_parse_from(args)?;
-    let registry = store::lock(root)?;
     let _guard = runtime::transition(ws)?;
     let cfg = config::load(root, ws)?;
+    let (registry, approval) = approval::authorize(
+        root,
+        ws,
+        &cfg,
+        cfg.id,
+        "key-recover",
+        opts.confirm.as_deref(),
+    )?;
     let (parent, depth) = target(root, &registry, cfg.id, false)?;
     let destination = source::Stamp::from(&parent.metadata()?);
     let input = source::Input::inspect(root, &registry, &opts.from)?;
@@ -430,6 +438,7 @@ fn recover(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
     };
     let review = json!({
         "action":"recover_managed_key", "workspace":cfg.id, "from":opts.from,
+        "approval":approval,
         "staging":if vault.is_some() {"encrypted-vault"} else {"anonymous"},
         "resume":previous.is_some(),
         "proof":proof, "adapter":kind, "cwd":cwd,

@@ -391,6 +391,48 @@ def signed_repair(root, run, interactive, transition, console, bay, base, env, g
     print('Signed repair: race, gate removal, dashboard handoff, lost output and missing file passed')
 
 
+def signed_custody(bay, env, root, run, interactive, transition, gate, public, source, old, races):
+    installed = root / 'session-keys' / source / 'key'
+    installed.unlink()
+    recover = ['checkpoint', 'key', 'recover', '--id', source, '--from', old]
+    command = transition(recover)
+    run(*command, ok=False)
+    interactive(command, 'wrong')
+    interactive(command, 'changed', before_sign=gate.unlink)
+    assert 'key recovery review expired' in run(*command, ok=False)
+    assert not installed.exists()
+    gate.write_bytes(public)
+    interactive(transition(recover), 'ok')
+    assert installed.read_bytes() == old.read_bytes()
+    new = root.parent / 'next-key'
+    run('keygen', new)
+    rotate = ['checkpoint', 'key', 'rotate', '--id', source, '--previous', old, '--next', new]
+    command = transition(rotate)
+    run(*command, ok=False)
+    interactive(command, 'replay')
+    interactive(command, 'changed', before_sign=gate.unlink)
+    assert 'key rotation review expired' in run(*command, ok=False)
+    assert installed.read_bytes() == old.read_bytes()
+    if races and os.uname().machine == 'x86_64':
+        interrupt = runpy.run_path(str(Path(__file__).with_name('rust-settings-crash.py')))['interrupt']
+        interrupt(root.parent, env, [bay, *transition(rotate)], source,
+                  publication=(b'key-identities', b'rotating-v1:'))
+        pending = transition(rotate)
+        gate.write_bytes(public)
+        assert json.loads(run(*rotate, '-n'))['review']['resume']
+        interactive(pending, 'changed')
+        interactive(transition(rotate), 'wrong')
+        assert installed.read_bytes() == old.read_bytes()
+    else:
+        gate.write_bytes(public)
+    interactive(transition(rotate), 'ok')
+    assert installed.read_bytes() == new.read_bytes()
+    point = run('checkpoint', '--id', source)
+    run('checkpoint', 'verify', point, '--key', old, '--id', source, ok=False)
+    assert json.loads(run('checkpoint', 'verify', point, '--key', new, '--id', source))['verified_sessions'] == 1
+    print('Signed custody: key recovery, rotation, stale and wrong approvals passed')
+
+
 def signed_key_copy(root, run, interactive, transition, gate, public, other, source):
     point = run('checkpoint', '--id', source)
     out = root.parent / 'operator-copy'
@@ -436,14 +478,14 @@ def signed_key_copy(root, run, interactive, transition, gate, public, other, sou
     assert not out.exists()
     interactive(command, 'ok', second_source=source)
     assert out.read_bytes() == copy
-    out.unlink()
     child_gate.unlink()
     parent_gate.unlink()
     gate.write_bytes(public)
     print('Signed key export: direct, inherited, changed gate and independent source approval passed')
+    return out
 
 
-def entry_changes(root, run, interactive, transition, gate, public, other):
+def entry_changes(root, run, interactive, transition, check_keys):
     for kind in ('omp', 'pi'):
         uid = run('enroll', 'native-' + kind, '--empty', '--entry', kind,
                   '--' + kind + '-binary', '/usr/bin/true', '--yes')
@@ -474,7 +516,7 @@ def entry_changes(root, run, interactive, transition, gate, public, other):
         interactive(transition(select), 'ok')
         assert status() == ident
         if kind == 'pi':
-            signed_key_copy(root, run, interactive, transition, gate, public, other, uid)
+            check_keys(uid)
         assert json.loads(run(*reset, '-n'))['previous'] == {'state': 'selected', 'last_selection': ident}
         run(*reset, ok=False)
         interactive(transition(reset), 'replay')
@@ -995,6 +1037,8 @@ def exercise(bay, base, races):
                     plan = args[args.index('--confirm') + 1] if '--confirm' in args else args[-1].split('=', 1)[1]
                     if source_only:
                         verb = 'key-export-source'
+                    elif args[:2] == ['checkpoint', 'key'] and args[2] in ('recover', 'rotate'):
+                        verb = 'key-' + args[2]
                     if verb in ('kit', 'sealed', 'peer', 'entry', 'profile'):
                         verb += '-' + args[1]
                     if verb == 'recipe' and '--install' not in args:
@@ -1254,7 +1298,11 @@ def exercise(bay, base, races):
                 command.extend(['--approve-live', proposal['transition']['approve_live']])
             return command
 
-        entry_changes(root, run, interactive, transition, gate, public, other)
+        def check_keys(uid):
+            backup = signed_key_copy(root, run, interactive, transition, gate, public, other, uid)
+            signed_custody(bay, env, root, run, interactive, transition, gate, public, uid, backup, races)
+
+        entry_changes(root, run, interactive, transition, check_keys)
         signed_repair(root, run, interactive, transition, console, bay, base, env, gate, public)
 
         # Removing authority must not require the settings key.

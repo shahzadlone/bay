@@ -6,6 +6,8 @@
 
 ## Development checks outside the frozen kit
 
+**W5/X1 · Signed custody changes (Partial).** Linux x86-64 debug `a353d47f6c45…`. `scripts/rust-operator.py` exercised signed recovery and fresh rotation. With `--races`, GDB interrupted an unsigned rotation after intent publication. Installing a Settings gate required a new signed review. Wrong and stale approvals left the old key installed. Only the replacement authenticated the next point. Focused Rust tests, gocryptfs storage, export, recovery and rotation drills, Clippy and Dylint passed. Disposable software keys only.
+
 **W5/X1 · Raw conversation key export (Partial).** Linux debug `4f4b347d470c…`. `scripts/rust-operator.py` used a private PTY and disposable Ed25519 keys. A direct Pi backup authenticated its checkpoint; an inherited backup required the shared signer, original-only signer or both distinct signers as configured. Unattended, replayed, wrong-source and removed-signer approvals failed. Focused Rust tests, gocryptfs remount, key crash and rotation drills, Clippy and Dylint passed. The Bay prompt is not protection against direct reads by the registry owner.
 
 **W5 · Cold first-key retry on gocryptfs (Partial).** Linux x86-64 debug `66f134eabaaa…`, gocryptfs 2.7.0. `scripts/rust-vault.py --storage-only` killed first capture after writing only the proof, remounted, verified the surviving proof, retried with a fresh key, killed again and remounted. The complete staged key retained its proof through publication and authenticated the conversation before and after registry copy. Optimized Python was refused. These were process interruptions with orderly unmounts, not power failures.

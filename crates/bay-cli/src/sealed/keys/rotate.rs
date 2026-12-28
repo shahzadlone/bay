@@ -171,10 +171,11 @@ fn install(
 
 pub(super) fn run(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
     let opts = Rotate::try_parse_from(args)?;
-    let registry = store::lock(root)?;
     let _guard = runtime::transition(ws)?;
     let cfg = config::load(root, ws)?;
     let id = cfg.id;
+    let (registry, approval) =
+        super::approval::authorize(root, ws, &cfg, id, "key-rotate", opts.confirm.as_deref())?;
     let marker = witness(root, id)?;
     let saved = store::read(&marker)?;
     let dir = root.join("session-keys").join(id.to_string());
@@ -220,6 +221,7 @@ pub(super) fn run(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
     };
     let review = json!({
         "action": "rotate_managed_key", "workspace":id, "recover_missing":local.is_none(),
+        "approval":approval,
         "previous":opts.previous, "next":opts.next, "resume":resume, "already_installed":installed,
         "effect":"Use the new key for future managed conversations only. Keep both backups. Earlier points and forks require their original --key. No history is rewritten or revoked."
     });

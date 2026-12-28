@@ -21,6 +21,7 @@ pub(super) fn authorize(
     ws: &Path,
     cfg: &Config,
     id: Uuid,
+    action: &str,
     confirm: Option<&str>,
 ) -> Result<(File, serde_json::Value)> {
     let current = operator::settings_signer(root, cfg.id)?;
@@ -39,8 +40,8 @@ pub(super) fn authorize(
     };
     if let Some(plan) = confirm {
         require!(
-            operator::settings(root, ws, cfg, "key-export", plan)? == current,
-            "Key export approver changed; review again"
+            operator::settings(root, ws, cfg, action, plan)? == current,
+            "Key approver changed; review again"
         );
         if let Some(parent) = &separate {
             require!(
@@ -53,7 +54,7 @@ pub(super) fn authorize(
     runtime::require_custody(ws)?;
     require!(
         operator::settings_signer(root, cfg.id)? == current && config::load(root, ws)? == *cfg,
-        "Key export policy changed; review again"
+        "Key approval policy changed; review again"
     );
     if id != cfg.id {
         require!(
