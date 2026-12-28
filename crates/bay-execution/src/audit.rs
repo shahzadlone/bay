@@ -74,6 +74,23 @@ where
 }
 
 #[test]
+fn journal_counts_require_names_even_when_the_positions_look_valid() {
+    let id = Uuid::new_v4();
+    let positional = format!(" \n[\"{id}\",1,10,\"normal\",2,1]");
+    assert!(matches!(
+        crate::decode_observation::<Observation>(positional.as_bytes()),
+        Err(Error::Frame)
+    ));
+    let named = format!(
+        r#" {{"unknown_requests":1,"workspace":"{id}","monotonic_ms":10,
+        "capacity":"normal","generation":1,"unknown_approvals":2}}"#
+    );
+    let sample: Observation = crate::decode_observation(named.as_bytes()).unwrap();
+    assert!(sample.valid_for(id, 1, 10));
+    assert_eq!((sample.unknown_requests, sample.unknown_approvals), (1, 2));
+}
+
+#[test]
 fn absent_or_stale_journal_cannot_report_unresolved_work() {
     let workspace = Uuid::new_v4();
     let mut sample = Observation {

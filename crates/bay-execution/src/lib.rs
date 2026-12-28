@@ -427,6 +427,18 @@ pub struct Client<R, W> {
 }
 type ObservationFailure = fn(State) -> Error;
 
+// Serde also accepts positional arrays for derived structs. Observations
+// are named objects; a field reorder must not silently swap two metrics.
+fn decode_observation<T>(bytes: &[u8]) -> Result<T>
+where
+    T: DeserializeOwned,
+{
+    if !bytes.trim_ascii_start().starts_with(b"{") {
+        return Err(Error::Frame);
+    }
+    Ok(serde_json::from_slice(bytes)?)
+}
+
 impl<R, W> Client<R, W>
 where
     R: Read,
@@ -484,7 +496,7 @@ where
         if reply.state != State::Ready {
             return Err(failure(reply.state));
         }
-        Ok(serde_json::from_slice(&out)?)
+        decode_observation(&out)
     }
 
     pub fn call(&mut self, req: &Request, input: &[u8]) -> Result<(Reply, Vec<u8>, Vec<u8>)> {

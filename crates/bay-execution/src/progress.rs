@@ -1,5 +1,5 @@
 //! Progress is an observation of one encrypted copy, never a custody receipt.
-use crate::{Action, Client, Error, Request, Result, State};
+use crate::{Action, Client, Error, Request, Result, State, decode_observation};
 use serde::{Deserialize, Serialize};
 use std::io::{Read, Write};
 use std::num::NonZeroU64;
@@ -72,18 +72,6 @@ impl TransferProgress {
                 TransferPhase::Staged | TransferPhase::Complete => self.missing_bytes == 0,
             }
     }
-}
-
-// Serde also accepts positional arrays for derived structs. Require names
-// on the wire, especially when null denotes an unrestricted launcher.
-fn decode_observation<'a, T>(bytes: &'a [u8]) -> Result<T>
-where
-    T: Deserialize<'a>,
-{
-    if !bytes.trim_ascii_start().starts_with(b"{") {
-        return Err(Error::Frame);
-    }
-    Ok(serde_json::from_slice(bytes)?)
 }
 
 impl<R, W> Client<R, W>

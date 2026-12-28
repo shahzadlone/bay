@@ -4646,6 +4646,10 @@ Each pipe checks the registry directory identity and owner before dispatching ea
 
 ### Read-only workspace status
 
+Typed workspace, resource, group and transfer observations use a JSON
+object at the top level. Match by field name, not by position: object key
+order may vary, but a positional array is not a compatible observation.
+
 A trusted host display can launch `bay adapter status UUID` and require `workspace_status_v1`. Use `client.status(&owner, uuid, generation, false)` for a fresh compact observation. To permit local Git checks instead, launch `bay adapter status UUID --git`, require `workspace_status_git_v1` and pass `true`. These are separate permissions, not a runtime switch. Neither pipe accepts terminal, resource, transfer or execution requests.
 
 A `status` request takes `owner`, `workspace`, `generation` and `git`, with empty binary input. The output wraps the [compact JSON](#actions-and-resources) in `status` alongside a host boot-clock `monotonic_ms` sampled before inspection. At two seconds the adapter returns `timed_out` without data; the same pipe can serve another request. The Rust client also rejects delayed or future readings. Refresh only while visible. A stale connection must be closed and the binding reviewed again, including after a rename. Do not infer pane ownership or grant control from a label.

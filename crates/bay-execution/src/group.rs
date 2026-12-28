@@ -610,7 +610,7 @@ where
         {
             return Err(Error::Frame);
         }
-        Ok(serde_json::from_slice(&bytes)?)
+        crate::decode_observation(&bytes)
     }
 
     /// Compare against an inventory obtained from the same trusted registry.

@@ -302,7 +302,7 @@ fn decode(
     if reply.state != crate::State::Ready {
         return Err(Error::Resources(reply.state));
     }
-    let value: Sample = serde_json::from_slice(out)?;
+    let value: Sample = crate::decode_observation(out)?;
     if !value.valid_for(workspace, now) {
         return Err(Error::Frame);
     }
