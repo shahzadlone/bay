@@ -95,6 +95,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay terminals [NAME_OR_UUID]           inspect a running workspace's terminals
   bay keep-running --confirm COUNTDOWN_UUID [--id ID]   restart one pending idle or empty delay
   bay attach [SHELL_UUID] [--id ID]      choose or directly rejoin a detached extra shell
+  bay attach --primary LAUNCH_UUID [--id ID]  rejoin only this detached primary from bay terminals
   bay capacity ID                        inspect VM capacity
   bay status | plan [ID] [--json] [--git] [--conversation]
                                          inspect local Git or stopped OMP/Pi resume metadata
@@ -1000,16 +1001,26 @@ fn selected_action(
             sealed::keys::run(root, &ws, rest)
         }
         "peer" => bay_peers::run(root, &ws, &args, peer_gate),
-        "attach" if rest.len() <= 1 => {
+        "attach" => {
             require!(
                 io::stdin().is_terminal() && io::stdout().is_terminal(),
                 "attach needs a terminal"
             );
-            if rest.is_empty() {
-                return clients::pick_shell(&ws, &cfg);
+            let (token, primary) = match rest {
+                [] => return clients::pick_shell(&ws, &cfg),
+                [id] => (id, false),
+                [flag, id] if flag == "--primary" => (id, true),
+                _ => {
+                    return Err(Error::Refused(
+                        "use bay attach [SHELL_UUID | --primary LAUNCH_UUID] [--id ID]".into(),
+                    ));
+                }
+            };
+            let id = Uuid::parse_str(token)
+                .map_err(|_| Error::Refused("expected terminal UUID from bay terminals".into()))?;
+            if primary {
+                return clients::primary(&ws, &cfg, id);
             }
-            let id = Uuid::parse_str(&rest[0])
-                .map_err(|_| Error::Refused("expected terminal UUID".into()))?;
             runtime::client(&ws, &cfg, &format!("attach {id}"))
         }
         "terminals" if rest.is_empty() => runtime::client(&ws, &cfg, "terminals"),

@@ -187,6 +187,7 @@ Use **↑/↓** to select a workspace and **Enter** to open it. **Detach** leave
 `/` filters the list, **Tab** inspects details, **Enter** acts on the selected item, and **q** leaves the console without stopping jobs. If several terminals exist, choose an exact terminal; if it disappears, refresh rather than launching another agent.
 
 - **Watch** sees the shared screen without typing. **Request control** asks for the existing keyboard, not another session. A denied request leaves the controller in place.
+- **Rejoin only**: copy `primary_launch` from `bay terminals`, then run `bay attach --primary LAUNCH_UUID` in the bound folder. If that terminal closed or someone else took control, Bay refuses rather than starting a replacement.
 - **Open separate shell** creates an independent terminal in the **same** workspace. Its file writes are real. **Cancel** changes nothing. Unsupported actions explain why on focus.
 - A waiting shell, editor or server is not empty. Uncertain activity keeps the Bay running. Set both `on_empty` and `on_detach` to `"keep"` with a zero timer for manual Stop only. `idle_shutdown_minutes = 90` opts into a verified idle timeout, not a countdown from disconnect.
 

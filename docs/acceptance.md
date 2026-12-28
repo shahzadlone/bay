@@ -6,6 +6,18 @@
 
 ## Development checks outside the frozen kit
 
+**D4 · Exact primary rejoin (Partial).** Linux debug `3311de8a677c…`.
+Under delegated scopes run `scripts/rust-console.py --stop-review` and
+`scripts/rust-entry-exit.py`, each with `--bay target/debug/bay`.
+Real Process PTYs refused a stale settings digest, held custody,
+extra shell UUID, malformed request, controlled writer, replacement
+in the same run, empty supervisor and stopped workspace. Rejoining
+the detached original preserved its launch UUID. A successful one-shot
+created no automatic shell and allowed an immediate explicit one.
+Held output retained exit 13. Both wrote the marker once and captured
+the reattach point. Stop and receipt checks passed in disposable roots.
+This does not qualify native agent streaming or VM reattachment.
+
 **D2 · BAY-06 / W4c · Busy commands (Partial).** Linux debug
 `fe2cf7bacaba…`. Run `scripts/bay-delegate --memory-max 2G -- python3
 -IBu scripts/rust-resources.py --bay target/debug/bay --require-memory`.

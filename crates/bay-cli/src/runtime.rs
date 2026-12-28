@@ -1333,6 +1333,7 @@ struct Run<'a> {
     exec_started: Vec<Option<String>>,
     primary_shell: bool,
     after_exit: config::OnExit,
+    writer_follow: bool,
     follow_offer: Option<FollowOffer>,
     held_result: Option<terminal::Outcome>,
     writer: Option<UnixStream>,
@@ -1708,6 +1709,7 @@ impl Run<'_> {
                     );
                 }
                 let mut status = serde_json::json!({"primary":self.job.is_some(),"writer":self.writer.is_some(),"viewers":self.watchers.len(),"request_pending":self.pending.is_some(),"error":self.problems.message(),
+                    "primary_launch":self.job.as_ref().map(|_|self.primary_launch),
                     "primary_preset":self.job.as_ref().and(self.primary_name.as_deref()),
                     "primary_shell":self.job.as_ref().map(|_|self.primary_shell),
                     "shutdown":self.empty.report(&self.cfg.lifecycle, self.problems.any()),
@@ -1856,7 +1858,7 @@ impl Run<'_> {
             if let Some(result) = self.held_result.take() {
                 result.finish(exit, saved);
             }
-            let follow = self.after_exit == config::OnExit::Shell && exit.success() && saved;
+            let follow = self.writer_follow && exit.success() && saved;
             // Never feed queued application input to a shell. Only the exiting
             // writer can redeem this offer, on a fresh control connection.
             // Leave the read half open for a last resize from a slow client.
@@ -2105,6 +2107,7 @@ pub(crate) fn serve(root: &Path, ws: &Path) -> Result<()> {
         primary_launch: Uuid::nil(),
         primary_shell: false,
         after_exit: config::OnExit::Close,
+        writer_follow: false,
         follow_offer: None,
         held_result: None,
         screen: Default::default(),

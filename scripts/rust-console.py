@@ -613,6 +613,18 @@ def live_stop(bay, base, env, ident, run):
             def census():
                 return json.loads(run('terminals', '--id', ident))
 
+            Console = runpy.run_path(str(Path(__file__).with_name('rust-palette.py')))['Console']
+
+            def exact(launch, expected=None, *extra):
+                ui = Console(bay, base, env, '--primary', launch, *extra, '--id', ident, command='attach')
+                stack.callback(ui.abort)
+                ui.step(None, expected or b'Ctrl-]')
+                if expected:
+                    assert ui.process.wait(timeout=5) != 0
+                return ui
+
+            assert census()['primary_launch'] is None
+            exact(ident, b'Primary ended or changed')
             previous = census()['shutdown']
             assert previous['reason'] == 'idle'
             for selector in ('active', ident):
@@ -733,7 +745,10 @@ def live_stop(bay, base, env, ident, run):
             spare, shell_id = attach(b'separate ' + lease)
             assert response(connect(b'leaving ' + shell_id)) == b'detach\n'
             spare.close()
-            Console = runpy.run_path(str(Path(__file__).with_name('rust-palette.py')))['Console']
+            launch = census()['primary_launch']
+            exact(launch, b'Primary already controlled')
+            assert census()['writer'] and not census()['request_pending']
+            assert b'Workspace changed' in response(connect(b'primary ' + launch.encode() + b' stale'))
 
             def standalone():
                 ui = Console(bay, base, env, '--id', ident, command='attach', size=(120, 24))
@@ -782,11 +797,18 @@ def live_stop(bay, base, env, ident, run):
             assert empty.process.wait(timeout=5) != 0
             direct.send(b'\x1d')
             assert direct.process.wait(timeout=5) == 0
-            exiting = Console(bay, base, env, ident, command='open', size=(120, 24))
-            stack.callback(exiting.abort)
-            exiting.step(None, b'Ctrl-]')
+            hold.write_text('pending')
+            exact(launch, b'pending settings updates and transfers')
+            hold.unlink()
+            exact(shell_id.decode(), b'Primary ended or changed')
+            exact(launch, b'use bay attach', 'extra')
+            assert not census()['writer'] and index.read_bytes() == saved
+            exiting = exact(launch)
+            assert census()['writer'] and census()['primary_launch'] == launch
             exiting.send(b'exit\r')
             assert exiting.process.wait(timeout=5) == 0 and not census()['primary']
+            exact(launch, b'Primary ended or changed')
+            assert census()['primary_launch'] is None
             only = standalone()
             only.step(b'\r', b'Ctrl-]')
             only.step(b'echo remaining=$((5*13))\r', b'remaining=65')
@@ -794,6 +816,8 @@ def live_stop(bay, base, env, ident, run):
             only.send(b'\x1d')
             assert only.process.wait(timeout=5) == 0
             writer, lease = attach(b'open')
+            assert census()['primary_launch'] != launch
+            exact(launch, b'Primary ended or changed')
             for marker in ('transfer.hold', 'updating'):
                 pending = connect(b'request ' + lease)
                 assert census()['request_pending']
@@ -941,6 +965,8 @@ def live_stop(bay, base, env, ident, run):
                 received(client, b'Bay: host requested Stop.')
             os.write(master, b'q')
             assert console.wait(5) == 0
+            exact(launch, b'No reachable host terminal')
+            assert not Path(address).exists()
             points = json.loads(run('checkpoint', 'list', '--id', ident))
             assert points[0]['cause'] == 'stop' and points[1:] == json.loads(before)
     finally:

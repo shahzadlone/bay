@@ -55,6 +55,7 @@ impl Run<'_> {
         self.screen.repaint(s)?;
         self.held_result = outcome;
         self.writer = Some(socket);
+        self.writer_follow = self.after_exit == crate::config::OnExit::Shell;
         self.lease = token;
         Ok(())
     }
@@ -70,6 +71,29 @@ impl Run<'_> {
         let (token, answer) = rest.split_once(' ').unwrap_or((rest, ""));
         let id =
             Uuid::parse_str(token).map_err(|_| Error::Refused("invalid client request".into()))?;
+        if choice == "primary" {
+            require!(
+                answer == crate::config::digest(&self.cfg)?,
+                "Workspace changed; recheck bay terminals"
+            );
+            require!(
+                self.job.is_some() && id == self.primary_launch,
+                "Primary ended or changed; recheck bay terminals"
+            );
+            require!(
+                self.writer.is_none(),
+                "Primary already controlled; use bay watch or bay open"
+            );
+            super::require_custody(self.ws)?;
+            if self.cfg.checkpoints.open() {
+                self.capture("reattach", None)?;
+            }
+            self.writer(s)?;
+            // Only this lease declines the follow-up. A subsequent Open or
+            // handoff on the same terminal uses the entry's normal policy.
+            self.writer_follow = false;
+            return Ok(false);
+        }
         if choice == "follow" {
             let offer = self
                 .follow_offer

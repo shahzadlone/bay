@@ -43,12 +43,34 @@ impl Shell {
     }
 }
 
+pub(crate) fn primary(ws: &Path, cfg: &Config, launch: Uuid) -> Result<()> {
+    let mut stream = crate::runtime::observe(ws).map_err(|_| {
+        Error::Refused("No reachable host terminal. Check bay status; nothing started.".into())
+    })?;
+    // A reattach checkpoint may take longer than a passive observation.
+    stream.set_read_timeout(None)?;
+    let pin = crate::config::digest(cfg)?;
+    let reply = request(&mut stream, &format!("primary {launch} {pin}"))?;
+    connected(&mut stream, false, ws, cfg, &reply, false)
+}
+
 pub(crate) fn notify(
     s: &mut UnixStream,
     viewer: bool,
     ws: &Path,
     cfg: &Config,
     reply: &str,
+) -> Result<()> {
+    connected(s, viewer, ws, cfg, reply, true)
+}
+
+fn connected(
+    s: &mut UnixStream,
+    viewer: bool,
+    ws: &Path,
+    cfg: &Config,
+    reply: &str,
+    follow: bool,
 ) -> Result<()> {
     let lease = reply
         .strip_prefix("attached ")
@@ -86,7 +108,7 @@ pub(crate) fn notify(
     if let Some(result) = result {
         return result.display();
     }
-    if entry.on_exit != Some(crate::config::OnExit::Shell) {
+    if !follow || entry.on_exit != Some(crate::config::OnExit::Shell) {
         return Ok(());
     }
     // A stopped supervisor has no offer. Never cold-start a shell on EOF.

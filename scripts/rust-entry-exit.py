@@ -315,7 +315,12 @@ def exercise(bay, base, runsc):
                     client.send(b'\x1d')
                     end(client)
                     client.abort()
-                    client = attach('open')
+                    if name.startswith('exact-'):
+                        launch = json.loads(run('terminals', ident))['primary_launch']
+                        client = Console(bay, base, env, '--id', ident, '--primary', launch,
+                                         command='attach', size=(103, 27))
+                    else:
+                        client = attach('open')
                     expect(client, b'running')
                 if name == 'missing-claim':
                     claim, = ws.glob('entry-exec-*')
@@ -352,14 +357,22 @@ def exercise(bay, base, runsc):
                         assert not control['primary'] and not control['writer']
                     assert termios.tcgetattr(client.slave) == client.initial
                     client.send(b'\r')
-                if exit_code == 0 and policy == 'shell':
+                follows = exit_code == 0 and policy == 'shell' and not name.startswith('exact-')
+                if follows:
                     expect(client, FOLLOW)
                     client.step(b'echo "$PWD:$COLUMNS:$LINES"; echo changed >result\r', b'/work/repo/src:103:27')
                     client.send(b'exit\r')
                 end(client)
                 assert (work / 'count').read_text() == 'once\n'
                 assert not (work / 'leaked').exists()
-                assert (work / 'result').exists() == (exit_code == 0 and policy == 'shell')
+                assert (work / 'result').exists() == follows
+                if name == 'exact-shell':
+                    # An unclaimed follow offer would refuse this explicit shell.
+                    client.abort()
+                    client = attach('shell')
+                    client.step(None, b'Ctrl-]')
+                    client.send(b'exit\r')
+                    end(client)
             if (ws / 'control.sock').exists():
                 run('stop', ident)
             receipt = json.loads(run('entry', 'status', '--id', ident))['one_shot']
@@ -373,7 +386,8 @@ def exercise(bay, base, runsc):
                 assert receipt == {'state': 'exited', 'code': exit_code}, receipt
             if detach:
                 points = json.loads(run('checkpoint', 'list', '--id', ident))
-                before_shell = next(p['id'] for p in points if p['cause'] == 'open')
+                cause = 'reattach' if name.startswith('exact-') else 'open'
+                before_shell = next(p['id'] for p in points if p['cause'] == cause)
                 changes = json.loads(run('checkpoint', 'diff', 'origin', before_shell, '--id', ident))
                 assert changes['added'] == ['src/count'], changes
                 client.abort()
@@ -956,6 +970,8 @@ def exercise(bay, base, runsc):
     preset_picker(bay, base, env, run)
     check('fast')
     check('success', detach=True)
+    check('exact-shell', detach=True)
+    check('exact-held', policy='hold-output', detach=True, exit_code=13)
     check('failure', exit_code=23)
     check('close', policy='close')
     check('held', policy='hold-output')

@@ -874,6 +874,25 @@ workspace without opening it. To resume a detached extra shell, use
 `bay attach SHELL_UUID --id demo`. The shell UUID comes from `shells`
 in the terminal report; it is **not** the workspace UUID.
 
+**Want only the original primary?** Unlike `bay open`, this never
+starts a workspace or launches the next entry. In a private host terminal:
+
+```sh
+bay terminals --id demo
+# Copy primary_launch when primary is true and writer is false.
+bay attach --primary 05622363-d8d6-4381-9cec-c88084e75ab4 --id demo
+```
+
+Use the launch UUID, not the workspace ID, run epoch or extra shell ID.
+It survives detach and changes even if a new prompt opens within the
+same run. `null` means no primary. A missing field means the supervisor
+does not support exact rejoin. A changed or controlled primary refuses
+without a control request. Only host-managed terminals support this.
+A successful attach is writable and follows normal reattach checkpoint
+policy. Ctrl-] detaches. If the entry exits, held output is still
+available, but this client won't request a follow-up shell, even with
+`on_exit = "shell"`. Use Open for the configured exit flow.
+
 **Don't know the shell UUID?** Run `bay attach --id demo`, or `bay attach`
 in an unambiguous bound folder. Cancel is selected first. Press Up to
 review a detached extra shell, Left/Right to switch between shells,
