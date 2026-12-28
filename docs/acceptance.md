@@ -3893,6 +3893,26 @@ These checks use no inference server or real accounts.
   --syscall` passed six forward, six Undo and four recovery interruption
   cases and ten stale refusals.
 
+**D3/D4 scope decision — optional readiness only.** Frozen `de3b194`
+already checks required routes against broker admission at launch and
+reads run-local metadata with workspace, configuration, epoch and
+freshness checks (`runtime::routes::Reading::read`). `178812b` adds a
+silent comparison to an operator-supplied run UUID; `3139554` exposes
+only required and unavailable counts plus identity and sample time on
+a separately negotiated observer pipe. Neither changes grant admission,
+credential handling, request authorization, revocation, terminal start
+or reattachment. A passing observation cannot authorize a later action.
+Neither addition requires replacing the frozen candidate.
+
+**Separate mainline evidence, not a frozen pass:** the disposable
+[runtime drill](../scripts/rust-routes.py) (`--runtime`) exercised
+rotation, revocation and reapproval without restarting, stale epoch
+refusal after restart, no credential content reads during observation,
+and rejection of general actions on the observer pipe. The frozen D3/D4
+evidence remains the local checks above; no control was rerun for this
+classification. Keep independent qualification on hold and the resource
+guard unchanged. Do not substitute a newer host or runner.
+
 **Extracted-host CLI assertions.** Compile the [Draft integration
 fixture](../crates/bay-cli/tests/draft.rs) with `CARGO_BIN_EXE_bay`
 set at rustc invocation to the absolute extracted executable. Run each
