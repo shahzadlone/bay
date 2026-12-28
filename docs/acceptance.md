@@ -6,6 +6,8 @@
 
 ## Development checks outside the frozen kit
 
+**R3/W5 · Transition retention (Partial).** Linux debug `f1f8bc752c63…`. `scripts/rust-restricted.py` reviewed Draft → Live and Process → Container with and without an extra save. With retention one, replacing the queued checkpoint invalidated confirmation before backup. Fresh receipts named the expired checkpoint and counted the cleared network requirement. The journal preflight test covered escaped JSON, maximum mode stamps, exact reserve and one-byte overflow. Targeted migration tests, `scripts/rust-operator.py`, Clippy and Dylint passed. This is not a prediction of final byte-budget eviction.
+
 **R3 · Barrier comparison (Partial).** Linux debug `5a539dccc7fb…`. Thirteen configuration and migration tests plus `scripts/rust-restricted.py` and `scripts/rust-approvals.py` passed with Clippy and Dylint. Compared five providers including inherited VM policy conflicts, nested entry, changed preferences, Live and same-provider rebuilds. This is static planning, not proof of an installed runtime or a qualified migration route.
 
 **R3 · Lost transition replies (Partial).** Linux debug `63b9d038b227…`. `scripts/rust-operator.py` sent signed Exchange enable, Remap, Draft-to-Live and Process-to-Container confirmation output to `/dev/full`. Each diagnostic identified the committed receipt by UUID and generation. Both backup pins matched the archive bytes. Targeted Rust transition tests, `scripts/rust-restricted.py`, Clippy and Dylint passed. This tests reply failure after publication, not a power cut.

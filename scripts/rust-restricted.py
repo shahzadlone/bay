@@ -275,6 +275,7 @@ max_ttl_seconds=300
                       ['migrate', '--id', convert, '--barrier', 'container', '--oci', digest,
                        '--key', key, '--out', base / 'convert.bay']]:
         p = json.loads(run(bay, *operation, '-n'))
+        assert not p['transition']['before_save'] and p['transition']['retention'] is None
         extra = ['--approve-live', p['transition']['approve_live']] if operation[0] == 'mode' else []
         run(bay, *operation, '--confirm', p['plan_id'], *extra)
     for member in [empty, container, live, draft, convert]:
@@ -418,6 +419,35 @@ max_ttl_seconds=300
     recovered = base / 'old-defer'
     run(bay, 'import', '--key', key, '--sha256', receipt['backup_sha256'], '--out', recovered, base / 'defer.bay')
     assert tomllib.loads((recovered / 'bay.lock').read_text())['entry']['argv'][-1] == 'private-arg'
+    defaults.write_text('[network]\nrequired=["internal:model.chat"]\n[checkpoints]\nretain=1\nbefore_write=["migrate"]\n')
+    for verb in ('mode', 'migrate'):
+        tree = base / f'{verb}-tree'
+        tree.mkdir()
+        member_id = run(bay, 'enroll', f'{verb}-review', '--from', tree, '--quiesced',
+                        '--network', 'balanced', '--allow-exchange', '--yes')
+        backup = base / f'{verb}-history.bay'
+        args = ['mode', 'live', '--quiesced'] if verb == 'mode' else [
+            'migrate', '--barrier', 'container', '--oci', digest]
+        args += ['--id', member_id, '--key', key, '--out', backup]
+        for attempt in range(2):
+            run(bay, 'checkpoint', '--id', member_id)
+            point = json.loads(run(bay, 'checkpoint', 'list', '--id', member_id))[0]['id']
+            proposed = json.loads(run(bay, *args, '-n'))
+            change = proposed['transition']
+            assert change['before_save'] and change['retention']['expiring'] == [point]
+            assert change['previous_access'] == dict(network='balanced', exchange=True, required_routes=1)
+            assert 'internal:model.chat' not in str(change['previous_access'])
+            if attempt:
+                run(bay, *prior, denied=True)
+                assert not backup.exists()
+            prior = args + ['--confirm', proposed['plan_id']]
+            if verb == 'mode':
+                prior += ['--approve-live', change['approve_live']]
+        committed = json.loads(run(bay, *prior))
+        assert committed['retention'] == change['retention']
+        points = json.loads(run(bay, 'checkpoint', 'list', '--id', member_id))
+        assert points[0]['cause'] == 'migrate' and point not in {p['id'] for p in points}
+        assert json.loads(run(bay, 'policy', 'required', '--id', member_id))['required'] == {}
     server.shutdown()
     print('Restricted Process: model, pinned package and Git clone passed; direct, wrong-model, redirect, push and revoked routes denied')
 

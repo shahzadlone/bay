@@ -4400,6 +4400,20 @@ does not authorize starting a shell. Use the matching review ID.
 
 To rebuild a Container or gVisor Draft, use its current barrier and a different imported image digest. Review the new toolchain and startup files; changing the image requires a new review. Returning to the previous image is another migration with a separate backup. An identical provider and image is not a rebuild. Process uses host tools, so use a [reviewed tool recipe](#rebuild-a-toolchain) and cold relaunch instead. Export a separate backup before changing a recipe; recipe changes do not advance the provider generation.
 
+For both `mode` and `migrate`, inspect `transition.previous_access`:
+the old network policy, exchange permission and count of required
+routes being cleared. Check `before_save` and `retention`. A null
+`retention` means no extra checkpoint. Otherwise `expiring` lists
+the checkpoint IDs displaced by the rolling limit; `expiring_sessions`
+identifies those with encrypted conversations, if any. A separate
+`byte_budget` may require additional expiry depending on the new data.
+The receipt retains the **preview**, not a post-save inventory. Check
+`bay checkpoint list` for what remains.
+If the review won't fit the 1 MiB recovery journal with room for
+publication metadata, Bay refuses before creating the backup. A large
+drop in retention can produce an unusually long expiry list. Review
+that change separately rather than retrying the same switch.
+
 The archive captures the reviewed history **before** a migration checkpoint can expire older points. If the backup fails, retention is unchanged. After interruption the approved lock determines which runtime resumes. Bay preserves conflicting manual edits and refuses to guess which preferences should win.
 
 Keep the successful `bay migrate` or `bay mode` receipt separately. Its `backup_sha256` identifies the exact encrypted rollback file, not just the workspace UUID. The preview has no digest because no backup exists yet. Bay checks the published file again before starting cutover. Do not move, modify or link it during the operation. A refusal at this final check leaves the old runtime active; a configured pre-switch checkpoint may already have been saved.

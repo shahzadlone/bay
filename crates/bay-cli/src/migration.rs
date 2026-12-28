@@ -51,6 +51,31 @@ struct Intent {
     receipt: serde_json::Value,
 }
 
+impl Intent {
+    // Reserve the publication digest and (for Mode) the not-yet-created
+    // staging identities. Count escaped JSON bytes without duplicating the journal.
+    fn check_capacity(&self, mode: bool) -> Result<()> {
+        struct Count(usize);
+        impl std::io::Write for Count {
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                self.0 += buf.len();
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let mut size = Count(0);
+        serde_json::to_writer(&mut size, self)?;
+        let reserve = if mode { 512 } else { 96 };
+        require!(
+            size.0 + reserve <= 1 << 20,
+            "transition journal would exceed 1 MiB with publication metadata; review settings and checkpoint retention first"
+        );
+        Ok(())
+    }
+}
+
 pub(crate) fn recover(ws: &Path) -> Result<()> {
     let path = ws.join("migrating");
     if !crate::workspace::present(&path)? {
@@ -478,6 +503,21 @@ pub(crate) fn guidance(active: &Config, candidate: &Config) -> Result<serde_json
     }))
 }
 
+fn before_save(ws: &Path, cfg: &Config) -> Result<Option<bay_history::NextSave>> {
+    cfg.checkpoints
+        .before("migrate")
+        .then(|| bay_history::next_save(ws, cfg.checkpoints.limit()))
+        .transpose()
+        .map_err(Into::into)
+}
+
+fn previous_access(cfg: &Config) -> serde_json::Value {
+    serde_json::json!({
+        "network":cfg.network.mode, "exchange":cfg.workspace.exchange,
+        "required_routes":cfg.network.required.as_ref().map_or(0,Vec::len),
+    })
+}
+
 fn prepare_entry(updated: &mut Config, prefs: &mut toml::Table, opt: &Options) -> Result<()> {
     if let Some(kind) = &opt.entry {
         updated.entry = config::Entry {
@@ -585,7 +625,9 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
         review["review_id"] = id.into();
     }
     let binding = backup_binding(root, cfg, &opt.key, &opt.out)?;
+    let retention = before_save(ws, cfg)?;
     let receipt = serde_json::json!({
+        "before_save":retention.is_some(),"retention":retention,
         "backup_binding":binding,
         "workspace":cfg.id,"generation":updated.generation,"source":cfg.barrier,
         "target":updated.barrier,"network":"off","exchange":false,"mode":"copy",
@@ -595,7 +637,7 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
         "previous_entry_kind":cfg.entry.kind,
         "open_command":{"before":if opt.entry.is_some(){None}else{Some(cfg.entry.projected_command(&cfg.barrier)?)},
                         "after":updated.entry.projected_command(&updated.barrier)?},
-        "previous_access":{"network":cfg.network.mode,"exchange":cfg.workspace.exchange},
+        "previous_access":previous_access(cfg),
         "backup":opt.out,"key_path":opt.key,"state":tree,"startup_review":startup,
         "strategy":if updated.barrier.private_kernel() {"private-volume-import"} else if cfg.barrier.private_kernel() {"verified-cold-volume"} else {"local-remap"},
         "preserved":["/work/repo","/home/dev","history","profiles","binding"],
@@ -603,8 +645,17 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
         "vm":if updated.barrier.private_kernel(){Some("Offline shell, 1 CPU, 768 MiB RAM, 2 GiB disk. Only project and private home return on Stop. Requires cold capture space; no automatic terminal transfer.")}else{None}
     });
     let plan = actions::review_id(cfg, "migrate", (&receipt, &old_lock, &lock))?;
+    let mut intent = Intent {
+        switch: None,
+        before: config::digest_source(&old_lock),
+        after: config::digest_source(&lock),
+        prior,
+        next,
+        receipt,
+    };
+    intent.check_capacity(false)?;
     let Some(confirm) = opt.confirm else {
-        return actions::output(&serde_json::json!({"plan_id":plan,"transition":receipt}));
+        return actions::output(&serde_json::json!({"plan_id":plan,"transition":intent.receipt}));
     };
     require!(plan == confirm, "migration review expired");
     require!(
@@ -624,26 +675,17 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
         "backup review expired"
     );
     let mut backup = bay_transfer::export(ws, &opt.key, &opt.out)?;
-    let mut receipt = receipt;
-    receipt["backup_sha256"] = backup.authenticate(&opt.key, &opt.out, cfg.id)?.into();
+    intent.receipt["backup_sha256"] = backup.authenticate(&opt.key, &opt.out, cfg.id)?.into();
     require!(
         binding == backup_binding(root, cfg, &opt.key, &opt.out)?
             && tree == crate::portable::manifest(ws, cfg)?
-            && store::read(&ws.join("bay.toml"))? == prior
+            && store::read(&ws.join("bay.toml"))? == intent.prior
             && store::read(&ws.join("bay.lock"))? == old_lock,
         "workspace changed during migration backup"
     );
-    let intent = Intent {
-        switch: None,
-        before: config::digest_source(&old_lock),
-        after: config::digest_source(&lock),
-        prior,
-        next,
-        receipt,
-    };
     let bytes = serde_json::to_vec(&intent)?;
     require!(bytes.len() <= 1 << 20, "migration journal exceeds 1 MiB");
-    if cfg.checkpoints.before("migrate") {
+    if retention.is_some() {
         crate::sealed::automatic::save(ws, cfg, "migrate", None, Some(&plan))?;
     }
     backup.check_path(&opt.out)?;

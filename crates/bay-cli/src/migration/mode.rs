@@ -268,14 +268,25 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
     let approval = live
         .then(|| config::digest(&("direct-host-writes", host, &old, &lock, &state)))
         .transpose()?;
+    let retention = super::before_save(ws, cfg)?;
     let receipt = json!({"workspace":cfg.id,"generation":updated.generation,"source":cfg.workspace.label(),"target":updated.workspace.label(),
         "original":host,"network":"off","exchange":opt.allow_exchange,"backup":opt.out,"key_identity":stamp(&opt.key)?,"backup_binding":binding,"state":state,
-        "before_save":cfg.checkpoints.before("migrate"),"approve_live":approval,
+        "before_save":retention.is_some(),"retention":retention,"approve_live":approval,
+        "previous_access":super::previous_access(cfg),
         "git_wip":crate::wip::coverage(root,cfg.id),
         "effect":if live {"Edits and in-place restores change the original immediately. The matching private project is retired; the host keeps its timestamps. Existing exchange receipts become archival."}else{"Copy the original once. Edits and restores stay private. No automatic Apply."}});
     let plan = actions::review_id(cfg, "mode", (&receipt, &old, &lock))?;
+    let mut intent = Intent {
+        before: config::digest_source(&old),
+        after: config::digest_source(&lock),
+        prior,
+        next,
+        receipt,
+        switch: None,
+    };
+    intent.check_capacity(true)?;
     let Some(confirm) = opt.confirm else {
-        return actions::output(&json!({"plan_id":plan,"transition":receipt}));
+        return actions::output(&json!({"plan_id":plan,"transition":intent.receipt}));
     };
     require!(
         plan == confirm && approval == opt.approve_live,
@@ -293,27 +304,19 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
             bay_history::original_directory(ws, host)?,
         )?
     };
-    let mut receipt = receipt;
-    receipt["backup_sha256"] = backup.authenticate(&opt.key, &opt.out, cfg.id)?.into();
+    intent.receipt["backup_sha256"] = backup.authenticate(&opt.key, &opt.out, cfg.id)?.into();
     let (mut temp, switch) = stage(ws, host, live, opt.allow_exchange)?;
     require!(
         snapshot(ws, host, cfg)? == state
             && binding == super::backup_binding(root, cfg, &opt.key, &opt.out)?
             && store::read(&ws.join("bay.lock"))? == old
-            && store::read(&ws.join("bay.toml"))? == prior,
+            && store::read(&ws.join("bay.toml"))? == intent.prior,
         "source changed; review again"
     );
-    let intent = Intent {
-        before: config::digest_source(&old),
-        after: config::digest_source(&lock),
-        prior,
-        next,
-        receipt,
-        switch: Some(switch),
-    };
+    intent.switch = Some(switch);
     let bytes = serde_json::to_vec(&intent)?;
     require!(bytes.len() <= 1 << 20, "mode journal exceeds 1 MiB");
-    if cfg.checkpoints.before("migrate") {
+    if retention.is_some() {
         crate::sealed::automatic::save(ws, cfg, "migrate", Some("mode"), Some(&plan))?;
     }
     backup.check_path(&opt.out)?;
@@ -331,6 +334,40 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preflight_counts_escaping_and_reserves_publication_metadata() -> Result<()> {
+        for (mode, reserve) in [(false, 96), (true, 512)] {
+            let mut intent = Intent {
+                before: "0".repeat(64),
+                after: "1".repeat(64),
+                prior: "\"".repeat(300_000),
+                next: String::new(),
+                receipt: json!({"retention":{"expiring":["point"]}}),
+                switch: None,
+            };
+            let remaining = (1 << 20) - serde_json::to_vec(&intent)?.len() - reserve;
+            intent.next = "a".repeat(remaining);
+            intent.check_capacity(mode)?;
+            intent.next.push('a');
+            assert!(intent.check_capacity(mode).is_err());
+            intent.next.pop();
+            intent.receipt["backup_sha256"] = "f".repeat(64).into();
+            if mode {
+                let stamp = (u64::MAX, u64::MAX);
+                intent.switch = Some(Switch {
+                    id: Uuid::nil(),
+                    stage: stamp,
+                    live: false,
+                    old: stamp,
+                    new: stamp,
+                    exchange: Some(stamp),
+                });
+            }
+            assert!(serde_json::to_vec(&intent)?.len() <= 1 << 20);
+        }
+        Ok(())
+    }
 
     #[test]
     fn every_root_switch_boundary_is_recoverable() -> Result<()> {
