@@ -757,7 +757,7 @@ If an individual `bay.lock` is unreadable, the console shows **Unavailable** and
 
 Press **p** on a Rust workspace to preview the next open. Check which files edits affect, the approved network and entry type, pending preferences, checkpoint policy and shutdown settings. **Pending** does not mean adopted. Inspect whether the primary terminal has a controller, viewer and extra shell counts, and the latest and protected checkpoint IDs. The preview reads the index without waiting for a capture. It does not verify objects or repair interrupted saves; use History for verification. It hides command arguments and terminal contents, does not start or attach anything, and cannot approve the next open. Use the arrows or Page Up/Down to scroll, **Esc** to return. For a legacy VM use `bay plan ID`.
 
-For a stopped, host-managed OMP or Pi entry, **p** checks the conversation the next cold launch would select. **Resume** shows the native conversation UUID, not the Bay ID. This can differ from the last committed `bay entry status` after an in-app switch. **Awaiting first turn** is an OMP reservation, not saved messages. **Missing history** does not switch to the newest file. Preview checks metadata, the selected header and the final newline, not attachments or message contents. It never commits a switch. Running sessions are not inspected. For stopped microVMs, **Returned by guest** identifies the last recorded selection, not a resume prediction.
+For a stopped, host-managed OMP or Pi entry, **p** checks the conversation the next cold launch would select. **Resume** shows the native conversation UUID, not the Bay ID. This can differ from the last committed `bay entry status` after an in-app switch. **Awaiting first turn** is an OMP reservation, not saved messages. **Missing history** does not switch to the newest file. Preview checks metadata, the selected header and the final newline, not attachments or message contents. It never commits a switch. For stopped microVMs, **Returned by guest** identifies the last recorded selection, not a resume prediction.
 
 **Review who will be disconnected.** For a running Process, Container or gVisor Bay, **S** (Stop) and **C** (Checkpoint & Stop) show primary control, viewers, extra shells and pending handoff. When clients are connected, press **d** to acknowledge disconnection, then **y** to confirm. Successful Stop ends detached shells too. A changed writer, viewer, shell attachment or pending request invalidates the review. Reopen it before stopping. This review belongs to the console, not the noninteractive `bay stop ID` or emergency shutdown. Before pausing work, ordinary Stop cancels pending handoffs and sends a best-effort notice to connected terminals. If capture fails, request control again.
 
@@ -772,10 +772,17 @@ and `will_resume`. This is opt-in, not part of compact status or a routine
 Git check. It reads selection and journal metadata, never sends a request
 or commits a switch. Use a private terminal: IDs can be sensitive.
 
+For a running or detached host-managed Bay, **p** and `--conversation`
+can show **Last launched or selected** for the configured adapter.
+`state: warm` reports only Bay's committed `last_selection`.
+`will_resume: null` means unknown: the terminal might be a shell, or
+`/new` may have switched journals. Bay doesn't read the live pointer or
+transcript. After Stop, check again before assuming which ID will resume.
+
 For stopped host-managed OMP or Pi, `unverified` gives a reason and
 guidance, not permission to choose another journal. `not_checked` means
-Bay could not establish stopped access, for example while running or
-during an interrupted Restore. Neither means a new conversation.
+no reliable observation, for example during Restore or without a recorded
+selection on a running Bay. Neither means a new conversation.
 For a stopped microVM with native OMP or Pi, `--conversation` reports
 `returned_selection` instead of a host resume prediction. While guest
 custody or recovery is pending it reports `not_checked`. Non-agent

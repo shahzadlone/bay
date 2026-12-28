@@ -250,6 +250,8 @@ fn conversation(
         } else {
             "Guest managed · not inspected".into()
         }
+    } else if let Some(id) = &entry.warm {
+        super::warm_label(id)
     } else if phase != "stopped" {
         "Stop before checking cold history".into()
     } else if let Some(preview) = &entry.journal {
@@ -278,6 +280,7 @@ fn conversation(
         None if entry.journal.is_some() && cfg.checkpoints.include_session => {
             format!("Inspect before retrying:\nbay entry verify --id {}", cfg.id)
         }
+        None if phase != "stopped" => "Inspect after Stop. Do not resend.".to_owned(),
         None => "Check the journal before retrying.".to_owned(),
     };
     Ok((

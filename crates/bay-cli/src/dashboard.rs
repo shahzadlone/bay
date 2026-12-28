@@ -252,6 +252,12 @@ pub(crate) fn describe(
     } else if conversation {
         value["conversation"] = match &entry.journal {
             Some(journal) => journal.report(),
+            None if entry.warm.is_some() => json!({
+                "state":"warm",
+                "last_selection":entry.warm,
+                "will_resume":null,
+                "meaning":WARM_SCOPE
+            }),
             None => json!({"state":"not_checked"}),
         };
     }
@@ -311,6 +317,8 @@ pub(crate) fn describe(
             println!("Conversation: {}", selection.label());
         } else if let Some(journal) = &entry.journal {
             println!("Conversation: {}", journal.label());
+        } else if let Some(id) = &entry.warm {
+            println!("Conversation: {}", warm_label(id));
         } else {
             println!("Conversation not checked. Confirm Stop and recovery before inspecting.");
         }
@@ -417,10 +425,34 @@ fn guest_guidance(cfg: &Config, code: &str) -> String {
     }
 }
 
+const WARM_SCOPE: &str = "Not a live conversation ID. Cold resume unknown until Stop.";
+
+fn warm_label(id: &str) -> String {
+    format!("Last launched or selected · {id}\n{WARM_SCOPE}")
+}
+
+// Read only the committed adapter record, never the agent's live pointer or
+// journal. A workspace lock alone cannot distinguish a run from a restore.
+fn warm_selection(ws: &Path, cfg: &Config, phase: &str) -> Option<String> {
+    use bay_execution::terminals::{Occupancy, Primary};
+    let epoch = || match runtime::terminals(ws, cfg).occupancy {
+        Occupancy::Observed {
+            run_epoch, primary, ..
+        } if (primary == Primary::Detached) == (phase == "detached") => Some(run_epoch),
+        _ => None,
+    };
+    let before = epoch()?;
+    runtime::require_custody(ws).ok()?;
+    let last = bay_entry::selected(ws, &cfg.entry.kind).ok()??;
+    runtime::require_custody(ws).ok()?;
+    (epoch()? == before).then_some(last)
+}
+
 struct ColdEntry {
     directory: &'static str,
     command: Option<actions::CommandReceipt>,
     journal: Option<actions::JournalPreview>,
+    warm: Option<String>,
     returned: Option<actions::ReturnedSelection>,
     index: Option<bay_history::Result<bay_history::IndexSummary>>,
 }
@@ -448,9 +480,17 @@ fn cold_entry(
         directory: "not_checked",
         command: None,
         journal: None,
+        warm: None,
         returned: None,
         index: None,
     };
+    if conversation
+        && matches!(phase, "running" | "detached")
+        && !cfg.barrier.private_kernel()
+        && matches!(cfg.entry.kind.as_str(), "omp" | "pi")
+    {
+        preview.warm = warm_selection(ws, cfg, phase);
+    }
     let guest = crate::machine::uses_guest_directory(cfg);
     if phase != "stopped" || (!guest && (cfg.barrier.private_kernel() || cfg.entry.kind == "none"))
     {

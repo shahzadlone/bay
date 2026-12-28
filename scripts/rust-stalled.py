@@ -14,7 +14,7 @@ import tempfile
 import time
 
 
-def native(writer, watch, attach, send, census):
+def native(writer, watch, attach, send, census, selection):
     """Only the first writer stops reading. Watch keeps consuming live PTY output."""
     import pyte
 
@@ -57,6 +57,7 @@ def native(writer, watch, attach, send, census):
         return screen.cursor.x, screen.cursor.y, screen.cursor.hidden
     before = census()
     assert before['primary'] and before['writer'] and before['viewers'] == 1
+    last = selection('running')
 
     # Native editor redraws only. Never press Enter or ask a model to respond.
     # A replay from before the stall must fail even if Ctrl-L redraws
@@ -83,6 +84,7 @@ def native(writer, watch, attach, send, census):
     # UNIX send queues charge each small frame, not just its byte count.
     # Confirm retirement while the original client still holds unread output.
     assert burst and writer.recv(1, socket.MSG_PEEK)
+    assert selection('detached') == last
     screens[watch][1].feed(bytes(burst))
     witness = '\n'.join(screens[watch][0].display)
     assert witness.count('BayDaily') == witness.count(marker) == 1, (len(burst), witness)
@@ -150,7 +152,15 @@ def exercise(bay, base, omp=None):
         with ExitStack() as stack:
             writer, lease = attach(b'open')
             if omp:
-                marker = native(writer, attach(b'watch')[0], attach, send, census)
+                def selection(phase):
+                    preview = json.loads(run('status', ident, '--json', '--conversation'))
+                    assert preview['phase'] == phase
+                    record = preview['conversation']
+                    assert record['state'] == 'warm' and record['will_resume'] is None
+                    assert 'unsent' not in json.dumps(record)
+                    return record['last_selection']
+
+                marker = native(writer, attach(b'watch')[0], attach, send, census, selection)
                 assert run('stop', ident).startswith('stopped')
                 for journal in (home / 'sessions').rglob('*.jsonl'):
                     assert marker.encode() not in journal.read_bytes()

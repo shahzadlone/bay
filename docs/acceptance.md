@@ -6,6 +6,19 @@
 
 ## Development checks outside the frozen kit
 
+**D3/D4 · BAY-17 · Warm selection (Partial).** Linux debug
+`11d04e4772a0…`. Delegated `scripts/rust-console.py --stop-review`
+used a Process shell, synthetic Pi selection and missing journal. Plan,
+Status and Next open (116×44) identified the last selection without
+predicting resume. Ordinary Plan omitted it, a transfer hold withheld
+it, and Stop reported the missing journal. `scripts/rust-stalled.py`
+with `--omp` pointing to offline OMP `91383cac9bee…` reported the
+same committed selection before and after disconnect at 100×30
+(43,042 drained bytes), without submitting input. Both scripts used
+`--bay target/debug/bay`. Eight dashboard, four Draft tests including
+the cold Pi switch, the stopped mixed-history PTY, Clippy and Dylint
+passed. No live Pi process or model-backed `/new` in this drill.
+
 **D4 · Exact primary rejoin (Partial).** Linux debug `3311de8a677c…`.
 Under delegated scopes run `scripts/rust-console.py --stop-review` and
 `scripts/rust-entry-exit.py`, each with `--bay target/debug/bay`.

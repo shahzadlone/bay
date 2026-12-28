@@ -468,6 +468,33 @@ def exercise(bay, base, stop_review):
     print('Console: focus, idle refresh, identity, search, frozen review, stale refusal and recovery passed')
 
 
+def warm_pi(bay, base, env, run, ws, ident, sid):
+    # The committed Pi selection exists but its journal is absent. Only
+    # a shell is running; the adapter cannot predict the next cold launch.
+    palette = runpy.run_path(str(Path(__file__).with_name('rust-palette.py')))
+    assert 'conversation' not in json.loads(run('plan', ident))
+    for verb in ('plan', 'status'):
+        report = json.loads(run(verb, ident, '--json', '--conversation'))
+        assert report['phase'] == 'running'
+        warm = report['conversation']
+        assert warm['state'] == 'warm' and warm['last_selection'] == sid
+        assert warm['will_resume'] is None
+    assert 'Cold resume unknown' in run('status', ident, '--conversation')
+    panel = palette['Console'](bay, base, env, '--id', ident, size=(116, 44))
+    try:
+        panel.step(None, palette['QUIT'])
+        frame = panel.step(b'p', sid.encode(), b'Cold resume unknown', b'controlled', palette['BACK'])
+        assert b'J journal' not in frame and b'Will resume' not in frame
+    finally:
+        panel.abort()
+    hold = ws / 'transfer.hold'
+    hold.write_text('pending')
+    try:
+        assert json.loads(run('plan', ident, '--conversation'))['conversation'] == {'state': 'not_checked'}
+    finally:
+        hold.unlink()
+
+
 def last_writer(bay, base, env, run, save):
     entry = []
     if save:
@@ -511,6 +538,9 @@ def last_writer(bay, base, env, run, save):
     try:
         step(b'', b'Ctrl-]')
         step(b'echo READY=$((2+3))\r', b'READY=5')
+        if save:
+            warm_pi(bay, base, env, run, ws, ident, sid)
+            assert not journal.exists()
         effect = b'Expiring: 1' if save else b'No Stop checkpoint'
         # The suffix is typeahead from the application, not approval for
         # the host. The writer must still be able to cancel and continue.
