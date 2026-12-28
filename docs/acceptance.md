@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**R3 · Guest return reserve (Partial).** Linux debug `ffa5b979bc05…`.
+A failed download of an otherwise complete stream left both roots empty;
+retry restored both. Checked extraction at the reserve boundary and
+permission-aware cleanup with a populated read-only directory and a
+symlink to the original. Transport, portable, staging and machine tests,
+build, Clippy and Dylint passed. These checks did not fill a disk or
+interrupt a live VM.
+
 **R3 · Guest staging reserve (Partial).** Linux debug `fe4e4fb0cc83…`.
 The staging writer refused zero headroom and one byte above its remaining
 budget, then accepted the exact remaining count. Staging round-trip,

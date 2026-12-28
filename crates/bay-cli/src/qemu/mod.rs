@@ -7,7 +7,7 @@ use rustix::fs::{FlockOperation, flock};
 use std::{
     env,
     fs::{self, File},
-    io::{self, Seek},
+    io,
     os::unix::{fs::MetadataExt, process::CommandExt},
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -218,13 +218,13 @@ impl<'root> Machine<'root> {
         saved
     }
     fn capture(&self, dir: &Path) -> Result<String> {
-        let mut data = tempfile::tempfile_in(dir)?;
-        require!(
-            channel::request(&self.dir, &["portable-save"], None, &mut data, 3 << 30)? == 0,
-            "Q35 capture refused"
-        );
-        data.rewind()?;
-        let id = bay_portable::receive(&dir.join("project"), &dir.join("home"), &mut data)?;
+        let id = bay_msb::capture_draft(dir, |out: &mut dyn io::Write| -> Result<()> {
+            require!(
+                channel::request(&self.dir, &["portable-save"], None, out, 3 << 30)? == 0,
+                "Q35 capture refused"
+            );
+            Ok(())
+        })?;
         require!(
             channel::control(&self.dir, "portable-digest", None)? == id.as_bytes(),
             "Q35 capture changed"

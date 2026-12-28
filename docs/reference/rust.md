@@ -5579,6 +5579,15 @@ count both costs together and the margin once. Account separately for the
 backup and any image import. Bay checks free space, not an exclusive
 reservation: another writer can still consume it.
 
+On Stop, allow room alongside the previous roots for both the temporary
+return stream and its extracted files. Bay budgets the stream against the
+same 256 MiB margin and checks for at least another stream's worth of
+space before extraction. Block rounding and metadata may need more. A
+failed capture does not switch to the older host copy. Free space outside
+the Bay and retry `bay stop`; never remove the guest disk to make room.
+Read-only directories are supported. Directories the owner cannot list
+are refused: Bay needs to verify the tree and clean up incomplete copies.
+
 With KVM, a pinned MSB runtime, Python 3.11+, curl and the musl Rust target, build and register the paired shell image from the checkout:
 
 ```sh

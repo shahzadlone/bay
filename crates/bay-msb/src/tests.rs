@@ -58,6 +58,37 @@ fn lock(temp: &TempDir) -> Result<Locked<'_>> {
 }
 
 #[test]
+fn capture_never_extracts_a_failed_download_and_retries_both_roots() -> Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+    let tmp = tempfile::tempdir()?;
+    let dir = tmp.path();
+    for name in ["project", "home", "src", "user"] {
+        fs::DirBuilder::new().mode(0o700).create(dir.join(name))?;
+    }
+    fs::write(dir.join("src/file"), b"draft")?;
+    fs::write(dir.join("user/file"), b"home")?;
+    let mut stream = Vec::new();
+    let id = bay_portable::send(&dir.join("src"), &dir.join("user"), &mut stream)?;
+    let failure = capture_draft(dir, |out: &mut dyn io::Write| -> Result<()> {
+        out.write_all(&stream)?;
+        Err(Error::Refused("download not confirmed"))
+    });
+    assert!(matches!(
+        failure,
+        Err(Error::Refused("download not confirmed"))
+    ));
+    assert_eq!(fs::read_dir(dir.join("project"))?.count(), 0);
+    assert_eq!(fs::read_dir(dir.join("home"))?.count(), 0);
+    let restored = capture_draft(dir, |out: &mut dyn io::Write| -> Result<()> {
+        Ok(out.write_all(&stream)?)
+    })?;
+    assert_eq!(restored, id);
+    assert_eq!(fs::read(dir.join("project/file"))?, b"draft");
+    assert_eq!(fs::read(dir.join("home/file"))?, b"home");
+    Ok(())
+}
+
+#[test]
 fn draft_staging_refuses_full_sparse_payload_and_rewinds_valid_seeds() -> Result<()> {
     use std::os::unix::fs::DirBuilderExt;
     let tmp = tempfile::tempdir()?;

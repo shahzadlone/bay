@@ -33,7 +33,7 @@ pub(super) fn request(
     dir: &Path,
     cmd: &[&str],
     input: Option<File>,
-    output: &mut impl Write,
+    output: &mut dyn Write,
     limit: u64,
 ) -> Result<u32> {
     let header = serde_json::to_vec(cmd)?;

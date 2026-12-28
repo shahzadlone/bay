@@ -320,6 +320,17 @@ fn archive(entries: &[(Node, &[u8], &[u8])]) -> Vec<u8> {
 #[test]
 fn refuse_unsafe_names_targets_attributes_and_link_groups() -> Result<()> {
     assert!(unpack(&archive(&[(FILE, b"a", b"")])).is_ok());
+    let unreadable = Node {
+        attributes: Attributes {
+            mode: 0o100,
+            ..DIR.attributes
+        },
+        ..DIR
+    };
+    assert!(matches!(
+        unpack(&archive(&[(unreadable, b"blocked", b"E")])),
+        Err(Error::Entry)
+    ));
     for name in [
         b"".as_slice(),
         b".",

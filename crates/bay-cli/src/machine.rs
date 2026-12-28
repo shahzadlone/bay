@@ -132,17 +132,21 @@ impl<'root> Disk<'root> {
     }
 }
 
+fn discard_capture(dir: &Path) -> Result<()> {
+    if dir.try_exists()? {
+        store::private(dir)?;
+        store::discard(dir)?;
+    }
+    Ok(())
+}
+
 fn cleanup(ws: &Path, record: &Record, vm: &Disk<'_>) -> Result<()> {
     require!(
         matches!(record.phase, Phase::Creating | Phase::Committed),
         "cannot discard an authoritative disk"
     );
     vm.discard()?;
-    let dir = stage(ws, record);
-    if dir.try_exists()? {
-        store::private(&dir)?;
-        fs::remove_dir_all(dir)?;
-    }
+    discard_capture(&stage(ws, record))?;
     fs::remove_file(ws.join("machine.json"))?;
     File::open(ws)?.sync_all()?;
     Ok(())
@@ -303,10 +307,7 @@ fn finish(
         // A retry can fail in Capturing again without a guest reentry.
         // Consume its approval before replacing the previous capture.
         invalidate_review(ws, r, Phase::Capturing)?;
-        if dir.try_exists()? {
-            store::private(&dir)?;
-            fs::remove_dir_all(&dir)?;
-        }
+        discard_capture(&dir)?;
         let (project, home, digest) =
             capture(&dir, vm).inspect_err(|_| notices.capture_failed = Some(r.explicit_stop))?;
         update(
@@ -591,6 +592,30 @@ pub(crate) fn handle(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn capture_retry_replaces_read_only_staging_without_touching_the_source() -> Result<()> {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let tmp = tempfile::tempdir()?;
+        let ws = tmp.path().canonicalize()?.join("workspace");
+        store::dir(&ws)?;
+        let source = ws.join("project");
+        store::dir(&source)?;
+        fs::write(source.join("work"), "authoritative")?;
+        let dir = ws.join(".capture-test");
+        let nested = dir.join("project/cache");
+        store::dir(&dir)?;
+        fs::create_dir_all(&nested)?;
+        fs::write(nested.join("item"), "partial")?;
+        symlink(&source, nested.join("source"))?;
+        fs::set_permissions(&nested, fs::Permissions::from_mode(0o555))?;
+        discard_capture(&dir)?;
+        discard_capture(&dir)?;
+        assert!(!dir.try_exists()?);
+        store::dir(&dir)?;
+        assert_eq!(fs::read(source.join("work"))?, b"authoritative");
+        Ok(())
+    }
 
     #[test]
     fn reentry_fences_old_disk_reviews_without_changing_history() -> Result<()> {

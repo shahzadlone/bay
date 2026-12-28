@@ -64,8 +64,8 @@ fn collect(
     Ok(())
 }
 
-/// Stream a bounded binary guest response into a private staging descriptor.
-pub fn msb_download(cmd: Command, output: &mut File, limit: usize) -> Result<()> {
+/// Stream a bounded binary guest response into the caller's private staging writer.
+pub fn msb_download(cmd: Command, output: &mut dyn Write, limit: usize) -> Result<()> {
     stream(cmd, "cold capture", Stdio::null(), limit, output)
 }
 
@@ -135,6 +135,24 @@ fn stream(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn download_propagates_staging_failure_and_protocol_limit() -> Result<()> {
+        let command = || {
+            let mut cmd = Command::new("/usr/bin/printf");
+            cmd.arg("abc");
+            cmd
+        };
+        let mut out = [0u8; 2];
+        assert!(msb_download(command(), &mut &mut out[..], 3).is_err());
+        assert_eq!(&out, b"ab");
+        let mut bytes = Vec::new();
+        assert!(msb_download(command(), &mut bytes, 2).is_err());
+        bytes.clear();
+        msb_download(command(), &mut bytes, 3)?;
+        assert_eq!(bytes, b"abc");
+        Ok(())
+    }
 
     #[test]
     fn preserves_bytes_and_rejects_truncated_replies() -> Result<()> {

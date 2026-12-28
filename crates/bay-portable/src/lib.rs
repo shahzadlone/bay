@@ -93,7 +93,8 @@ impl Node {
         self.attributes.mode <= 0o777
             && self.attributes.nanos < 1_000_000_000
             && match self.kind {
-                b'D' => self.size == 0 && self.links == 0,
+                // Reverification and cleanup both need to enumerate directories.
+                b'D' => self.size == 0 && self.links == 0 && self.attributes.mode & 0o400 != 0,
                 b'F' => (1..=MAX_ENTRIES).contains(&self.links) && self.size <= MAX_BYTES,
                 b'L' => {
                     (1..4096).contains(&self.size)

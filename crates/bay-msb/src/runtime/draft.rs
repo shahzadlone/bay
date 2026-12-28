@@ -44,12 +44,12 @@ pub fn draft_image(root: &Path, digest: &str) -> Result<()> {
 
 // The staging file can be on a different mount than the VM. Limit the
 // whole stream (including names, symlinks and headers), not just file data.
-struct SeedWriter<'a> {
+struct StageWriter<'a> {
     file: &'a std::fs::File,
     remaining: u64,
 }
 
-impl<'a> SeedWriter<'a> {
+impl<'a> StageWriter<'a> {
     fn new(file: &'a std::fs::File, available: u64) -> Self {
         Self {
             file,
@@ -58,7 +58,7 @@ impl<'a> SeedWriter<'a> {
     }
 }
 
-impl std::io::Write for SeedWriter<'_> {
+impl std::io::Write for StageWriter<'_> {
     fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
         if data.len() as u64 > self.remaining {
             return Err(std::io::Error::new(
@@ -76,11 +76,43 @@ impl std::io::Write for SeedWriter<'_> {
     }
 }
 
+fn check_extraction(available: u64, bytes: u64) -> Result<()> {
+    require(
+        available
+            .checked_sub(crate::DISK_RESERVE_BYTES)
+            .is_some_and(|n| n >= bytes),
+        "insufficient space for cold guest extraction including 256 MiB reserve",
+    )
+}
+
+pub trait Download<E>: FnOnce(&mut dyn std::io::Write) -> Result<(), E> {}
+impl<F, E> Download<E> for F where F: FnOnce(&mut dyn std::io::Write) -> Result<(), E> {}
+
+/// Keep the cold stream on the destination filesystem. Its byte length
+/// covers the file contents but not necessarily block rounding or metadata.
+/// The caller retains the authoritative guest disk until digest validation.
+pub fn capture_draft<E>(dir: &Path, download: impl Download<E>) -> Result<String, E>
+where
+    E: From<Error>,
+{
+    let mut data = tempfile::tempfile_in(dir).map_err(Error::from)?;
+    download(&mut StageWriter::new(&data, admission::free_bytes(&data)?))?;
+    check_extraction(
+        admission::free_bytes(&data)?,
+        data.metadata().map_err(Error::from)?.len(),
+    )?;
+    data.rewind().map_err(Error::from)?;
+    let id = bay_portable::receive(&dir.join("project"), &dir.join("home"), &mut data)
+        .map_err(Error::from)?;
+    check_extraction(admission::free_bytes(&data)?, 0)?;
+    Ok(id)
+}
+
 /// Stage both inactive roots on the workspace filesystem, never in a
 /// global temporary directory. Neither Draft provider needs a VM to do this.
 pub fn stage_draft(ws: &Path) -> Result<(std::fs::File, String)> {
     let mut input = tempfile::tempfile_in(ws)?;
-    let writer = SeedWriter::new(&input, admission::free_bytes(&input)?);
+    let writer = StageWriter::new(&input, admission::free_bytes(&input)?);
     let id = bay_portable::send_to_volume(
         &ws.join("project"),
         &ws.join("home"),
@@ -100,14 +132,18 @@ pub fn stage_draft(ws: &Path) -> Result<(std::fs::File, String)> {
 fn staging_preserves_reserve_for_framing_and_payload() -> Result<()> {
     use std::io::Write;
     let file = tempfile::tempfile()?;
+    assert!(check_extraction(crate::DISK_RESERVE_BYTES - 1, 0).is_err());
+    assert!(check_extraction(crate::DISK_RESERVE_BYTES + 2, 3).is_err());
+    check_extraction(crate::DISK_RESERVE_BYTES + 3, 3)?;
+    assert!(check_extraction(u64::MAX, u64::MAX).is_err());
     for n in [0, crate::DISK_RESERVE_BYTES - 1, crate::DISK_RESERVE_BYTES] {
-        let mut writer = SeedWriter::new(&file, n);
+        let mut writer = StageWriter::new(&file, n);
         assert_eq!(
             writer.write_all(b"x").unwrap_err().kind(),
             std::io::ErrorKind::StorageFull
         );
     }
-    let mut writer = SeedWriter::new(&file, crate::DISK_RESERVE_BYTES + 5);
+    let mut writer = StageWriter::new(&file, crate::DISK_RESERVE_BYTES + 5);
     writer.write_all(b"abc")?;
     assert_eq!(
         writer.write_all(b"def").unwrap_err().kind(),
@@ -247,10 +283,9 @@ impl<'root> Draft<'root> {
     fn capture_tree(&self, dir: &Path, prefix: &[&str]) -> Result<String> {
         let mut cmd = self.native.exec(&self.project, false);
         cmd.args(prefix).arg("portable-save");
-        let mut output = tempfile::tempfile_in(dir)?;
-        bay_core::msb_download(cmd, &mut output, 3 << 30)?;
-        output.rewind()?;
-        let id = bay_portable::receive(&dir.join("project"), &dir.join("home"), &mut output)?;
+        let id = capture_draft(dir, |out: &mut dyn std::io::Write| -> Result<()> {
+            Ok(bay_core::msb_download(cmd, out, 3 << 30)?)
+        })?;
         let mut check = self.native.exec(&self.project, false);
         check.args(prefix).arg("portable-digest");
         let observed = bay_core::msb_control(check, "verify cold tree", &[], 128)?;
