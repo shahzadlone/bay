@@ -9,7 +9,8 @@ use std::{
 
 #[derive(clap::Args)]
 pub(super) struct Backup {
-    pub group: String,
+    #[command(flatten)]
+    pub target: super::Target,
     #[arg(long)]
     key: PathBuf,
     #[arg(long)]
@@ -220,7 +221,7 @@ pub(super) fn run(root: &Path, group: &Group, options: Backup, guard: fs::File) 
     );
     let stage = bay_transfer::stage_group(root, &kit(group), &options.key, &options.out)?;
     let registry = super::Registry::load(root)?;
-    let current = &registry.groups[registry.find(&options.group)?];
+    let current = options.target.select(&registry)?;
     require!(
         current.members == group.members
             && review_backup(root, current, &options, &locks)?.0 == plan,

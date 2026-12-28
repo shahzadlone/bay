@@ -5189,6 +5189,24 @@ itself does not probe other members. Copy the command to check the
 reviewed selection. With `--revision`, Bay requires the UUID, not a
 reusable group name, and refuses a stale revision before probing.
 
+Use the same UUID and revision across `show`, `check`, `writers`,
+`exports`, `observations`, `backup` and `compare`. For example:
+
+```sh
+bay group show "$group" --revision 3
+bay group writers "$group" --revision 3
+bay group check "$group" --revision 3
+bay group backup "$group" --revision 3 --key "$key" --out "$kit" -n
+bay group backup "$group" --revision 3 --key "$key" --out "$kit" --confirm "$plan"
+bay group compare "$group" --revision 3 --key "$key" --sha256 "$digest" "$kit"
+```
+
+If membership changed, review the new selection before continuing.
+The pin binds **who is included**, not their current files, host
+permissions or readiness. It is not an approval or a lock between
+commands. Backup still requires a matching plan; Compare still checks
+the archive digest and current Drafts.
+
 **Are this group’s staged tools intact?** Run `bay group tools backend`
 or `bay group tools UUID --revision N` for the exact membership. Bay
 inspects stopped members individually and checks each shared digest

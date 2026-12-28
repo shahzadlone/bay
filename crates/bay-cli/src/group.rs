@@ -16,36 +16,49 @@ use serde::Serialize;
 use std::{collections::BTreeSet, fs::File, path::Path};
 use uuid::Uuid;
 
+#[derive(clap::Args)]
+struct Target {
+    group: String,
+    /// With a group UUID, require the reviewed membership before reading any member.
+    #[arg(long)]
+    revision: Option<u64>,
+}
+
+impl Target {
+    fn select<'a>(&self, registry: &'a Registry) -> Result<&'a Group> {
+        let selected = &registry.groups[registry.find(&self.group)?];
+        if let Some(revision) = self.revision {
+            require!(
+                Uuid::try_parse(&self.group).ok() == Some(selected.id)
+                    && selected.revision == revision,
+                "Expected group UUID and current revision; review membership again"
+            );
+        }
+        Ok(selected)
+    }
+}
+
 #[derive(Parser)]
 #[command(name = "bay group", no_binary_name = true)]
 enum Command {
     Create(Change),
     /// Inspect each stopped Draft without booting providers or repairing data.
-    Check {
-        group: String,
-    },
+    Check(Target),
     /// Compare local verified-export receipts with each stopped Draft's generation and index.
     Exports {
-        group: String,
+        #[command(flatten)]
+        target: Target,
         #[arg(long)]
         max_age_seconds: u64,
     },
     /// Inspect local Git counters for this selection only. Never fetch.
-    Git {
-        group: String,
-        /// With a group UUID, refuse a changed selection before inspecting any checkout.
-        #[arg(long)]
-        revision: Option<u64>,
-    },
+    Git(Target),
     /// Inspect staged executables in selected stopped Bays without running them.
-    Tools {
-        group: String,
-        #[arg(long)]
-        revision: Option<u64>,
-    },
+    Tools(Target),
     /// Show last-observed coverage, not current runtime or Git state.
     Observations {
-        group: String,
+        #[command(flatten)]
+        target: Target,
         #[arg(long)]
         max_age_ms: u64,
         #[arg(long)]
@@ -54,7 +67,8 @@ enum Command {
     Backup(backup::Backup),
     /// Compare every current stopped Draft with a full group archive.
     Compare {
-        group: String,
+        #[command(flatten)]
+        target: Target,
         #[arg(long)]
         key: std::path::PathBuf,
         #[arg(long)]
@@ -88,12 +102,8 @@ enum Command {
         #[arg(long)]
         confirm: Option<String>,
     },
-    Show {
-        group: String,
-    },
-    Writers {
-        group: String,
-    },
+    Show(Target),
+    Writers(Target),
     /// List only matching selections, even for a quarantined or missing UUID.
     Memberships {
         workspace: Uuid,
@@ -155,8 +165,8 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
         Command::Memberships { .. }
             | Command::Observations { .. }
             | Command::Exports { .. }
-            | Command::Git { .. }
-            | Command::Tools { .. }
+            | Command::Git(_)
+            | Command::Tools(_)
     ) {
         store::DirectoryLock::Shared.acquire(root)?
     } else {
@@ -179,39 +189,17 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
             guard,
         ),
         Command::Exports {
-            group,
+            target,
             max_age_seconds,
         } => report(
-            &check::exports(
-                root,
-                &registry.groups[registry.find(&group)?],
-                max_age_seconds,
-            )?,
+            &check::exports(root, target.select(&registry)?, max_age_seconds)?,
             guard,
         ),
-        Command::Check { group } => report(
-            &check::inspect(root, &registry.groups[registry.find(&group)?])?,
-            guard,
-        ),
-        Command::Git { ref group, .. }
-        | Command::Tools { ref group, .. }
-        | Command::Observations { ref group, .. } => {
-            let selected = &registry.groups[registry.find(group)?];
-            if let Command::Git {
-                revision: Some(revision),
-                ..
-            }
-            | Command::Tools {
-                revision: Some(revision),
-                ..
-            } = command
-            {
-                require!(
-                    Uuid::try_parse(group).ok() == Some(selected.id)
-                        && selected.revision == revision,
-                    "Expected group UUID and current revision; review membership again"
-                );
-            }
+        Command::Check(target) => report(&check::inspect(root, target.select(&registry)?)?, guard),
+        Command::Git(ref target)
+        | Command::Tools(ref target)
+        | Command::Observations { ref target, .. } => {
+            let selected = target.select(&registry)?;
             // Neither sandbox probes nor remote verification should block membership edits.
             drop(guard);
             let mut response =
@@ -226,7 +214,7 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
                     max_age_ms,
                     defra,
                 )?)?;
-            } else if matches!(command, Command::Tools { .. }) {
+            } else if matches!(command, Command::Tools(_)) {
                 let members = crate::tools::group_staged(root, &registry.owner, &selected.members);
                 response["complete"] = members.iter().all(|row| row["complete"] == true).into();
                 response["members"] = members.into();
@@ -245,7 +233,7 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
             }
             let guard = store::DirectoryLock::Shared.acquire(root)?;
             let current = Registry::load(root)?;
-            let now = &current.groups[current.find(group)?];
+            let now = target.select(&current)?;
             require!(
                 current.owner == registry.owner
                     && now.id == selected.id
@@ -261,20 +249,20 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
             Ok(())
         }
         Command::Compare {
-            group,
+            target,
             key,
             sha256,
             archive,
         } => backup::compare(
             root,
-            &registry.groups[registry.find(&group)?],
+            target.select(&registry)?,
             &key,
             &archive,
             &sha256,
             guard,
         ),
         Command::Backup(opts) => {
-            let selected = &registry.groups[registry.find(&opts.group)?];
+            let selected = opts.target.select(&registry)?;
             backup::run(root, selected, opts, guard)
         }
         Command::Create(change) => {
@@ -309,13 +297,11 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
                 guard,
             )
         }
-        Command::Writers { group } => {
-            let selected = &registry.groups[registry.find(&group)?];
-            report(&writers::inspect(root, selected)?, guard)
+        Command::Writers(target) => {
+            report(&writers::inspect(root, target.select(&registry)?)?, guard)
         }
-        Command::Show { group } => {
-            let selected = &registry.groups[registry.find(&group)?];
-            report(&Inventory::inspect(root, selected)?, guard)
+        Command::Show(target) => {
+            report(&Inventory::inspect(root, target.select(&registry)?)?, guard)
         }
         Command::Memberships { workspace } => {
             require!(!workspace.is_nil(), "expected non-nil workspace UUID");

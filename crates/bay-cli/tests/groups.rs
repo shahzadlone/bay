@@ -197,6 +197,73 @@ fn group_git_reviews_only_selected_checkouts_and_never_treats_missing_as_clean()
 }
 
 #[test]
+fn reviewed_group_reports_and_backup_refuse_replacement_membership_before_member_access() {
+    let h = Host::new();
+    let first = h.enroll("first");
+    let other = h.enroll("other");
+    let saved = h.create(&first);
+    let id = saved["id"].as_str().unwrap();
+    let key = h.dir.path().join("key");
+    let out = h.dir.path().join("group.bay");
+    let key = key.to_str().unwrap();
+    let file = out.to_str().unwrap();
+    h.ok(&["keygen", key]);
+    let reports = [
+        ("show", vec![]),
+        ("check", vec![]),
+        ("writers", vec![]),
+        ("exports", vec!["--max-age-seconds", "300"]),
+        ("observations", vec!["--max-age-ms", "30000"]),
+        ("backup", vec!["--key", key, "--out", file, "-n"]),
+    ];
+    for (verb, flags) in &reports {
+        let pinned = h.group(&[&[*verb, id, "--revision", "1"][..], flags].concat());
+        assert!(pinned.to_string().contains(&first));
+        assert!(!pinned.to_string().contains(&other));
+        h.reject(&[&["group", verb, "space", "--revision", "1"][..], flags].concat());
+    }
+    let backup = [
+        "group",
+        "backup",
+        id,
+        "--revision",
+        "1",
+        "--key",
+        key,
+        "--out",
+        file,
+    ];
+    let preview: Value = serde_json::from_str(&h.ok(&[&backup[..], &["-n"]].concat())).unwrap();
+    let approval = preview["plan_id"].as_str().unwrap();
+    let change = h.group(&["update", id, &other, "-n"]);
+    h.group(&[
+        "update",
+        id,
+        &other,
+        "--confirm",
+        change["plan_id"].as_str().unwrap(),
+    ]);
+    use rustix::fs::inotify;
+    let watcher =
+        inotify::init(inotify::CreateFlags::NONBLOCK | inotify::CreateFlags::CLOEXEC).unwrap();
+    let lock = h.root.join("workspaces").join(&other).join("bay.lock");
+    inotify::add_watch(&watcher, &lock, inotify::WatchFlags::ACCESS).unwrap();
+    for (verb, flags) in reports {
+        h.reject(&[&["group", verb, id, "--revision", "1"][..], &flags].concat());
+    }
+    h.reject(&[&backup[..], &["--confirm", approval]].concat());
+    assert!(!out.exists());
+    let mut buf = [0; 256];
+    assert_eq!(
+        rustix::io::read(&watcher, &mut buf[..]),
+        Err(rustix::io::Errno::AGAIN)
+    );
+    let updated = h.group(&["show", id, "--revision", "2"]).to_string();
+    assert!(!updated.contains(&first) && updated.contains(&other));
+    assert!(rustix::io::read(&watcher, &mut buf[..]).is_ok());
+}
+
+#[test]
 fn observation_coverage_includes_missing_members_and_excludes_other_projects() {
     let h = Host::new();
     let first = h.enroll("first");
@@ -538,6 +605,13 @@ fn cold_group_kit_recovers_every_member_or_publishes_nothing() {
     assert_eq!(comparison["comparison"], "matched");
     assert_eq!(comparison["members"], 2);
     assert_eq!(comparison["group"], group["id"]);
+    let mut pinned = compare;
+    pinned[2] = group["id"].as_str().unwrap();
+    let matched: Value =
+        serde_json::from_str(&host.ok(&[&pinned[..], &["--revision", "1"]].concat())).unwrap();
+    assert_eq!(matched, comparison);
+    host.reject(&[&pinned[..], &["--revision", "2"]].concat());
+    host.reject(&[&compare[..], &["--revision", "1"]].concat());
     let mut wrong = compare;
     let zeros = "0".repeat(64);
     wrong[6] = &zeros;
