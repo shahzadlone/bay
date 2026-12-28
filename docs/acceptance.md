@@ -6,6 +6,16 @@
 
 ## Development checks outside the frozen kit
 
+**D5 · CLI review custody (Partial).** Linux debug `6cd72ae88f7e…`:
+36 transfer cases, narrow/marked console and concurrent replay PTYs,
+`rust-exchange-crash.py` including waiting-prompt drift in both directions.
+Independent locks succeeded during Apply, Absorb, Resolve, Undo and
+suggestion output. A failed suggestion reply left the private result
+intact. At the CLI prompt, cancellation, rename, busy Draft, host or
+Draft drift and interrupted capture made no transfer. Another terminal's
+confirmed and reversed Apply stayed reversed. Unchanged Apply, Absorb
+and Undo succeeded. Cooperating local writers only.
+
 **D5/BAY-19 · Lost transfer replies (Partial).** Linux debug
 `55170a383156…`. `bay-reconcile` transfers, `bay-cli` shared_exchange,
 Draft Apply/Absorb/exchange and managed conversation controls passed.

@@ -154,7 +154,7 @@ pub(crate) fn suggest(
     host: &Path,
     args: &[String],
     policy: Option<&dyn BeforeWrite>,
-) -> Result<()> {
+) -> Result<serde_json::Value> {
     let args = Suggest::try_parse_from(args)?;
     tree::validate(&args.path)?;
     if args.direction == Direction::Absorb && args.from.is_some() {
@@ -226,8 +226,7 @@ pub(crate) fn suggest(
         "bytes":contents.len(), "inputs":plan.entries[0],
         "effect":"Creates private plaintext result only. ours = destination, theirs = source. Inspect and edit result, then review --choice merge separately. Neither tree changes."
     });
-    writeln!(std::io::stdout().lock(), "{status}")?;
-    Ok(())
+    Ok(status)
 }
 
 pub(crate) fn prepare(plan: &mut Plan, src: &File, dst: &File) -> Result<()> {

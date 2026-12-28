@@ -2091,7 +2091,8 @@ pub(crate) fn exchange_at(
     generation: Option<u64>,
     selected: Option<&bay_history::Point>,
 ) -> Result<String> {
-    let lock = runtime::exchange(ws)?;
+    use bay_reconcile::Step;
+    let mut lock = Some(runtime::exchange(ws)?);
     let cfg = config::load(root, ws)?;
     require!(
         generation.is_none_or(|g| g == cfg.generation),
@@ -2128,21 +2129,32 @@ pub(crate) fn exchange_at(
     // Reacquire the host lock for the independent full-tree comparison only
     // after reconciliation has committed and released it.
     let policy = BeforeWrite::new(ws, &cfg);
-    let outcome = bay_reconcile::run_guarded(ws, host, args, &policy);
+    let mut outcome = bay_reconcile::run_guarded(ws, host, args, &policy, &mut lock);
+    if let Ok(Step::Approved(confirm)) = outcome {
+        lock = Some(runtime::exchange(ws)?);
+        require!(
+            config::load(root, ws)? == cfg,
+            "Settings changed during confirmation. Review the transfer again."
+        );
+        if let Some(point) = selected {
+            check_protection(ws, point)?;
+        }
+        outcome = bay_reconcile::run_guarded(ws, host, &confirm, &policy, &mut lock);
+    }
     let console = generation.is_some();
     let mut omission = policy.omission.get();
     let mut notice = match &outcome {
-        Ok(Some(done)) if done.fresh_apply() => {
+        Ok(Step::Committed(done)) if done.fresh_apply() => {
             protect_apply(ws, &cfg, host, done.id(), console, &mut omission)
         }
-        Ok(Some(done)) if console && done.replay() => format!(
+        Ok(Step::Committed(done)) if console && done.replay() => format!(
             "Already committed. No new write. Protection not rechecked. Receipt: {}",
             done.id()
         ),
-        Ok(Some(done)) if console && cmd == "absorb" => {
+        Ok(Step::Committed(done)) if console && cmd == "absorb" => {
             format!("Absorbed into Draft. Receipt: {}", done.id())
         }
-        Ok(Some(done)) if console && cmd == "undo" => {
+        Ok(Step::Committed(done)) if console && cmd == "undo" => {
             format!("Undo committed. Receipt: {}", done.id())
         }
         _ => String::new(),
@@ -2158,7 +2170,7 @@ pub(crate) fn exchange_at(
     }
     if !console {
         use std::io::Write;
-        let delivery = if let Ok(Some(done)) = &outcome {
+        let delivery = if let Ok(Step::Committed(done)) = &outcome {
             done.deliver().map_err(|_| Error::Refused(format!(
                 "Transfer committed but receipt output failed. Do not repeat. Check bay exchange receipts {} --id {} and bay checkpoint list --id {}.",
                 done.id(), cfg.id, cfg.id

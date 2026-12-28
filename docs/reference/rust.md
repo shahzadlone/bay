@@ -987,6 +987,14 @@ When the original is busy, Bay can identify a single selected file from your req
 
 Apply, Absorb, Resolve and Undo need a stopped Draft with no pending ownership transfer, settings change, migration or checkpoint recovery. Even opening a preview will not clear those holds. Finish the outstanding operation first; do not remove its files. You can still inspect a stopped Draft’s local exchange receipts during a transfer hold.
 
+**Can someone else work while I read the preview?** Yes. Bay releases
+the Draft and original before printing the transfer review or asking
+you to type a confirmation. The prompt does not reserve either folder.
+Bay reacquires the stopped Draft, checks its approved settings and
+revalidates the exact transfer before writing. If another terminal
+starts the Bay, changes the approved settings or edits a selected file,
+stop and inspect again. A stale review never becomes a fresh approval.
+
 **Which checkpoints could expire?** Transfer previews separate count-based losses **before the write** from additional losses **only if Apply matches the current Draft and moves protection**. An encrypted session warning names the checkpoint, not the conversation. With one rolling slot, a match can expire the save made immediately before the write. A byte budget can retire more points than the count predicts. In JSON see `request.checkpoints` when the transfer can affect history. A changed rolling queue, protection, pin set or budget needs a fresh review. Undo does not move protection, but it can trigger its own configured pre-write save.
 
 **Did Apply move protection?** In `bay -i`, **Matched** means the host and current Draft matched in full and Bay protected the new checkpoint. **Protection unchanged** can still mean the selected file was successfully applied. Open the full notice (`!` in the library, Enter in History) for the receipt and protected ID or reason. If cleanup is pending, the new protection already committed. **Protection unconfirmed** means a storage error prevented Bay from confirming which checkpoint is durable. Inspect History rather than repeating Apply.

@@ -65,6 +65,39 @@ def inspect_exchange(bay, env, host, plan, *, recovered=False):
         os.close(master)
 
 
+def drift_at_prompt(bay, env, host, ws, direction, destination):
+    """A waiting review must neither reserve a shared original nor accept drift."""
+    master, slave = pty.openpty()
+    process = subprocess.Popen([bay, direction, '--path', 'first'], cwd=host, env=env,
+                               stdin=slave, stdout=slave, stderr=slave)
+    os.close(slave)
+    try:
+        screen = bytearray()
+        deadline = time.monotonic() + 5
+        while b'enter to cancel:' not in screen:
+            left = deadline - time.monotonic()
+            if left <= 0 or not select.select([master], [], [], left)[0]:
+                raise RuntimeError(('missing exchange prompt', screen[-900:]))
+            screen.extend(os.read(master, 16384))
+        for path in (host, ws):
+            fd = os.open(path, os.O_DIRECTORY)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            finally:
+                os.close(fd)
+        current = destination / 'first'
+        current.write_text('unreviewed')
+        os.write(master, f'{direction} 1\n'.encode())
+        assert process.wait(5) == 1
+        assert current.read_text() == 'unreviewed'
+        current.write_text('before')
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait()
+        os.close(master)
+
+
 def summarize(counts):
     expected = Counter(forward_cuts=6, undo_cuts=6, recovery_cuts=4,
                        stale_undo_refusals=6, stale_recovery_refusals=4)
@@ -117,6 +150,10 @@ def exercise(bay, base, direction, completed, reversing, syscall, counts, *, suc
     for name in names:
         (src / name).write_text('after')
     original = run('checkpoint', 'list')
+    if not completed and not reversing and successor is None:
+        drift_at_prompt(bay, env, host, ws, direction, dst)
+        assert run('checkpoint', 'list') == original
+        assert not json.loads(run('exchange', 'receipts'))
     plan = json.loads(run(direction, '-n', '--json'))['plan_id']
     if reversing:
         run(direction, '--confirm', plan)

@@ -415,16 +415,34 @@ where
     paths.next().is_none().then_some(first)
 }
 
-pub(crate) fn run(
+/// An interactive review holds no filesystem locks while awaiting input.
+/// Route its exact confirmation through normal locked admission again.
+pub enum Step {
+    Reviewed,
+    Approved([String; 3]),
+    Committed(Completion),
+}
+
+pub(crate) fn run<G>(
     ws: &Path,
     host: &Path,
     args: &[String],
     policy: Option<&dyn crate::BeforeWrite>,
-) -> Result<Option<Completion>> {
+    guard: &mut Option<G>,
+) -> Result<Step> {
     if let [cmd, sub, rest @ ..] = args {
         if cmd == "resolve" && sub == "suggest" {
-            crate::merge::suggest(ws, host, rest, policy)?;
-            return Ok(None);
+            let report = crate::merge::suggest(ws, host, rest, policy)?;
+            drop(guard.take());
+            let mut out = io::stdout().lock();
+            writeln!(out, "{report}").and_then(|_| out.flush()).map_err(|error| {
+                if report["written"] == true {
+                    Error::Unsafe("merge suggestion written but output failed; inspect the private result before continuing")
+                } else {
+                    error.into()
+                }
+            })?;
+            return Ok(Step::Reviewed);
         }
     }
     let mut args = Args::try_parse_from(args)?;
@@ -480,7 +498,9 @@ pub(crate) fn run(
             return Err(Error::Unsafe("wrong command for this plan"));
         }
         if state.receipts.contains_key(&id) {
-            return Ok(Some(Completion::new(id, plan, true, json, policy)));
+            return Ok(Step::Committed(Completion::new(
+                id, plan, true, json, policy,
+            )));
         }
         pair.select(&plan.request, policy)?;
         (id, plan)
@@ -523,13 +543,20 @@ pub(crate) fn run(
             preview.undo_bytes += row.before.as_ref().map_or(0, |i| i.bytes);
             preview.stage_bytes += row.source.as_ref().map_or(0, |i| i.bytes);
         }
+        drop(pair);
+        drop(store);
+        drop(state);
+        drop(guard.take());
         preview.print(json)?;
         let writes = preview.writes;
-        let Some(id) = id else { return Ok(None) };
-        if !interactive || !prompt(confirmation(&plan), writes)? {
-            return Ok(None);
+        let verb = confirmation(&plan);
+        let Some(id) = id else {
+            return Ok(Step::Reviewed);
+        };
+        if !interactive || !prompt(verb, writes)? {
+            return Ok(Step::Reviewed);
         }
-        (id, plan)
+        return Ok(Step::Approved([verb.into(), "--confirm".into(), id]));
     };
     if !plan.executable()
         || !matches!(now()?.checked_sub(plan.issued), Some(0..=TTL))
@@ -558,5 +585,7 @@ pub(crate) fn run(
         }
     }
     transaction::execute(&pair, &mut state, &store, &id, &plan)?;
-    Ok(Some(Completion::new(id, plan, false, json, policy)))
+    Ok(Step::Committed(Completion::new(
+        id, plan, false, json, policy,
+    )))
 }

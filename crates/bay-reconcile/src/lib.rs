@@ -4,7 +4,7 @@
 mod batch;
 pub use batch::{BatchApproval, BatchChoice, BatchFile, BatchReview};
 mod cli;
-pub use cli::Completion;
+pub use cli::{Completion, Step};
 mod diff;
 pub use diff::content_diff;
 mod merge;
@@ -587,11 +587,14 @@ fn file_review(
 
 /// Returns a receipt only for a newly committed, nonempty outbound Apply.
 pub fn run(ws: &Path, host: &Path, args: &[String]) -> Result<Option<String>> {
-    let Some(done) = cli::run(ws, host, args, None)? else {
-        return Ok(None);
-    };
-    done.deliver()?;
-    Ok(done.into_apply())
+    match cli::run(ws, host, args, None, &mut None::<()>)? {
+        Step::Reviewed => Ok(None),
+        Step::Approved(confirm) => run(ws, host, &confirm),
+        Step::Committed(done) => {
+            done.deliver()?;
+            Ok(done.into_apply())
+        }
+    }
 }
 
 /// Advisory registry snapshot for display only. Never part of a saved plan.
@@ -678,11 +681,17 @@ pub trait BeforeWrite {
 /// Invoke the controller's checkpoint policy after confirmation and full
 /// revalidation, before the first write to either side. The caller owns
 /// post-commit protection and receipt delivery, including on replay.
-pub fn run_guarded(
+/// Release controller locks before displaying a review; `Approved` must
+/// be resubmitted under fresh custody with the same approved settings.
+pub fn run_guarded<G>(
     ws: &Path,
     host: &Path,
     args: &[String],
     policy: &dyn BeforeWrite,
-) -> Result<Option<Completion>> {
-    cli::run(ws, host, args, Some(policy))
+    guard: &mut Option<G>,
+) -> Result<Step> {
+    if guard.is_none() {
+        return Err(Error::Unsafe("workspace guard required for a transfer"));
+    }
+    cli::run(ws, host, args, Some(policy), guard)
 }
