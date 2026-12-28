@@ -46,6 +46,43 @@ fn list(inventory: &Inventory, selection: &Selection) {
     }
 }
 
+fn git_review(root: &Path, inventory: &Inventory, selection: &Selection) {
+    let mut hits = Vec::new();
+    selection.results(&inventory.items, &mut hits);
+    if hits.is_empty() {
+        println!("No matching workspaces.");
+        return;
+    }
+    println!("Git review · filtered snapshot · local checks only, no fetch");
+    let mut count = 0;
+    for hit in &hits {
+        let row = &inventory.items[hit.index];
+        let (label, time) = if row["unavailable"] == true || row["version"] != 2 {
+            ("unchecked".into(), None)
+        } else {
+            let result = super::super::git_report(root, row);
+            if !super::super::needs_review(&result) {
+                continue;
+            }
+            result
+                .map(super::super::git_label)
+                .unwrap_or_else(|_| ("unknown".into(), None))
+        };
+        count += 1;
+        println!(
+            "{}  {}  {} · {}",
+            text(row, "id").escape_debug(),
+            super::super::name(row).escape_debug(),
+            label.escape_debug(),
+            time.as_deref().unwrap_or("time unavailable").escape_debug()
+        );
+    }
+    println!(
+        "For review: {count} of {} · includes unknown · r refreshes the library",
+        hits.len()
+    );
+}
+
 pub(in crate::dashboard) fn browse(
     root: &Path,
     mut inventory: Inventory,
@@ -60,7 +97,7 @@ pub(in crate::dashboard) fn browse(
     let mut stdin = io::stdin().lock();
     loop {
         print!(
-            "list | /text | folder | plan | history | git | wip | resources | shared | storage | traffic | recovery | settings | tools | barriers | transitions | trials | trials storage | groups | coverage | channels | routes | audit | sealed | trash | r | q > "
+            "list | /text | folder | plan | history | git | git review | wip | resources | shared | storage | traffic | recovery | settings | tools | barriers | transitions | trials | trials storage | groups | coverage | channels | routes | audit | sealed | trash | r | q > "
         );
         io::stdout().flush()?;
         input.clear();
@@ -71,6 +108,10 @@ pub(in crate::dashboard) fn browse(
         match command {
             "q" | "quit" => return Ok(()),
             "list" | "" => (),
+            "git review" => {
+                git_review(root, &inventory, &selection);
+                continue;
+            }
             "folder" => {
                 match crate::opening::summary(root) {
                     Ok(summary) => display(&summary),

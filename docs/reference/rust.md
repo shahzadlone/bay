@@ -542,6 +542,11 @@ changed entries. Interpret `ahead` and `behind` only with `tracking` set
 to `tracked`. A zero for an untracked branch proves nothing about pushes.
 The report contains neither branch names nor commit IDs.
 
+In `bay -i --plain`, type `git review` to check just the rows matching
+your search and filters. It leaves the selection alone. Results include
+uncertain or unchecked rows. Use `r` to refresh membership and repeat
+`git review` for fresh local readings; `git` checks only the selected row.
+
 Use **`bay list --git-review`** to find work that needs a closer look.
 It runs the same local checks as `--git`, omitting only confirmed
 non-repositories and clean tracked branches even with their local upstream.

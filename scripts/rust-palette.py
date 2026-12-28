@@ -463,6 +463,17 @@ def plain(bay, base, env, ids, run):
             finally:
                 prefs.write_bytes(original)
             step(b'git\r', ids[1], b'Not Git')
+            step(b'/' + ids[1] + ENTER, b'> ' + ids[1])
+            frame = step(b'git review\r', b'local checks only', b'For review: 0 of 1')
+            assert ids[0] not in frame
+            hold = prefs.parent / 'transfer.hold'
+            hold.symlink_to('absent')
+            try:
+                frame = step(b'git review\r', ids[1], 'unknown · time unavailable'.encode(), b'For review: 1 of 1')
+                assert ids[0] not in frame and hold.is_symlink()
+            finally:
+                hold.unlink()
+            step(b'/\r', b'> ' + ids[1])
             step(b'resources\r', ids[1], b'Host available', b'No running scope')
             step(b'storage\r', ids[1], b'Apparent', b'Allocated', b'Draft copy', b'Shared tools')
             step(b'routes\r', ids[1], b'No saved service routes.')
@@ -490,6 +501,7 @@ def plain(bay, base, env, ids, run):
             step(b'm\r', b'm:Draft', b'> ' + ids[1])
             step(b'v\r', b'm:Draft v:process', b'> ' + ids[1])
             step(b'f\r', b'f:running', b'No matching')
+            step(b'git review\r', b'No matching workspaces')
             step(b'history\r', b'No selection')
             step(b'r\r', b'f:running', b'No matching')
             step(b'/other\r', b'No matching')

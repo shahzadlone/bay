@@ -6,6 +6,13 @@
 
 ## Development checks outside the frozen kit
 
+**W4 · Plain Git review (Partial).** Debug `5a87d11dc343…`:
+`rust-palette.py` plain and dumb PTYs exercised exact-ID filtering,
+empty results and a held checkout with no observation time. A separate
+dirty synthetic GitHub checkout appeared without filename, contents or
+URL. The next Plan still targeted the previously selected sibling.
+No fetch or claim about current upstream state.
+
 **W5 · Linux capture queue (Partial).** With the host queue limit
 unchanged at 16,384, paired renames filled one private inotify queue.
 After draining all 16,384 named events, the remaining header-only
