@@ -924,8 +924,12 @@ of a manual shell. A warm rejoin keeps the existing process.
 
 `host_shell` means **host-managed barrier**, not a host terminal. The
 program runs inside the boundary and must exist there. A Bash-only
-image cannot run `sh`. Choose `bash` or change images; Bay does not
-substitute shells. This selects an interactive command, not a new
+image cannot run `sh`. Enrollment, settings refresh and migration check
+the verified OCI tree for the selected executable before approval.
+These checks do not execute the image or validate arbitrary custom
+commands and their libraries. Launch still checks inside the sandbox.
+Choose `bash` or change images; Bay does not substitute shells.
+This selects an interactive command, not a new
 login account or `$SHELL` environment variable. VM shells are unaffected.
 
 A microVM Draft gives you a separate `/bin/sh -i` at the project root.

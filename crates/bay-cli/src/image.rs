@@ -174,9 +174,22 @@ fn unpack(base: &Path, layer: &Descriptor, root: &Path) -> Result<()> {
         }))?;
         file.sync_all()?;
     }
-    for name in ["usr/bin/bash", "usr/bin/true"] {
-        require!(root.join(name).is_file(), "image requires {name}");
+    check_programs(&root.join("usr"), config::HostShell::Bash)
+}
+
+fn check_programs(usr: &Path, shell: config::HostShell) -> Result<()> {
+    let executable = |name: &str| {
+        usr.join(name)
+            .symlink_metadata()
+            .is_ok_and(|meta| meta.is_file() && meta.mode() & 0o111 != 0)
+    };
+    for name in ["bin/bash", "bin/true"] {
+        require!(executable(name), "image requires executable usr/{name}");
     }
+    require!(
+        shell != config::HostShell::Sh || executable("bin/sh"),
+        "image lacks executable /usr/bin/sh; choose lifecycle.host_shell = \"bash\" or an image with sh"
+    );
     Ok(())
 }
 
@@ -234,7 +247,18 @@ pub(crate) fn import(root: &Path, layout: &str, id: &str) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn resolve(root: &Path, id: &str) -> Result<(PathBuf, String)> {
+pub(crate) fn resolve(
+    root: &Path,
+    id: &str,
+    shell: config::HostShell,
+) -> Result<(PathBuf, String)> {
+    let (usr, checksum) = verified_inventory(root, id)?;
+    check_programs(&usr, shell)?;
+    Ok((usr, checksum))
+}
+
+// Recovery authenticates an existing approval without claiming readiness.
+pub(crate) fn verified_inventory(root: &Path, id: &str) -> Result<(PathBuf, String)> {
     let base = root.join("oci").join(hex(id)?);
     store::private(&base)?;
     let usr = base.join("usr");
@@ -251,10 +275,85 @@ pub(crate) fn runtime(ws: &Path, cfg: &config::Config) -> Result<Option<PathBuf>
     let Some(id) = cfg.barrier.image.as_deref() else {
         return Ok(None);
     };
-    let (path, checksum) = resolve(ws.parent().unwrap().parent().unwrap(), id)?;
+    let (path, checksum) = resolve(
+        ws.parent().unwrap().parent().unwrap(),
+        id,
+        cfg.lifecycle.shell(),
+    )?;
     require!(
         Some(&checksum) == cfg.barrier.inventory.as_ref(),
         "image no longer matches approved lock"
     );
     Ok(Some(path))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn old_non_executable_image_can_settle_settings_but_not_launch() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let root = tmp.path().join("bay");
+        store::init(&root)?;
+        let hash = "a".repeat(64);
+        let id = format!("sha256:{hash}");
+        let base = root.join("oci").join(&hash);
+        fs::create_dir_all(&base)?;
+        fs::set_permissions(&base, fs::Permissions::from_mode(0o700))?;
+        let usr = base.join("usr");
+        fs::create_dir_all(usr.join("bin"))?;
+        for name in ["bash", "true"] {
+            store::put(&usr.join("bin").join(name), b"old image")?;
+        }
+        let digest = inventory(&usr, true)?;
+        store::put(&base.join("inventory"), digest.as_bytes())?;
+        let text = format!(
+            "id='{}'\nname='sample'\n[workspace]\nmode='copy'\nseed='empty'\n[network]\nmode='off'\n[barrier]\nkind='container'\nimage='{id}'\n",
+            uuid::Uuid::new_v4()
+        );
+        let barrier = config::Barrier {
+            kind: "container".into(),
+            image: Some(id),
+            inventory: Some(digest),
+        };
+        let active = config::offline_lock(&root, &text, &barrier)?;
+        let ws = root.join("workspaces").join(active.id.to_string());
+        store::dir(&ws)?;
+        store::put(&ws.join("bay.toml"), text.as_bytes())?;
+        let recovered = crate::workspace::legacy_proposal(&root, &ws, &active)?;
+        assert_eq!(recovered.generation, 2);
+        assert_eq!(recovered.barrier, barrier);
+        assert!(config::refresh_candidate(&root, &ws, &active).is_err());
+        assert!(runtime(&ws, &active).is_err());
+        store::put(&usr.join("bin/bash"), b"changed")?;
+        assert!(crate::workspace::legacy_proposal(&root, &ws, &active).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn image_programs_must_be_regular_executables_for_the_selected_shell() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let bin = tmp.path().join("bin");
+        fs::create_dir(&bin)?;
+        let check = |shell| check_programs(tmp.path(), shell);
+        for name in ["bash", "true", "sh"] {
+            let file = bin.join(name);
+            let shell = if name == "sh" {
+                config::HostShell::Sh
+            } else {
+                config::HostShell::Bash
+            };
+            assert!(check(shell).is_err());
+            fs::write(&file, b"")?;
+            fs::set_permissions(&file, fs::Permissions::from_mode(0o444))?;
+            assert!(check(shell).is_err());
+            fs::set_permissions(file, fs::Permissions::from_mode(0o555))?;
+        }
+        check(config::HostShell::Sh)?;
+        fs::remove_file(bin.join("sh"))?;
+        std::os::unix::fs::symlink("bash", bin.join("sh"))?;
+        assert!(check(config::HostShell::Sh).is_err());
+        check(config::HostShell::Bash)
+    }
 }

@@ -70,7 +70,7 @@ fn target(
             home.ledger_present,
             "missing profile ledger; cannot verify committed removal"
         );
-        let mut next = super::proposal(root, ws, cfg)?;
+        let mut next = super::legacy_proposal(root, ws, cfg)?;
         // Bare markers predate defaults fingerprints. Authenticate and publish
         // only the fields that the old controller actually reviewed.
         next.defaults_sha256 = None;

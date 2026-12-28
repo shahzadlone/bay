@@ -728,11 +728,30 @@ def exercise(bay, base, runsc):
             if (ws / 'control.sock').exists():
                 run('emergency-stop', ident)
 
-        # This image includes Bash but no sh. Do not substitute another shell.
+        # Check the pinned image before approving any transition to it.
+        def refuse(*args):
+            result = subprocess.run([bay, *args], cwd=base, env=env, timeout=15, capture_output=True)
+            assert result.returncode and b'image lacks executable /usr/bin/sh' in result.stderr, result
+
+        defaults.write_text('[lifecycle]\nhost_shell="sh"\non_empty="keep"\n')
+        image_args = ['--barrier', 'container', '--oci', digest]
+        original = (ws / 'bay.lock').read_bytes()
+        key, out = base / 'migration.key', base / 'backup.bay'
+        run('keygen', key)
+        refuse('migrate', '--id', ident, *image_args, '--key', key, '--out', out, '-n')
+        assert not out.exists() and (ws / 'bay.lock').read_bytes() == original
+        refuse('enroll', 'no-sh', '--empty', *image_args, '--network', 'off', '--yes')
+        # A custom argv is a different command. Its availability is checked
+        # on launch, not by invoking it during image inspection.
+        defaults.write_text('[entry]\nkind="shell"\nargv=["/bin/sh","-i"]\n')
+        missing = run('enroll', 'no-sh', '--empty', *image_args, '--network', 'off', '--yes')
+        lock = state / 'workspaces' / missing / 'bay.lock'
+        previous = lock.read_bytes()
         defaults.write_text('[lifecycle]\nhost_shell="sh"\n')
-        missing = run('enroll', 'no-sh', '--empty', '--barrier', 'container',
-                      '--oci', digest, '--network', 'off', '--yes')
-        failed = Console(bay, base, env, missing, command='shell')
+        refuse('config', 'refresh', '--id', missing, '-n')
+        assert lock.read_bytes() == previous
+        defaults.write_text('[entry]\nkind="shell"\nargv=["/bin/sh","-i"]\n')
+        failed = Console(bay, base, env, missing, command='open')
         try:
             expect(failed, b'shell unavailable inside the sandbox')
             assert failed.process.wait(6) != 0

@@ -1521,7 +1521,8 @@ fn resolve_image(
                 bay_msb::draft_image(root, id)?;
             }
         } else {
-            config.barrier.inventory = Some(crate::image::resolve(root, id)?.1);
+            config.barrier.inventory =
+                Some(crate::image::resolve(root, id, config.lifecycle.shell())?.1);
         }
     }
     config.validate()?;

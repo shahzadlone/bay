@@ -122,7 +122,7 @@ pub(crate) fn recover(ws: &Path) -> Result<()> {
     Ok(())
 }
 
-fn target(root: &Path, opts: &Options) -> Result<Barrier> {
+fn target(root: &Path, opts: &Options, shell: config::HostShell) -> Result<Barrier> {
     if let Some(id) = &opts.image {
         require!(
             matches!(opts.barrier.as_str(), "microvm" | "fullvm"),
@@ -141,7 +141,7 @@ fn target(root: &Path, opts: &Options) -> Result<Barrier> {
     }
     match (opts.barrier.as_str(),opts.oci.as_deref()){
         ("process",None)=>Ok(Barrier{kind:opts.barrier.clone(),image:None,inventory:None}),
-        ("container"|"gvisor",Some(id))=>Ok(Barrier{kind:opts.barrier.clone(),image:Some(id.into()),inventory:Some(image::resolve(root,id)?.1)}),
+        ("container"|"gvisor",Some(id))=>Ok(Barrier{kind:opts.barrier.clone(),image:Some(id.into()),inventory:Some(image::resolve(root,id,shell)?.1)}),
         _=>Err(Error::Refused("choose process, container|gvisor --oci sha256:… or microvm|fullvm --image HEX; no fallback to another engine".into()))
     }
 }
@@ -657,7 +657,7 @@ fn run(
     }
     bay_profiles::verify_pins(ws, &cfg.pins)?;
     bay_history::verify_all(ws)?;
-    updated.barrier = target(root, &opt)?;
+    updated.barrier = target(root, &opt, updated.lifecycle.shell())?;
     if !updated.barrier.private_kernel() {
         bay_entry::check_launch(ws, &updated.entry.kind, &cwd)?;
     }

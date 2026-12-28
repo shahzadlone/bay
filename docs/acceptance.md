@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**W4/R1 · Image shell availability (Partial).** Linux debug `658036fcd860…`.
+The entry PTY drill refused a Bash-only OCI target for `host_shell="sh"`
+during enrollment, refresh and migration preview. No migration archive
+or settings change resulted. Missing custom commands still fail inside
+the barrier. Image, configuration, migration and recovery tests, Clippy
+and code-shape checks passed, including legacy non-executable inventories:
+settings can settle against unchanged pins but cannot authorize launch.
+Executable mode is not evidence of working runtime libraries.
+
 **W5 · Count reduction estimate (Partial).** Debug host `ca24cc556587…`.
 14 history, 11 configuration and nine Draft cases passed, including a
 committed exact-fit byte budget, shared ciphertext, pins, repeated Undo

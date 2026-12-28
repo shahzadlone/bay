@@ -1014,8 +1014,31 @@ pub(crate) fn matching(root: &Path, query: Option<&str>) -> Result<Vec<(PathBuf,
     Ok(matches)
 }
 
+// Bare-hash updates can predate executable checks. Reconstruct the exact
+// previously pinned image, never a new image or a new launch approval.
+pub(crate) fn legacy_proposal(root: &Path, ws: &Path, cfg: &Config) -> Result<Config> {
+    if !matches!(cfg.barrier.kind.as_str(), "container" | "gvisor") {
+        return proposal(root, ws, cfg);
+    }
+    let id = cfg.barrier.image.as_deref().unwrap();
+    let (_, checksum) = crate::image::verified_inventory(root, id)?;
+    require!(
+        Some(&checksum) == cfg.barrier.inventory.as_ref(),
+        "image no longer matches approved lock"
+    );
+    let mut next = config::offline_lock(root, &store::read(&ws.join("bay.toml"))?, &cfg.barrier)?;
+    next.generation = cfg
+        .generation
+        .checked_add(1)
+        .ok_or_else(|| crate::Error::Refused("settings generation exhausted".into()))?;
+    checked_proposal(cfg, next)
+}
+
 fn proposal(root: &Path, ws: &Path, cfg: &Config) -> Result<Config> {
-    let next = config::refresh_candidate(root, ws, cfg)?;
+    checked_proposal(cfg, config::refresh_candidate(root, ws, cfg)?)
+}
+
+fn checked_proposal(cfg: &Config, next: Config) -> Result<Config> {
     require!(
         cfg.id == next.id
             && cfg.workspace == next.workspace
