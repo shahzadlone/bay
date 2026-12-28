@@ -1067,16 +1067,36 @@ fn channels(root: &Path, row: &Value) -> Result<(String, bool)> {
 
 fn policies(root: &Path, row: &Value, mut action: &str) -> Result<()> {
     loop {
-        let (title, body) = match action {
-            "settings" => ("Settings", settings(root, row)?),
-            "sealed" => ("Sealed inputs", super::access::sealed(root, row)?),
-            "audit" => ("Broker audit", super::access::audit(root, row)?),
-            "routes" => ("Service routes", super::access::review(root, row, false)?),
+        let (title, body, cleanup) = match action {
+            "settings" => ("Settings", settings(root, row)?, false),
+            "sealed" => ("Sealed inputs", super::access::sealed(root, row)?, false),
+            "audit" => ("Broker audit", super::access::audit(root, row)?, false),
+            "routes" => {
+                let (body, cleanup) = super::access::route_report(root, row, false)?;
+                ("Service routes", body, cleanup)
+            }
+            "cleanup" => {
+                let report = super::access::cleanup(root, row)?;
+                return page("Grant withdrawal", &report, None)
+                    .map(drop)
+                    .map_err(|_| crate::Error::WithdrawalReport(report));
+            }
             _ => unreachable!(),
         };
-        let Some(next) = page_with(title, &body, None, Some((':', ": views")), &|_| {
-            super::palette::policies(row)
-        })?
+        let Some(next) = page_with(
+            title,
+            &body,
+            false,
+            Some((':', ": views")),
+            cleanup.then_some(('x', "x review expired")),
+            &|key| {
+                if key == 'x' {
+                    Ok(Some("cleanup"))
+                } else {
+                    super::palette::policies(row)
+                }
+            },
+        )?
         else {
             return Ok(());
         };
@@ -1292,17 +1312,18 @@ fn narrow_command_search_preserves_long_names_and_exact_arguments() {
 }
 
 pub(super) fn page(title: &str, content: &str, action: Option<(char, &str)>) -> Result<bool> {
-    Ok(page_with(title, content, action, None, &|_| Ok(Some(())))?.is_some())
+    Ok(page_with(title, content, true, action, None, &|_| Ok(Some(())))?.is_some())
 }
 
 pub(super) fn review_page(title: &str, content: &str, action: (char, &str)) -> Result<bool> {
-    Ok(page_with(title, content, None, Some(action), &|_| Ok(Some(())))?.is_some())
+    Ok(page_with(title, content, false, Some(action), None, &|_| Ok(Some(())))?.is_some())
 }
 
 pub(super) fn queue_page(content: &str, pending: bool, incoming: bool) -> Result<Option<char>> {
     page_with(
         "Peer queue",
         content,
+        true,
         pending.then_some(('D', "D decline previews")),
         incoming.then_some(('r', "r read")),
         &|key| Ok(Some(key)),
@@ -1314,6 +1335,7 @@ type Activate<'panel, T> = dyn Fn(char) -> Result<Option<T>> + 'panel;
 fn page_with<T>(
     title: &str,
     content: &str,
+    compact_shortcut: bool,
     shortcut: Option<(char, &str)>,
     review: Option<(char, &str)>,
     activate: &Activate<'_, T>,
@@ -1326,7 +1348,9 @@ fn page_with<T>(
     loop {
         let (cols, rows) = terminal::size()?;
         let visible = cols >= 40 && rows >= 7;
-        let review = review.filter(|_| cols >= 60 && rows >= 12);
+        let full = cols >= 60 && rows >= 12;
+        let shortcut = shortcut.filter(|_| compact_shortcut || full);
+        let review = review.filter(|_| full);
         let width = usize::from(cols.saturating_sub(3)).max(1);
         let page = usize::from(rows.saturating_sub(4)).max(1);
         if visible && width != wrapped_at {

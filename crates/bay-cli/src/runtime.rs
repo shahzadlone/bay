@@ -683,6 +683,24 @@ pub(crate) fn batch_selection<'a>(command: &str, rest: &'a [String]) -> Result<B
     Ok(BatchSelection { ids, approval })
 }
 
+const EXPIRED_SCOPE: &str = "withdraw-expired-v1";
+
+fn withdrawal_target(cfg: &Config, guard: &bay_broker::GrantWithdrawal<'_>) -> serde_json::Value {
+    serde_json::json!({"id":cfg.id, "generation":cfg.generation, "saved":guard.saved, "revision":guard.revision})
+}
+
+pub(crate) fn expired_plan(
+    cfg: &Config,
+    guard: &bay_broker::GrantWithdrawal<'_>,
+) -> Result<String> {
+    config::digest(&(
+        EXPIRED_SCOPE,
+        &cfg.owner,
+        None::<&str>,
+        [withdrawal_target(cfg, guard)],
+    ))
+}
+
 pub(crate) fn withdraw_grants(root: &Path, owner: &str, args: &[String]) -> Result<()> {
     use bay_broker::GrantFilter;
     use serde_json::json;
@@ -712,13 +730,7 @@ pub(crate) fn withdraw_grants(root: &Path, owner: &str, args: &[String]) -> Resu
             Some(name),
             rest,
         ),
-        rest if expired => (
-            GrantFilter::expired(),
-            "withdraw-expired-v1",
-            None,
-            None,
-            rest,
-        ),
+        rest if expired => (GrantFilter::expired(), EXPIRED_SCOPE, None, None, rest),
         _ => {
             return Err(Error::Refused(format!(
                 "usage: bay {USAGE} UUID... {{-n | --confirm PLAN}}"
@@ -742,7 +754,7 @@ pub(crate) fn withdraw_grants(root: &Path, owner: &str, args: &[String]) -> Resu
         let guard = filter.withdrawal(&ws).map_err(|_| Error::Refused(format!(
             "Cannot review {id}: check matching saved grants and policy availability. No withdrawals made."
         )))?;
-        reviews.push(json!({"id":id, "generation":cfg.generation, "saved":guard.saved, "revision":guard.revision}));
+        reviews.push(withdrawal_target(&cfg, &guard));
         guards.push((id, guard));
     }
     let plan = config::digest(&(scope, owner, alias.or(route), &reviews))?;

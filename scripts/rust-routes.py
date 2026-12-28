@@ -118,7 +118,7 @@ max_ttl_seconds = 3600
         page = frame(b'r', 'BAY / Service routes', ident, 'not live access', 'model.chat · eligible',
                      'git.fetch · eligible', 'git.push · eligible', 'package.download · eligible',
                      'left)', '0 expired · 4 expire within 1h', 'Esc back', *ready)
-        assert b'Preview cleanup' not in page
+        assert b'Preview cleanup' not in page and b'x review expired' not in page
         assert b'OMP' not in page
         assert all(str(route['expires']).encode() in page for route in routes)
         frame(b'ys\r', 'Service routes', 'Esc back')
@@ -313,11 +313,50 @@ max_ttl_seconds = 3600
             assert command == f'bay policy withdraw --expired {ident} -n', command
             assert json.loads(run(*command.split()[1:]))['expired_only'] is True
             assert policy() == unchanged
+            assert (b'x review expired' in screen) == (width >= 60 and not flags)
+            if width >= 60 and not flags:
+                frame(b'xY', 'Cancelled. No grants withdrawn.', fd=reader)
+                assert policy() == unchanged
+                frame(b'q', 'q quit', fd=reader)
+                frame(b'r', 'x review expired', fd=reader)
+                frame(b'x', 'Y confirm withdraw', 'Interrupt ALL', ident, 'package.download', fd=reader)
+                frame(b'\x1b', 'Cancelled. No grants withdrawn.', fd=reader)
+                assert policy() == unchanged
+                frame(b'q', 'q quit', fd=reader)
+                frame(b'r', 'x review expired', fd=reader)
+                frame(b'x', 'Y confirm withdraw', fd=reader)
+                # A new unexpired route changes the reviewed policy without
+                # changing the count or scope of the expired selection.
+                extra = [*package]
+                extra[2] = 'additional'
+                run(*extra, '--confirm', json.loads(run(*extra, '-n'))['plan_id'])
+                unchanged = policy()
+                frame(b'Y', 'Grant selection changed', 'q quit', fd=reader)
+                assert policy() == unchanged
         finally:
             client.kill()
             client.wait()
             os.close(reader)
             os.close(terminal)
+    reader, terminal = pty.openpty()
+    fcntl.ioctl(terminal, termios.TIOCSWINSZ, struct.pack('HHHH', 45, 100, 0, 0))
+    client = subprocess.Popen([bay, '-i', '--id', ident], stdin=terminal, stdout=terminal,
+                              stderr=terminal, env=env, cwd=base)
+    try:
+        frame(None, 'q quit', fd=reader)
+        frame(b'r', 'x review expired', fd=reader)
+        frame(b'x', 'Y confirm withdraw', 'expired at', fd=reader)
+        frame(b'Y', 'Removed 1 expired', 'bay policy audit', fd=reader)
+        frame(b'q', 'q quit', fd=reader)
+        clean = frame(b'r', '0 expired', 'Esc back', fd=reader)
+        assert b'x review expired' not in clean
+        assert {r['name'] for r in json.loads(run('policy', 'list', '--id', ident))} == {
+            'local', 'vcs-fetch', 'vcs-push', 'tools', 'additional'}
+    finally:
+        client.kill()
+        client.wait()
+        os.close(reader)
+        os.close(terminal)
     # The cooked enrollment prompt must also discard answers sent while
     # the operator was requesting an inventory, even without a newline.
     folder = base / 'queued'

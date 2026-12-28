@@ -1217,6 +1217,7 @@ fn snapshot(
         let selected = selection.index.map(|index| &inventory.items[index]);
         *notice = match details::show(root, selected, action) {
             Ok(()) => String::new(),
+            Err(e @ crate::Error::WithdrawalReport(_)) => return Err(e),
             Err(e) => format!("Preview unavailable: {}", e.to_string().escape_debug()),
         };
     }

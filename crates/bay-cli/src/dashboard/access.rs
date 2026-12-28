@@ -205,6 +205,10 @@ fn deadlines(routes: &mut [bay_broker::RouteSummary], now: u64) -> Result<(usize
 }
 
 pub(super) fn review(root: &Path, row: &Value, plain: bool) -> Result<String> {
+    Ok(route_report(root, row, plain)?.0)
+}
+
+pub(super) fn route_report(root: &Path, row: &Value, plain: bool) -> Result<(String, bool)> {
     require!(row["version"] == 2, "No route review for legacy VMs");
     // A concurrent lock edit can produce a parse error containing private inputs.
     let selected = || {
@@ -242,7 +246,7 @@ pub(super) fn review(root: &Path, row: &Value, plain: bool) -> Result<String> {
             let error = format!("Cannot verify saved routes; check bay policy list --id {id}");
             if live || unknown {
                 out.push_str(&error);
-                return Ok(out);
+                return Ok((out, false));
             }
             return Err(Error::Refused(error));
         }
@@ -294,7 +298,7 @@ pub(super) fn review(root: &Path, row: &Value, plain: bool) -> Result<String> {
     }
     if routes.is_empty() {
         out.push_str("\nNo saved service routes.");
-        return Ok(out);
+        return Ok((out, false));
     }
     out.push_str(
         "Eligible means a new run may admit the route. New grants need a new run.\n\
@@ -335,7 +339,73 @@ pub(super) fn review(root: &Path, row: &Value, plain: bool) -> Result<String> {
          Targets hidden. For details use bay policy list --id ",
     );
     out.push_str(id);
-    Ok(out)
+    Ok((out, managed && expired > 0))
+}
+
+pub(super) fn cleanup(root: &Path, row: &Value) -> Result<String> {
+    let id = text(row, "id");
+    let ws = root.join("workspaces").join(id);
+    let unavailable =
+        || Error::Refused("Check workspace and expired grants again. No withdrawal.".into());
+    let cfg = current(root, row).map_err(|_| unavailable())?;
+    let inspect = || {
+        let grant = bay_broker::GrantFilter::expired()
+            .withdrawal(&ws)
+            .map_err(|_| unavailable())?;
+        require!(
+            grant.current() && current(root, row).is_ok_and(|now| now == cfg),
+            "Selection changed. Review expired grants again."
+        );
+        let plan = crate::runtime::expired_plan(&cfg, &grant)?;
+        Ok::<_, Error>((plan, grant))
+    };
+    let (plan, preview) = inspect()?;
+    let mut lines = vec![
+        format!("Bay: {id} / generation {}", cfg.generation),
+        format!(
+            "Remove {} expired grants. Keep unexpired grants.",
+            preview.saved.len()
+        ),
+        "Interrupt ALL current routes here, including active grants.".into(),
+        "No provider revocation. Earlier requests and WIP schedules are not cancelled.".into(),
+    ];
+    for saved in &preview.saved {
+        writeln_scope(&mut lines, saved)?;
+    }
+    drop(preview);
+    if !super::history::confirm_pages(
+        crossterm::terminal::size()?,
+        "Withdraw",
+        "Expired grants",
+        "This Bay only. All live routes interrupted.",
+        &lines,
+    )? {
+        return Ok("Cancelled. No grants withdrawn.".into());
+    }
+    let (fresh, grant) = inspect()?;
+    require!(
+        fresh == plan,
+        "Grant selection changed. No withdrawal. Review again."
+    );
+    let count = grant.saved.len();
+    let result = match grant.withdraw() {
+        Ok(()) => format!("Removed {count} expired grants. Restart to use remaining routes."),
+        Err(bay_broker::Error::Draining) => "Removed expired grants. Audit and drain unconfirmed. Stop affected runs and check earlier provider requests.".into(),
+        Err(bay_broker::Error::WithdrawalAudit) => "Removed expired grants. Audit unconfirmed.".into(),
+        Err(_) => "Withdrawal uncertain. Inspect saved routes and audit before retrying.".into(),
+    };
+    Ok(format!(
+        "Bay: {id}\n{result}\nbay policy list --id {id}\nbay policy audit --id {id}"
+    ))
+}
+
+fn writeln_scope(lines: &mut Vec<String>, saved: &Value) -> Result<()> {
+    let (Some(operation), Some(expires)) = (saved["operation"].as_str(), saved["expires"].as_u64())
+    else {
+        return Err(Error::Refused("Cannot review grant scope".into()));
+    };
+    lines.push(format!("{operation} / expired at {expires} Unix seconds"));
+    Ok(())
 }
 
 #[cfg(test)]

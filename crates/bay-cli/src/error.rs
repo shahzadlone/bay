@@ -28,6 +28,8 @@ pub(crate) enum Error {
         "Published {id}; {issue}. Do not repeat. Check bay status --id {id} and bay registry backfill -n."
     )]
     WorkspacePublished { id: uuid::Uuid, issue: &'static str },
+    #[error("Grant withdrawal report interrupted. Do not replay.\n{0}")]
+    WithdrawalReport(String),
     #[error("Files published; durability uncertain. Check {path:?} before retrying: {source}")]
     ExtractionPublished {
         path: std::path::PathBuf,

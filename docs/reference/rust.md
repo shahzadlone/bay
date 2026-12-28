@@ -4260,6 +4260,18 @@ the entire cleanup preview to the host, including the final `-n`.
 The panel never withdraws access. Confirming a withdrawal separately
 interrupts all routes in existing runs.
 
+**Remove expired grants from one Bay.** In `bay -i`, press **r** for
+Service routes. At 60×12 or larger, **x** appears when a managed policy
+has expired grants. Review the Bay ID, operations and expiry times.
+Esc cancels. A fresh **Y** removes only the reviewed expired grants.
+A policy edit or another deadline crossing requires a new review.
+
+**This interrupts all live routes in that Bay**, even ones whose grants
+remain valid. Restart to use the remaining grants. This does not revoke
+a provider account, recall requests or cancel scheduled Git work.
+If the result is uncertain, inspect the saved policy and audit before
+retrying. Plain mode only shows the CLI preview command.
+
 **Why is a saved route withheld?** `bay policy list` reports the first
 failed check as `withheld_reason`. The **Service routes** panel and plain
 `routes` view give the corresponding next step without revealing paths:
