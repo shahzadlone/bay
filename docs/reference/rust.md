@@ -4382,6 +4382,24 @@ promotions keep their own destination UUID. A discarded Trial ID cannot
 be reused for enrollment. If an older enrollment review collides, obtain
 a fresh preview rather than removing registration records.
 
+**Create exactly one named attempt across retries.** Choose and save a
+fresh version-4 UUID before previewing. This ID becomes the Trial UUID,
+not a task run ID. Include it in both commands:
+
+```sh
+attempt=$(uuidgen -r)
+bay trial create --id "$parent" --operation "$attempt" --path src -n
+bay trial create --id "$parent" --operation "$attempt" --path src --confirm "$plan_id"
+bay trial inspect "$attempt"
+```
+
+If the receipt is lost, repeat the **same confirmation**, not a new
+preview. A matching retained Trial returns its original UUID without
+resetting its files, reselecting `latest` or renewing its lease. A changed
+request or a discarded UUID cannot create a replacement. Keep the parent
+available and stopped. This host operation does not authorize automatic
+disposal. Without `--operation`, each confirmation creates a fresh Trial.
+
 **Bound a command and recover its outcome.** Choose a fresh run UUID
 before execution when you may lose the terminal. Without `--operation`
 Bay generates one. Receipts live with the Trial, not the parent.
@@ -4586,7 +4604,7 @@ No cleanup runs, no approval is issued and no file names are printed.
 
 **If output fails after a Trial operation**, the error gives the committed
 UUID. Inspect a newly created Trial with `bay trial inspect UUID`; repeating
-Create makes another attempt. For an import, the UUID identifies the parent:
+Create without `--operation` makes another attempt. For an import, the UUID identifies the parent:
 use `bay checkpoint receipts --id UUID` before doing anything else. For
 promotion it identifies the new Draft. Check `bay status UUID` or repeat
 the same promotion confirmation to recover its ID. An expired Trial cannot

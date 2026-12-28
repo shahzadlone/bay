@@ -2891,6 +2891,130 @@ fn emergency_batch_requires_owner_and_never_saves_on_stop() {
 }
 
 #[test]
+fn host_trial_creation_recovers_a_lost_reply_without_renewing_or_reseeding() {
+    let h = Host::new();
+    let input = h.workspace().join("project/input");
+    fs::write(&input, "first").unwrap();
+    h.cli(&["checkpoint", "--id", "trial"]);
+    let id = Uuid::new_v4().to_string();
+    let args = [
+        "trial",
+        "create",
+        "--id",
+        "trial",
+        "--path",
+        "input",
+        "--operation",
+        &id,
+    ];
+    let preview: serde_json::Value =
+        serde_json::from_str(&h.cli(&[&args[..], &["-n"]].concat())).unwrap();
+    assert_eq!(preview["review"]["operation"], id);
+    let approval = ["--confirm", preview["plan_id"].as_str().unwrap()];
+    let confirm = [&args[..], &approval].concat();
+    let refuse = |v: &[&str]| {
+        let result = h.command().args(v).output().unwrap();
+        assert!(!result.status.success() && result.stdout.is_empty());
+    };
+    refuse(&[&args[..6], &approval].concat());
+    for other in [Uuid::new_v4(), h.id, Uuid::nil()] {
+        let mut mismatch = confirm.clone();
+        let value = other.to_string();
+        mismatch[7] = &value;
+        refuse(&mismatch);
+    }
+    let lost = h
+        .command()
+        .args(&confirm)
+        .stdout(
+            fs::OpenOptions::new()
+                .write(true)
+                .open("/dev/full")
+                .unwrap(),
+        )
+        .output()
+        .unwrap();
+    assert!(!lost.status.success() && String::from_utf8(lost.stderr).unwrap().contains(&id));
+    let child = h.dir.path().join("state/trials").join(&id);
+    let record = fs::read(child.join("trial.json")).unwrap();
+    let mut pipe = h.connect();
+    let provision = |operation, token: &str| {
+        Action::Provision(bay_execution::Provision {
+            operation,
+            parent: h.id,
+            point: "latest".into(),
+            paths: vec!["input".into()],
+            tools: vec![],
+            model: None,
+            ttl: 3600,
+            approval: token.into(),
+        })
+    };
+    let dispose = |operation, token: &str| Action::Dispose {
+        operation,
+        approval: token.into(),
+    };
+    let host_id = id.parse().unwrap();
+    for request in [
+        provision(host_id, approval[1]),
+        dispose(host_id, approval[1]),
+    ] {
+        assert_eq!(pipe.call(request, &[]).0.state, State::SetupFailed);
+    }
+    let automated = Uuid::new_v4();
+    let template: serde_json::Value =
+        serde_json::from_str(&h.cli(&[&args[..6], &["-n"]].concat())).unwrap();
+    let token = template["plan_id"].as_str().unwrap();
+    assert_eq!(
+        pipe.call(provision(automated, token), &[]).0.state,
+        State::Ready
+    );
+    refuse(&[&args[..7], &[&automated.to_string(), "--confirm", token]].concat());
+    assert_eq!(
+        pipe.call(dispose(automated, token), &[]).0.state,
+        State::Collected
+    );
+    fs::write(child.join("project/input"), "child edits").unwrap();
+    fs::write(&input, "new source").unwrap();
+    h.cli(&["checkpoint", "--id", "trial"]);
+    assert_eq!(h.cli(&confirm), id);
+    assert_eq!(fs::read(child.join("trial.json")).unwrap(), record);
+    assert_eq!(
+        fs::read(child.join("project/input")).unwrap(),
+        b"child edits"
+    );
+    refuse(&[&confirm[..], &["--ttl", "800"]].concat());
+    refuse(&[&confirm[..], &["--path", "extra"]].concat());
+    refuse(&[&args[..], &["--confirm", &"0".repeat(64)]].concat());
+    // A valid stopped non-Process parent can recover an existing creation
+    // but must not silently downgrade the barrier to create another.
+    let lock = h.workspace().join("bay.lock");
+    let saved = fs::read_to_string(&lock).unwrap();
+    let mut cfg: toml::Table = toml::from_str(&saved).unwrap();
+    let barrier = cfg.get_mut("barrier").unwrap().as_table_mut().unwrap();
+    barrier.insert("kind".into(), "container".into());
+    barrier.insert("image".into(), format!("sha256:{}", "a".repeat(64)).into());
+    barrier.insert("inventory".into(), "b".repeat(64).into());
+    fs::write(&lock, toml::to_string(&cfg).unwrap()).unwrap();
+    assert_eq!(h.cli(&confirm), id);
+    refuse(&[&args[..6], &["-n"]].concat());
+    fs::write(&lock, saved).unwrap();
+    let discard = ["trial", "discard", &id];
+    let plan: serde_json::Value =
+        serde_json::from_str(&h.cli(&[&discard[..], &["-n"]].concat())).unwrap();
+    h.cli(
+        &[
+            &discard[..],
+            &["--confirm", plan["plan_id"].as_str().unwrap()],
+        ]
+        .concat(),
+    );
+    refuse(&confirm);
+    refuse(&[&args[..], &["-n"]].concat());
+    assert!(!child.exists());
+}
+
+#[test]
 fn sweep_stops_trial_and_exec_despite_invalid_sibling_but_not_other_registry() {
     let host = Host::new();
     let foreign = Host::new();

@@ -52,6 +52,9 @@ enum Command {
     Create {
         #[arg(long)]
         id: Option<String>,
+        /// Bind preview and confirmation to one new Trial UUID, not an execution ID.
+        #[arg(long)]
+        operation: Option<Uuid>,
         #[arg(long, default_value = "latest")]
         from: String,
         #[arg(long, required = true)]
@@ -574,17 +577,58 @@ fn admit(root: &Path, registry: &File, operation: Option<Uuid>) -> Result<()> {
     Ok(())
 }
 
-fn create(root: &Path, seed: Seed, request: Approval, operation: Option<Uuid>) -> Result<()> {
+enum Creation {
+    Host(Option<Uuid>),
+    Automated(Uuid),
+}
+
+fn created(id: Uuid) -> Result<()> {
+    committed(
+        id,
+        "Trial creation",
+        id,
+        "Repeat the same --operation and confirmation or use `bay trial inspect UUID`.",
+    )
+}
+
+fn create(root: &Path, seed: Seed, request: Approval, creation: Creation) -> Result<()> {
+    let operation = match creation {
+        Creation::Host(op) => op,
+        Creation::Automated(id) => Some(id),
+    };
+    if let Some(id) = operation {
+        require!(
+            id.get_version_num() == 4 && id.get_variant() == uuid::Variant::RFC4122,
+            "expected a fresh version 4 Trial UUID"
+        );
+    }
     let (parent, _) = workspace::select(root, seed.id.as_deref(), false)?
         .ok_or_else(|| Error::Refused("select a parent workspace".into()))?;
     let _guard = runtime::transition(&parent)?;
     let cfg = config::load(root, &parent)?;
-    require!(
-        cfg.barrier.kind == "process",
-        "Trial requires Process; no barrier downgrade"
-    );
     {
         let registry = store::DirectoryLock::Shared.acquire(root)?;
+        if let (Creation::Host(Some(id)), Some(approval)) = (&creation, &request.confirm) {
+            let ws = root.join("trials").join(id.to_string());
+            if workspace::present(&ws)? {
+                let (trial, _) = registration(root, *id)?;
+                require!(
+                    trial.parent == cfg.id
+                        && trial.id == *id
+                        && !workspace::present(&retired(root, *id))?
+                        && store::read(&ws.join("creation"))? == seed.binding(cfg.id, approval)?,
+                    "different or retired Trial creation; inspect the original attempt"
+                );
+                // A lost reply may follow the rename but precede the parent sync.
+                File::open(root.join("trials"))?.sync_all()?;
+                drop((registry, _guard));
+                return created(*id);
+            }
+        }
+        require!(
+            cfg.barrier.kind == "process",
+            "Trial requires Process; no barrier downgrade"
+        );
         admit(root, &registry, operation)?;
     }
     let selection =
@@ -603,6 +647,9 @@ fn create(root: &Path, seed: Seed, request: Approval, operation: Option<Uuid>) -
     if let Some(route) = &model {
         details["model"] = json!(route);
         details["effect"] = "Private Process copy including selected ignored files and named tools. All Trial processes may send data to this local model and check its availability through filtered GET /v1/models. No other routes, credentials, home data, automatic entry or host binding.".into();
+    }
+    if let Creation::Host(Some(id)) = creation {
+        details["operation"] = json!(id);
     }
     // Keep volatile capacity and filesystem rounding out of the approval
     // hash. A replay still authorizes exactly the reviewed input manifest.
@@ -654,7 +701,12 @@ fn create(root: &Path, seed: Seed, request: Approval, operation: Option<Uuid>) -
         promotion: Uuid::new_v4(),
     };
     store::put(&stage.join("trial.json"), &serde_json::to_vec(&trial)?)?;
-    if operation.is_some() {
+    if let Creation::Host(Some(_)) = creation {
+        store::put(
+            &stage.join("creation"),
+            seed.binding(cfg.id, &hash)?.as_bytes(),
+        )?;
+    } else if matches!(creation, Creation::Automated(_)) {
         let binding = seed.binding(cfg.id, &hash)?;
         store::put(&stage.join("automation"), binding.as_bytes())?;
         store::put(
@@ -666,15 +718,16 @@ fn create(root: &Path, seed: Seed, request: Approval, operation: Option<Uuid>) -
     drop(registry);
     drop(_guard);
     drop(scratch);
-    if operation.is_none() {
-        committed(
+    match creation {
+        Creation::Host(Some(_)) => created(id),
+        Creation::Host(None) => committed(
             id,
             "Trial creation",
             id,
             "Use `bay trial inspect UUID`; repeating creation makes another Trial.",
-        )?;
+        ),
+        Creation::Automated(_) => Ok(()),
     }
-    Ok(())
 }
 fn registration(root: &Path, id: Uuid) -> Result<(Trial, bool)> {
     let ws = root.join("trials").join(id.to_string());
@@ -1210,6 +1263,7 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
     let id = match cmd {
         Command::Create {
             id,
+            operation,
             from,
             path,
             tool,
@@ -1228,7 +1282,7 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
                     ttl,
                 },
                 review,
-                None,
+                Creation::Host(operation),
             );
         }
         Command::List => return actions::output(&rows(root)?),
@@ -1493,7 +1547,7 @@ pub(crate) fn provision(root: &Path, request: api::Provision) -> Result<()> {
             dry_run: false,
             confirm: Some(approval),
         },
-        Some(op),
+        Creation::Automated(op),
     )
 }
 pub(crate) fn dispose(root: &Path, op: Uuid, approval: String) -> Result<()> {
