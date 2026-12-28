@@ -4390,6 +4390,12 @@ Keep the successful `bay migrate` or `bay mode` receipt separately. Its `backup_
 
 **Which changes have receipts?** Select a stopped workspace in `bay -i` and press **T** or search `:transitions`. In `--plain`, enter `transitions`. The view shows generations, operations and whether a backup digest was recorded. It omits private paths, does not check the backup and does not complete interrupted changes.
 
+If `migrate`, `mode`, `remap` or `exchange` reports **Transition
+committed but output failed**, do not repeat the change. Use the exact
+`bay migrate receipts GENERATION --id UUID` command in the diagnostic
+on a private terminal. This retrieves the recorded change even after a
+later transition. It does not verify or restore the rollback archive.
+
 **Lost the terminal after confirmation?** With the Bay stopped, run `bay migrate receipts --id demo`. This lists committed barrier, mode, exchange and shortcut changes newest first. Run `bay migrate receipts 3 --id demo` for the original JSON receipt for generation 3. Generation numbers can have gaps because other settings also advance the generation. A null digest means the record has no archive pin; older receipts are not retroactively verified. The list does not access keys, verify backup availability or restore anything. Full receipts can include private host paths.
 
 For a pinned mode or barrier change, **T** and `transitions` show a

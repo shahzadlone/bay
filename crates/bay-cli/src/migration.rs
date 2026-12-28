@@ -655,7 +655,17 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
 
 fn commit(ws: &Path, lock: &str, intent: &[u8], receipt: &serde_json::Value) -> Result<()> {
     publish(ws, lock, intent)?;
-    actions::output(receipt)
+    report_committed(receipt)
+}
+
+fn report_committed(receipt: &serde_json::Value) -> Result<()> {
+    actions::output(receipt).map_err(|_| {
+        let id = receipt["workspace"].as_str().unwrap();
+        let generation = &receipt["generation"];
+        Error::Refused(format!(
+            "Transition committed but output failed. Do not repeat. Inspect privately: bay migrate receipts {generation} --id {id}"
+        ))
+    })
 }
 
 fn publish(ws: &Path, lock: &str, intent: &[u8]) -> Result<()> {

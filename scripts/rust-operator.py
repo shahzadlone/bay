@@ -985,7 +985,18 @@ def exercise(bay, base, races):
                 assert b'returned from syscall fsync' in data and b'exited with code 01' in data, data[-800:]
             if case in ('receipt', 'storage', 'flush'):
                 diagnostic = b'committed but output failed' if case == 'receipt' else b'change unconfirmed'
-                recovery = {'recipe': b'bay recipe --id', 'profile': b'bay profile status --files'}.get(args[0], b'bay plan --id')
+                if args[0] in ('mode', 'migrate', 'exchange', 'remap'):
+                    newest = json.loads(run('migrate', 'receipts', '--id', workspace))[0]
+                    assert newest['operation'] == args[0]
+                    recovery = f"bay migrate receipts {newest['generation']} --id {workspace}".encode()
+                    detail = json.loads(run(*recovery.decode().split()[1:]))
+                    assert detail['workspace'] == workspace and detail['generation'] == newest['generation']
+                    if '--out' in args:
+                        archive = Path(args[args.index('--out') + 1])
+                        assert detail['backup_sha256'] == hashlib.sha256(archive.read_bytes()).hexdigest()
+                        assert os.fsencode(archive) not in data
+                else:
+                    recovery = {'recipe': b'bay recipe --id', 'profile': b'bay profile status --files'}.get(args[0], b'bay plan --id')
                 assert diagnostic in data and recovery in data and b'panicked' not in data, data[-500:]
                 if args[0] == 'profile':
                     for flag in ('files', 'recovery'):
@@ -1183,13 +1194,13 @@ def exercise(bay, base, races):
         run(*transition(['exchange', 'disable', '--id', ident]))
         enable = transition(['exchange', 'enable', '--id', ident])
         run(*enable, ok=False)
-        interactive(enable, 'ok')
+        interactive(enable, 'receipt')
         shortcut = base / 'shortcut'
         shortcut.mkdir()
         remap = ['remap', shortcut, '--id', ident]
         interactive(transition(remap), 'move')
         assert 'previous' not in approved.read_text() and str(shortcut) not in approved.read_text()
-        interactive(transition(remap), 'ok')
+        interactive(transition(remap), 'receipt')
         interactive(transition(['remap', source, '--id', ident]), 'ok')
         print('Signed transitions: disable without signer, enable, replaced shortcut and fresh remap passed')
         (ws / 'project/marker').unlink()
@@ -1203,7 +1214,7 @@ def exercise(bay, base, races):
             command = transition(args, mode == 'live')
             run(*command, ok=False)
             assert not backup.exists()
-            interactive(command, 'ok')
+            interactive(command, 'receipt' if mode == 'live' else 'ok')
             assert backup.is_file()
         print('Signed modes: offline Live and Draft with backup passed')
         changed = approved.read_bytes()
@@ -1249,7 +1260,7 @@ def exercise(bay, base, races):
             run(*command, ok=False)
             interactive(command, 'replay')
             assert not archive.exists()
-            interactive(command, 'ok')
+            interactive(command, 'receipt' if barrier == 'container' else 'ok')
             assert archive.is_file()
         print('Signed migration: Process to Container and back, no unauthenticated backup passed')
         ident = run('enroll', 'grants', '--empty', '--network', 'balanced', '--yes')

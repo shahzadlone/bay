@@ -325,7 +325,7 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
     temp.disable_cleanup(true);
     store::put(&ws.join("bay.lock"), lock.as_bytes())?;
     super::recover(ws)?;
-    actions::output(&intent.receipt)
+    super::report_committed(&intent.receipt)
 }
 
 #[cfg(test)]
