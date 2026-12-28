@@ -10,7 +10,53 @@ use crate::{
 use serde_json::Value;
 use std::path::Path;
 
-pub(super) fn review(root: &Path, row: &Value, ws: &Path, named: bool) -> Result<Option<String>> {
+fn select_inputs(root: &Path, row: &Value, ws: &Path) -> Result<Option<Vec<uuid::Uuid>>> {
+    use std::fmt::Write;
+    let choices = {
+        let _guard = runtime::transition(ws)?;
+        let cfg = current(root, row)?;
+        crate::sealed::revision_choices(root, cfg.id)?
+    };
+    require!(
+        !choices.is_empty(),
+        "No sealed inputs here. See bay sealed list."
+    );
+    let mut body = String::from(
+        "Local revision IDs. References only.\nNo keys, encrypted files or permissions are copied.\n",
+    );
+    for (index, revision) in choices.iter().enumerate() {
+        writeln!(body, "{}. {revision}", index + 1).unwrap();
+    }
+    if !super::super::details::page("Save / Inputs", &body, Some(('s', "s select")))? {
+        return Ok(None);
+    }
+    let Some(numbers) = super::prompt(
+        "Choose inputs",
+        "Use up to 32 distinct row numbers, separated by commas.",
+        "Rows",
+    )?
+    else {
+        return Ok(None);
+    };
+    let mut selected = Vec::new();
+    for number in numbers.split(',') {
+        let revision = number
+            .trim()
+            .parse::<usize>()
+            .ok()
+            .and_then(|n| n.checked_sub(1))
+            .and_then(|index| choices.get(index))
+            .ok_or_else(|| crate::Error::Refused("Choose rows from the input list".into()))?;
+        require!(
+            selected.len() < 32 && !selected.contains(revision),
+            "Choose up to 32 distinct rows"
+        );
+        selected.push(*revision);
+    }
+    Ok(Some(selected))
+}
+
+pub(super) fn review(root: &Path, row: &Value, ws: &Path, op: char) -> Result<Option<String>> {
     let cfg = current(root, row)?;
     require!(
         runtime::state(ws) == "stopped",
@@ -57,9 +103,10 @@ pub(super) fn review(root: &Path, row: &Value, ws: &Path, named: bool) -> Result
             ],
         ),
     ];
+    let with_inputs = [scopes[0], scopes[2]];
     let Some((scope, title)) = choose(
         "History / Save",
-        &scopes,
+        if op == 'i' { &with_inputs } else { &scopes },
         "Review retention and storage before confirming.",
     )?
     else {
@@ -122,7 +169,7 @@ pub(super) fn review(root: &Path, row: &Value, ws: &Path, named: bool) -> Result
             return Ok(None);
         }
     }
-    let name = if named {
+    let name = if op == 'C' {
         let Some(label) = super::prompt(
             "Name checkpoint",
             "Label this recovery point. No change to protection.",
@@ -140,7 +187,14 @@ pub(super) fn review(root: &Path, row: &Value, ws: &Path, named: bool) -> Result
         scope: scope.into(),
         name,
         files_only,
-        sealed: Vec::new(),
+        sealed: if op == 'i' {
+            let Some(selected) = select_inputs(root, row, ws)? else {
+                return Ok(None);
+            };
+            selected
+        } else {
+            Vec::new()
+        },
         quiesced: host.is_some(),
         dry_run: false,
         confirm: None,
@@ -177,6 +231,25 @@ pub(super) fn review(root: &Path, row: &Value, ws: &Path, named: bool) -> Result
     } else {
         "Files only. No conversation capture.".into()
     });
+    if !opts.sealed.is_empty() {
+        let refs = preview["capture"]["sealed"]
+            .as_array()
+            .filter(|items| items.len() == opts.sealed.len())
+            .ok_or_else(|| crate::Error::Refused("Missing input review".into()))?;
+        lines.push(
+            "Input references only. No ciphertext, keys or grants. Back up inputs separately."
+                .into(),
+        );
+        lines
+            .push("Requires history v7 or later. Older readers cannot reopen this history.".into());
+        for item in refs {
+            lines.push(format!("Revision: {}", item["revision"].as_str().unwrap()));
+            lines.push(format!(
+                "Ciphertext SHA-256: {}",
+                item["ciphertext_sha256"].as_str().unwrap()
+            ));
+        }
+    }
     let retention = &preview["retention"];
     lines.push(format!("Expiring by count: {}", retention["expiring"]));
     if !retention["expiring_sessions"].is_null() {

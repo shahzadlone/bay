@@ -485,6 +485,12 @@ fn actions(
                 "Review saving with a label.",
             ),
             action(
+                "Save",
+                "i",
+                "Save with sealed references",
+                "Choose input IDs. No ciphertext, keys or grants.",
+            ),
+            action(
                 "Storage",
                 "L",
                 "Budget",
@@ -1573,8 +1579,10 @@ pub(super) fn show(root: &Path, row: &Value) -> Result<()> {
                     Err(_) => " Budget not confirmed. Check usage and refresh.".into(),
                 };
             }
-            KeyCode::Char(op @ ('c' | 'C')) if (key.modifiers - KeyModifiers::SHIFT).is_empty() => {
-                match save::review(root, row, &ws, op == 'C') {
+            KeyCode::Char(op @ ('c' | 'C' | 'i'))
+                if (key.modifiers - KeyModifiers::SHIFT).is_empty() =>
+            {
+                match save::review(root, row, &ws, op) {
                     Ok(Some(status)) => {
                         points = load(&status)?;
                         filtered = Filter::All;

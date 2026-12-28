@@ -4804,6 +4804,14 @@ bay checkpoint create --id api --scope workspace --sealed REVISION --confirm PLA
 bay sealed status --id api --point POINT
 ```
 
+In **History** press **i** or search `:save with sealed references`.
+Choose Workspace or Paired, then press **s** in the local input list.
+Enter row numbers like `1,3`. They refer to the displayed list, not
+a later sort. Review the full revision IDs and ciphertext digests
+before **Y**. Escape cancels; an unavailable selection never falls
+back to saving without references. The ordinary **c** and **C** flows
+do not inspect or include sealed inputs.
+
 Compare `capture.sealed` with your records. Only revision IDs and
 ciphertext digests travel in history, not slot names, keys, permissions
 or ciphertext. Paired capture also accepts references. Host-only capture

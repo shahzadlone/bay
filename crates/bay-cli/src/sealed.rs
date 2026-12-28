@@ -133,13 +133,30 @@ fn policy_records(root: &Path, id: Uuid) -> Result<Vec<Revision>> {
     Ok(rows)
 }
 
+// Both the selector and the two capture passes can reach a terminal
+// status line. Never include the path of an unreadable local receipt.
+fn history_records(root: &Path, id: Uuid) -> Result<Vec<Revision>> {
+    policy_records(root, id).map_err(|_| {
+        Error::Refused("Sealed inventory unavailable. Check bay sealed audit --inventory.".into())
+    })
+}
+
+/// The history picker exposes identifiers only, never slot names or paths.
+pub(crate) fn revision_choices(root: &Path, id: Uuid) -> Result<Vec<Uuid>> {
+    Ok(history_records(root, id)?
+        .into_iter()
+        .rev()
+        .map(|record| record.receipt.revision)
+        .collect())
+}
+
 pub(crate) fn references(
     root: &Path,
     id: Uuid,
     selected: &[Uuid],
 ) -> Result<Vec<bay_history::SealedRef>> {
     require!(selected.len() <= 32, "select at most 32 sealed revisions");
-    let records = policy_records(root, id)?;
+    let records = history_records(root, id)?;
     selected
         .iter()
         .map(|revision| {

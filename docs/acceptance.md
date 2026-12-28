@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**W5 · Input picker (Partial).** Linux debug `ecf6cdab8468…`. With
+disposable native age records, an additional capture did not change
+selected row identities. Empty, duplicate and invalid choices, Escape
+and inventory failure at selection, preview or confirmation made no
+save. Three references survived paired capture. No private input path,
+slot name, recipient or plaintext appeared. The input, estimate and
+mixed History PTYs, sealed inventory and paired CLI tests, Clippy and
+Dylint passed. Not proof of separate input backup or decryption.
+
 **W3 · Scoped expiry cleanup (Partial).** Linux debug `53a0313f9405…`.
 In two disposable Balanced Bays, six synthetic grants shared one account.
 After removing its host binding, route cleanup kept the other expired

@@ -1290,6 +1290,79 @@ def history_reset(bay, base, env, run):
         ui.abort()
 
 
+def history_inputs(bay, base, env, run):
+    tools = Path(os.environ['BAY_TEST_AGE_DIR']).resolve()
+    age, keygen = tools / 'age', tools / 'age-keygen'
+    identity = base / 'input-test-key'
+    subprocess.run([keygen, '-o', identity], check=True, capture_output=True, timeout=5)
+    recipient = subprocess.check_output([keygen, '-y', identity], timeout=5).strip()
+    source = base / 'input-test-host'
+    source.mkdir()
+    ident = run('enroll', 'input-review', '--from', source, '--allow-exchange', '--quiesced', '--yes')
+    data = base / 'private-input'
+    data.write_bytes(b'private-canary')
+    data.chmod(0o600)
+    args = ['sealed', 'capture', 'private-slot', '--from', data, '--recipient', recipient,
+            '--age', age, '--age-sha256', hashlib.sha256(age.read_bytes()).hexdigest(), '--id', ident]
+    def capture():
+        run(*args, '--confirm', json.loads(run(*args, '-n'))['plan_id'])
+    def history():
+        return json.loads(run('checkpoint', 'list', '--id', ident))
+    initial = history()
+    ui = Console(bay, base, env, '--id', ident, size=(106, 38))
+    try:
+        ui.step(None, QUIT)
+        ui.step(b'h', b'BAY / History')
+        ui.step(b'i', b'History / Save')
+        ui.step(ENTER, b'No sealed inputs')
+        capture()
+        capture()
+        refs = json.loads(run('sealed', 'list', '--id', ident))
+        ids = [r['revision'].encode() for r in refs]
+        hashes = [r['ciphertext_sha256'].encode() for r in refs]
+        def redacted(frame):
+            assert all(x not in frame for x in (recipient, b'private-slot', b'private-input',
+                                                 b'private-canary', b'private-damage', str(base).encode()))
+        def inputs(paired=False):
+            frame = ui.step(b'i', b'History / Save', b'Paired')
+            assert b'  Host' not in frame
+            if paired:
+                ui.step(b'j' + ENTER, b'Y confirm writers stopped')
+            redacted(ui.step(b'Y' if paired else ENTER, b'Save / Inputs', *ids, b's select'))
+            ui.step(b's', b'Choose inputs')
+        for invalid in (b'0', b'3', b'1,1', b'1,'):
+            inputs()
+            ui.step(invalid + ENTER, b'Save failed')
+        inputs()
+        capture()  # Adding a revision cannot retarget rows already displayed.
+        redacted(ui.step(b'1,2' + ENTER, b'Y confirm save', *ids, *hashes, b'No ciphertext'))
+        ui.step(ESC, b'Cancelled')
+        damage = Path(env['BAY_HOME']) / 'sealed' / ident.decode() / 'private-damage'
+        for stage in ('picker', 'preview', 'commit'):
+            if stage == 'picker':
+                ui.step(b'i', b'History / Save')
+            else:
+                inputs()
+            if stage == 'commit':
+                redacted(ui.step(b'1' + ENTER, b'Y confirm save'))
+            damage.mkdir(mode=0o700)
+            try:
+                key = {'picker': ENTER, 'preview': b'1' + ENTER, 'commit': b'Y'}[stage]
+                redacted(ui.step(key, b'Sealed inventory unavailable'))
+            finally:
+                damage.rmdir()
+        assert history() == initial
+        inputs(True)
+        frame = ui.step(b'1,2,3' + ENTER, b'Y confirm save', *ids, *hashes)
+        assert all(x not in frame for x in (recipient, b'private-slot', b'private-input', b'private-canary'))
+        redacted(ui.step(b'Y', b'Saved paired:'))
+        saved = history()
+        assert len(saved) == len(initial) + 1
+        assert len(saved[0]['provenance']['sealed']) == 3
+    finally:
+        ui.abort()
+
+
 def history_estimates(bay, base, env, run):
     host = base / 'estimate-source'
     host.mkdir()
@@ -3327,6 +3400,8 @@ def exercise(bay, base):
     tool_review(bay, base, env, run, ids)
     independent_paths(bay, base, env, run)
     history_estimates(bay, base, env, run)
+    if os.getenv('BAY_TEST_AGE_DIR'):
+        history_inputs(bay, base, env, run)
     history_retention(bay, base, env, run)
     history_budget(bay, base, env, run)
     history_reset(bay, base, env, run)
