@@ -6,6 +6,19 @@
 
 ## Development checks outside the frozen kit
 
+**D2/W5 · Checkpoint reports and Reset (Partial).** Linux debug
+`a63cddbd5d4d…`: 50 focused CLI, automatic-save and parallel-reader
+tests. During the Reset prompt in both Live and Draft, acquired workspace,
+history and original locks independently. Cancel, changed settings, new
+checkpoint, busy workspace, edited host and interrupted capture preserved
+history. Unchanged approval succeeded. Budget and Reset console PTYs
+passed. Blocked 17 report/preview/commit replies with a full pipe.
+For manual and paired saves with a torn Pi journal, forced `EIO` on
+`finish_capture`'s directory sync after unlink: both cleanup failure and
+omission surfaced, and the point retained `session_issue`. Blocked then
+closed warning pipes released all locks and delivered the save IDs.
+No active-session or physical power-loss qualification.
+
 **D5 · CLI review custody (Partial).** Linux debug `6cd72ae88f7e…`:
 36 transfer cases, narrow/marked console and concurrent replay PTYs,
 `rust-exchange-crash.py` including waiting-prompt drift in both directions.

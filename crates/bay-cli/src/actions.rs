@@ -355,22 +355,15 @@ impl bay_reconcile::BeforeWrite for BeforeWrite<'_> {
 
     fn capture(&self, direction: &str, plan: &str) -> bay_reconcile::Result<()> {
         if self.cfg.checkpoints.before(direction) {
-            let capture =
-                automatic::prepare(self.ws, self.cfg, automatic::snapshot(self.ws, self.cfg));
-            let (_, budget) = automatic::save_prepared(
+            let report = automatic::save_prepared(
                 self.ws,
                 self.cfg,
                 direction,
                 None,
                 Some(&format!("before:{plan}")),
-                &capture,
-            )
-            .map_err(std::io::Error::other)?;
-            if budget {
-                self.omission.set(Some("budget"));
-            } else if let automatic::Capture::Incomplete(reason) = capture {
-                self.omission.set(Some(reason));
-            }
+            );
+            self.omission.set(report.omission);
+            report.result.map_err(std::io::Error::other)?;
         }
         Ok(())
     }
@@ -837,10 +830,10 @@ pub(crate) fn history_result(cfg: &Config, result: &str, action: &str) -> Result
     })
 }
 
-fn capture_command(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
+fn capture_command(ws: &Path, cfg: &Config, args: &[String], guard: runtime::Locks) -> Result<()> {
     use clap::Parser;
     let opts = CaptureOptions::try_parse_from(args).map_err(|e| Error::Refused(e.to_string()))?;
-    let result = capture_review(ws, cfg, &opts)?;
+    let result = capture_review(ws, cfg, &opts, guard)?;
     if let Some(id) = result.as_str() {
         history_result(cfg, id, "Checkpoint")
     } else {
@@ -866,6 +859,7 @@ pub(crate) fn capture_review(
     ws: &Path,
     cfg: &Config,
     opts: &CaptureOptions,
+    guard: runtime::Locks,
 ) -> Result<serde_json::Value> {
     let workspace = opts.scope == "workspace";
     let paired = opts.scope == "paired";
@@ -982,15 +976,12 @@ pub(crate) fn capture_review(
         approval == &hash,
         "checkpoint capture review changed; preview again"
     );
-    if low {
-        warn_space(&path, space);
-    }
     let operation = match &comparison {
         Some((_, generation, base)) => format!("{}:{generation}:{base}:{hash}", opts.scope),
         None => format!("workspace:{hash}"),
     };
-    let capture = automatic::from_snapshot(ws, cfg, session);
-    let id = automatic::append_optional(&capture, &|session| {
+    let capture = automatic::prepare(ws, cfg, session);
+    let report = automatic::append_prepared(&capture, &|session| {
         bay_history::save_reviewed_with_session(
             ws,
             host,
@@ -1000,7 +991,14 @@ pub(crate) fn capture_review(
             cfg.checkpoints.limit(),
             session,
         )
-    })?;
+    });
+    drop(comparison);
+    drop(guard);
+    if low {
+        warn_space(&path, space);
+    }
+    automatic::warn_omission(report.omission);
+    let id = report.result?;
     after_save(&path);
     Ok(serde_json::Value::String(id))
 }
@@ -1170,13 +1168,13 @@ pub(crate) fn manual_save(
         let (id, impact) = save_review(ws, cfg, &action)?;
         direct = id;
         if let Some(impact) = impact.filter(|impact| impact.space.low()) {
+            drop(guard.take());
             warn_space(&path, impact.space);
             if !approved {
                 require!(
                     io::stdin().is_terminal() && io::stderr().is_terminal(),
                     "checkpoint not saved; free space or pass --save-anyway before the label"
                 );
-                drop(guard.take());
                 let reply = bay_terminal::approval(io::stderr(), "Save anyway? [y/N] ")?;
                 require!(matches!(reply.as_str(), "y" | "Y"), "checkpoint cancelled");
             }
@@ -1187,14 +1185,14 @@ pub(crate) fn manual_save(
         runtime::client(ws, cfg, &format!("reviewed {hash} {action}"))?;
     } else {
         let recheck = guard.is_none() || review.is_some();
-        let _guard = match guard {
+        let guard = match guard {
             Some(guard) => guard,
             None => stopped()?,
         };
         if recheck {
             check_save(ws, cfg, &action, hash)?;
         }
-        checkpoint(ws, cfg, &args[1..])?;
+        checkpoint(root, ws, cfg, &args[1..], guard)?;
     }
     after_save(&path);
     Ok(())
@@ -1211,16 +1209,23 @@ struct ResetOptions {
     confirm: Option<String>,
 }
 
-fn reset_history(ws: &Path, cfg: &Config, options: &[String]) -> Result<()> {
+fn reset_history(
+    root: &Path,
+    ws: &Path,
+    cfg: &Config,
+    options: &[String],
+    guard: runtime::Locks,
+) -> Result<()> {
     use clap::Parser;
     use std::io::{self, IsTerminal};
     let opts = ResetOptions::try_parse_from(
         std::iter::once("reset").chain(options.iter().map(String::as_str)),
     )?;
-    let result = if let Some(id) = &opts.confirm {
-        reset_commit(ws, cfg, id, &opts.sealed)?
+    let (id, guard) = if let Some(id) = opts.confirm {
+        (id, guard)
     } else {
         let (id, lines) = reset_preview(ws, cfg, &opts.sealed)?;
+        drop(guard);
         {
             use std::io::Write;
             let mut out = io::stdout().lock();
@@ -1238,8 +1243,18 @@ fn reset_history(ws: &Path, cfg: &Config, options: &[String]) -> Result<()> {
             "Type reset to replace this history [Cancel]: ",
         )?;
         require!(reply == "reset", "history reset cancelled");
-        reset_commit(ws, cfg, &id, &opts.sealed)?
+        let guard = runtime::inspect_offline(ws)?;
+        require!(
+            config::load(root, ws)? == *cfg,
+            "Settings changed; review reset again"
+        );
+        if cfg.workspace.exchange {
+            bay_reconcile::ensure_ready(ws)?;
+        }
+        (id, guard)
     };
+    let result = reset_commit(ws, cfg, &id, &opts.sealed)?;
+    drop(guard);
     after_save(&ws.join("history"));
     history_result(
         cfg,
@@ -1588,7 +1603,7 @@ fn history_filter(args: &[String]) -> Result<bay_history::PointFilter<'_>> {
     })
 }
 
-fn history_page(ws: &Path, args: &[String]) -> Result<()> {
+fn history_page(ws: &Path, args: &[String], guard: runtime::Locks) -> Result<()> {
     let (count, rest) = args.split_first().ok_or_else(|| {
         Error::Refused("checkpoint list --limit N [--cursor TOKEN] [FILTER]".into())
     })?;
@@ -1601,32 +1616,52 @@ fn history_page(ws: &Path, args: &[String]) -> Result<()> {
     let count = count
         .parse()
         .map_err(|_| Error::Refused("expected checkpoint page size 1..100".into()))?;
-    output(&bay_history::page(ws, count, cursor, filter)?)
+    snapshot(&bay_history::page(ws, count, cursor, filter)?, guard)
 }
 
-fn checkpoint(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
+// Finish reading under custody. A slow reader must not keep a stopped
+// workspace or its Live original unavailable after the snapshot is owned.
+fn snapshot<T>(value: &T, guard: runtime::Locks) -> Result<()>
+where
+    T: Serialize,
+{
+    drop(guard);
+    output(value)
+}
+
+fn checkpoint(
+    root: &Path,
+    ws: &Path,
+    cfg: &Config,
+    args: &[String],
+    guard: runtime::Locks,
+) -> Result<()> {
     let retain = cfg.checkpoints.limit();
     match args {
-        []=>return history_result(cfg,&automatic::save(ws,cfg,"manual",None,None)?,"Checkpoint"),
-        [cmd,..] if cmd=="create"=>return capture_command(ws,cfg,args),
-        [flag,label] if flag=="--label"=>return history_result(cfg,&automatic::save(ws,cfg,"manual",Some(label),None)?,"Checkpoint"),
-        [cmd] if cmd=="list"=>return output(&bay_history::list(ws)?),
-        [cmd,flag] if cmd=="list" && flag=="--latest"=>return output(&[bay_history::latest_point(ws)?]),
-        [cmd,flag,id] if cmd=="list" && flag=="--point"=>return output(&[bay_history::retained_point(ws,id)?]),
-        [cmd,flag,rest @ ..] if cmd=="list" && flag=="--limit"=>return history_page(ws,rest),
+        [] | [_, _] if args.is_empty() || args[0] == "--label" => {
+            let report = automatic::save_prepared(ws, cfg, "manual", args.get(1).map(String::as_str), None);
+            drop(guard);
+            automatic::warn_omission(report.omission);
+            return history_result(cfg, &report.result?, "Checkpoint");
+        }
+        [cmd,..] if cmd=="create"=>return capture_command(ws,cfg,args,guard),
+        [cmd] if cmd=="list"=>return snapshot(&bay_history::list(ws)?,guard),
+        [cmd,flag] if cmd=="list" && flag=="--latest"=>return snapshot(&[bay_history::latest_point(ws)?],guard),
+        [cmd,flag,id] if cmd=="list" && flag=="--point"=>return snapshot(&[bay_history::retained_point(ws,id)?],guard),
+        [cmd,flag,rest @ ..] if cmd=="list" && flag=="--limit"=>return history_page(ws,rest,guard),
         [cmd,flags @ ..] if cmd=="list"=>{
             let filter = history_filter(flags)?;
             let mut points = bay_history::list(ws)?;
             points.retain(|point| filter.includes(point));
-            return output(&points)
+            return snapshot(&points,guard)
         }
-        [cmd] if cmd=="receipts"=>return output(&bay_history::receipts(ws)?),
+        [cmd] if cmd=="receipts"=>return snapshot(&bay_history::receipts(ws)?,guard),
         [cmd,flag,id] if cmd=="receipts" && flag=="--exchange"=>{
             let receipt = bay_peers::import_receipt(ws,id)?;
-            return output(&receipt.as_slice())
+            return snapshot(&receipt.as_slice(),guard)
         }
         [cmd,..] if cmd=="receipts"=>return Err(Error::Refused("checkpoint receipts [--exchange EXCHANGE_UUID]".into())),
-        [cmd] if cmd=="usage"=>return output(&bay_history::usage(ws)?),
+        [cmd] if cmd=="usage"=>return snapshot(&bay_history::usage(ws)?,guard),
         [cmd,amount,options @ ..] if cmd=="budget"=>{
             let (review,hash)=budget_review(ws,cfg,amount).map_err(|error| match error {
                 Error::History(bay_history::Error::Budget { .. }) => Error::Refused(format!(
@@ -1634,19 +1669,23 @@ fn checkpoint(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
                 )),
                 other => other,
             })?;
-            if preview(options,&hash)?{return output(&serde_json::json!({
+            if preview(options,&hash)?{return snapshot(&serde_json::json!({
                 "plan_id":hash,"previous_limit":review.previous_limit,"usage":review.usage()
-            }))}
-            return output(&bay_history::set_budget(ws,&review)?)
+            }),guard)}
+            let usage = bay_history::set_budget(ws,&review)?;
+            drop(guard);
+            return output(&usage).map_err(|_| Error::Refused(format!(
+                "Checkpoint budget committed but output failed. Do not repeat. Check bay checkpoint usage --id {} and bay checkpoint list --id {}.",cfg.id,cfg.id
+            )))
         }
-        [cmd,id] if cmd=="diff"=>return output(&bay_history::preview(ws,id)?),
+        [cmd,id] if cmd=="diff"=>return snapshot(&bay_history::preview(ws,id)?,guard),
         [cmd,..] if cmd=="extract"=>return extract_command(ws,cfg,args,false),
         [cmd,id,options @ ..] if cmd=="pin"||cmd=="unpin"=>{
             let review=pin_review(ws,cfg,id,cmd=="pin",None)?;
-            if preview(options,&review.plan_id)?{return output(&review);}
+            if preview(options,&review.plan_id)?{return snapshot(&review,guard);}
             bay_history::pin(ws,id,cmd=="pin",false,retain)?;
         }
-        [cmd,options @ ..] if cmd=="reset"=>return reset_history(ws,cfg,options),
+        [cmd,options @ ..] if cmd=="reset"=>return reset_history(root,ws,cfg,options,guard),
         _=>return Err(Error::Refused("checkpoint [--label LABEL | list | receipts | browse ID [--host] [--text FILE] | diff ID | verify ID|--all | extract ID --out NEW_DIRECTORY [--host | --paired | --receipt] | pin ID | unpin ID | reset]".into())),
     }
     Ok(())
@@ -2367,7 +2406,7 @@ pub(crate) fn stopped_at(
         bay_reconcile::ensure_ready(ws)?;
     }
     match cmd {
-        "checkpoint" => return checkpoint(ws, &cfg, rest),
+        "checkpoint" => return checkpoint(root, ws, &cfg, rest, _guard),
         "ancestry" if rest.first().is_some_and(|op| op == "compare") => {
             return crate::fork::compare(ws, &cfg, &rest[1..]);
         }

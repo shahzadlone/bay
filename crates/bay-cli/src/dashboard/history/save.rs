@@ -146,12 +146,12 @@ pub(super) fn review(root: &Path, row: &Value, ws: &Path, named: bool) -> Result
         confirm: None,
     };
     let capture = |options: &CaptureOptions| {
-        let _guard = runtime::transition(ws)?;
+        let guard = runtime::transition(ws)?;
         let active = current(root, row)?;
         if active.workspace.exchange {
             bay_reconcile::ensure_ready(ws)?;
         }
-        actions::capture_review(ws, &active, options)
+        actions::capture_review(ws, &active, options, guard)
     };
     let preview = capture(&opts)?;
     lines.push(format!(

@@ -6284,6 +6284,38 @@ fn budget_commit_reports_measured_allocation_not_promised_free_space() {
 }
 
 #[test]
+fn lost_budget_reply_reports_committed_expiry_not_preview_failure() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let usage = || f.json(&["checkpoint", "usage"]);
+    let floor = usage()["charged_bytes"].to_string();
+    fs::write(ws.join("project/extra"), "new bytes").unwrap();
+    let point = f.ok(&["checkpoint"]);
+    let args = ["checkpoint", "budget", &floor];
+    let plan = f.json(&[&args[..], &["-n"]].concat());
+    let lose = |options: &[&str]| {
+        let result = Command::new(env!("CARGO_BIN_EXE_bay"))
+            .env_clear()
+            .env("BAY_HOME", &f.root)
+            .current_dir(&f.src)
+            .args(args)
+            .args(options)
+            .stdout(fs::File::options().write(true).open("/dev/full").unwrap())
+            .output()
+            .unwrap();
+        assert!(!result.status.success());
+        String::from_utf8(result.stderr).unwrap()
+    };
+    assert!(!lose(&["-n"]).contains("committed"));
+    assert_eq!(f.json(&["checkpoint", "list"])[0]["id"], point);
+    let error = lose(&["--confirm", plan["plan_id"].as_str().unwrap()]);
+    assert!(error.contains("budget committed") && error.contains("bay checkpoint usage --id"));
+    assert_eq!(usage()["max_storage"].to_string(), floor);
+    assert_eq!(f.json(&["checkpoint", "list"])[0]["id"], "origin");
+    assert_eq!(read(&ws.join("project/extra")), "new bytes");
+}
+
+#[test]
 fn changing_a_budget_invalidates_approval_even_without_expiry() {
     let f = Fixture::new();
     f.enroll();

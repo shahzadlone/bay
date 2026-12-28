@@ -725,6 +725,17 @@ cannot approve the next client. If someone else is waiting, use
 
 ## Save and bring back work
 
+Stopped checkpoint reports describe a snapshot. Bay releases the workspace
+before delivering lists, usage, budget results, manual save IDs and Reset
+reviews. If a **budget committed** reply is lost, check `bay checkpoint
+usage` for the active limit and `bay checkpoint list` for retained points.
+Never repeat an expiry decision just because the output was lost.
+
+While the terminal waits for `reset`, other terminals can use the Bay.
+Bay checks stopped state, custody, settings and the reviewed history again
+before replacing anything. If the review went stale, inspect the new work
+before requesting another reset.
+
 **What settings produced this checkpoint?** In `bay -i`, press **h**, select a point and press **Enter**. **At capture** shows Live or Draft, the barrier and the approved generation. `bay checkpoint list` returns the same `provenance` record, including the image SHA-256 when applicable, a digest of ordered profile pins (`profile_set` in `bay manifest`), and the SHA-256 of the exact approved `bay.lock` bytes. Pending edits to `bay.toml` are not approved settings. Earlier points without this evidence stay **not recorded**. These are historical fingerprints, not a copy of your configuration. Restoring files does not restore permissions, switch barriers or reactivate old profiles. See [upgrade and rollback](#rehearse-an-upgrade-and-rollback) before upgrading an existing history.
 
 **Does that still match?** **Now approved** compares the lock and ordered

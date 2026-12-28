@@ -163,7 +163,9 @@ pub(super) fn encrypt(
 }
 
 pub(crate) fn capture(ws: &Path, cfg: &Config) -> Capture {
-    from_snapshot(ws, cfg, snapshot(ws, cfg))
+    let capture = prepare(ws, cfg, snapshot(ws, cfg));
+    warn_omission(capture.issue());
+    capture
 }
 
 pub(crate) fn prepare(ws: &Path, cfg: &Config, session: Result<Option<Vec<u8>>>) -> Capture {
@@ -174,16 +176,38 @@ pub(crate) fn prepare(ws: &Path, cfg: &Config, session: Result<Option<Vec<u8>>>)
     }
 }
 
-pub(crate) fn from_snapshot(ws: &Path, cfg: &Config, session: Result<Option<Vec<u8>>>) -> Capture {
-    let result = prepare(ws, cfg, session);
-    if let Capture::Incomplete(issue) = result {
-        use std::io::Write;
-        let _ = writeln!(
-            std::io::stderr().lock(),
-            "Warning: checkpoint will omit conversation ({issue}); check bay checkpoint list"
-        );
+impl Capture {
+    fn issue(&self) -> Option<&'static str> {
+        match self {
+            Self::Incomplete(issue) => Some(issue),
+            _ => None,
+        }
     }
-    result
+}
+
+pub(crate) fn warn_omission(issue: Option<&str>) {
+    use std::io::Write;
+    if let Some(issue) = issue {
+        let mut err = std::io::stderr().lock();
+        if issue == "budget" {
+            let _ = writeln!(
+                err,
+                "Warning: checkpoint budget excludes conversation; saving files only"
+            );
+        } else {
+            let _ = writeln!(
+                err,
+                "Warning: checkpoint will omit conversation ({issue}); check bay checkpoint list"
+            );
+        }
+    }
+}
+
+// A cleanup failure can follow publication. Preserve coverage information
+// independently of the result so callers can release custody before I/O.
+pub(crate) struct SaveReport {
+    pub(crate) result: Result<String>,
+    pub(crate) omission: Option<&'static str>,
 }
 
 pub(crate) fn save(
@@ -193,10 +217,9 @@ pub(crate) fn save(
     label: Option<&str>,
     operation: Option<&str>,
 ) -> Result<String> {
-    let capture = capture(ws, cfg);
-    Ok(report_budget(save_prepared(
-        ws, cfg, cause, label, operation, &capture,
-    )?))
+    let report = save_prepared(ws, cfg, cause, label, operation);
+    warn_omission(report.omission);
+    report.result
 }
 
 pub(crate) fn save_prepared(
@@ -205,8 +228,8 @@ pub(crate) fn save_prepared(
     cause: &str,
     label: Option<&str>,
     operation: Option<&str>,
-    capture: &Capture,
-) -> Result<(String, bool)> {
+) -> SaveReport {
+    let capture = prepare(ws, cfg, snapshot(ws, cfg));
     let append = |session| {
         bay_history::save_with_session(
             ws,
@@ -217,32 +240,23 @@ pub(crate) fn save_prepared(
             session,
         )
     };
-    append_prepared(capture, &append)
+    append_prepared(&capture, &append)
 }
 
 type Append<'capture, 'callback> =
     dyn Fn(SessionCapture<'capture>) -> bay_history::Result<String> + 'callback;
 
-pub(crate) fn append_optional<'a>(capture: &'a Capture, append: &Append<'a, '_>) -> Result<String> {
-    Ok(report_budget(append_prepared(capture, append)?))
-}
-
-fn report_budget((id, omitted): (String, bool)) -> String {
-    if omitted {
-        use std::io::Write;
-        let _ = writeln!(
-            std::io::stderr().lock(),
-            "Warning: checkpoint budget excludes conversation; saving files only"
-        );
-    }
-    id
-}
-
-fn append_prepared<'a>(capture: &'a Capture, append: &Append<'a, '_>) -> Result<(String, bool)> {
-    match append(capture.view()) {
+pub(crate) fn append_prepared<'a>(capture: &'a Capture, append: &Append<'a, '_>) -> SaveReport {
+    let mut omission = capture.issue();
+    let result = match append(capture.view()) {
         Err(bay_history::Error::Budget { .. }) if matches!(capture, Capture::Sealed(_)) => {
-            Ok((append(SessionCapture::Incomplete("budget"))?, true))
+            omission = Some("budget");
+            append(SessionCapture::Incomplete("budget"))
         }
-        result => Ok((result?, false)),
+        result => result,
+    };
+    SaveReport {
+        result: result.map_err(Into::into),
+        omission,
     }
 }
