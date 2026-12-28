@@ -12,9 +12,12 @@ Vera helper pins, `peer requests --direct` returned no rows before
 preparation and after cancellation. `/dev/full` on preparation reported
 the pending UUID. Repeating preparation preserved its deadline. Manual
 resume of that UUID and inspection with either helper absent failed.
-Manual request and receipt replay controls passed. `tests/pair/status.sh`
-was syntax-checked; its two-guest UDP and post-acceptance checks were
-not run on this build.
+Manual request and receipt replay controls passed. In a private
+loopback-only namespace, real PINC/Vera polls returned matching normal
+and lost-output receipts. The pending list was empty before preparation
+and after acceptance. UDP send counters stayed unchanged across
+inspection and refused manual recovery. `tests/pair/status.sh` was
+syntax-checked; this was not a two-guest or independent-host run.
 
 **D2/D6 · Source-free receiver rehearsal (Partial).** Linux x86-64,
 extracted `2673bf59` and development `b044066ff589`, each tested
