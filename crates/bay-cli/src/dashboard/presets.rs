@@ -65,6 +65,41 @@ fn blocked(cfg: &config::Config, name: &str, receipt: Option<bay_entry::OneShot>
     )
 }
 
+pub(super) fn blocked_commands(root: &Path, row: &Value) -> Result<String> {
+    let cfg = current(root, row)?;
+    if cfg.barrier.private_kernel() {
+        return Ok("Named entries are inactive on VM barriers.".into());
+    }
+    if row["phase"] != "stopped" {
+        return Ok("Stop first, then refresh with r to inspect command receipts.".into());
+    }
+    require!(
+        match row.get("settings_pin") {
+            Some(pin) => *pin == config::digest(&cfg)?,
+            None => cfg.entries.is_empty(),
+        },
+        "Entry settings changed; refresh before review"
+    );
+    let ws = root.join("workspaces").join(cfg.id.to_string());
+    let reports = crate::actions::preset_receipts(root, &ws, &cfg)?;
+    let mut body = format!(
+        "Named commands: {}. Receipt checks only. Use plan for all presets.",
+        reports.len()
+    );
+    let mut found = false;
+    for (name, check) in reports {
+        if check.blocked() {
+            found = true;
+            body.push_str("\n\n");
+            body.push_str(&blocked(&cfg, name, check.receipt));
+        }
+    }
+    if !found {
+        body.push_str("\nNo named command blocked by a prior claim.");
+    }
+    Ok(body)
+}
+
 fn description(entry: &config::Entry, shell: config::HostShell) -> &'static str {
     use config::{ExecWhen, OnExit};
     match (entry.when_or_default(), entry.on_exit.unwrap_or_default()) {

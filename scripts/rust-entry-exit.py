@@ -26,6 +26,12 @@ def expect(client, marker):
 
 def preset_picker(bay, base, env, run):
     ident = run('enroll', 'picker', '--empty', '--network', 'off', '--yes')
+    empty = Console(bay, base, env, '--plain', '--id', ident)
+    try:
+        empty.step(None, b'| q > ')
+        empty.step(b'presets\r', b'Named commands: 0', b'No named command blocked', b'| q > ')
+    finally:
+        empty.abort()
     alias = 'work27.' + 'a' * 41
     ws = Path(env['BAY_HOME']) / 'workspaces' / ident
     with (ws / 'bay.toml').open('a') as f:
@@ -139,6 +145,10 @@ def preset_picker(bay, base, env, run):
         plain.step(None, b'| q > ')
         frame = plain.step(b'plan\r', b'exit 0; already used', b'exit 0; repeats on cold open', b'| q > ')
         assert b'read hidden' not in frame and b'/bin/bash' not in frame
+        frame = plain.step(b'presets\r', b'Named commands: 3', b'Already used.', b'| q > ')
+        assert b'Preset: build' in frame and b'Preset: work28' not in frame
+        assert b'bay entry reset --entry ' + alias.encode() + b' --id ' + ident.encode() + b' -n' in frame
+        assert b'read hidden' not in frame and b'/bin/bash' not in frame
         detail = client()
         frame = detail.step(b'p', b'exit 0; already used')
         assert b'read hidden' not in frame
@@ -154,6 +164,8 @@ def preset_picker(bay, base, env, run):
                     assert partial.returncode == 1 and not result['complete']
                     assert result['commands']['work28'] == dict(receipt=None, eligible=False)
                     plain.step(b'plan\r', b'receipt unavailable', b'| q > ')
+                frame = plain.step(b'presets\r', reason, b'Preset: work28', b'| q > ')
+                assert b'read hidden' not in frame and b'/bin/bash' not in frame
                 ui.step(b'\x1b[F', b'> work28')
                 frame = ui.step(b'\ry', reason, b'Preset blocked', b'Esc back')
                 assert b'Confirm preset?' not in frame and not (ws / 'control.sock').exists()
@@ -175,14 +187,19 @@ def preset_picker(bay, base, env, run):
         assert b'read hidden' not in frame
         ui.send(b'y')
         expect(ui, b'job-ready')
+        plain.step(b'presets\r', b'Cannot inspect this snapshot', b'| q > ')
+        plain.step(b'r\r', b'| q > ')
+        plain.step(b'presets\r', b'Stop first', b'| q > ')
         ui.step(b'done\r', b'Workspaces')
         run('stop', ident)
+        plain.step(b'r\r', b'| q > ')
         assert log.read_text() == 'once\nonce\n'
         ui = choose()
         ui.step(b'\x1b[F', b'> work28')
         ui.step(b'\r', b'Previous exit 0', b'Confirm preset?')
         run('entry', 'reset', '--entry', 'build', '--id', ident)
         ui.step(b'y', b'Command receipt changed')
+        plain.step(b'presets\r', b'No named command blocked by a prior claim', b'| q > ')
         assert not (ws / 'control.sock').exists()
         ui = review()
         ui.step(b'\x1b', b'Workspaces')

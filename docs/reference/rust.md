@@ -1073,6 +1073,10 @@ the exact private inspection and reset **preview** commands for this
 preset and UUID. The panel cannot approve a reset or launch a program.
 Reset can repeat side effects and also affects aliases. Check the
 workspace and review the shared claims before deciding.
+In `bay -i --plain`, type `presets` for the same recovery guidance for
+all blocked named commands in the selected stopped Bay. It counts
+aliases separately and does not check the default command or whether
+the programs are installed. Use `plan` to see all presets.
 Use `bay entry status --entry NAME --id UUID` privately to inspect
 the command. Different names with identical arguments and directory
 share the same receipt. If a reset changes the result during review,

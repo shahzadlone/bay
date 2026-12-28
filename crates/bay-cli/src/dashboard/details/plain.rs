@@ -97,7 +97,7 @@ pub(in crate::dashboard) fn browse(
     let mut stdin = io::stdin().lock();
     loop {
         print!(
-            "list | /text | folder | plan | history | git | git review | wip | resources | shared | storage | traffic | recovery | settings | tools | barriers | transitions | trials | trials storage | groups | coverage | channels | routes | audit | sealed | trash | r | q > "
+            "list | /text | folder | plan | presets | history | git | git review | wip | resources | shared | storage | traffic | recovery | settings | tools | barriers | transitions | trials | trials storage | groups | coverage | channels | routes | audit | sealed | trash | r | q > "
         );
         io::stdout().flush()?;
         input.clear();
@@ -140,12 +140,12 @@ pub(in crate::dashboard) fn browse(
                 }
                 selection.filter(&inventory.items);
             }
-            "plan" | "settings" | "routes" | "audit" | "sealed" | "git" | "wip" | "resources"
-            | "shared" | "storage" | "traffic" | "recovery" | "channels" | "channels verify"
-            | "transitions" | "barriers" | "trials" | "trials storage" | "groups" | "coverage"
-            | "tools" | "history" | "history sessions" | "history issues" | "history protected"
-            | "history pinned" | "history beginning" | "history manual" | "history automatic"
-            | "history sealed" | "history receipts" => {
+            "plan" | "presets" | "settings" | "routes" | "audit" | "sealed" | "git" | "wip"
+            | "resources" | "shared" | "storage" | "traffic" | "recovery" | "channels"
+            | "channels verify" | "transitions" | "barriers" | "trials" | "trials storage"
+            | "groups" | "coverage" | "tools" | "history" | "history sessions"
+            | "history issues" | "history protected" | "history pinned" | "history beginning"
+            | "history manual" | "history automatic" | "history sealed" | "history receipts" => {
                 let Some(row) = selection.index.map(|i| &inventory.items[i]) else {
                     println!("No selection. Use / followed by a full ID.");
                     continue;
@@ -175,6 +175,7 @@ pub(in crate::dashboard) fn browse(
                         continue;
                     }
                     "plan" => super::plan(root, row, true).map(|(body, _)| body),
+                    "presets" => super::super::presets::blocked_commands(root, row),
                     "settings" => super::settings(root, row),
                     "wip" => super::wip(root, row),
                     "routes" => access::review(root, row, true),
