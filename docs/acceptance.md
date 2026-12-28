@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**X1/W4 · Verify a local pause (Partial).** Debug `6a3861d27e8c…`:
+`rust-palette.py` peer queue verified retirement in a 60×12 terminal
+and plain mode without changing journal bytes or displaying offer data.
+Changing approval permissions after opening the panel produced a fixed
+refresh notice without the registry path. A separate dumb terminal
+distinguished no pause, no journal and unavailable verification (busy
+lock or damaged marker) without creating a journal. No remote check.
+
 **R2 · Trial lifecycle output (Partial).** Debug `4535adc9d0b5…`:
 prefill a 4 KiB pipe, wait for the blocked stdout write, then acquire
 independent registry, parent, Trial and applicable staging locks. Create,

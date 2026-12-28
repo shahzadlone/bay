@@ -41,6 +41,41 @@ fn retire(root: &Path, owner: &str, id: Uuid, disabled: Option<Endpoint>) -> Res
     custody.commit()
 }
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PauseJournal {
+    Absent,
+    Retired,
+}
+
+/// Inspect current local custody only. Do not create, expire or retire records.
+pub fn verify_pause(root: &Path, id: Uuid) -> Result<PauseJournal> {
+    let ws = root.join("workspaces").join(id.to_string());
+    store::directory(&root.join("workspaces"))?;
+    let _locks = [store::lock(&ws)?, store::lock(root)?];
+    let owner = store::owner(root)?;
+    let marker = ws.join(MARKER);
+    let binding = serde_json::to_vec(&("bay-peer-pause-v1", &owner, id))?;
+    if !verify_marker(&marker, &binding)? {
+        return Err(Error::NotPaused);
+    }
+    if !store::exists(&root.join("peers"))? {
+        return Ok(PauseJournal::Absent);
+    }
+    if !store::Store::inspect(root, &owner)?.retired(id) {
+        return Err(Error::PauseCleanup);
+    }
+    Ok(PauseJournal::Retired)
+}
+
+fn verify_marker(marker: &Path, binding: &[u8]) -> Result<bool> {
+    let paused = store::exists(marker)?;
+    if paused && store::read(marker, 256)? != binding {
+        return Err(Error::Custody);
+    }
+    Ok(paused)
+}
+
 pub(crate) fn control(root: &Path, ws: &Path, verb: &str) -> Result<Value> {
     let id = uuid(
         ws.file_name()
@@ -53,31 +88,17 @@ pub(crate) fn control(root: &Path, ws: &Path, verb: &str) -> Result<Value> {
     if verb == "pause-status" {
         return Ok(json!({"workspace":id,"paused":paused(root, id)?}));
     }
+    if verb == "verify-pause" {
+        let journal = verify_pause(root, id)?;
+        return Ok(json!({"workspace":id,"paused":true,"marker":"verified","journal":journal}));
+    }
     store::directory(&root.join("workspaces"))?;
     let marker = ws.join(MARKER);
     let _locks = [store::lock(ws)?, store::lock(root)?];
     let owner = store::owner(root)?;
     let binding = serde_json::to_vec(&("bay-peer-pause-v1", &owner, id))?;
-    let paused = store::exists(&marker)?;
-    if paused && store::read(&marker, 256)? != binding {
-        return Err(Error::Custody);
-    }
+    let paused = verify_marker(&marker, &binding)?;
     match verb {
-        "verify-pause" => {
-            if !paused {
-                return Err(Error::NotPaused);
-            }
-            let journal = if store::exists(&root.join("peers"))? {
-                let saved = store::Store::inspect(root, &owner)?;
-                if !saved.retired(id) {
-                    return Err(Error::PauseCleanup);
-                }
-                "retired"
-            } else {
-                "absent"
-            };
-            return Ok(json!({"workspace":id,"paused":true,"marker":"verified","journal":journal}));
-        }
         "pause" => {
             if !paused {
                 store::publish(ws, MARKER, &binding, false)?;

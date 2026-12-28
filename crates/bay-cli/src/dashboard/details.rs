@@ -42,7 +42,7 @@ T   Inspect transition receipts on a stopped workspace. No private paths.
 V   Check staged tools and their SHA-256 digests while stopped. No launch.
 W   Verify the latest Git WIP save and check local upload records. No network.
 t   List retained Trials for this parent. Press s there for storage estimates.
-o   Inspect peer channels and matching local limits without opening messages.
+o   Inspect peer channels. When paused, v verifies local retirement.
 O   Review checking the peer queue. Can retire expired or revoked offers.
 G   Show groups containing this UUID. Membership is not a verified backup.
 g   Count recent and missing observations in these groups. Local journal only.
@@ -815,18 +815,50 @@ fn coverage(root: &Path, row: &Value) -> Result<String> {
     Ok(summary)
 }
 
-fn channels(root: &Path, row: &Value) -> Result<String> {
+fn verify_pause(root: &Path, row: &Value) -> Result<String> {
+    let selected = || {
+        current(root, row)
+            .map_err(|_| crate::Error::Refused("Workspace changed; refresh and reselect".into()))
+    };
+    let cfg = selected()?;
+    let result = bay_peers::verify_pause(root, cfg.id);
+    require!(
+        selected()? == cfg,
+        "Workspace changed; refresh and reselect"
+    );
+    let state = match result {
+        Ok(bay_peers::PauseJournal::Retired) => {
+            "Local retirement verified. No active offer keys, pending requests or cached answers for this Bay in the current journal."
+        }
+        Ok(bay_peers::PauseJournal::Absent) => {
+            "Pause verified. No local journal. Previous cleanup cannot be verified."
+        }
+        Err(bay_peers::Error::NotPaused) => "No local pause. Refresh the channel view.",
+        Err(_) => {
+            "Retirement not verified. Check the pause, stopped state and journal. Do not assume cleanup."
+        }
+    };
+    Ok(format!(
+        "Bay: {}\n{state}\nLocal snapshot only. No remote deletion or recall verified.\nHost check: bay peer pause-status --verify --id {}",
+        cfg.id, cfg.id
+    ))
+}
+
+fn channels(root: &Path, row: &Value) -> Result<(String, bool)> {
     let cfg = current(root, row)
         .map_err(|_| crate::Error::Refused("Workspace changed; refresh and reselect".into()))?;
     match crate::actions::channel_review(root, &cfg) {
-        Ok(report) => Ok(report.to_string()),
-        Err(crate::Error::Peers(bay_peers::Error::Paused)) => Ok(format!(
-            "Peer communication paused locally.\nBay: {}\n\
+        Ok(report) => Ok((report.to_string(), false)),
+        Err(crate::Error::Peers(bay_peers::Error::Paused)) => Ok((
+            format!(
+                "Peer communication paused locally.\nBay: {}\n\
              New peer exchanges are blocked. This does not recall delivered data, block Internet routes or prevent Live writes.\n\
              Apply and Absorb can still share an Original when enabled.\n\
              To start over, approve direction none with no channels before using bay peer unpause.\n\
-             This check did not open the journal or verify cleanup.",
-            cfg.id
+             This check did not open the journal or verify cleanup. In plain mode use channels verify.",
+                cfg.id
+            ),
+            true,
         )),
         Err(_) => Err(crate::Error::Refused(
             "Check stopped state and approved peer settings".into(),
@@ -880,10 +912,13 @@ pub(super) fn show(root: &Path, selected: Option<&Value>, action: &str) -> Resul
             summary = groups(root, row)?;
             ("Group memberships", summary.as_str())
         }
-        ("channels", Some(row)) => {
-            summary = channels(root, row)?;
-            ("Peer channels", summary.as_str())
-        }
+        ("channels", Some(row)) => loop {
+            let (body, paused) = channels(root, row)?;
+            if !page("Peer channels", &body, paused.then_some(('v', "v verify")))? {
+                return Ok(());
+            }
+            pager("Peer pause", &verify_pause(root, row)?)?;
+        },
         ("trials", Some(row)) => loop {
             let body = trials(root, row)?;
             if !page("Trials", &body, Some(('s', "s storage")))? {

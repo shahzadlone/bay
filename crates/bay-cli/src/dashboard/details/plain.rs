@@ -141,9 +141,9 @@ pub(in crate::dashboard) fn browse(
                 selection.filter(&inventory.items);
             }
             "plan" | "settings" | "routes" | "audit" | "sealed" | "git" | "wip" | "resources"
-            | "shared" | "storage" | "traffic" | "recovery" | "channels" | "transitions"
-            | "barriers" | "trials" | "trials storage" | "groups" | "coverage" | "tools"
-            | "history" | "history sessions" | "history issues" | "history protected"
+            | "shared" | "storage" | "traffic" | "recovery" | "channels" | "channels verify"
+            | "transitions" | "barriers" | "trials" | "trials storage" | "groups" | "coverage"
+            | "tools" | "history" | "history sessions" | "history issues" | "history protected"
             | "history pinned" | "history beginning" | "history manual" | "history automatic"
             | "history sealed" => {
                 let Some(row) = selection.index.map(|i| &inventory.items[i]) else {
@@ -193,7 +193,8 @@ pub(in crate::dashboard) fn browse(
                     }
                     "groups" => super::groups(root, row),
                     "coverage" => super::coverage(root, row),
-                    "channels" => super::channels(root, row),
+                    "channels" => super::channels(root, row).map(|(body, _)| body),
+                    "channels verify" => super::verify_pause(root, row),
                     _ => observe(root, row).map(|(git, when)| {
                         format!("{git} · {}", when.as_deref().unwrap_or("time unavailable"))
                     }),

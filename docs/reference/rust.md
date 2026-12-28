@@ -5192,8 +5192,11 @@ device's policy. Don't use an older controller that ignores the pause.
 
 `bay peer pause-status --id UUID` checks the local block only.
 In `bay -i`, press **o** or enter `channels` in the plain console for
-the local pause notice. **O** skips the queue when paused. Neither view
-verifies journal cleanup. If busy,
+the local pause notice. **O** skips the queue when paused. Reading the
+notice does not open the journal. To verify retirement explicitly,
+press **v** in the paused channel view or type `channels verify` in
+plain mode. These run the same local check as `pause-status --verify`.
+A missing journal is not a verified retirement. If busy,
 finish the conflicting operation and retry; don't assume a pause was
 installed. If output was lost or journal cleanup failed, check the
 marker with `pause-status`, repair storage if needed and repeat `pause`.

@@ -8,7 +8,7 @@ pub use exchange::verified_staging;
 mod files;
 pub use files::{Acceptance, accept, import_receipt};
 mod pause;
-pub use pause::paused;
+pub use pause::{PauseJournal, paused, verify_pause};
 mod policy;
 mod projection;
 pub use projection::{Projection, projection};

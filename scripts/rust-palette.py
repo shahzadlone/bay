@@ -2037,6 +2037,17 @@ ttl_seconds = 120
         assert b'Y confirm peer check' not in frame
         frame = ui.step(b'o', b'BAY / Peer channels', b'Peer communication paused locally.', a, BACK)
         assert token not in frame and secret not in frame
+        frame = ui.step(b'v', b'BAY / Peer pause', b'Local retirement verified', a, BACK)
+        assert token not in frame and secret not in frame
+        ui.step(ESC, b'BAY / Peer channels', b'v verify')
+        approved = root / 'workspaces' / a.decode() / 'bay.lock'
+        mode = approved.stat().st_mode & 0o777
+        approved.chmod(mode | 0o040)
+        try:
+            frame = ui.step(b'v', b'Workspace changed; refresh')
+            assert os.fsencode(root) not in frame and b'/workspaces/' not in frame
+        finally:
+            approved.chmod(mode)
     finally:
         ui.abort()
     plain = Console(bay, base, env, '--plain', '--id', a)
@@ -2045,6 +2056,8 @@ ttl_seconds = 120
         frame = plain.step(b'channels' + ENTER, b'Peer communication paused locally.', b'bay peer unpause', b'| q > ')
         assert b'Live writes' in frame and b'Apply and Absorb' in frame
         assert b'journal' in frame and secret not in frame
+        frame = plain.step(b'channels verify' + ENTER, b'Local retirement verified', a, b'| q > ')
+        assert secret not in frame and token not in frame
     finally:
         plain.abort()
     assert journal() == paused_journal
