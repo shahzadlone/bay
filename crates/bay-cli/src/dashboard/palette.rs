@@ -53,6 +53,12 @@ const ACTIONS: &[Action] = &[
     ),
     action(
         "Open",
+        "J",
+        "Rejoin extra shell",
+        "Choose a detached shell. Shares files, not primary control.",
+    ),
+    action(
+        "Open",
         "S",
         "Stop",
         "Review ending this run. Unsaved memory is lost.",
@@ -407,7 +413,7 @@ impl Context<'_> {
         match key {
             _ if row["unavailable"] == true => Some("Check bay.lock"),
             _ if !native && !matches!(key, "Enter" | "s" | "S") => Some("Not for legacy VMs"),
-            "P" | "B" if matches!(text(row, "barrier"), "microvm" | "fullvm") => {
+            "P" | "B" | "J" if matches!(text(row, "barrier"), "microvm" | "fullvm") => {
                 Some("Inactive on VM")
             }
             "B" if phase == "stopped" => Some("No active shutdown countdown"),
@@ -428,6 +434,7 @@ impl Context<'_> {
             "s" if matches!(phase, "running" | "detached" | "VM custody") => {
                 Some("Already started")
             }
+            "J" if !matches!(phase, "running" | "detached") => Some("No active host terminal"),
             "S" | "C" | "w" if phase == "stopped" => Some("Already stopped"),
             "c" | "l" if phase == "VM custody" => Some("Stop the guest first"),
             "w" if phase == "VM custody" => Some("No guest Watch"),

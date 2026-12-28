@@ -185,6 +185,7 @@ pub(crate) fn choose(
         let fits = width >= 40 && height > reserved;
         scroll = scroll.min(pages - 1);
         let reviewed = scroll + 1 == pages;
+        let mut fresh = true;
         execute!(out, cursor::MoveTo(0, 0), Clear(ClearType::All))?;
         if !fits {
             write!(out, "Resize for terminal actions. Esc cancels.")?;
@@ -220,6 +221,12 @@ pub(crate) fn choose(
                     writeln!(out, "\r")?;
                 }
                 write!(out, "{c}")?;
+            }
+            if reviewed && is_shell(choice) {
+                // Publish the ID and warning before accepting input, even
+                // when the terminal stalled midway through the redraw.
+                out.flush()?;
+                fresh = !event::poll(std::time::Duration::ZERO)?;
             }
             let hint = if !reviewed {
                 "PgDn read more · Esc cancel"
@@ -279,6 +286,7 @@ pub(crate) fn choose(
                     KeyCode::Enter
                         if fits
                             && reviewed
+                            && fresh
                             && !mismatch
                             && blocked[focus].is_none()
                             && k.modifiers.is_empty()

@@ -137,6 +137,7 @@ def review_times(ui, ident):
 
 
 def pointer(ui, ident):
+    ui.resize(90, 14)
     ui.palette(b':', b'Review joining', b'Open', b'Inspect', b'Keep running')
     assert b'\x1b[?1003h' in ui.captured
     ui.palette(b'\x1b[6~', b'Changes', b'Apply', b'Git WIP')
@@ -150,15 +151,17 @@ def pointer(ui, ident):
     ui.palette(over_start, b'* Preview', b'Review starting')
     ui.palette(b'\x1b[<35;6;1M', b'Review joining')
     ui.palette(b'\x1b[B', b'Review starting')
-    ui.palette(b'\x1b[<35;6;6M', b'Unsaved memory', b'Disabled: Already stopped')
-    ui.palette(b'\x1b[<0;6;6M', b'Unsaved memory', b'Disabled: Already stopped')
+    ui.palette(b'\x1b[<35;6;6M', b'Choose a detached shell', b'Disabled: No active host terminal')
+    ui.palette(b'\x1b[<35;6;7M', b'Unsaved memory', b'Disabled: Already stopped')
+    ui.palette(b'\x1b[<0;6;7M', b'Unsaved memory', b'Disabled: Already stopped')
     ui.quiet(ENTER)
     # Clicking Plan selects but cannot leave the palette. Only Enter opens it.
-    ui.palette(b'\x1b[<0;6;8M', b'Disabled: No active shutdown countdown')
-    ui.palette(b'\x1b[<0;6;9M', b'Preview the next open')
+    ui.palette(b'\x1b[<0;6;9M', b'Disabled: No active shutdown countdown')
+    ui.palette(b'\x1b[<0;6;10M', b'Preview the next open')
     ui.step(ENTER, b'BAY / Next open', ident, BACK)
     assert b'\x1b[?1003l' in ui.captured
     ui.step(ESC, QUIT, ident)
+    ui.resize(90, 13)
 
 
 def history_pointer(ui, ident):

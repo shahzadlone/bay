@@ -881,6 +881,12 @@ a Bay, replaces an exited shell or takes over the primary. If all shells
 are attached or someone connects or leaves during review, check
 `bay terminals` and try again. This requires a host-managed terminal.
 
+From the `bay -i` workspace list press **J** or choose **:rejoin extra**
+to open the same picker for the highlighted Bay. Press Enter separately
+after reviewing the shell ID. Ctrl-] detaches and returns to the library.
+The plain console stays read-only. Inside Next open, **J** is a journal
+inspection shortcut, not a terminal attachment.
+
 In `bay -i`, press **p** (or type `plan` in the line console). For a
 running host-managed Bay, Next open shows how many extra shells are
 attached and gives a host `bay attach` command for each detached one.

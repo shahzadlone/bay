@@ -754,6 +754,24 @@ def live_stop(bay, base, env, ident, run):
             cancelled.send(b'q')
             assert cancelled.process.wait(timeout=5) == 0
             assert not census()['writer'] and not census()['shells'][0]['attached']
+            library = Console(bay, base, dict(env, NO_COLOR='1'), '--id', ident, size=(120, 24))
+            stack.callback(library.abort)
+            library.step(None, b'Workspaces', ident.encode())
+            library.step(b'/active\r', b'Workspaces', b'active')
+            library.palette(b':rejoin extra', b'Rejoin extra shell')
+            library.step(b'\r', b'Extra shells', b'>  Cancel')
+            library.step(b'k\r', shell_id, b'Enter select')
+            library.step(b'\x1b[O\r\x1b[I', b'>  Cancel')
+            assert not census()['writer'] and not census()['shells'][0]['attached']
+            library.step(b'q', b'Workspaces', ident.encode())
+            library.step(b'J', b'Extra shells', b'>  Cancel')
+            library.step(b'k', shell_id, b'Enter select')
+            library.step(b'\r', b'Ctrl-]')
+            library.step(b'echo library=$((8*13))\r', b'library=104')
+            library.step(b'\x1d', b'Workspaces', ident.encode(), b'/active')
+            assert not census()['writer'] and not census()['shells'][0]['attached']
+            library.send(b'q')
+            assert library.process.wait(timeout=5) == 0
             direct = standalone()
             direct.step(b'\r', b'Ctrl-]')
             assert not census()['writer'] and census()['shells'][0]['attached']
@@ -867,10 +885,10 @@ def live_stop(bay, base, env, ident, run):
             assert response(connect(b'leaving ' + extra)) == b'detach\n'
             second.close()
             choice = choose_shell()
-            choice.step(b'\x1b[D', b'2/2', extra, b'Left/Right')
-            choice.step(b'\x1b[C', b'1/2', shell_id)
-            choice.step(b'\x1b[C', b'2/2', extra)
-            choice.step(b'\r', b'Ctrl-]')
+            choice.step(b'\x1b[D', b'2/2', extra, b'Left/Right', b'Enter select')
+            choice.step(b'\x1b[C', b'1/2', shell_id, b'Enter select')
+            choice.step(b'\x1b[C', b'2/2', extra, b'Enter select')
+            choice.step(b'\r', b'\x1b[?1049l', b'Ctrl-]')
             current = census()
             assert current['writer'] and [s['attached'] for s in current['shells']] == [False, True]
             choice.step(b'echo rejoined=$((7*11))\r', b'rejoined=77')

@@ -48,6 +48,7 @@ G   Show groups containing this UUID. Membership is not a verified backup.
 g   Count recent and missing observations in these groups. Local journal only.
 Enter   Review opening or rejoining the selected workspace.
 s   Start without entering. w requests an output-only view.
+J   Rejoin a detached extra shell. Choose an existing writable terminal, never start one.
 S   Review Stop. Durable files remain. Unsaved process memory is lost.
 B   Keep running. Review restarting the current idle or empty countdown.
 c   Review a workspace save. l names a save. C requests a checkpoint before Stop.

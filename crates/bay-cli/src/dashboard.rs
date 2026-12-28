@@ -1248,6 +1248,14 @@ fn invoke(root: &Path, row: &Value, action: &str, selection: &Selection) -> Resu
             row["phase"] != "unknown" && row["phase"] == runtime::state(&ws),
             "Workspace state changed or unknown; review the refreshed row"
         );
+        if action == "attach" {
+            require!(
+                !cfg.barrier.private_kernel()
+                    && matches!(row["phase"].as_str(), Some("running" | "detached")),
+                "Select a running host-managed Bay to rejoin an extra shell"
+            );
+            return crate::clients::pick_shell(&ws, &cfg);
+        }
         if action == "keep-running" {
             let token = selection
                 .terminal_review
@@ -1966,6 +1974,11 @@ fn choose(
             KeyCode::Char('e') if rust && key.modifiers.is_empty() => return Ok("receipts"),
             _ if compact => (),
             KeyCode::Enter => pending = Some("open"),
+            KeyCode::Char('J')
+                if rust && (key.modifiers - event::KeyModifiers::SHIFT).is_empty() =>
+            {
+                return Ok("attach");
+            }
             KeyCode::Char('P')
                 if rust && (key.modifiers - event::KeyModifiers::SHIFT).is_empty() =>
             {
