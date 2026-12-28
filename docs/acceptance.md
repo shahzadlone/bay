@@ -3933,6 +3933,35 @@ Five plus eight further cases passed on the first extraction.
   evidence, protection failure and lost replies. These are synthetic
   stopped-workspace cases, not three active agents.
 
+**D5 · Cross-filesystem Git · Partial.** The following stopped Process
+Draft drill passed twice on the first extraction: original on tmpfs with
+registry on Btrfs, then the reverse. Require different `st_dev` values.
+Give child processes only a fresh private `HOME`, a disposable absolute
+`BAY_HOME`, `PATH=/usr/bin:/bin`, `LC_ALL=C`, `GIT_CONFIG_NOSYSTEM=1`
+and `GIT_CONFIG_GLOBAL=/dev/null`. Use `git init --template=`. In isolated
+Python put the frozen source's `scripts` and `tests/e2e` on `sys.path`
+before importing `rust_routes.inventory(root, ('.',))` for each tree. Compare all
+relative paths, types, modes, file hashes and link targets, including
+`.git/index`. This does not compare ownership or timestamps.
+
+1. Commit three regular files with `base`, stage `staged`, then write
+   `unstaged` without adding. Include an ignored file and an untracked
+   file. Enroll with `--allow-exchange --quiesced` and compare both trees.
+2. Give the third file distinct host and Draft edits. Each direction's
+   single-path preview must report a conflict, zero writes, no plan ID
+   and unchanged inventories.
+3. For Apply use the first file in the Draft; for Absorb use the second
+   in the original. Set the incoming mode to 0755, edit, preview, then
+   replace the incoming contents with binary data containing NUL.
+   Confirmation must refuse as stale without touching either tree.
+4. Preview again, confirm the new ID and compare both full inventories.
+   Only the selected destination file may change, matching the reviewed
+   bytes and mode. Repeat that committed ID in the fixture and require
+   `already_committed` with no additional change. Review and confirm Undo.
+   Both inventories must equal their pre-transfer values, including
+   unrelated divergence. Verify `git show :PATH` still returns `staged`
+   and finish with `bay checkpoint verify --all`.
+
 **BAY-12/24 · Partial.** `rust-palette.py --bay "$KIT/bay"` with
 `BAY_TEST_AGE_DIR` pointing to the fixture tools passed. The console
 exercised marked changes, conflict, deletion, review drift, cancellation,
