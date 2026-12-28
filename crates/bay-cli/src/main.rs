@@ -238,6 +238,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay profile status --recovery [NUMBER]  count host-only repair copies or check one target
   bay profile repair PATH [-n | --confirm PLAN]  restore one approved managed file
   bay operator inventory [--expect SHA256]   compare registry and workspace signing pins
+  bay operator inventory --effective UUID [--expect SHA256]   compare roles across a fork
   bay operator start|settings {--public-key PEM | --disable} {-n | --confirm PLAN}
   bay rename NEW_NAME [-n | --confirm PLAN]    keep workspace UUID and history
   bay remap DIR|--clear [-n | --confirm PLAN]  change or remove only the Draft shortcut

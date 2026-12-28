@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**R1/W1 · Effective operator comparison (Partial).** Linux debug
+`f122ef36de01ca5bba223582bbca3d4ba50e19399dde1e9fdb57e37cf74c5958`.
+`scripts/rust-operator.py` compared a local Start pin to a registry
+requirement on a different UUID. Missing, moved-role, conflicting and
+changed pins failed. A missing sibling blocked full inventory but not
+targeted recovery. A missing target, Trial UUID and `/dev/full` failed
+cleanly. Two disposable registries, not independent machines or a restore.
+
 **W3/W4 · Redacted deadline notifications (Partial).** Linux debug
 `102c2b4db5bca92cc5b89767a638f5bf0c947f91a6e24fe4cf70f4578f238ae0`.
 `BAY_TEST_PRIVATE_DBUS=1 python3 -IB scripts/rust-operator.py --bay target/debug/bay`

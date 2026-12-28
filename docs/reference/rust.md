@@ -115,6 +115,25 @@ retired workspaces, legacy guests and unbound key files. It does not
 check the workspace contents, signer availability or launch readiness.
 For an individual workspace use `bay plan --id UUID`.
 
+**Moving to a fresh registry or fork?** Compare just the two effective
+signing roles. On the source host, record the `sha256` and both
+fingerprints independently. On the destination, check the new UUID
+against the transfer receipt first, then compare **before opening**:
+
+```sh
+bay operator inventory --effective "$source_uuid"
+bay operator inventory --effective "$destination_uuid" --expect "$saved_effective_sha256"
+```
+
+The effective digest ignores UUID, registry owner, other workspaces and
+whether a requirement is local or inherited. It distinguishes Start from
+Settings and includes disabled roles (`null`). Two entirely unprotected
+Bays match. This is not an identity or archive check, nor does it install
+the original host's keys. A missing gate, different signer or conflicting
+pin refuses comparison. Use the full inventory for same-registry recovery.
+An unrelated missing Bay does not block this targeted check, but still
+blocks a complete inventory.
+
 ### Install, rotate or remove a workspace signing key
 
 Use a trusted host terminal. Stop the Bay. For a settings change,

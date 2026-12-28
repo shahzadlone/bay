@@ -718,17 +718,55 @@ def exercise(bay, base, races):
         expect = [*inventory, '--expect', initial['sha256']]
         assert json.loads(run(*expect)) == initial
         assert initial['inventory']['workspaces'][sibling]['start'] is None
+        effective = [*inventory, '--effective', sibling]
+        disabled = json.loads(run(*effective))
+        assert disabled['effective'] == dict(start=None, settings=None)
+        run(*inventory, '--effective', child, ok=False)
+        run(*inventory, '--effective', 'not-a-uuid', ok=False)
         run(*inventory, '--expect', 'invalid', ok=False)
         parent_key.write_bytes(public)
         run(*expect, ok=False)
         report = json.loads(run(*inventory))
         assert report['inventory']['workspaces'][sibling]['start'] == fingerprint
+        local = json.loads(run(*effective))
+        assert local['effective'] == dict(start=fingerprint, settings=None)
+        run(*effective, '--expect', disabled['sha256'], ok=False)
+        compare = ['--expect', local['sha256']]
+        recovery = base / 'recovered-state'
+        def recovered(*args, ok=True):
+            outcome = subprocess.run([bay, *args], env=dict(env, BAY_HOME=str(recovery)), cwd=base,
+                                     stdin=subprocess.DEVNULL, capture_output=True, timeout=5)
+            assert outcome.returncode == (0 if ok else 1), outcome.stderr
+            if not ok:
+                assert not outcome.stdout
+            return outcome.stdout.strip().decode()
+        recovered('init')
+        target = recovered('enroll', 'recovered', '--empty', '--yes')
+        check = [*inventory, '--effective', target, *compare]
+        recovered(*check, ok=False)
+        (recovery / 'operator-settings.pem').write_bytes(public)
+        recovered(*check, ok=False)
+        (recovery / 'operator-settings.pem').unlink()
+        (recovery / 'operator-start.pem').write_bytes(public)
+        assert json.loads(recovered(*check)) == dict(local, id=target)
+        lost = recovered('enroll', 'unavailable', '--empty', '--yes')
+        (recovery / 'workspaces' / lost).rename(base / 'missing-state')
+        recovered(*inventory, ok=False)
+        recovered(*inventory, '--effective', lost, ok=False)
+        assert json.loads(recovered(*check)) == dict(local, id=target)
+        with open('/dev/full', 'wb') as full:
+            broken = subprocess.run([bay, *effective], cwd=base, env=env, timeout=5,
+                                    stdout=full, stderr=subprocess.PIPE)
+            assert broken.returncode == 1 and b'panicked' not in broken.stderr
+        (recovery / 'operator-start.pem').write_bytes(other)
+        recovered(*check, ok=False)
         assert child not in report['inventory']['workspaces']
         assert str(base) not in str(report) and 'PUBLIC KEY' not in str(report)
         global_start.write_bytes(public)
         combined = json.loads(run(*inventory))
         assert combined['inventory']['registry']['start'] == fingerprint
         assert combined['sha256'] != report['sha256']
+        assert json.loads(run(*effective, *compare)) == local
         parent_key.unlink()
         mismatch = subprocess.run([bay, *inventory, '--expect', combined['sha256']], cwd=base,
                                   env=env, capture_output=True, timeout=5)
@@ -736,6 +774,7 @@ def exercise(bay, base, races):
         parent_key.write_bytes(public)
         global_start.write_bytes(other)
         run(*inventory, ok=False)
+        run(*effective, *compare, ok=False)
         global_start.unlink()
         parent_key.write_bytes(b'incomplete')
         assert 'incomplete:' in run(*inventory, ok=False)

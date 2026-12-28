@@ -72,20 +72,53 @@ fn collect<'a>(root: &Path, owner: &'a str) -> Result<Inventory<'a>> {
     })
 }
 
-pub(crate) fn inventory(root: &Path, owner: &str, args: &[String]) -> Result<()> {
-    let expected = match args {
-        [] => None,
-        [flag, pin] if flag == "--expect" && bay_core::valid_digest(pin) => Some(pin),
-        _ => {
-            return Err(Error::Refused(
-                "usage: bay operator inventory [--expect SHA256]".into(),
-            ));
+fn effective(root: &Path, id: Uuid, expected: Option<&str>) -> Result<()> {
+    let pins = {
+        let _registry = store::DirectoryLock::Shared.acquire(root)?;
+        require!(
+            crate::workspace::select(root, Some(&id.to_string()), false)?
+                .is_some_and(|(_, cfg)| cfg.id == id),
+            "Expected a registered workspace UUID, not a Trial or retired Bay"
+        );
+        Pins {
+            start: super::key(root, id, FILE)?.as_ref().map(fingerprint),
+            settings: super::key(root, id, SETTINGS)?.as_ref().map(fingerprint),
         }
     };
+    // A restored fork has a different identity and may inherit its gates
+    // from a different layer. Only compare the two effective roles here.
+    let digest = config::digest(&("operator-effective-v1", &pins))?;
+    require!(
+        expected.is_none_or(|pin| pin == digest),
+        "Effective operator keys changed. Check both roles with bay plan before opening."
+    );
+    write_report(&serde_json::json!({"id":id,"effective":pins,"sha256":digest}))
+}
+
+pub(crate) fn inventory(root: &Path, owner: &str, args: &[String]) -> Result<()> {
+    #[derive(clap::Parser)]
+    #[command(name = "bay operator inventory")]
+    struct Options {
+        #[arg(long)]
+        effective: Option<Uuid>,
+        #[arg(long)]
+        expect: Option<String>,
+    }
+    let opts = <Options as clap::Parser>::try_parse_from(
+        std::iter::once("inventory").chain(args.iter().map(String::as_str)),
+    )?;
+    let expected = opts.expect.as_deref();
+    require!(
+        expected.is_none_or(bay_core::valid_digest),
+        "Expected a SHA256 inventory digest"
+    );
+    if let Some(id) = opts.effective {
+        return effective(root, id, expected);
+    }
     let inventory = collect(root, owner)?;
     let digest = config::digest(&("operator-inventory-v1", &inventory))?;
     require!(
-        expected.is_none_or(|pin| pin == &digest),
+        expected.is_none_or(|pin| pin == digest),
         "Operator inventory changed. Compare bay operator inventory with the independently saved review before opening."
     );
     #[derive(Serialize)]
@@ -93,14 +126,18 @@ pub(crate) fn inventory(root: &Path, owner: &str, args: &[String]) -> Result<()>
         sha256: String,
         inventory: Inventory<'a>,
     }
+    write_report(&Report {
+        sha256: digest,
+        inventory,
+    })
+}
+
+fn write_report<T>(report: &T) -> Result<()>
+where
+    T: Serialize,
+{
     let mut out = io::stdout().lock();
-    serde_json::to_writer_pretty(
-        &mut out,
-        &Report {
-            sha256: digest,
-            inventory,
-        },
-    )?;
+    serde_json::to_writer_pretty(&mut out, report)?;
     writeln!(out)?;
     Ok(out.flush()?)
 }
