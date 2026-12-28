@@ -1854,7 +1854,7 @@ fn entry_record(ws: &Path, entry: &config::Entry, cwd: &str) -> Result<serde_jso
     })
 }
 
-fn change_entry(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
+fn change_entry(ws: &Path, cfg: &Config, args: &[String], guard: runtime::Locks) -> Result<()> {
     use crate::operator;
     let (name, select, flags) = match args {
         [op, id, flags @ ..] if op == "select" => (None, Some(id.as_str()), flags),
@@ -1908,6 +1908,7 @@ fn change_entry(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
             ),
         )?;
         if preview(flags, &plan)? {
+            drop(guard);
             let field = name.map_or_else(|| "entry".to_owned(), |name| format!("entries.{name}"));
             return output(&serde_json::json!({
                 "workspace":cfg.id,"generation":cfg.generation,"action":action,
@@ -2270,9 +2271,11 @@ pub(crate) fn stopped_at(
     }
     if inventory {
         if let [_, _, _, number] = args {
+            let copy = bay_profiles::repair_copy(ws, number)?;
+            drop(_guard);
             return output(&serde_json::json!({
                 "workspace":cfg.id,
-                "copy":bay_profiles::repair_copy(ws,number)?,
+                "copy":copy,
                 "storage":"Host-only plaintext. A null target means no record. A saved copy does not prove repair completed."
             }));
         }
@@ -2280,9 +2283,11 @@ pub(crate) fn stopped_at(
             args.len() == 3,
             "usage: bay profile status --recovery [NUMBER]"
         );
+        let recovery = bay_profiles::repair_inventory(ws)?;
+        drop(_guard);
         return output(&serde_json::json!({
             "workspace": cfg.id,
-            "recovery": bay_profiles::repair_inventory(ws)?,
+            "recovery": recovery,
             "storage": "Host-only plaintext under profile-recovery, outside workspace exports. Copies do not prove repair completed."
         }));
     }
@@ -2304,25 +2309,32 @@ pub(crate) fn stopped_at(
         "migrate" => return crate::migration::run(root, ws, &cfg, args),
         "mode" => return crate::migration::mode::run(root, ws, &cfg, args),
         "operator" => return crate::operator::run(root, ws, &cfg, args),
-        "manifest" if rest.is_empty() => return output(&crate::portable::manifest(ws, &cfg)?),
+        "manifest" if rest.is_empty() => {
+            let report = crate::portable::manifest(ws, &cfg)?;
+            drop(_guard);
+            return output(&report);
+        }
         "task" => return crate::task::run(root, &cfg, args),
         "recipe" => return crate::recipe::run(ws, &cfg, args),
         "kit" => return crate::kit::export(root, ws, &cfg, rest),
         "remap" => return crate::portable::remap(root, ws, &cfg, rest),
         "exchange" => return crate::migration::exchange(ws, &cfg, rest),
         "entry" if matches!(rest,[op,_] if op=="inspect") => {
-            return output(&inspect_entry(ws, &cfg, &rest[1])?);
+            let report = inspect_entry(ws, &cfg, &rest[1])?;
+            drop(_guard);
+            return output(&report);
         }
         "entry" if cfg.barrier.private_kernel() => {
             require!(
                 matches!(rest, [op] if op == "status"),
                 "VM entries use guest records; edit and approve the stopped configuration instead"
             );
+            drop(_guard);
             return output(&serde_json::json!({"entry":cfg.entry,"state":"guest"}));
         }
         "entry" => match rest {
             [op, ..] if matches!(op.as_str(), "select" | "reset") => {
-                return change_entry(ws, &cfg, rest);
+                return change_entry(ws, &cfg, rest, _guard);
             }
             [op, flag, name] if flag == "--entry" && op == "status" => {
                 let entry = cfg.named(name)?;
@@ -2334,9 +2346,14 @@ pub(crate) fn stopped_at(
                         &entry.path()?,
                     )?)?;
                 }
+                drop(_guard);
                 return output(&status);
             }
-            [op] if op == "verify" => return output(&verify_entry(ws, &cfg, None)?),
+            [op] if op == "verify" => {
+                let report = verify_entry(ws, &cfg, None)?;
+                drop(_guard);
+                return output(&report);
+            }
             [op] if op == "status" => {
                 let mut status = serde_json::json!({
                     "entry":cfg.entry,
@@ -2373,6 +2390,7 @@ pub(crate) fn stopped_at(
                         &cfg.entry.path()?,
                     )?)?;
                 }
+                drop(_guard);
                 return output(&status);
             }
             _ => {
@@ -2391,6 +2409,7 @@ pub(crate) fn stopped_at(
                     "managed file inspection requires a host-managed workspace"
                 );
                 let files = bay_profiles::managed_files(ws, &cfg.pins)?;
+                drop(_guard);
                 return output(
                     &serde_json::json!({"workspace":cfg.id,"generation":cfg.generation,"managed":files}),
                 );
@@ -2406,6 +2425,8 @@ pub(crate) fn stopped_at(
                     "effect":"Restore the approved 0400 file inside the private home. Keep any previous bytes under the host workspace record, outside the sandbox and backups. No profile update or change to the host source."
                 });
                 if dry_run {
+                    drop(repair);
+                    drop(_guard);
                     return output(&report);
                 }
                 if signer.is_some() {
@@ -2424,6 +2445,7 @@ pub(crate) fn stopped_at(
                 } else {
                     repair.commit()?;
                 }
+                drop(_guard);
                 return output(&report).map_err(|_| Error::Refused(format!(
                     "Repair committed but output failed. Do not repeat. Check bay profile status --files --id {0} and bay profile status --recovery --id {0}.", cfg.id
                 )));
@@ -2433,6 +2455,7 @@ pub(crate) fn stopped_at(
             }
             [verb] if verb == "explain" => {
                 use std::io::Write;
+                drop(_guard);
                 let mut out = std::io::stdout().lock();
                 writeln!(out, "{}", toml::to_string_pretty(&cfg)?)?;
                 out.flush()?;
@@ -2440,13 +2463,16 @@ pub(crate) fn stopped_at(
             [verb, flag] if cmd == "config" && verb == "explain" && flag == "--preferences" => {
                 use std::io::Write;
                 let text = config::approved_preferences(&cfg)?;
+                drop(_guard);
                 let mut out = std::io::stdout().lock();
                 out.write_all(text.as_bytes())?;
                 out.flush()?;
             }
             [verb, field] if verb == "explain" => {
                 let key = (field != "--sources").then_some(field.as_str());
-                return output(&config::explain_sources(root, ws, &cfg, key)?);
+                let report = config::explain_sources(root, ws, &cfg, key)?;
+                drop(_guard);
+                return output(&report);
             }
             [verb] if verb == "status" || verb == "refresh" => {
                 return workspace::preview(root, ws, &cfg, _guard).map(|_| ());

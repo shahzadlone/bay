@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**D3/D4 · Stalled settings readers (Partial).** Linux debug
+`d4dd18200bfa…`, 17 focused Draft cases. A prefilled 4 KiB pipe
+blocked each reply in `write`/`writev`. An independent process acquired
+exclusive registry and workspace locks for a synthetic Pi journal
+(Status, Inspect, Verify, Select and Reset previews), named command
+status/reset preview, manifest, four Explain variants, managed files,
+repair preview and commit, recovery list and copy. Confirmed original
+custom bytes preserved and approved bytes installed. No model involved.
+
 **W7/R2 · Trial recovery reader (Partial).** Linux debug `d5750b40dbbb…`,
 `bay-execution` Trial frame tests and `bay-cli --test adapter trial_inventory`:
 separate capabilities, private sibling, parent rename, busy registry,

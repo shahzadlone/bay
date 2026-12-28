@@ -1801,6 +1801,12 @@ Missed a change while Bay was stopped? The next check compares current revisions
 
 ### Repair a managed file without adopting a newer profile
 
+Entry, settings, manifest and managed-file reports describe the moment
+Bay inspected the workspace. A blocked output pipe does not keep it
+stopped. Repair releases the workspace after committing, before delivering
+the receipt. If another terminal changed the workspace in the meantime,
+inspect it again before relying on an old report.
+
 In **`bay -i`**, select the stopped Bay and press **M** (or search `:managed file`). Use a private host terminal. With a Settings key, inspection directs you to the signed host command below. Otherwise the first **Y** lets Bay show the first conflicting destination and installed revision, not file contents. The second **Y**, after the last review page, restores just that copy. **Esc** cancels. A changed file or transfer hold invalidates the repair. Press **M** again to check remaining files. This does not adopt the newer profile or start the Bay. To choose a particular destination rather than the first conflict, use the commands below.
 
 On a stopped, host-managed workspace, use the **destination relative to the private home**, not a host source path. This command is newer than the frozen D6 kit.
