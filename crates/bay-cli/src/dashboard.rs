@@ -901,6 +901,7 @@ fn snapshot(
             | "coverage"
             | "tools"
             | "transitions"
+            | "barriers"
             | "wip"
             | "trials"
             | "settings"
@@ -1171,6 +1172,7 @@ pub(crate) fn browse(root: &Path, args: &[String]) -> Result<()> {
                 | "audit"
                 | "sealed"
                 | "transitions"
+                | "barriers"
                 | "trials"
                 | "wip"
                 | "coverage"
@@ -1589,6 +1591,11 @@ fn choose(
                 if rust && (key.modifiers - event::KeyModifiers::SHIFT).is_empty() =>
             {
                 return Ok("sealed");
+            }
+            KeyCode::Char('X')
+                if rust && (key.modifiers - event::KeyModifiers::SHIFT).is_empty() =>
+            {
+                return Ok("barriers");
             }
             KeyCode::Char('T')
                 if rust && (key.modifiers - event::KeyModifiers::SHIFT).is_empty() =>

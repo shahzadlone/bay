@@ -23,13 +23,25 @@ impl Config {
     }
 }
 
-pub(crate) fn comparison(active: &Config, local_edits: bool) -> Result<Value> {
+#[derive(serde::Serialize)]
+struct Target<'a> {
+    route: &'static str,
+    kernel: &'static str,
+    image_flag: Option<&'static str>,
+    resources: &'static str,
+    removed: &'static [super::Loss],
+    needs_entry_override: bool,
+    incompatible_settings: &'a [&'static str],
+}
+
+type Visit<'callback> = dyn FnMut(&str, Provider, Target<'_>) + 'callback;
+
+fn each_target(active: &Config, visit: &mut Visit<'_>) -> Result<()> {
     use Provider::*;
     let from = Provider::deserialize(serde::de::value::StrDeserializer::<serde_json::Error>::new(
         &active.barrier.kind,
     ))?;
     let conflicts: Vec<_> = active.guest_conflicts().collect();
-    let mut targets = serde_json::Map::new();
     for to in [Process, Container, Gvisor, Microvm, Fullvm] {
         let kind = serde_json::to_value(to)?;
         let name = kind.as_str().unwrap();
@@ -50,16 +62,28 @@ pub(crate) fn comparison(active: &Config, local_edits: bool) -> Result<Value> {
         } else {
             &[]
         };
-        targets.insert(
-            name.into(),
-            json!({
-                "route":route,"kernel":kernel,"image_flag":image,"resources":resources,
-                "removed":Boundary::new(from,to).removed,
-                "needs_entry_override":route != "no_migration" && !keeps_entry(&active.entry,name),
-                "incompatible_settings":fields,
-            }),
+        visit(
+            name,
+            to,
+            Target {
+                route,
+                kernel,
+                image_flag: image,
+                resources,
+                removed: Boundary::new(from, to).removed,
+                needs_entry_override: route != "no_migration" && !keeps_entry(&active.entry, name),
+                incompatible_settings: fields,
+            },
         );
     }
+    Ok(())
+}
+
+pub(crate) fn comparison(active: &Config, local_edits: bool) -> Result<Value> {
+    let mut targets = serde_json::Map::new();
+    each_target(active, &mut |name, _, target| {
+        targets.insert(name.into(), json!(target));
+    })?;
     Ok(json!({
         "scope":"approved_settings_only", "local_edits":local_edits,
         "needs_draft":active.workspace.original().is_some(),
@@ -69,4 +93,57 @@ pub(crate) fn comparison(active: &Config, local_edits: bool) -> Result<Value> {
         "clears_required_routes":active.network.required.as_ref().map_or(0,Vec::len),
         "targets":targets,
     }))
+}
+
+pub(crate) fn summary(active: &Config, plain: bool) -> Result<String> {
+    use std::fmt::Write;
+    let mut out = format!(
+        "{}\nApproved: {} · generation {}\nSettings only. No runtime or image check.\n",
+        active.id, active.barrier.kind, active.generation
+    );
+    if active.workspace.original().is_some() {
+        out.push_str("Live writes the original. Switches need Draft.\n");
+    }
+    if !active.peers.disabled() {
+        out.push_str("Disable peer channels before switching.\n");
+    }
+    out.push_str("Switches and rebuilds turn off network and exchange.\n");
+    let count = active.network.required.as_ref().map_or(0, Vec::len);
+    if count != 0 {
+        writeln!(out, "Required routes cleared: {count}").unwrap();
+    }
+    each_target(active, &mut |_, provider, target| {
+        let route = match target.route {
+            "no_migration" => "current · no rebuild",
+            "different_image_only" => "current · new image only",
+            _ => "switch",
+        };
+        writeln!(out, "\n{} · {route}", provider.label()).unwrap();
+        let resources = if target.resources == "guest_budget" {
+            "guest budget"
+        } else {
+            "host resources"
+        };
+        writeln!(out, "  {} kernel · {resources}", target.kernel).unwrap();
+        if let Some(flag) = target.image_flag {
+            writeln!(out, "  Pinned image: {flag}").unwrap();
+        }
+        for loss in target.removed {
+            writeln!(out, "  Removes: {}", loss.label()).unwrap();
+        }
+        if target.needs_entry_override {
+            out.push_str("  Choose --entry shell or --entry none\n");
+        }
+        for field in target.incompatible_settings {
+            writeln!(out, "  Incompatible: {field}").unwrap();
+        }
+    })?;
+    let join = if plain { "" } else { "\\\n" };
+    write!(
+        out,
+        "\nReview local edits and prerequisites:\nbay config explain barrier --id {join}{}",
+        active.id
+    )
+    .unwrap();
+    Ok(out)
 }

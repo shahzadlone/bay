@@ -4378,7 +4378,11 @@ To use a stopped Draft without a folder shortcut, preview `bay remap --id demo -
 
 **Inspect `transition.startup_review` in every migration preview.** If non-null, review the indicated files and both private trees. Until approved the entire tree stays behind the old barrier. Known names are hints, not an exhaustive list of executable inputs. `inspect` includes up to eight matching nested project paths in addition to root hints. Nested names use escaped display text, not shell arguments. If `omitted_nested_inputs` is nonzero, inspect the rest of the tree too. Even an unlisted file change invalidates approval. Only after trusting that exact state, add `--approve-startup REVIEW_ID` alongside `--confirm PLAN_ID`. If unsure, leave the original in place. Removing a guest kernel or gVisor requires this additional review even when no hints were found.
 
-**Compare before editing.** Stop the Bay, then run `bay config explain barrier --id demo`.
+**Compare before editing.** Stop the Bay and press **X** in `bay -i`
+or search `:compare barriers`. In `--plain`, enter `barriers`. The
+comparison reads the approved settings, even if an edit broke `bay.toml`.
+It doesn't pick a target, inspect images or launch anything. For the
+proposed changes as well, run `bay config explain barrier --id demo`.
 `comparison.targets` starts from the **approved** settings, even when
 a different proposal is pending. Compare all five providers by kernel,
 resource model, required image flag, protections removed and whether to

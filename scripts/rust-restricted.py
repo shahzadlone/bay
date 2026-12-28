@@ -268,6 +268,26 @@ max_ttl_seconds=300
     run(bay, 'image', 'add', '--oci', layout, '--digest', digest)
     empty = run(bay, 'enroll', 'forceoff', '--empty', '--network', 'off', '--yes')
     container = run(bay, 'enroll', 'container', '--empty', '--barrier', 'container', '--oci', digest, '--yes')
+    rebuild_source = base / 'rebuild-source'
+    rebuild_source.mkdir()
+    rebuild = run(bay, 'enroll', 'rebuild', '--from', rebuild_source, '--quiesced', '--allow-exchange',
+                  '--barrier', 'container', '--oci', digest, '--yes')
+    prefs = state / 'workspaces' / rebuild / 'bay.toml'
+    prefs.write_text(prefs.read_text().replace(digest, 'sha256:' + 'b'*64))
+    report = json.loads(run(bay, 'config', 'explain', 'barrier', '--id', rebuild))
+    assert report['migration_required'] and report['comparison']['disables_exchange']
+    console = runpy.run_path(str(Path(__file__).with_name('rust-palette.py')))['Console']
+    ui = console(bay, base, server.env, '--plain', '--id', rebuild)
+    try:
+        ui.step(None, b'| q > ')
+        screen = ui.step(b'barriers\r', b'| q > ', rebuild.encode(),
+                         b'Switches and rebuilds turn off network and exchange.',
+                         'current · new image only'.encode(), b'Removes: image toolchain')
+        assert digest.encode() not in screen and b'b'*64 not in screen
+        ui.send(b'q\r')
+        assert ui.process.wait(timeout=3) == 0
+    finally:
+        ui.abort()
     direct = base / 'direct'
     direct.mkdir()
     live = run(bay, 'enroll', 'direct', '--from', direct, '--live', '--quiesced', '--yes')

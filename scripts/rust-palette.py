@@ -352,6 +352,10 @@ def cancellation(ui, ident):
     ui.step(ESC, QUIT, ident)
     ui.step(b'K', b'BAY / Sealed inputs', b'Missing completed: 0', ident, BACK)
     ui.step(ESC, QUIT, ident)
+    ui.palette(b':compare barriers', b'Compare five barriers', b'Enter select')
+    ui.step(ENTER, b'BAY / Compare barriers', b'Approved: process', b'No runtime or image check', ident, BACK)
+    ui.step(b'\x1b[F', b'Full VM', b'guest budget', b'bay config explain barrier --id \\', ident)
+    ui.step(ESC, QUIT, ident)
     ui.palette(b':transitions', b'Inspect past changes')
     ui.step(ENTER, b'BAY / Transitions', b'rename', b'no archive pin', ident, BACK)
     ui.step(ESC, QUIT, ident)
@@ -400,8 +404,12 @@ def compact(ui, ident):
         # detect the size change even without a delivered SIGWINCH.
         ui.step(b'x', QUIT, b'Read only')
         assert b'Confirm rename' not in ui.captured
-    ui.resize(54, 10)
-    ui.step(b'R', QUIT)
+    for width in (40, 54):
+        ui.resize(width, 10)
+        ui.step(b'R', QUIT)
+        ui.step(b'X', b'BAY / Compare barriers', BACK, ident, b'Approved: process')
+        ui.step(b'\x1b[F', b'bay config explain barrier --id \\', ident, BACK)
+        ui.step(ESC, QUIT)
     ui.palette(b':git wip', b'Verify local bundle', b'Enter select')
     ui.step(ENTER, b'BAY / Git WIP', BACK, ident, b'No recorded Git WIP save')
     ui.step(ESC, QUIT)
@@ -444,6 +452,10 @@ def plain(bay, base, env, ids, run):
             original = prefs.read_bytes()
             try:
                 prefs.write_bytes(b'private-argument = [')
+                frame = step(b'barriers\r', ids[1], b'Approved: process', b'Container', b'gVisor',
+                             b'microVM', b'Full VM', b'--oci', b'--image', b'guest budget')
+                assert b'private-argument' not in frame and b'--confirm' not in frame
+                assert b'bay config explain barrier --id ' + ids[1] in frame
                 frame = step(b'settings\r', b'Approved only', b'Proposed settings unavailable',
                              b'updates.approval: individual', b'bay config explain --id ' + ids[1])
                 assert b'private-argument' not in frame and b'No pending changes' not in frame

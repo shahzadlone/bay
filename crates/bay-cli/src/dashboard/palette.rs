@@ -191,6 +191,12 @@ const ACTIONS: &[Action] = &[
     ),
     action(
         "Settings",
+        "X",
+        "Compare barriers",
+        "Compare five barriers and losses. No launch or changes.",
+    ),
+    action(
+        "Settings",
         "T",
         "Transitions",
         "Inspect past changes and backup pins. No private paths.",
@@ -397,8 +403,8 @@ impl Context<'_> {
                 Some("Inactive on VM")
             }
             "B" if phase == "stopped" => Some("No active shutdown countdown"),
-            "T" | "V" | "P" if phase != "stopped" => Some("Stop workspace first"),
-            "p" | "r" | "i" | "o" | "A" | "K" | "T" | "V" | "t" | "G" | "g" | "W" => {
+            "T" | "V" | "P" | "X" if phase != "stopped" => Some("Stop workspace first"),
+            "p" | "r" | "i" | "o" | "A" | "K" | "T" | "V" | "t" | "G" | "g" | "W" | "X" => {
                 (width < 40).then_some("Enlarge to 40 columns")
             }
             "z" => (width < 50 || height < 8).then_some("Enlarge to 50x8"),

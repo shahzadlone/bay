@@ -209,6 +209,16 @@ pub(crate) enum Loss {
     ImageToolchain,
 }
 
+impl Loss {
+    fn label(&self) -> &'static str {
+        match self {
+            Self::GuestKernel => "separate guest kernel",
+            Self::UserspaceKernel => "gVisor userspace kernel",
+            Self::ImageToolchain => "image toolchain (now using host tools)",
+        }
+    }
+}
+
 #[derive(Serialize)]
 struct Boundary {
     from: Provider,
@@ -468,12 +478,7 @@ pub(crate) fn overview(ws: &Path, cfg: &Config) -> Result<String> {
             if let Some(boundary) = entry.boundary {
                 writeln!(out, "  {} → {}", boundary.from.label(), boundary.to.label()).unwrap();
                 for lost in boundary.removed {
-                    let label = match lost {
-                        Loss::GuestKernel => "separate guest kernel",
-                        Loss::UserspaceKernel => "gVisor userspace kernel",
-                        Loss::ImageToolchain => "image toolchain (now using host tools)",
-                    };
-                    writeln!(out, "  Removed: {label}").unwrap();
+                    writeln!(out, "  Removed: {}", lost.label()).unwrap();
                 }
             }
         }

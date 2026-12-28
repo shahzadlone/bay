@@ -36,6 +36,7 @@ P   Choose an approved preset on a stopped Process, Container or gVisor Bay. Rev
 r   Review model, Git and package routes, status and expiry. No changes.
 A   Check broker audit space and unknown outcomes. No route names.
 K   Check sealed inputs for missing captures. Counts only.
+X   Compare barriers from approved settings. No image or runtime checks.
 T   Inspect transition receipts on a stopped workspace. No private paths.
 V   Check staged tools and their SHA-256 digests while stopped. No launch.
 W   Verify the latest Git WIP save and check local upload records. No network.
@@ -707,13 +708,16 @@ fn tools(root: &Path, row: &Value) -> Result<String> {
     Ok(summary)
 }
 
-fn transitions(root: &Path, row: &Value) -> Result<String> {
+fn transitions(root: &Path, row: &Value, action: &str, plain: bool) -> Result<String> {
     let ws = root.join("workspaces").join(text(row, "id"));
     let _guard = runtime::inspect_stopped(&ws).map_err(|_| {
         crate::Error::Refused("Stop the workspace and finish pending recovery first".into())
     })?;
     let cfg = current(root, row)
         .map_err(|_| crate::Error::Refused("Workspace changed; refresh and reselect".into()))?;
+    if action == "barriers" {
+        return crate::migration::compare::summary(&cfg, plain);
+    }
     crate::migration::overview(&ws, &cfg).map_err(|_| {
         crate::Error::Refused(
             "Cannot inspect transitions. Check bay migrate receipts for this ID.".into(),
@@ -888,8 +892,12 @@ pub(super) fn show(root: &Path, selected: Option<&Value>, action: &str) -> Resul
             ("Staged tools", summary.as_str())
         }
         ("transitions", Some(row)) => {
-            summary = transitions(root, row)?;
+            summary = transitions(root, row, action, false)?;
             ("Transitions", summary.as_str())
+        }
+        ("barriers", Some(row)) => {
+            summary = transitions(root, row, action, false)?;
+            ("Compare barriers", summary.as_str())
         }
         ("sealed", Some(row)) => {
             summary = super::access::sealed(root, row)?;
