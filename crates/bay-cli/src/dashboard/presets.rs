@@ -37,19 +37,32 @@ impl Choice {
     }
 }
 
-fn command_receipt(ws: &Path, entry: &config::Entry) -> Result<Option<bay_entry::OneShot>> {
-    if entry.kind != "exec" {
-        return Ok(None);
-    }
-    let _guard = runtime::inspect_stopped(ws)?;
-    runtime::require_custody(ws)?;
-    let receipt = bay_entry::one_shot(ws, &entry.argv, &entry.path()?).map_err(|_| {
-        crate::Error::Refused("Cannot verify claim; inspect bay entry status --entry NAME".into())
-    })?;
-    receipt.require_available(entry.cold_exec()).map_err(|_| {
-        crate::Error::Refused("Already claimed; inspect bay entry status --entry NAME".into())
-    })?;
-    Ok(Some(receipt))
+pub(super) enum Review {
+    Launch(Choice, String),
+    Blocked(String),
+}
+
+fn blocked(cfg: &config::Config, name: &str, receipt: Option<bay_entry::OneShot>) -> String {
+    use bay_entry::OneShot;
+    let reason = match receipt {
+        None => "Cannot verify claim. Do not assume the command never ran.".to_owned(),
+        Some(OneShot::Claimed) => "Exit unknown. Earlier work may have finished.".to_owned(),
+        Some(OneShot::Exited { code: 0 }) => "Already used. Previous exit 0.".to_owned(),
+        Some(OneShot::Exited { code }) => format!("Failed with exit {code}. Check partial work."),
+        Some(OneShot::Signaled { signal }) => {
+            format!("Interrupted by signal {signal}. Check partial work.")
+        }
+        Some(OneShot::Unclaimed) => unreachable!(),
+    };
+    let id = cfg.id;
+    format!(
+        "Preset: {name}\nID: {id}\n{reason}\nNo launch or reset. Inspect privately:\n\
+         bay entry status --entry {name} --id {id}\n\
+         bay config explain entries.{name} --id {id}\n\
+         Reset permits another run. It does not undo work.\n\
+         Preview shared claims before deciding:\n\
+         bay entry reset --entry {name} --id {id} -n"
+    )
 }
 
 fn description(entry: &config::Entry, shell: config::HostShell) -> &'static str {
@@ -77,7 +90,7 @@ pub(super) fn choose(
     row: &Value,
     inventory: &Inventory,
     monitor: &mut Monitor<'_, '_>,
-) -> Result<Option<(Choice, String)>> {
+) -> Result<Option<Review>> {
     let cfg = current(root, row)?;
     require!(
         row["phase"] == "stopped",
@@ -150,7 +163,7 @@ pub(super) fn choose(
                     match mouse.kind {
                         MouseEventKind::Moved if index != at => at = index,
                         MouseEventKind::Down(MouseButton::Left) if index == at => {
-                            return review(&ws, &cfg, name, detail);
+                            return review(root, &ws, &cfg, name, detail);
                         }
                         MouseEventKind::Down(MouseButton::Left) => at = index,
                         _ => continue,
@@ -164,7 +177,7 @@ pub(super) fn choose(
                         KeyCode::End => at = last,
                         KeyCode::PageUp => at = at.saturating_sub(room),
                         KeyCode::PageDown => at = (at + room).min(last),
-                        KeyCode::Enter => return review(&ws, &cfg, name, detail),
+                        KeyCode::Enter => return review(root, &ws, &cfg, name, detail),
                         _ => return Ok(None),
                     }
                 }
@@ -176,18 +189,34 @@ pub(super) fn choose(
 }
 
 fn review(
+    root: &Path,
     ws: &Path,
     cfg: &config::Config,
     name: &str,
     detail: &str,
-) -> Result<Option<(Choice, String)>> {
-    let receipt = command_receipt(ws, cfg.named(name)?)?;
+) -> Result<Option<Review>> {
+    let entry = cfg.named(name)?;
+    let receipt = if entry.kind == "exec" {
+        let _guard = runtime::inspect_stopped(ws)?;
+        runtime::require_custody(ws)?;
+        require!(
+            config::load(root, ws)? == *cfg,
+            "Entry settings changed; review again"
+        );
+        let check = crate::actions::CommandReceipt::inspect(ws, entry)?;
+        if check.blocked() {
+            return Ok(Some(Review::Blocked(blocked(cfg, name, check.receipt))));
+        }
+        check.receipt
+    } else {
+        None
+    };
     let prior = match receipt {
         None => "",
         Some(bay_entry::OneShot::Unclaimed) => "\nNo prior claim for this command and directory.",
         Some(_) => "\nPrevious exit 0. This starts the command again.",
     };
-    Ok(Some((
+    Ok(Some(Review::Launch(
         Choice {
             name: name.to_owned(),
             pin: config::digest(cfg)?,

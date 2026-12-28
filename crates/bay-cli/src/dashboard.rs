@@ -1948,7 +1948,11 @@ fn choose(
                 if rust && (key.modifiers - event::KeyModifiers::SHIFT).is_empty() =>
             {
                 match presets::choose(root, selected.unwrap(), inventory, monitor) {
-                    Ok(Some((choice, description))) => {
+                    Ok(Some(presets::Review::Blocked(body))) => {
+                        details::pager("Preset blocked", &body)?;
+                        *notice = "No command started or reset".into();
+                    }
+                    Ok(Some(presets::Review::Launch(choice, description))) => {
                         selection.preset = Some(choice);
                         pending = Some("preset");
                         effect = description;

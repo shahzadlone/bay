@@ -1066,6 +1066,13 @@ receipt. **No prior claim** means this command and directory have no
 current claim, not that the command never ran. **Previous exit 0**
 means a `cold-open` command will run again. A consumed one-shot, an
 unknown exit, a failed command or a damaged receipt blocks approval.
+The **Preset blocked** panel distinguishes an interrupted command
+(signal number), nonzero exit, consumed one-shot, unknown exit and
+unreadable receipt. It hides arguments and directories. Scroll to see
+the exact private inspection and reset **preview** commands for this
+preset and UUID. The panel cannot approve a reset or launch a program.
+Reset can repeat side effects and also affects aliases. Check the
+workspace and review the shared claims before deciding.
 Use `bay entry status --entry NAME --id UUID` privately to inspect
 the command. Different names with identical arguments and directory
 share the same receipt. If a reset changes the result during review,

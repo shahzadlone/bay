@@ -26,13 +26,16 @@ def expect(client, marker):
 
 def preset_picker(bay, base, env, run):
     ident = run('enroll', 'picker', '--empty', '--network', 'off', '--yes')
+    alias = 'work27.' + 'a' * 41
     ws = Path(env['BAY_HOME']) / 'workspaces' / ident
     with (ws / 'bay.toml').open('a') as f:
         f.write('\n[lifecycle]\non_empty="keep"\n')
         f.write('\n[entries.build]\nkind="exec"\nargv=["/bin/bash","-c","echo once >> log; echo job-ready; read hidden"]\n'
                 '[entries.custom]\nkind="shell"\nargv=["/bin/sh","-i"]\n[entries.idle]\nkind="none"\n')
-        for i in range(28):
+        for i in range(27):
             f.write(f'[entries.work{i:02}]\nkind="shell"\n')
+        f.write(f'[entries."{alias}"]\nkind="exec"\n'
+                'argv=["/bin/bash","-c","echo once >> log; echo job-ready; read hidden"]\n')
         f.write('[entries.work28]\nkind="exec"\nwhen="cold-open"\n'
                 'argv=["/bin/bash","-c","echo once >> log; echo job-ready; read hidden"]\n')
     refresh = ['config', 'refresh', '--id', ident]
@@ -97,8 +100,11 @@ def preset_picker(bay, base, env, run):
         ui.step(b'done\r', b'Workspaces')
         run('stop', ident)
         ui = choose()
-        frame = ui.step(b'\r', b'Already claimed', b'Workspaces')
+        frame = ui.step(b'\r', b'Preset blocked', b'Already used. Previous exit 0.', b'Esc back')
         assert b'Confirm preset?' not in frame and not (ws / 'control.sock').exists()
+        assert b'bay entry reset --entry build --id ' + ident.encode() + b' -n' in frame
+        assert b'read hidden' not in frame and b'/bin/bash' not in frame
+        ui.step(b'\x1b', b'Workspaces', b'No command started or reset')
         receipt, = ws.glob('entry-exec-*')
         prior = receipt.read_bytes()
         inspect = ['entry', 'list', '--receipts', '--id', ident]
@@ -106,8 +112,28 @@ def preset_picker(bay, base, env, run):
         assert report['complete'] and report['workspace'] == ident
         assert report['commands'] == {
             name: dict(receipt=dict(state='exited', code=0), eligible=name == 'work28')
-            for name in ('build', 'work28')
+            for name in ('build', alias, 'work28')
         }
+        ui = client((60, 28))
+        ui.step(b'P', b'Approved presets')
+        ui.step(b'\x1b[F', b'> work28')
+        ui.step(b'k', b'> ' + alias.encode())
+        frame = ui.step(b'\r', b'Preset blocked', b'Esc back')
+        assert b'read hidden' not in frame and b'/bin/bash' not in frame
+        lines = frame.replace(b'\r', b'').replace(b'\\\n', b'').decode().splitlines()
+        commands = [line.split()[1:] for line in lines if line.startswith(' bay ')]
+        assert commands == [
+            ['entry', 'status', '--entry', alias, '--id', ident],
+            ['config', 'explain', 'entries.' + alias, '--id', ident],
+            ['entry', 'reset', '--entry', alias, '--id', ident, '-n'],
+        ]
+        # Keep the panel open throughout: inspection needs stopped custody.
+        assert json.loads(run(*commands[0]))['one_shot'] == dict(state='exited', code=0)
+        assert 'read hidden' in run(*commands[1])
+        preview = json.loads(run(*commands[2]))
+        assert preview['scope']['presets'] == ['build', alias, 'work28']
+        assert receipt.read_bytes() == prior and not (ws / 'control.sock').exists()
+        ui.step(b'\x1b', b'Workspaces')
         plain = Console(bay, base, env, '--plain', '--id', ident)
         clients.append(plain)
         plain.step(None, b'| q > ')
@@ -117,9 +143,9 @@ def preset_picker(bay, base, env, run):
         frame = detail.step(b'p', b'exit 0; already used')
         assert b'read hidden' not in frame
         try:
-            for raw, reason in [(b'{', b'Cannot verify claim'), (b'', b'Already claimed'),
-                                (b'{"state":"exited","code":2}', b'Already claimed'),
-                                (b'{"state":"signaled","signal":9}', b'Already claimed')]:
+            for raw, reason in [(b'{', b'Cannot verify claim'), (b'', b'Exit unknown'),
+                                (b'{"state":"exited","code":2}', b'Failed with exit 2'),
+                                (b'{"state":"signaled","signal":9}', b'Interrupted by signal 9')]:
                 receipt.write_bytes(raw)
                 ui = choose()
                 if raw == b'{':
@@ -129,8 +155,15 @@ def preset_picker(bay, base, env, run):
                     assert result['commands']['work28'] == dict(receipt=None, eligible=False)
                     plain.step(b'plan\r', b'receipt unavailable', b'| q > ')
                 ui.step(b'\x1b[F', b'> work28')
-                frame = ui.step(b'\r', reason, b'Workspaces')
+                frame = ui.step(b'\ry', reason, b'Preset blocked', b'Esc back')
                 assert b'Confirm preset?' not in frame and not (ws / 'control.sock').exists()
+                assert b'bay entry status --entry work28 --id ' + ident.encode() in frame
+                assert b'read hidden' not in frame and b'/bin/bash' not in frame
+                ui.resize(60, 12)
+                ui.step(b'\x1b[H', b'Preset blocked', reason, b'Esc back')
+                ui.step(b'\x1b[F', b'bay entry reset --entry work28', b' -n', b'Esc back')
+                ui.step(b'\x1b', b'Workspaces')
+                assert receipt.read_bytes() == raw and log.read_text() == 'once\n'
         finally:
             receipt.write_bytes(prior)
         ui = client((60, 12))
