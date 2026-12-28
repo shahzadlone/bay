@@ -3799,6 +3799,20 @@ Launch `bay adapter trials UUID` for one parent. Require `trial_inventory_v1` an
 
 Each child includes its UUID, base point, expiry (Unix milliseconds), expired flag, promotion reference if present, input and tool counts and whether model access was configured. No file names, content, tool names or provider addresses are returned. Expiry is evaluated at `observed_unix_ms`; the host and client reject samples aged two seconds on the boot clock. This is a snapshot, not permission to run a Trial, import results or dispose of it.
 
+**Which children need recovery?** Start a separate
+`bay adapter trials UUID --recovery` pipe and require `trial_recovery_v1`.
+Use `client.trial_recovery(&owner, uuid, generation)` with the same
+empty-input `trials` request. This pipe returns the parent UUID,
+generation, boot-clock time and child UUIDs in ascending order with
+only their recovery state. It does not return the inventory fields.
+`pending` suggests inspecting `bay trial recover CHILD_UUID` on the host.
+`unknown` includes a busy writer or unresolved custody; do not assume
+the child stopped. `stopped` does not check lease validity or authorize
+execution. Nothing is repaired, launched or discarded by the observer.
+Discard samples after two seconds. An unreadable registration fails
+the sample. An empty result only describes registered children, not
+deleted attempts or abandoned staging directories.
+
 ### Read-only Resources pipe
 
 For a local status display, launch `bay adapter resources UUID` with the **workspace UUID**, not its name. Require `bay_execution::resources::FEATURE` (`resources_v1`) at connection time. Use the trusted owner from `bay owner`, the UUID and the `generation` from `bay status UUID --json` to call `client.resources(&owner, uuid, generation)`. Send `{"op":"resources","owner":"…","workspace":"…","generation":1}` as the request's `action` with empty input. A `ready` reply carries the same typed JSON sample as `bay resources UUID --json` in its output frame. `ready` means the observation was delivered, **not** that a workload is running.

@@ -6,6 +6,13 @@
 
 ## Development checks outside the frozen kit
 
+**W7/R2 · Trial recovery reader (Partial).** Linux debug `d5750b40dbbb…`,
+`bay-execution` Trial frame tests and `bay-cli --test adapter trial_inventory`:
+separate capabilities, private sibling, parent rename, busy registry,
+child and history locks, missing registration, orphan listener and interrupted
+capture. No repair on read. Retrying after fixture cleanup returned stopped.
+A two-second sample is not durable proof of custody or writer exclusion.
+
 **R1 · Group replies (Partial).** Debug `722ed8528c01…`:
 on a saturated 4 KiB pipe, independent registry and member locks
 succeeded during Create, Update, Remove and Backup previews and replies;

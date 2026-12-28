@@ -811,6 +811,44 @@ pub(crate) fn inventory(
     Ok(result)
 }
 
+pub(crate) fn recovery_snapshot(
+    root: &Path,
+    cfg: &Config,
+    monotonic_ms: u64,
+) -> Result<api::trials::Recovery> {
+    use api::trials::{Recovery, RecoveryCheck, RecoveryState};
+    let _guard = store::DirectoryLock::Shared.acquire(root)?;
+    let mut trials = Vec::new();
+    for id in registrations(root)? {
+        let ws = root.join("trials").join(id.to_string());
+        store::private(&ws)?;
+        let child = config::load(root, &ws)?;
+        let trial = load(&ws, &child)?;
+        require!(id == trial.id, "misplaced Trial");
+        if trial.parent != cfg.id {
+            continue;
+        }
+        let state = match runtime::trial_pending(&ws) {
+            Ok(true) => RecoveryState::Pending,
+            Ok(false) => RecoveryState::Stopped,
+            Err(_) => RecoveryState::Unknown,
+        };
+        trials.push(RecoveryCheck { id, state });
+    }
+    trials.sort_unstable_by_key(|row| row.id);
+    let report = Recovery {
+        workspace: cfg.id,
+        generation: cfg.generation,
+        monotonic_ms,
+        trials,
+    };
+    require!(
+        report.valid_for(cfg.id, cfg.generation, monotonic_ms),
+        "invalid Trial recovery sample"
+    );
+    Ok(report)
+}
+
 pub(crate) fn summaries(root: &Path) -> Result<Vec<Summary>> {
     let _guard = store::DirectoryLock::Shared.acquire(root)?;
     retained(root, now()?)

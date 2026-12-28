@@ -114,7 +114,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay adapter resources UUID             read-only metrics for one pinned workspace
   bay adapter traffic UUID               broker socket totals only, no route access
   bay adapter terminals UUID             read-only terminal counts, no attachment rights
-  bay adapter trials UUID                read-only Trial inventory for one parent
+  bay adapter trials UUID [--recovery]   read-only inventory or recovery states for one parent
   bay adapter group UUID --revision N    read-only reports for a pinned selection
   bay adapter history UUID               recent checkpoint events, no labels or contents
   bay adapter requirements UUID          stopped: dependency counts, no service names

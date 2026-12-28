@@ -682,6 +682,81 @@ fn trial_inventory_follows_only_the_original_parent_without_execution_rights() {
     };
     let secret = create(&other);
     let child = create(&id);
+    use bay_execution::trials::{RECOVERY, RecoveryState};
+    let mut recovery = host.pipe(&["trials", &id, "--recovery"], RECOVERY);
+    let sample = |pipe: &mut Pipe| {
+        let reading = pipe
+            .client
+            .trial_recovery(&target.owner, host.id, target.generation)
+            .unwrap();
+        assert_eq!(reading.trials.len(), 1);
+        assert_eq!(reading.trials[0].id.to_string(), child);
+        reading.trials.into_iter().next().unwrap().state
+    };
+    assert!(
+        pipe.client
+            .trial_recovery(&target.owner, host.id, target.generation)
+            .is_err()
+    );
+    assert!(
+        recovery
+            .client
+            .trials(&target.owner, host.id, target.generation)
+            .is_err()
+    );
+    assert_eq!(sample(&mut recovery), RecoveryState::Stopped);
+    let trial = host.dir.path().join("state/trials").join(&child);
+    let registry = fs::File::open(host.dir.path().join("state")).unwrap();
+    rustix::fs::flock(
+        &registry,
+        rustix::fs::FlockOperation::NonBlockingLockExclusive,
+    )
+    .unwrap();
+    assert_eq!(recovery.call(query(), &[]).0.state, State::Capacity);
+    drop(registry);
+    fs::rename(trial.join("trial.json"), trial.join("held")).unwrap();
+    let (failed, out, err) = recovery.call(query(), &[]);
+    assert_eq!(failed.state, State::SetupFailed);
+    assert!(out.is_empty() && err.is_empty());
+    fs::rename(trial.join("held"), trial.join("trial.json")).unwrap();
+    let stale = trial.join("broker.sock");
+    std::os::unix::fs::symlink("private-target", &stale).unwrap();
+    assert_eq!(sample(&mut recovery), RecoveryState::Pending);
+    assert!(stale.is_symlink());
+    let busy = fs::File::open(&trial).unwrap();
+    rustix::fs::flock(&busy, rustix::fs::FlockOperation::NonBlockingLockExclusive).unwrap();
+    assert_eq!(sample(&mut recovery), RecoveryState::Unknown);
+    drop(busy);
+    fs::remove_file(stale).unwrap();
+    let history = fs::File::open(trial.join("history")).unwrap();
+    rustix::fs::flock(
+        &history,
+        rustix::fs::FlockOperation::NonBlockingLockExclusive,
+    )
+    .unwrap();
+    assert_eq!(sample(&mut recovery), RecoveryState::Unknown);
+    drop(history);
+    let marker = trial.join("history/capture");
+    fs::write(&marker, "1").unwrap();
+    assert_eq!(sample(&mut recovery), RecoveryState::Pending);
+    assert_eq!(fs::read(&marker).unwrap(), b"1");
+    fs::remove_file(marker).unwrap();
+    assert_eq!(sample(&mut recovery), RecoveryState::Stopped);
+    let raw = String::from_utf8(recovery.call(query(), &[]).1).unwrap();
+    assert!(
+        !raw.contains(&secret)
+            && !raw.contains(&other)
+            && !raw.contains("private-")
+            && !raw.contains("point")
+    );
+    assert_eq!(recovery.call(query(), b"x").0.state, State::PolicyDenied);
+    assert_eq!(
+        recovery
+            .call(Action::Inspect { workspace: host.id }, &[])
+            .0
+            .state,
+        State::PolicyDenied
+    );
     let reading = pipe
         .client
         .trials(&target.owner, host.id, target.generation)
@@ -710,6 +785,7 @@ fn trial_inventory_follows_only_the_original_parent_without_execution_rights() {
     }
     host.cli(&["rename", "renamed", "--id", &id]);
     assert_eq!(pipe.call(query(), &[]).0.state, State::Stale);
+    assert_eq!(recovery.call(query(), &[]).0.state, State::Stale);
     assert!(!host.workspace().join("project/forbidden").exists());
 }
 

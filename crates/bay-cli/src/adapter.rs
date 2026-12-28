@@ -41,6 +41,7 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
                 ("traffic", []) => api::traffic::FEATURE,
                 ("terminals", []) => api::terminals::FEATURE,
                 ("trials", []) => api::trials::FEATURE,
+                ("trials", [flag]) if flag == "--recovery" => api::trials::RECOVERY,
                 ("history", []) => api::history::FEATURE,
                 ("requirements", []) => api::requirements::FEATURE,
                 ("deadlines", []) => api::deadlines::FEATURE,
@@ -210,7 +211,7 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
                     },
                 )
                 | (
-                    api::trials::FEATURE,
+                    api::trials::FEATURE | api::trials::RECOVERY,
                     Action::Trials {
                         owner,
                         workspace,
@@ -260,6 +261,7 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
                                 api::status::FEATURE
                                     | api::status::GIT_FEATURE
                                     | api::trials::FEATURE
+                                    | api::trials::RECOVERY
                                     | api::history::FEATURE
                                     | api::requirements::FEATURE
                                     | api::deadlines::FEATURE
@@ -300,6 +302,19 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
                                     Ok(value) => Some(serde_json::to_vec(&value)?),
                                     Err(state) => break 'sample state,
                                 },
+                                api::trials::RECOVERY => {
+                                    match crate::trial::recovery_snapshot(
+                                        root,
+                                        cfg,
+                                        started.unwrap(),
+                                    ) {
+                                        Ok(value) => Some(serde_json::to_vec(&value)?),
+                                        Err(crate::Error::Busy(_)) => {
+                                            break 'sample State::Capacity;
+                                        }
+                                        Err(_) => break 'sample State::SetupFailed,
+                                    }
+                                }
                                 api::trials::FEATURE => {
                                     match crate::trial::inventory(root, cfg, started.unwrap()) {
                                         Ok(value) => Some(serde_json::to_vec(&value)?),
