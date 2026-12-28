@@ -181,15 +181,8 @@ impl Recovery {
             interrupted: s.interrupted,
         });
         let terminals = runtime::terminals(ws, cfg);
-        // Only the batch observer can attest to a non-terminal run. A
-        // workspace lock or a leftover socket is not evidence of work.
         let batch_run_epoch = if matches!(terminals.occupancy, Occupancy::Unavailable {}) {
-            super::Scope::recorded_identity(ws)
-                .ok()
-                .and_then(|identity| {
-                    let stream = runtime::batch::observe(ws).ok()?;
-                    Some(super::Pool::verified(ws, cfg, identity, stream)?.epoch)
-                })
+            super::batch_epoch(ws, cfg)
         } else {
             None
         };

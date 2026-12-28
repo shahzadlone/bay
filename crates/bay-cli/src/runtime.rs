@@ -46,6 +46,30 @@ pub(crate) fn connect(ws: &Path) -> Result<UnixStream> {
     socket.set_read_timeout(Some(Duration::from_secs(3)))?;
     Ok(socket)
 }
+// Read timeouts do not cover connect(2). A full AF_UNIX backlog must not
+// stall an observation, or turn a busy Exec into a wait for admission.
+fn observer(path: &Path) -> io::Result<UnixStream> {
+    use rustix::net::{AddressFamily, SocketAddrUnix, SocketFlags, SocketType, socket_with};
+    let fd = socket_with(
+        AddressFamily::UNIX,
+        SocketType::STREAM,
+        SocketFlags::CLOEXEC | SocketFlags::NONBLOCK,
+        None,
+    )?;
+    rustix::net::connect(&fd, &SocketAddrUnix::new(path)?)?;
+    let stream = UnixStream::from(fd);
+    stream.set_nonblocking(false)?;
+    let timeout = Some(Duration::from_millis(500));
+    stream.set_read_timeout(timeout)?;
+    stream.set_write_timeout(timeout)?;
+    Ok(stream)
+}
+
+pub(crate) fn observe(ws: &Path) -> io::Result<UnixStream> {
+    let directory = File::open(ws)?;
+    observer(&endpoint(&directory))
+}
+
 pub(crate) fn request(s: &mut UnixStream, request: &str) -> Result<String> {
     require!(
         request.len() < 4096 && !request.contains('\n'),
@@ -87,7 +111,7 @@ pub(crate) fn state(ws: &Path) -> String {
         Err(_) => return "unknown".into(),
         Ok(false) => (),
     }
-    if let Ok(mut s) = connect(ws) {
+    if let Ok(mut s) = observe(ws) {
         return request(&mut s, "status").unwrap_or_else(|_| "unknown".into());
     }
     if store::lock(ws).is_err()
@@ -114,7 +138,7 @@ pub(crate) fn terminals(ws: &Path, cfg: &Config) -> Observation {
     if cfg.barrier.private_kernel() {
         return observation(cfg, Occupancy::Unsupported {});
     }
-    let Ok(mut socket) = connect(ws) else {
+    let Ok(mut socket) = observe(ws) else {
         return observation(
             cfg,
             if state(ws) == "stopped" {
@@ -125,7 +149,6 @@ pub(crate) fn terminals(ws: &Path, cfg: &Config) -> Observation {
         );
     };
     let query = format!("occupancy {} {} {}", cfg.owner, cfg.id, cfg.generation);
-    let _ = socket.set_read_timeout(Some(Duration::from_millis(500)));
     request(&mut socket, &query)
         .ok()
         .and_then(|s| serde_json::from_str::<Observation>(&s).ok())
@@ -522,11 +545,37 @@ pub(crate) fn require_routes(cfg: &Config, broker: Option<&bay_broker::Broker>) 
     Ok(())
 }
 
+fn busy_exec(ws: &Path, cfg: &Config) -> Error {
+    let id = cfg.id;
+    let next = match terminals(ws, cfg).occupancy {
+        Occupancy::Observed {
+            primary: Primary::Controlled | Primary::Detached,
+            ..
+        } => format!(
+            "Use bay open --id {id} to join, or review bay stop --id {id} -n before ending the run."
+        ),
+        Occupancy::Observed {
+            primary: Primary::Absent,
+            ..
+        } => format!(
+            "No primary terminal. Inspect bay terminals --id {id} and review bay stop --id {id} -n."
+        ),
+        Occupancy::Unavailable {} if crate::resource_view::batch_epoch(ws, cfg).is_some() => {
+            format!(
+                "Another batch was observed. Wait for its result before repeating work. No terminal to join. Inspect bay resources {id} --recovery."
+            )
+        }
+        _ => format!("Wait and check bay status --id {id}. No running command confirmed."),
+    };
+    Error::Refused(format!(
+        "[workspace_busy] Workspace busy. This exec did not start. {next}"
+    ))
+}
+
 pub(crate) fn execute(ws: &Path, cfg: &Config, argv: &[String]) -> Result<()> {
     require!(!argv.is_empty(), "exec needs a command after --");
     let _lock = try_transition(ws).map_err(|error| match error {
-        Error::Busy(path) if path == ws && matches!(state(ws).as_str(), "running" | "detached") =>
-            Error::Refused(format!("Workspace busy. Use bay open --id {0} to join, or bay stop {0} before batch execution.", cfg.id)),
+        Error::Busy(path) if path == ws => busy_exec(ws, cfg),
         other => other,
     })?;
     let active = config::load(ws.parent().unwrap().parent().unwrap(), ws)?;

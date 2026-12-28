@@ -53,7 +53,7 @@ pub(crate) fn sample(ws: &Path, cfg: &Config) -> Sample {
     if cfg.barrier.private_kernel() {
         return resources::unavailable(cfg.id, Reason::Unsupported);
     }
-    let Ok(mut stream) = runtime::connect(ws).or_else(|_| runtime::batch::observe(ws)) else {
+    let Ok(mut stream) = runtime::observe(ws).or_else(|_| runtime::batch::observe(ws)) else {
         return if runtime::state(ws) == "stopped" {
             resources::stopped(cfg.id)
         } else {
@@ -61,7 +61,6 @@ pub(crate) fn sample(ws: &Path, cfg: &Config) -> Sample {
         };
     };
     let request = format!("resources {} {} {}", cfg.owner, cfg.id, cfg.generation);
-    let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
     match runtime::request(&mut stream, &request)
         .ok()
         .and_then(|s| serde_json::from_str::<Sample>(&s).ok())
@@ -97,9 +96,6 @@ impl Pool {
         mut stream: std::os::unix::net::UnixStream,
     ) -> Option<Self> {
         let query = format!("pool-info {} {} {}", cfg.owner, cfg.id, cfg.generation);
-        stream
-            .set_read_timeout(Some(Duration::from_millis(500)))
-            .ok()?;
         let reply = runtime::request(&mut stream, &query).ok()?;
         let pool: Pool = serde_json::from_str(&reply).ok()?;
         current(ws, cfg).ok()?;
@@ -118,6 +114,13 @@ impl Pool {
             counters: resources::shared(scope),
         }
     }
+}
+
+/// A lock or leftover endpoint alone is not evidence of a batch.
+pub(crate) fn batch_epoch(ws: &Path, cfg: &Config) -> Option<Uuid> {
+    let identity = Scope::recorded_identity(ws).ok()?;
+    let stream = runtime::batch::observe(ws).ok()?;
+    Some(Pool::verified(ws, cfg, identity, stream)?.epoch)
 }
 
 #[derive(serde::Serialize)]
@@ -155,7 +158,7 @@ impl Shared {
             }
             return reading;
         };
-        let response = runtime::connect(ws)
+        let response = runtime::observe(ws)
             .or_else(|_| runtime::batch::observe(ws))
             .ok()
             .and_then(|stream| Pool::verified(ws, cfg, identity, stream));

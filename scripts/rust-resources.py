@@ -61,6 +61,16 @@ def exercise(bay, root, delegated):
         assert value['schema'] == 1 and value['workspace_id'] == ident and value['host']['memory_available_bytes'] > 0
         return value
 
+    def busy_exec(*expected):
+        blocked = subprocess.run([bay, 'exec', ident, '--', 'touch', 'private-attempt'],
+                                 cwd=root, env=env, text=True, capture_output=True, timeout=4)
+        assert blocked.returncode == 1 and not blocked.stdout
+        assert all(part in blocked.stderr for part in ('[workspace_busy]', 'This exec did not start',
+                                                        ident, *expected)), blocked.stderr
+        assert 'private-attempt' not in blocked.stderr and str(root) not in blocked.stderr
+        assert not (ws / 'project/private-attempt').exists()
+        return blocked.stderr
+
     def recovery():
         raw = run('resources', ident, '--recovery', '--json')
         assert 'batch-ready' not in raw and str(root) not in raw and '/sys/' not in raw
@@ -275,6 +285,7 @@ def exercise(bay, root, delegated):
             live_status = status()
             assert live_status['phase'] == 'running' and live_status['generation'] == default['generation']
             assert recovery()['batch_run_epoch'] is None
+            busy_exec('bay open --id', 'bay stop --id', '-n')
             scope = Path((ws / 'scope').read_text())
             with api['connect'](bay, env, ['resources_v1'], ['resources', ident]) as client:
                 reply, data, err = api['call'](client, binding)
@@ -460,6 +471,7 @@ def exercise(bay, root, delegated):
         assert run('status', '--compact', ident) == 'meter / Draft | process | detached'
         assert status()['phase'] == 'detached'
         occupancy('detached')
+        busy_exec('bay open --id', 'bay stop --id', '-n')
         run('stop', 'meter')
         stopped()
         occupancy()
@@ -467,6 +479,8 @@ def exercise(bay, root, delegated):
         fresh = read()
         assert fresh['run_epoch'] != first['run_epoch'] and fresh['scope']['cpu_percent'] is None
         occupancy('absent', epoch=fresh['run_epoch'])
+        assert 'bay open' not in busy_exec('No primary terminal', 'bay terminals --id', 'bay stop --id')
+        assert json.loads(run('stop', '--id', ident, '-n'))['workspace'] == ident
         record = ws / 'scope'
         saved = record.read_text()
         try:
@@ -482,6 +496,31 @@ def exercise(bay, root, delegated):
             record.chmod(0o600)
         assert json.loads(run('resources', ident, '--shared', '--json'))['run_epoch'] == fresh['run_epoch']
         run('stop', 'meter')
+        stopped()
+        # Hold custody with a stale scope and saturate real, unserviced
+        # Unix listen queues. A timeout set after connect cannot help here.
+        folder = os.open(ws, os.O_DIRECTORY)
+        try:
+            fcntl.flock(folder, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            with record.open('x') as marker_file:
+                record.chmod(0o600)
+                marker_file.write(saved)
+            for name in ('batch-metrics.sock', 'control.sock'):
+                endpoint = f'/proc/self/fd/{folder}/{name}'
+                with socket.socket(socket.AF_UNIX) as listener, socket.socket(socket.AF_UNIX) as queued:
+                    listener.bind(endpoint)
+                    listener.listen(0)
+                    queued.connect(endpoint)
+                    assert 'bay open' not in busy_exec('No running command confirmed', 'bay status --id')
+                    assert recovery()['batch_run_epoch'] is None
+                    assert read()['state'] == 'unavailable'
+                    assert json.loads(run('resources', ident, '--shared', '--json'))['state'] == 'unavailable'
+                    assert json.loads(run('resources', ident, '--traffic', '--json'))['state'] == 'unavailable'
+                (ws / name).unlink()
+            assert record.read_text() == saved
+            record.unlink()
+        finally:
+            os.close(folder)
         stopped()
         # Queue a partial observer and Stop before the child exits. Only the
         # disposable batch controller is paused, never its workload or our scope.
@@ -510,9 +549,12 @@ def exercise(bay, root, delegated):
                     try:
                         record.write_text(saved)
                         assert recovery()['batch_run_epoch'] is None
+                        assert 'bay open' not in busy_exec('No running command confirmed', 'bay status --id')
                     finally:
                         record.write_text(actual)
                     assert recovery()['batch_run_epoch'] == batch['run_epoch']
+                    message = busy_exec('Another batch was observed', 'No terminal to join', '--recovery')
+                    assert 'bay open' not in message and 'bay stop' not in message
                     with pane('-i', '--plain', '--id', ident) as (keys, view, _, _):
                         view(b'Read-only library', b'recovery')
                         keys(b'recovery\r')

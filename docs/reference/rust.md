@@ -2969,6 +2969,17 @@ controller answered for the recorded scope, not that a command succeeded
 or is still making progress. A null value means no batch was confirmed,
 **not** that the workspace is idle. The report omits command arguments.
 
+**Why did `bay exec` refuse to start?** `[workspace_busy]` means this
+invocation did not launch. If a primary terminal was observed, use
+`bay open --id UUID` to return to it. If no primary exists, inspect
+`bay terminals --id UUID` for other shells. Review `bay stop --id UUID -n`
+before ending a supervised run. For a competing batch, wait for its
+result and inspect `bay resources UUID --recovery` instead. Don't replay
+an earlier command whose outcome is unknown. A lock by itself doesn't
+identify a workload; wait and check `bay status --id UUID`.
+If the controller's connection queue is full, resource readings may be
+unavailable. That does not mean the command stopped or is safe to repeat.
+
 **Does this machine still have my conversation key?** Check
 `local_conversation_key` in that report. This local snapshot reads
 metadata and identity or first-save records, never key contents. It can change

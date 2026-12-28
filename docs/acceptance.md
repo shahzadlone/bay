@@ -6,6 +6,46 @@
 
 ## Development checks outside the frozen kit
 
+**D2 · BAY-06 / W4c · Busy commands (Partial).** Linux debug
+`fe2cf7bacaba…`. Run `scripts/bay-delegate --memory-max 2G -- python3
+-IBu scripts/rust-resources.py --bay target/debug/bay --require-memory`.
+A competing Exec never created its marker. A controlled or detached
+primary offered Open and Stop review, a headless run offered inspection,
+and a batch offered its own recovery report. Replacing the scope or
+filling either local observer queue prevented confirmation. Neither
+blocked admission nor stale data started a command or removed custody.
+Batch completion and emergency interruption stayed distinct.
+The 2 GiB ceiling covered the whole fixture, not individual workspaces.
+This tests queue admission, not a general latency bound.
+
+**W4c · Concurrent inspectors and batch identity (Partial).** Linux
+debug `84635ca1de8c…` and `e65cd47f9db0…`, same command. At 50×8 a
+scrolled frozen reading kept its stale label and age while an 80×21
+inspector followed the same run. Two live refreshes cost zero *recorded*
+ticks for supervisor and both viewers at 100 Hz, not proof of zero cost.
+The plain console and JSON matched the batch epoch; a substituted record
+gave no confirmation. Four adapter and three export controls passed.
+Not a desktop or VM measurement.
+
+**X1 · Local message disclosure (Partial).** Linux debug `adb503fcdbce…`.
+The `peer_queue` case in `scripts/rust-palette.py` used a 106×24 PTY.
+Esc and Y on Release kept the offer private; S staged it. The recipient
+could inspect escaped content without consuming it. `scripts/rust-operator.py`
+with `--bay target/debug/bay` refused signed Release in the console,
+including a signer installed during review, without printing a challenge
+or plan ID. Signed CLI release passed. All 82 ordinary `bay-peers` tests,
+the separate real PINC/Vera pair, five CLI controls and both crates'
+Clippy and Dylint passed. No cross-device release from the console.
+
+**R3 · Pre-migration inspection (Partial).** Linux debug `8f3ec8bcecd7…`.
+The `bay-cli` Draft tests filtered by `migration_check`,
+`settings_explanations_leave`, `mode_switch_preserves` and
+`held_exchanges_preserve` passed. Invalid local edits and saved grants
+appeared together without exposing candidate text. Recovery markers
+remained untouched. `scripts/rust-wip-publish.py --bay target/debug/bay`
+checked ready, paused, disabled and damaged schedules on both Git object
+formats. This does not verify the target or substitute for cutover.
+
 **D4 · BAY-11 · Stalled native OMP writer (Partial).** Linux debug
 `12c2f7b0df5e…`, OMP `91383cac9bee…`. In a delegated scope with pyte,
 run `python3 -IBu scripts/rust-stalled.py --bay target/debug/bay --omp /trusted/omp`.

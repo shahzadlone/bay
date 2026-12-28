@@ -21,7 +21,8 @@ fn metrics_path(dir: &File) -> PathBuf {
 }
 
 pub(crate) fn observe(ws: &Path) -> io::Result<UnixStream> {
-    UnixStream::connect(metrics_path(&File::open(ws)?))
+    let directory = File::open(ws)?;
+    super::observer(&metrics_path(&directory))
 }
 
 fn listen(socket: PathBuf) -> io::Result<UnixListener> {

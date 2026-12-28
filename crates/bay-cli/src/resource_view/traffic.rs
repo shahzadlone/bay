@@ -84,7 +84,7 @@ impl Reading {
         if cfg.barrier.private_kernel() {
             return Self::new(cfg, Traffic::Unsupported {});
         }
-        let Ok(mut stream) = runtime::connect(ws) else {
+        let Ok(mut stream) = runtime::observe(ws) else {
             return Self::new(
                 cfg,
                 if runtime::state(ws) == "stopped" {
@@ -95,7 +95,6 @@ impl Reading {
             );
         };
         let query = format!("traffic {} {} {}", cfg.owner, cfg.id, cfg.generation);
-        let _ = stream.set_read_timeout(Some(std::time::Duration::from_millis(500)));
         runtime::request(&mut stream, &query)
             .ok()
             .and_then(|raw| serde_json::from_str::<Self>(&raw).ok())
