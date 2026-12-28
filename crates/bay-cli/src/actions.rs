@@ -1639,7 +1639,7 @@ fn history_filter(args: &[String]) -> Result<bay_history::PointFilter<'_>> {
     })
 }
 
-fn history_page(ws: &Path, args: &[String], guard: runtime::Locks) -> Result<()> {
+fn history_page(ws: &Path, args: &[String]) -> Result<bay_history::Page> {
     let (count, rest) = args.split_first().ok_or_else(|| {
         Error::Refused("checkpoint list --limit N [--cursor TOKEN] [FILTER]".into())
     })?;
@@ -1652,7 +1652,53 @@ fn history_page(ws: &Path, args: &[String], guard: runtime::Locks) -> Result<()>
     let count = count
         .parse()
         .map_err(|_| Error::Refused("expected checkpoint page size 1..100".into()))?;
-    snapshot(&bay_history::page(ws, count, cursor, filter)?, guard)
+    Ok(bay_history::page(ws, count, cursor, filter)?)
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+enum HistoryListing {
+    Points(Vec<bay_history::Point>),
+    Page(bay_history::Page),
+}
+
+fn history_listing(ws: &Path, flags: &[String], running: bool) -> Result<HistoryListing> {
+    use HistoryListing::{Page, Points};
+    match flags {
+        [flag] if flag == "--latest" => Ok(Points(vec![bay_history::latest_point(ws)?])),
+        [flag, id] if flag == "--point" => Ok(Points(vec![bay_history::retained_point(ws, id)?])),
+        [flag, rest @ ..] if flag == "--limit" => Ok(Page(history_page(ws, rest)?)),
+        _ => {
+            let filter = history_filter(flags)?;
+            let mut points = if running {
+                bay_history::running_points(ws)?
+            } else {
+                bay_history::list(ws)?
+            };
+            if !flags.is_empty() {
+                points.retain(|point| filter.includes(point));
+            }
+            Ok(Points(points))
+        }
+    }
+}
+
+/// Never hold a history read lock across a supervisor call or stdout.
+/// A Stop or replacement during the read discards the entire snapshot.
+pub(crate) fn running_list(ws: &Path, cfg: &Config, flags: &[String]) -> Result<()> {
+    let epoch = || {
+        runtime::require_custody(ws)?;
+        match runtime::terminals(ws, cfg).occupancy {
+            bay_execution::terminals::Occupancy::Observed { run_epoch, .. } => Ok(run_epoch),
+            _ => Err(Error::Refused(
+                "History unavailable; check Bay status".into(),
+            )),
+        }
+    };
+    let run = epoch()?;
+    let listing = history_listing(ws, flags, true)?;
+    require!(epoch()? == run, "Bay restarted; reload History");
+    output(&listing)
 }
 
 // Finish reading under custody. A slow reader must not keep a stopped
@@ -1683,16 +1729,7 @@ fn checkpoint(
         [cmd,..] if cmd=="create"=>return capture_command(ws,cfg,args,guard),
         [cmd,history,id] if cmd=="lookup"=>return snapshot(&bay_history::lookup(ws,history,id)?,guard),
         [cmd,..] if cmd=="lookup"=>return Err(Error::Refused("checkpoint lookup HISTORY_UUID POINT".into())),
-        [cmd] if cmd=="list"=>return snapshot(&bay_history::list(ws)?,guard),
-        [cmd,flag] if cmd=="list" && flag=="--latest"=>return snapshot(&[bay_history::latest_point(ws)?],guard),
-        [cmd,flag,id] if cmd=="list" && flag=="--point"=>return snapshot(&[bay_history::retained_point(ws,id)?],guard),
-        [cmd,flag,rest @ ..] if cmd=="list" && flag=="--limit"=>return history_page(ws,rest,guard),
-        [cmd,flags @ ..] if cmd=="list"=>{
-            let filter = history_filter(flags)?;
-            let mut points = bay_history::list(ws)?;
-            points.retain(|point| filter.includes(point));
-            return snapshot(&points,guard)
-        }
+        [cmd,flags @ ..] if cmd=="list"=>return snapshot(&history_listing(ws,flags,false)?,guard),
         [cmd] if cmd=="receipts"=>return snapshot(&bay_history::receipts(ws)?,guard),
         [cmd,flag,id] if cmd=="receipts" && flag=="--exchange"=>{
             let receipt = bay_peers::import_receipt(ws,id)?;

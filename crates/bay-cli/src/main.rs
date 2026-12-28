@@ -1015,6 +1015,13 @@ fn selected_action(
         }
         "checkpoint"
             if !vm
+                && matches!(rest,[cmd,..] if cmd=="list")
+                && matches!(runtime::state(&ws).as_str(), "running" | "detached") =>
+        {
+            actions::running_list(&ws, &cfg, &rest[1..])
+        }
+        "checkpoint"
+            if !vm
                 && matches!(rest,[cmd,_,..] if cmd=="pin" || cmd=="unpin")
                 && matches!(runtime::state(&ws).as_str(), "running" | "detached") =>
         {

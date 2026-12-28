@@ -6,6 +6,17 @@
 
 ## Development checks outside the frozen kit
 
+**W5 · Active History listing (Partial).** Linux debug `debaa0f1ad25…`:
+11 Draft and parallel-reader regressions, three restore tests, two inspector
+model tests and `scripts/rust-grace.py`. Detached History matched the CLI
+after pinning. An old sparse cursor, pending transfer, active writer and
+restore stage refused reads. A budget refusal left the last committed
+list readable without cleaning the failed capture. A separate six-pin
+listing blocked on a 4 KiB output pipe across Stop and restart, then
+returned the original snapshot exactly. In isolated Xvfb, Ctrl+K →
+`history retained` showed the active/stopped distinction in Iced and
+WebKit. Not guest or cross-host evidence.
+
 **W5 · Pin before Stop (Partial).** Linux debug `39744743cdce9124baf715204e0508360d8e677668784aae95caf6f0f152f775`,
 `scripts/rust-grace.py` in a disposable delegated scope: a detached shell
 kept its run epoch and both older points despite a reduced rolling count.

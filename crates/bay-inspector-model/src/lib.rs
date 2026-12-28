@@ -35,7 +35,7 @@ pub const COMMANDS: &[Example] = &[
     (
         "Checkpoint history",
         "bay checkpoint list --id {id}",
-        "List retained points. Requires a stopped workspace and may complete pending recovery.",
+        "List retained points. Read-only during a host-supervised run. When stopped, may complete pending recovery.",
     ),
     (
         "Configuration",

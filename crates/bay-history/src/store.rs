@@ -336,8 +336,7 @@ pub fn page(
         (1..=100).contains(&limit),
         "checkpoint page size must be 1..100",
     )?;
-    let store = Store::open(ws, FlockOperation::NonBlockingLockShared)?;
-    check(!store.cleanup_pending()?, "history cleanup pending")?;
+    let store = crate::cold_history(ws)?;
     let state = &store.state;
     let retained = store.retained_count();
     let revision = if cursor.is_some() || retained > limit {
@@ -1484,7 +1483,7 @@ impl Store {
     }
 
     pub(crate) fn latest_point(ws: &Path) -> Result<Point> {
-        let store = Self::try_settled(ws)?;
+        let store = crate::cold_history(ws)?;
         let (index, digest) = store
             .retained()
             .next_back()

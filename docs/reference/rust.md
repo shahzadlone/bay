@@ -1358,7 +1358,7 @@ starts a restore. Refresh with **R** to include new saves.
 
 Repeat a key to show all. Filters replace each other. Protection can move after a matching Apply; Beginning never redirects to the new point. If Beginning expired, the CLI returns an empty list and the full-screen view explains why it returned to all points. **P** filters; lowercase **p** reviews changing a pin.
 
-**What was saved most recently?** Next open reports conversation coverage from the newest retained index entry, not the protected checkpoint or the journal that will resume. Older indexes can say unknown. On a stopped Bay, `bay checkpoint list --latest` reads only that entry's manifest and returns one list row with its event, label and coverage. A newer files-only save does not inherit an older conversation. A missing newest manifest or pending cleanup is an error, not a reason to substitute an older save. This shortcut does not check other manifests or file data; use `bay checkpoint verify --all` before relying on the history.
+**What was saved most recently?** Next open reports conversation coverage from the newest retained index entry, not the protected checkpoint or the journal that will resume. Older indexes can say unknown. `bay checkpoint list --latest` reads only that entry's manifest and returns one list row with its event, label and coverage. A newer files-only save does not inherit an older conversation. A missing newest manifest or pending cleanup is an error, not a reason to substitute an older save. This shortcut does not check other manifests or file data; use `bay checkpoint verify --all` before relying on the history.
 
 **Missing checkpoint output?** If stdout fails after a confirmed save,
 Stop or Reset, read stderr for the committed result. Open
@@ -1397,6 +1397,15 @@ the new receipt and exact Undo preview. If both streams were lost, check
 `bay checkpoint receipts --id UUID` and verify the target before doing
 anything else. Do not replay the confirmation. Reopen a replaced Live
 folder first. No change means no new receipt.
+
+**Check without stopping.** From the host, `bay checkpoint list --pinned`
+shows which saves will survive rolling expiry. `--latest`, `--point`,
+pages and filters work on a running or detached host-supervised terminal
+as well as when stopped. These are saved manifests, not unsaved edits.
+If the supervisor changes during a read, refresh and try again. After
+a storage-budget refusal leaves an unfinished capture, use plain `list`
+or a filter to inspect the committed history. Pages, exact reads and
+pinning require settled history. A running list never finishes a failed Stop.
 
 **Long histories.** `bay checkpoint list --limit 10` returns
 `{retained, points, next}` newest first. Add one filter after the limit,
@@ -3973,7 +3982,7 @@ and workspace mode before using a host command.
 
 In the Linux WebKit view, **Enter** moves from search to the selected row. Orca can announce selection changes and empty results; the native notification path needs ATK 2.50 or later. Identical labels include the UUID. The inspector follows GTK 3 `HighContrast` and `HighContrastInverse` changes while open. The filled row stays selected while the double outline follows keyboard focus. These accessibility checks do not extend to the Iced prototype.
 
-In either inspector, **Commands** or **Ctrl+K** opens a searchable host reference for the selected UUID. Try `history retained` or `memory`. **Page Up/Down** scrolls the reference without moving focus out of the filter or scrolling the workspace behind it. **Esc** returns to the library. A watch update that renames or removes the target closes the reference; a reorder keeps the same UUID. These are examples, not buttons to run a command. Check the registry and UUID before using them in a trusted host terminal. `plan` and `config explain` can disclose host paths or arguments. `checkpoint list` and `config explain` require a stopped workspace and may finish pending recovery.
+In either inspector, **Commands** or **Ctrl+K** opens a searchable host reference for the selected UUID. Try `history retained` or `memory`. **Page Up/Down** scrolls the reference without moving focus out of the filter or scrolling the workspace behind it. **Esc** returns to the library. A watch update that renames or removes the target closes the reference; a reorder keeps the same UUID. These are examples, not buttons to run a command. Check the registry and UUID before using them in a trusted host terminal. `plan` and `config explain` can disclose host paths or arguments. `checkpoint list` is read-only during a host-supervised run. `config explain` requires a stopped workspace. When stopped, either command may finish pending recovery.
 
 - Each row shows the workspace identity, Live or Draft, barrier, phase, settings warnings, available memory and process observations, and up to five recent checkpoint events. **VM custody** is not a guest health check. **Unavailable** is not zero. A checkpoint count is not proof of recoverability. Use `bay status` and `bay terminals` on the host to investigate warnings.
 - This is a sequence of observations, not an atomic freeze. Contradictory workspace state can leave one UUID without details. The inspector releases the registry lock during probes and output. If enrollment, retirement or a storage change invalidates the inventory, capture again. Missing workspace storage is not an empty library. No selection authorizes an operation or attaches a terminal.

@@ -142,19 +142,48 @@ def exercise(bay, base):
         preview = json.loads(cp(*pin, '-n'))
         assert preview['running'] and preview['point'] == point and preview['expire'] == []
         approve = [*pin, '--confirm', preview['plan_id']]
+        saved = json.loads(cp('list'))
+        assert [r['id'] for r in saved] == [point, *reversed(older), 'origin']
+        assert json.loads(cp('list', '--latest')) == saved[:1]
+        assert json.loads(cp('list', '--point', older[1])) == saved[1:2]
+        assert json.loads(cp('list', '--sessions')) == []
+        assert json.loads(cp('list', '--cause', 'manual')) == saved[:-1]
+        assert json.loads(cp('list', '--protected')) == saved[-1:]
+        page = json.loads(cp('list', '--limit', '1', '--pinned'))
+        assert page['retained'] == 4 and page['next'] and not page['points']
+        more = ['list', '--limit', '1', '--pinned', '--cursor', page['next']]
+        assert json.loads(cp(*more))['points'] == []
+        cp('list', '--pinned', '--automatic', refused=True)
+        hold = ws / 'transfer.hold'
+        hold.write_text('test')
+        try:
+            cp('list', '--latest', refused=True)
+        finally:
+            hold.unlink()
         lock = os.open(ws / 'history', os.O_RDONLY | os.O_DIRECTORY)
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             cp(*pin, '-n', refused=True)
+            cp('list', refused=True)
+            cp('list', '--limit', '1', refused=True)
             fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
             cp(*approve, refused=True)
             assert terminals(ws)['primary']
         finally:
             os.close(lock)
+        stage = ws / 'history/restore-stage'
+        stage.mkdir()
+        try:
+            for query in [[], ['--latest'], ['--point', point], ['--limit', '1']]:
+                cp('list', *query, refused=True)
+        finally:
+            stage.rmdir()
         assert json.loads(cp(*pin, '-n')) == preview
         cp(*approve)
-        for saved in older:
-            assert json.loads(cp('pin', saved, '-n'))['expire'] == []
+        cp(*more, refused=True)
+        saved[0]['pinned'] = True
+        assert json.loads(cp('list')) == saved
+        assert json.loads(cp('list', '--pinned')) == saved[:1]
         cp(*approve, refused=True)
         cp('unpin', point, '-n', refused=True)
         assert terminals(ws)['shutdown']['epoch'] == epoch
@@ -218,6 +247,10 @@ def exercise(bay, base):
         run('stop', ws.name, refused=True)
         assert terminals(ws)['primary']
         capture = ws / 'history/capture'
+        assert capture.read_bytes() == b'1'
+        assert [p['id'] for p in json.loads(cp('list'))] == ['origin']
+        cp('list', '--limit', '1', refused=True)
+        cp('pin', 'origin', '-n', refused=True)
         assert capture.read_bytes() == b'1'
         index = ws / 'history/index'
         original = index.read_bytes()
