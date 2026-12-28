@@ -3822,6 +3822,29 @@ only. Its results do not apply to a successor. Do not spend an independent
 host window until a fresh extraction passes the local safety and recovery
 checks. Do not retry model controls on the original host.
 
+#### Local successor · `73996b78` · independent run blocked
+
+Linux `7.3.8-1-cachyos` x86-64, Rust 1.85.1, source
+`de3b194b501063aa8c75d4b4be5a40f8f6005096`. Clean source archive,
+empty host and guest targets, pre-fetched locked inputs.
+`CARGO_NET_OFFLINE=true CARGO_BUILD_JOBS=5 make rust-package` passed
+including workspace PTYs. Ran the [kit verifier](reference/rust.md#build-a-private-preview-kit)
+first without output and then into a new private directory. All three
+digests matched. These are **locally derived pins**, not an independent
+rebuild, trusted signature, input approval or permission to launch.
+
+| Local input | SHA-256 |
+|---|---|
+| Kit archive | `334b11de7c0e9280dc62684c0789abd6783207ecb7bc016d095744c31e283d4c` |
+| Extracted host | `73996b78cd16693c14ff579d55279c9e9b94b5394e4a967552db9d5bc62aeda1` |
+| Shell image | `1bddbd133a93011190987d4cd3e8d79a5eb6de5699e03e968a660e8e66a9c56e` |
+| OMP fixture | `91383cac9bee60ff5c4c8434a4121766828c4b1e2639c5ef4e0a85637c6a725a` |
+| Runner source set, in `SOURCES` order | `7ce5ac7e7724083bb6a8ca613e0b52f385fc6d2aca34999a9da0bb8c52ab02a0` |
+| Attempt coordinator | `e2b4781444ce0718427a55caa937222cd5dceec834e83aeffb282f006545a945` |
+| Evidence checker | `5ebf298f75f13e3dccd2e12355acb48f51b9f68e44ebad1c74f2cb5c40e3f2dd` |
+
+No prior receipt transfers to this build. Do not reuse an older manifest.
+
 #### Why the pilot needs a successor
 
 **Package gate failed · `9b2c3342e61f1fb0ec247ecd5e2177c1279f9054`.**
