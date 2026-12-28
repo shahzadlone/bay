@@ -4111,6 +4111,12 @@ bay sealed list --id api
 
 Preview checks metadata without reading the input. The path and public recipient appear in the operator's command line, not the receipt. Use one operator-owned regular file (0400 or 0600, at most 1 MiB), no links, outside Bay storage, registered sources, bindings, tracked profile inputs and runtime trees. Linux must grant a read lease and Bay must be able to rule out alternate mounts. Concurrent writers, changed approvals and helper mismatches abort capture.
 
+If a terminal or pipeline stalls, `bay sealed audit` can show the result
+even before the original command finishes printing. A delayed reply
+describes that operation, not necessarily the current state. Check
+`bay sealed list` before acting again. Losing output does not roll back
+an export or refund a validation attempt.
+
 Every capture creates a separate revision in `$BAY_HOME/sealed/UUID`. No reader or guest grant is created. Neither a checkpoint nor a workspace or group backup includes these records. `bay manifest`, migration previews and group backup reviews show how many revisions are `local_only`, `withdrawn` or `eligible_for_separate_export`. The last category still needs separate approval. Withdrawal changes `policy_sha256` and invalidates the review even though the encrypted bytes and `inventory_sha256` stay the same. Group inventory uses opaque dependency IDs. Trash and purge retain the separate records; export what you need **before** retiring the workspace. Keep recovery identities separately.
 
 **Remember which inputs went with a checkpoint.** Stop the Bay and select

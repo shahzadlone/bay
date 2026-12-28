@@ -1,10 +1,10 @@
 //! A separate host decision, never a workspace backup side effect.
 use super::{
-    Revision,
+    Reply, Revision,
     audit::{self, Intent, Operation},
     receipts, source,
 };
-use crate::{Error, Result, actions, config, store};
+use crate::{Error, Result, config, store};
 use clap::Parser;
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -62,7 +62,11 @@ fn portable(root: &Path, cfg: &config::Config, id: Uuid) -> Result<Revision> {
 
 // The registry and workspace are locked by the caller. Move the sole
 // exportable directory, not a sidecar whose loss would re-enable export.
-pub(super) fn withdraw(root: &Path, cfg: &config::Config, args: &[String]) -> Result<()> {
+pub(super) fn withdraw(
+    root: &Path,
+    cfg: &config::Config,
+    args: &[String],
+) -> Result<Reply<Revision>> {
     let opts = Withdraw::try_parse_from(args)
         .map_err(|_| Error::Refused("sealed withdraw REVISION {-n | --confirm PLAN}".into()))?;
     let mut revision = portable(root, cfg, opts.revision)?;
@@ -75,7 +79,7 @@ pub(super) fn withdraw(root: &Path, cfg: &config::Config, args: &[String]) -> Re
             revision.export_withdrawn_unix.is_none(),
             "export already withdrawn"
         );
-        return actions::output(&json!({"plan_id":plan,"review":review}));
+        return Ok(Reply::Preview(json!({"plan_id":plan,"review":review})));
     };
     if approval != plan {
         Intent::denied(root, cfg, opts.revision, Operation::Withdraw)?;
@@ -103,10 +107,10 @@ pub(super) fn withdraw(root: &Path, cfg: &config::Config, args: &[String]) -> Re
     } else {
         sync_withdrawal(&parent)?;
     }
-    actions::committed(
-        &revision,
+    Ok(Reply::Committed(
+        revision,
         "Sealed export withdrawal committed but output failed. Check bay sealed list.",
-    )
+    ))
 }
 
 fn sync_withdrawal(parent: &File) -> Result<()> {
@@ -146,7 +150,12 @@ pub(super) fn destination(root: &Path, registry: &File, out: &Path) -> Result<Fi
     Ok(dir)
 }
 
-pub(super) fn run(root: &Path, ws: &Path, cfg: &config::Config, args: &[String]) -> Result<()> {
+pub(super) fn run(
+    root: &Path,
+    ws: &Path,
+    cfg: &config::Config,
+    args: &[String],
+) -> Result<Reply<serde_json::Value>> {
     let opts = Export::try_parse_from(args).map_err(|_| {
         Error::Refused("sealed export REVISION --out NEW_FILE {-n | --confirm PLAN}".into())
     })?;
@@ -166,7 +175,7 @@ pub(super) fn run(root: &Path, ws: &Path, cfg: &config::Config, args: &[String])
     let cursor = audit::cursor(root, cfg.id, opts.revision)?;
     let plan = config::digest(&(cfg, &review, info.dev(), info.ino(), cursor))?;
     let Some(approval) = opts.confirm else {
-        return actions::output(&json!({"plan_id":plan,"review":review}));
+        return Ok(Reply::Preview(json!({"plan_id":plan,"review":review})));
     };
     if plan != approval {
         Intent::denied(root, cfg, opts.revision, Operation::Export)?;
@@ -199,8 +208,8 @@ pub(super) fn run(root: &Path, ws: &Path, cfg: &config::Config, args: &[String])
         .map_err(|e| e.error)?;
     dir.sync_all().map_err(|_| Error::Refused("Sealed export published; durability uncertain. Check the destination and bay sealed audit before retrying.".into()))?;
     intent.complete()?;
-    actions::committed(
-        &review,
+    Ok(Reply::Committed(
+        review,
         "Sealed export published but output failed. Check the destination and bay sealed audit before retrying.",
-    )
+    ))
 }

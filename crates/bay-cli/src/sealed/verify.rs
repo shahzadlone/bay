@@ -1,10 +1,10 @@
 //! Prove recoverability, not a grant to read or publish the payload.
 use super::{
-    LIMIT, age,
+    LIMIT, Reply, age,
     audit::{self, Intent, Operation},
     receipts, source,
 };
-use crate::{Error, Result, actions, config};
+use crate::{Error, Result, config};
 use clap::Parser;
 use rustix::fs::{MemfdFlags, memfd_create};
 use serde_json::json;
@@ -250,7 +250,7 @@ fn prove(
     Ok(verified)
 }
 
-pub(super) fn run(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
+pub(super) fn run(root: &Path, ws: &Path, args: &[String]) -> Result<Reply<serde_json::Value>> {
     let opts=Verify::try_parse_from(args).map_err(|_|Error::Refused("sealed verify|validate REVISION --identity ABS --age ABS --age-sha256 HEX [--record ABS] {-n | --confirm PLAN}".into()))?;
     // Protect both preview input and key material in this one-shot command.
     // SAFETY: PR_SET_DUMPABLE takes an integer flag, no pointers.
@@ -339,7 +339,7 @@ pub(super) fn run(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
         cursor,
     ))?;
     let Some(approval) = &opts.confirm else {
-        return actions::output(&json!({"plan_id":plan,"review":review}));
+        return Ok(Reply::Preview(json!({"plan_id":plan,"review":review})));
     };
     if approval != &plan {
         Intent::denied(root, cfg, opts.revision, operation)?;
@@ -353,10 +353,10 @@ pub(super) fn run(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
         json!({"revision":opts.revision,"verified":true})
     };
     intent.complete()?;
-    actions::committed(
-        &result,
+    Ok(Reply::Committed(
+        result,
         "Sealed operation completed but output failed. The attempt was consumed. Check bay sealed audit before a new review.",
-    )
+    ))
 }
 
 #[cfg(test)]

@@ -374,7 +374,26 @@ fn publish(base: &Path, owner: &str, row: &Receipt, mut encrypted: File) -> Resu
         .map_err(|_| Error::Refused("Sealed capture published; durability uncertain. Check bay sealed audit --inventory before retrying.".into()))
 }
 
-fn capture(root: &Path, ws: &Path, cfg: &config::Config, opts: Capture) -> Result<()> {
+// Return only public response data. In particular no identity handle, decrypted
+// record, or workspace/registry lock may survive a slow consumer on stdout.
+enum Reply<T> {
+    Preview(serde_json::Value),
+    Committed(T, &'static str),
+}
+
+impl<T> Reply<T>
+where
+    T: Serialize,
+{
+    fn send(self) -> Result<()> {
+        match self {
+            Self::Preview(value) => actions::output(&value),
+            Self::Committed(value, guidance) => actions::committed(&value, guidance),
+        }
+    }
+}
+
+fn capture(root: &Path, ws: &Path, cfg: &config::Config, opts: Capture) -> Result<Reply<Receipt>> {
     require!(bay_core::valid_id(&opts.slot), "invalid sealed slot name");
     age::recipient(&opts.recipient)?;
     let signer = crate::operator::disclosure(ws, cfg, "sealed-capture", opts.confirm.as_deref())?;
@@ -405,7 +424,7 @@ fn capture(root: &Path, ws: &Path, cfg: &config::Config, opts: Capture) -> Resul
         &previous,
     ))?;
     let Some(approval) = &opts.confirm else {
-        return actions::output(&json!({"plan_id":plan,"review":review}));
+        return Ok(Reply::Preview(json!({"plan_id":plan,"review":review})));
     };
     let revision = Uuid::new_v4();
     if approval != &plan {
@@ -436,15 +455,15 @@ fn capture(root: &Path, ws: &Path, cfg: &config::Config, opts: Capture) -> Resul
     };
     publish(&base, &cfg.owner, &row, encrypted)?;
     intent.complete()?;
-    actions::committed(
-        &row,
+    Ok(Reply::Committed(
+        row,
         "Sealed capture committed but output failed. Check bay sealed list and bay sealed audit --inventory before retrying.",
-    )
+    ))
 }
 
 pub(crate) fn run(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
     if matches!(args.get(1).map(String::as_str), Some("verify" | "validate")) {
-        return verify::run(root, ws, &args[1..]);
+        return verify::run(root, ws, &args[1..])?.send();
     }
     if matches!(
         args.get(1).map(String::as_str),
@@ -452,20 +471,28 @@ pub(crate) fn run(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
     ) {
         return inspect(root, ws, &args[1..]);
     }
-    let _workspace = store::lock(ws)?;
+    let workspace = store::lock(ws)?;
     let cfg = config::load(root, ws)?;
     match args.get(1).map(String::as_str) {
-        Some("export") => export::run(root, ws, &cfg, &args[1..]),
+        Some("export") => {
+            let response = export::run(root, ws, &cfg, &args[1..])?;
+            drop(workspace);
+            response.send()
+        }
         Some("capture") => {
             // Never reflect unrecognized arguments, private paths or key material.
             let opts = Capture::try_parse_from(&args[1..]).map_err(|_| {
                 Error::Refused("sealed capture SLOT --from ABS --recipient AGE_PUBLIC_RECIPIENT --age ABS --age-sha256 HEX [--portable] {-n | --confirm PLAN}".into())
             })?;
-            capture(root, ws, &cfg, opts)
+            let response = capture(root, ws, &cfg, opts)?;
+            drop(workspace);
+            response.send()
         }
         Some("withdraw") => {
-            let _registry = store::lock(root)?;
-            export::withdraw(root, &cfg, &args[1..])
+            let registry = store::lock(root)?;
+            let response = export::withdraw(root, &cfg, &args[1..])?;
+            drop((registry, workspace));
+            response.send()
         }
         _ => Err(Error::Refused(
             "expected sealed capture, list, status --point ID, audit, verify, validate, export or withdraw".into(),

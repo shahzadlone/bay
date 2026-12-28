@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**W3 · Sealed reply backpressure (Partial).** Linux debug `5afe69c4510c…`:
+12 native lifecycle tests and eight unit tests passed. A synthetic
+`age` fixture blocked stdout after the first JSON line on five previews
+and four receipts (capture, verify, export, withdraw). Exclusive locks
+on registry, workspace, history, input directory and files were available
+before draining each pipe. Validation returned true separately; its
+one-line result wasn't stalled. All five approved actions were audited.
+
 **W2 · Registry-local tool reuse (Partial).** Linux debug
 `32f68cdf60fa…`: Draft and group tool tests plus `rust-operator.py`.
 Added, replaced and installed a complete recipe from existing shared
