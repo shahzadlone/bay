@@ -26,6 +26,35 @@ const CHOICES: [(&str, &str); 4] = [
         "Return to the calling terminal. No request is sent, no shell opens and the current session keeps running.",
     ),
 ];
+pub(crate) enum Choice {
+    Primary(&'static str),
+    Rejoin(uuid::Uuid, String),
+}
+
+fn detached(status: &Value) -> Option<(&str, Vec<uuid::Uuid>)> {
+    let review = status["shell_review"]
+        .as_str()
+        .filter(|s| bay_core::valid_digest(s))?;
+    let shells = status["shells"]
+        .as_array()
+        .filter(|s| s.len() <= crate::runtime::MAX_SHELLS)?;
+    let mut ids = Vec::new();
+    for (i, shell) in shells.iter().enumerate() {
+        let key = shell["id"].as_str()?;
+        let id = uuid::Uuid::parse_str(key).ok()?;
+        if id.is_nil()
+            || key != id.to_string()
+            || shells[..i].iter().any(|other| other["id"] == key)
+        {
+            return None;
+        }
+        if !shell["attached"].as_bool()? {
+            ids.push(id);
+        }
+    }
+    (!ids.is_empty()).then_some((review, ids))
+}
+
 struct Screen;
 impl Drop for Screen {
     fn drop(&mut self) {
@@ -57,13 +86,17 @@ fn disabled(status: &Value) -> [Option<&'static str>; 4] {
     ]
 }
 
-pub(crate) fn choose(
-    cfg: &Config,
-    terminal_id: &str,
-    status: &Value,
-) -> Result<Option<&'static str>> {
+pub(crate) fn choose(cfg: &Config, terminal_id: &str, status: &Value) -> Result<Option<Choice>> {
     let name = &cfg.name;
-    let blocked = disabled(status);
+    let (review, shells) = detached(status).unwrap_or_default();
+    let mut shell = 0;
+    let mut blocked = disabled(status).to_vec();
+    let mut choices = CHOICES.to_vec();
+    if !shells.is_empty() {
+        choices.insert(2, ("Rejoin detached shell", "Return to this existing terminal, not a new prompt. A program may still be running. Ctrl-] detaches. The primary writer stays connected."));
+        blocked.insert(2, None);
+    }
+    let cancel = choices.len() - 1;
     let target = crate::runtime::primary_label(cfg, status)?;
     let effect = match cfg.workspace.original() {
         Some(path) => {
@@ -89,25 +122,32 @@ pub(crate) fn choose(
         event::EnableMouseCapture
     )?;
     let mut visible = true;
-    let mut focus = 3;
+    let mut focus = cancel;
     let mut hover = None;
     let mut previous = terminal::size()?;
     loop {
         let (width, height) = terminal::size()?;
         if previous != (width, height) {
             scroll = 0;
-            focus = 3;
+            focus = cancel;
+            shell = 0;
             hover = None;
             previous = (width, height);
         }
         let choice = hover.unwrap_or(focus);
         let fits_header = target.len() + 2 <= usize::from(width);
         let mut help = if fits_header {
-            CHOICES[choice].1.to_owned()
+            choices[choice].1.to_owned()
         } else {
-            format!("{target}. {}", CHOICES[choice].1)
+            format!("{target}. {}", choices[choice].1)
         };
-        if matches!(choice, 1 | 2) {
+        if choice == 2 && !shells.is_empty() {
+            help = format!("Shell {}. {help}", shells[shell]);
+            if shells.len() > 1 {
+                help.push_str(" Use Left/Right to choose another shell.");
+            }
+        }
+        if choice != 0 && choice != cancel {
             help.push(' ');
             help.push_str(&effect);
         }
@@ -116,9 +156,10 @@ pub(crate) fn choose(
             help.push_str(reason);
         }
         let available = usize::from(width.saturating_sub(2)).max(1);
-        let page = usize::from(height.saturating_sub(11)).max(1);
+        let reserved = 7 + choices.len() as u16;
+        let page = usize::from(height.saturating_sub(reserved)).max(1);
         let pages = help.len().div_ceil(available * page);
-        let fits = width >= 40 && height >= 12;
+        let fits = width >= 40 && height > reserved;
         scroll = scroll.min(pages - 1);
         let reviewed = scroll + 1 == pages;
         execute!(out, cursor::MoveTo(0, 0), Clear(ClearType::All))?;
@@ -131,16 +172,18 @@ pub(crate) fn choose(
                 &terminal_id[..8],
                 if fits_header { &target } else { "" }
             )?;
-            for (i, (title, _)) in CHOICES.iter().enumerate() {
+            for (i, (title, _)) in choices.iter().enumerate() {
                 writeln!(
                     out,
                     " {}{} {title}{}\r",
                     if i == focus { ">" } else { " " },
                     if hover == Some(i) { "*" } else { " " },
-                    if blocked[i].is_some() {
-                        " (unavailable)"
+                    if i == 2 && !shells.is_empty() {
+                        format!(" {}/{}", shell + 1, shells.len())
+                    } else if blocked[i].is_some() {
+                        " (unavailable)".into()
                     } else {
-                        ""
+                        String::new()
                     }
                 )?;
             }
@@ -173,7 +216,8 @@ pub(crate) fn choose(
                 }
                 scroll = 0;
                 hover = None;
-                focus = 3;
+                focus = cancel;
+                shell = 0;
             }
             Event::FocusGained => visible = true,
             Event::Key(k) if visible && k.kind == KeyEventKind::Press => {
@@ -196,8 +240,22 @@ pub(crate) fn choose(
                     KeyCode::Char('c') if k.modifiers.contains(event::KeyModifiers::CONTROL) => {
                         return Ok(None);
                     }
-                    KeyCode::Up | KeyCode::BackTab | KeyCode::Char('k') => focus = (focus + 3) % 4,
-                    KeyCode::Down | KeyCode::Tab | KeyCode::Char('j') => focus = (focus + 1) % 4,
+                    KeyCode::Up | KeyCode::BackTab | KeyCode::Char('k') => {
+                        focus = (focus + cancel) % choices.len()
+                    }
+                    KeyCode::Down | KeyCode::Tab | KeyCode::Char('j') => {
+                        focus = (focus + 1) % choices.len()
+                    }
+                    KeyCode::Left | KeyCode::Right
+                        if focus == 2 && !shells.is_empty() && !mismatch =>
+                    {
+                        let step = if k.code == KeyCode::Right {
+                            1
+                        } else {
+                            shells.len() - 1
+                        };
+                        shell = (shell + step) % shells.len();
+                    }
                     KeyCode::Enter
                         if fits
                             && reviewed
@@ -206,13 +264,25 @@ pub(crate) fn choose(
                             && k.modifiers.is_empty()
                             && terminal::size()? == (width, height) =>
                     {
-                        return Ok([Some("watch"), Some("request"), Some("separate"), None][focus]);
+                        return Ok(match focus {
+                            0 => Some(Choice::Primary("watch")),
+                            1 => Some(Choice::Primary("request")),
+                            2 if !shells.is_empty() => {
+                                Some(Choice::Rejoin(shells[shell], review.to_owned()))
+                            }
+                            i if i == cancel => None,
+                            _ => Some(Choice::Primary("separate")),
+                        });
                     }
                     _ => (),
                 }
             }
             Event::Mouse(m) if visible && fits => {
-                let row = m.row.checked_sub(3).map(usize::from).filter(|i| *i < 4);
+                let row = m
+                    .row
+                    .checked_sub(3)
+                    .map(usize::from)
+                    .filter(|i| *i <= cancel);
                 match m.kind {
                     MouseEventKind::Moved if hover != row => {
                         hover = row;

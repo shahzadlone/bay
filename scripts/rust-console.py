@@ -804,6 +804,38 @@ def live_stop(bay, base, env, ident, run):
                 assert plain.process.wait(timeout=3) == 0
             finally:
                 plain.abort()
+            assert response(connect(b'leaving ' + shell_id)) == b'detach\n'
+            shell.close()
+
+            def choose_shell():
+                ui = Console(bay, base, env, ident, command='open', size=(120, 24))
+                stack.callback(ui.abort)
+                ui.step(None, b'Rejoin detached shell', b'>  Cancel')
+                ui.step(b'kk', b'>  Rejoin detached shell', shell_id, b'Enter select')
+                return ui
+
+            outdated = choose_shell()
+            shell, _ = attach(b'attach ' + shell_id)
+            assert response(connect(b'leaving ' + shell_id)) == b'detach\n'
+            shell.close()
+            outdated.step(b'\r', b'Terminal changed; review detached shells again')
+            assert outdated.process.wait(timeout=5) != 0 and not census()['shells'][0]['attached']
+
+            second, extra = attach(b'separate ' + lease)
+            assert response(connect(b'leaving ' + extra)) == b'detach\n'
+            second.close()
+            choice = choose_shell()
+            choice.step(b'\x1b[D', b'2/2', extra, b'Left/Right')
+            choice.step(b'\x1b[C', b'1/2', shell_id)
+            choice.step(b'\x1b[C', b'2/2', extra)
+            choice.step(b'\r', b'Ctrl-]')
+            current = census()
+            assert current['writer'] and [s['attached'] for s in current['shells']] == [False, True]
+            choice.step(b'echo rejoined=$((7*11))\r', b'rejoined=77')
+            choice.send(b'exit\r')
+            assert choice.process.wait(timeout=5) == 0
+            shell, _ = attach(b'attach ' + shell_id)
+
             for key in (b'S', b'C'):
                 step(key + b'd', b'Workspaces', ident.encode())
                 assert census()['writer']

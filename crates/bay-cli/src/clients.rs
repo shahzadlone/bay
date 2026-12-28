@@ -139,6 +139,14 @@ pub(crate) fn occupied(ws: &Path, cfg: &Config, lease: &str) -> Result<()> {
         return Ok(());
     };
     let mut stream = connect(ws)?;
+    let action = match action {
+        crate::join::Choice::Primary(action) => action,
+        crate::join::Choice::Rejoin(id, review) => {
+            stream.set_read_timeout(None)?;
+            let reply = request(&mut stream, &format!("rejoin {id} {review}"))?;
+            return notify(&mut stream, false, ws, cfg, &reply);
+        }
+    };
     stream.set_read_timeout(Some(Duration::from_secs(35)))?;
     if action == "request" {
         eprintln!(

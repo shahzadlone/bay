@@ -838,8 +838,16 @@ Press **h** on a Rust workspace to browse its saved checkpoints. **j/k** or the 
 | --- | --- |
 | Watch | Output only. **Ctrl-]** leaves this viewer without detaching the writer. |
 | Request control | The writer presses Ctrl-] and reviews on the host. The request expires after 30 seconds. |
+| Rejoin detached shell | Return to an existing extra terminal without opening another shell or replacing the primary writer. Use Left/Right to choose its UUID. |
 | Open separate shell | A different prompt with the same writable files and routes. Use `bay terminals` then `bay attach SHELL_UUID` to return. |
 | Cancel | No change. |
+
+**Rejoin detached shell** appears when the primary is controlled and
+the supervisor reports a detached extra shell. Read the full UUID and
+workspace warning before pressing Enter. If someone joins or leaves
+during review, reopen the menu. Rejoin never starts a replacement.
+A detached shell can still be running a program; inspect the screen
+before typing. Older supervisors may require `bay attach` instead.
 
 In a folder bound to one Bay, `bay terminals` inspects that running Bay.
 An opening default does not resolve multiple bindings here. From

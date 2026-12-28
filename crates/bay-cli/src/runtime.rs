@@ -1636,21 +1636,19 @@ impl Run<'_> {
             "stop-census" => writeln!(s, "{}", serde_json::to_string(&self.census()?)?)?,
             query if query.starts_with("terminal-preview ") => self.preview(s, query)?,
             query if query == "terminals" || query.starts_with("occupied-status ") => {
+                let mut status = serde_json::json!({"primary":self.job.is_some(),"writer":self.writer.is_some(),"viewers":self.watchers.len(),"request_pending":self.pending.is_some(),"error":self.problems.message(),
+                    "primary_preset":self.job.as_ref().and(self.primary_name.as_deref()),
+                    "primary_shell":self.job.as_ref().map(|_|self.primary_shell),
+                    "shutdown":self.empty.report(&self.cfg.lifecycle, self.problems.any()),
+                    "shells":self.shells.iter().map(|sh|serde_json::json!({"id":sh.id,"attached":sh.stream.is_some()})).collect::<Vec<_>>()});
                 if let Some(lease) = query.strip_prefix("occupied-status ") {
                     require!(
                         self.writer.is_some() && lease == self.lease.to_string(),
                         "Writer changed; rejoin again"
                     );
+                    status["shell_review"] = self.shell_review()?.into();
                 }
-                writeln!(
-                    s,
-                    "{}",
-                    serde_json::json!({"primary":self.job.is_some(),"writer":self.writer.is_some(),"viewers":self.watchers.len(),"request_pending":self.pending.is_some(),"error":self.problems.message(),
-                    "primary_preset":self.job.as_ref().and(self.primary_name.as_deref()),
-                    "primary_shell":self.job.as_ref().map(|_|self.primary_shell),
-                    "shutdown":self.empty.report(&self.cfg.lifecycle, self.problems.any()),
-                    "shells":self.shells.iter().map(|sh|serde_json::json!({"id":sh.id,"attached":sh.stream.is_some()})).collect::<Vec<_>>()})
-                )?;
+                writeln!(s, "{status}")?;
             }
             "start" => {
                 self.opened = true;

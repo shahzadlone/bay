@@ -21,6 +21,14 @@ fn require_writer(current: Option<&UnixStream>, request: &UnixStream) -> Result<
 }
 
 impl Run<'_> {
+    pub(super) fn shell_review(&self) -> Result<String> {
+        crate::actions::review_id(
+            &self.cfg,
+            "shell-rejoin",
+            (self.scope.epoch, self.census()?.revision),
+        )
+    }
+
     pub(super) fn watch(&mut self, s: &mut UnixStream) -> Result<()> {
         require!(
             self.job.is_some() && self.watchers.len() < super::MAX_VIEWERS,
@@ -90,10 +98,19 @@ impl Run<'_> {
             self.writer(s)?;
             return Ok(false);
         }
-        if matches!(choice, "attach" | "separate" | "request" | "grant") {
+        if matches!(
+            choice,
+            "attach" | "rejoin" | "separate" | "request" | "grant"
+        ) {
             super::require_custody(self.ws)?;
         }
-        if choice == "attach" {
+        if choice == "rejoin" {
+            require!(
+                self.writer.is_some() && answer == self.shell_review()?,
+                "Terminal changed; review detached shells again"
+            );
+        }
+        if matches!(choice, "attach" | "rejoin") {
             let shell = self
                 .shells
                 .iter_mut()
