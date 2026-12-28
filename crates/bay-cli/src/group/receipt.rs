@@ -42,6 +42,7 @@ pub(super) fn inspect(
     plan: &str,
     digest: &str,
     comparison: Option<(&Path, &Path)>,
+    guard: std::fs::File,
 ) -> Result<()> {
     let receipt: Receipt = serde_json::from_str(&store::read(&root.join("group-fork.json"))?)?;
     require!(
@@ -112,6 +113,8 @@ pub(super) fn inspect(
         };
         let destinations: Vec<_> = receipt.members.iter().map(|m| m.id).collect();
         bay_transfer::compare_group_fork(root, key, archive, digest, &source, &destinations)?;
+        drop(_locks);
+        drop(guard);
         return actions::committed(
             &serde_json::json!({
                 "receipt": receipt, "comparison": "matched",
@@ -121,5 +124,7 @@ pub(super) fn inspect(
             "Group comparison output failed; repeat bay group receipt --compare.",
         );
     }
+    drop(_locks);
+    drop(guard);
     actions::committed(&receipt, "Receipt output failed; repeat bay group receipt.")
 }

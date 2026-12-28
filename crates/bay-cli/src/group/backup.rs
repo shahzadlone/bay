@@ -165,6 +165,7 @@ pub(super) fn compare(
     key: &Path,
     archive: &Path,
     pin: &str,
+    guard: fs::File,
 ) -> Result<()> {
     let locks = inventory::lock_members(root, &group.members)?;
     let base = root.join("workspaces");
@@ -195,6 +196,8 @@ pub(super) fn compare(
     for (id, lock) in group.members.iter().zip(&locks) {
         check_lock(&base.join(id.to_string()), lock)?;
     }
+    drop(locks);
+    drop(guard);
     actions::committed(
         &json!({
             "comparison":"matched","group":group.id,"revision":group.revision,
@@ -204,11 +207,12 @@ pub(super) fn compare(
     )
 }
 
-pub(super) fn run(root: &Path, group: &Group, options: Backup) -> Result<()> {
+pub(super) fn run(root: &Path, group: &Group, options: Backup, guard: fs::File) -> Result<()> {
     let locks = inventory::lock_members(root, &group.members)?;
     let (plan, review) = review_backup(root, group, &options, &locks)?;
     let Some(approval) = &options.confirm else {
-        return actions::output(&json!({"plan_id":plan,"review":review}));
+        drop(locks);
+        return super::report(&json!({"plan_id":plan,"review":review}), guard);
     };
     require!(
         approval == &plan,
@@ -223,6 +227,8 @@ pub(super) fn run(root: &Path, group: &Group, options: Backup) -> Result<()> {
         "group backup changed during capture; preview again"
     );
     let (verified, digest) = stage.publish()?;
+    drop(locks);
+    drop(guard);
     actions::committed(
         &json!({"plan_id":plan,"verified":verified,"backup_sha256":digest,"output":options.out,"writer_transfer":false}),
         "Group archive published but receipt output failed. Keep the key and use bay verify --receipt --key KEY ARCHIVE.",

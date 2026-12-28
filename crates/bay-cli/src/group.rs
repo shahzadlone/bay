@@ -13,7 +13,7 @@ use clap::Parser;
 use inventory::Inventory;
 use registry::{Group, Registry};
 use serde::Serialize;
-use std::{collections::BTreeSet, path::Path};
+use std::{collections::BTreeSet, fs::File, path::Path};
 use uuid::Uuid;
 
 #[derive(Parser)]
@@ -112,13 +112,32 @@ struct Review<'a> {
     proposed: &'a Inventory,
 }
 
+// Keep the selection stable while computing the snapshot, never while
+// waiting for its consumer. A failed membership reply cannot undo publication.
+fn report<T>(value: &T, guard: File) -> Result<()>
+where
+    T: Serialize,
+{
+    drop(guard);
+    actions::output(value)
+}
+
+fn published<T>(value: &T, id: Uuid, revision: u64, guard: File) -> Result<()>
+where
+    T: Serialize,
+{
+    report(value, guard).map_err(|_| Error::Refused(format!(
+        "Group selection committed ({id}) but output failed. Do not repeat. Check bay group list for current membership by UUID. Affected revision: {revision}."
+    )))
+}
+
 pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
     let command = Command::try_parse_from(args)?;
     if let Command::Fork(opts) = command {
         return recovery::recover(root, opts);
     }
     store::private(root)?;
-    let _registry = if matches!(
+    let guard = if matches!(
         command,
         Command::Memberships { .. } | Command::Observations { .. } | Command::Exports { .. }
     ) {
@@ -140,19 +159,23 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
             &plan_id,
             &sha256,
             compare.as_deref().zip(key.as_deref()),
+            guard,
         ),
         Command::Exports {
             group,
             max_age_seconds,
-        } => actions::output(&check::exports(
-            root,
-            &registry.groups[registry.find(&group)?],
-            max_age_seconds,
-        )?),
-        Command::Check { group } => actions::output(&check::inspect(
-            root,
-            &registry.groups[registry.find(&group)?],
-        )?),
+        } => report(
+            &check::exports(
+                root,
+                &registry.groups[registry.find(&group)?],
+                max_age_seconds,
+            )?,
+            guard,
+        ),
+        Command::Check { group } => report(
+            &check::inspect(root, &registry.groups[registry.find(&group)?])?,
+            guard,
+        ),
         Command::Observations {
             group,
             max_age_ms,
@@ -160,9 +183,9 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
         } => {
             let selected = &registry.groups[registry.find(&group)?];
             // Do not hold up membership edits during remote verification.
-            drop(_registry);
+            drop(guard);
             let coverage = bay_catalog::coverage(root, &selected.members, max_age_ms, defra)?;
-            let _guard = store::DirectoryLock::Shared.acquire(root)?;
+            let guard = store::DirectoryLock::Shared.acquire(root)?;
             let current = Registry::load(root)?;
             let now = &current.groups[current.find(&group)?];
             require!(
@@ -172,9 +195,12 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
                     && now.members == selected.members,
                 "group changed during observation; retry"
             );
-            actions::output(&serde_json::json!({
-                "group":selected.id, "revision":selected.revision, "coverage":coverage
-            }))
+            report(
+                &serde_json::json!({
+                    "group":selected.id, "revision":selected.revision, "coverage":coverage
+                }),
+                guard,
+            )
         }
         Command::Compare {
             group,
@@ -187,45 +213,55 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
             &key,
             &archive,
             &sha256,
+            guard,
         ),
         Command::Backup(opts) => {
             let selected = &registry.groups[registry.find(&opts.group)?];
-            backup::run(root, selected, opts)
+            backup::run(root, selected, opts, guard)
         }
         Command::Create(change) => {
             registry.check_name(&change.group)?;
-            apply(root, &mut registry, change, None)
+            apply(root, &mut registry, change, None, guard)
         }
         Command::Update(change) => {
             let index = registry.find(&change.group)?;
-            apply(root, &mut registry, change, Some(index))
+            apply(root, &mut registry, change, Some(index), guard)
         }
         Command::Remove { group, confirm, .. } => {
             let index = registry.find(&group)?;
             let selected = &registry.groups[index];
             let plan = config::digest(&("bay.group.remove.v1", &registry.owner, selected))?;
             let Some(approval) = confirm else {
-                return actions::output(&serde_json::json!({
-                    "plan_id":plan, "previous":selected, "proposed":null,
-                    "effect":"Forget this selection only. All workspaces, history and backup files stay in place. Group receipt checks require the original selection."
-                }));
+                return report(
+                    &serde_json::json!({
+                        "plan_id":plan, "previous":selected, "proposed":null,
+                        "effect":"Forget this selection only. All workspaces, history and backup files stay in place. Group receipt checks require the original selection."
+                    }),
+                    guard,
+                );
             };
             require!(approval == plan, "group changed; review removal again");
             let removed = selected.id;
+            let revision = selected.revision;
             registry.remove(root, index)?;
-            actions::output(&serde_json::json!({"removed":removed}))
+            published(
+                &serde_json::json!({"removed":removed}),
+                removed,
+                revision,
+                guard,
+            )
         }
         Command::Writers { group } => {
             let selected = &registry.groups[registry.find(&group)?];
-            actions::output(&writers::inspect(root, selected)?)
+            report(&writers::inspect(root, selected)?, guard)
         }
         Command::Show { group } => {
             let selected = &registry.groups[registry.find(&group)?];
-            actions::output(&Inventory::inspect(root, selected)?)
+            report(&Inventory::inspect(root, selected)?, guard)
         }
         Command::Memberships { workspace } => {
             require!(!workspace.is_nil(), "expected non-nil workspace UUID");
-            actions::output(&registry.memberships(workspace))
+            report(&registry.memberships(workspace), guard)
         }
         Command::List => {
             let groups = registry
@@ -233,7 +269,7 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
                 .iter()
                 .map(|g| Inventory::inspect(root, g))
                 .collect::<Result<Vec<_>>>()?;
-            actions::output(&groups)
+            report(&groups, guard)
         }
     }
 }
@@ -371,13 +407,19 @@ fn resolve(root: &Path, queries: &[String]) -> Result<BTreeSet<Uuid>> {
     Ok(selected)
 }
 
-fn apply(root: &Path, registry: &mut Registry, change: Change, index: Option<usize>) -> Result<()> {
+fn apply(
+    root: &Path,
+    registry: &mut Registry,
+    change: Change,
+    index: Option<usize>,
+    guard: File,
+) -> Result<()> {
     let previous = index.map(|i| &registry.groups[i]);
     let members = resolve(root, &change.members)?;
     let mut group = Group::propose(previous, change.group, members)?;
     // Keep the selected lock generations stable through publication. Removed
     // members need no access: the prior UUID set and revision are reviewed too.
-    let _guards = inventory::lock_members(root, &group.members)?;
+    let members = inventory::lock_members(root, &group.members)?;
     let mut proposed = Inventory::inspect(root, &group)?;
     let plan_id = config::digest(&(
         "bay.group.selection.v1",
@@ -387,11 +429,15 @@ fn apply(root: &Path, registry: &mut Registry, change: Change, index: Option<usi
         proposed.approvals()?,
     ))?;
     let Some(approval) = change.confirm else {
-        return actions::output(&Review {
-            plan_id,
-            previous,
-            proposed: &proposed,
-        });
+        drop(members);
+        return report(
+            &Review {
+                plan_id,
+                previous,
+                proposed: &proposed,
+            },
+            guard,
+        );
     };
     require!(
         approval == plan_id,
@@ -401,6 +447,8 @@ fn apply(root: &Path, registry: &mut Registry, change: Change, index: Option<usi
         group.id = Uuid::new_v4();
         proposed.id = Some(group.id);
     }
+    let (id, revision) = (group.id, group.revision);
     registry.publish(root, index, group)?;
-    actions::output(&proposed)
+    drop(members);
+    published(&proposed, id, revision, guard)
 }

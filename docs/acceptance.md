@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**R1 · Group replies (Partial).** Debug `722ed8528c01…`:
+on a saturated 4 KiB pipe, independent registry and member locks
+succeeded during Create, Update, Remove and Backup previews and replies;
+List, Show, Writers, Memberships, Check, Observations, Exports and Compare;
+and a recovered registry's receipt with and without comparison.
+`groups.rs` also tested failed preview and committed selection delivery
+on `/dev/full`, retaining the committed UUID without member disclosure.
+This used two Drafts and two registries on one device.
+
 **X1/W4 · Verify a local pause (Partial).** Debug `6a3861d27e8c…`:
 `rust-palette.py` peer queue verified retirement in a 60×12 terminal
 and plain mode without changing journal bytes or displaying offer data.

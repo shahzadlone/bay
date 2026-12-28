@@ -4037,6 +4037,13 @@ bay group update backend database worker -n
 bay group update backend database worker --confirm NEW_PLAN
 ```
 
+Group reports are snapshots. Bay releases member and registry locks
+before writing the reply, so a slow pipe does not block a new selection.
+If Create, Update or Remove says **selection committed** but the reply
+was lost, check `bay group list` for the reported UUID and revision
+before doing anything else. A removed name can be reused by another
+group. Never replay a lost Create on the strength of a name alone.
+
 To forget just the selection, use `bay group remove backend -n` and then `bay group remove backend --confirm PLAN`. Review the group UUID, revision and member IDs. Removal works even if a member is quarantined or missing. It does not stop sessions, purge files or revoke grants. It also does not erase encrypted backups, but `group receipt` can no longer verify that original selection. Recreating the name gives it a new ID.
 
 Review `previous`, `proposed` and `plan_id` before confirming. `show` reports a membership revision, unavailable UUIDs, approved barriers and dependency IDs without exposing raw host paths. A declared dependency is not proof that its bytes are available. External writers and mount aliases are unknown; group Move is unsupported.

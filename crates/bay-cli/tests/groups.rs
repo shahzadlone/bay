@@ -171,6 +171,46 @@ fn observation_coverage_includes_missing_members_and_excludes_other_projects() {
 }
 
 #[test]
+fn lost_selection_output_distinguishes_committed_membership_from_preview() {
+    let h = Host::new();
+    let a = h.enroll("first");
+    let b = h.enroll("second");
+    let lost = |args: &[&str]| {
+        let result = Command::new(env!("CARGO_BIN_EXE_bay"))
+            .env_clear()
+            .env("BAY_HOME", &h.root)
+            .current_dir(h.dir.path())
+            .arg("group")
+            .args(args)
+            .stdout(fs::File::options().write(true).open("/dev/full").unwrap())
+            .output()
+            .unwrap();
+        assert!(!result.status.success());
+        String::from_utf8(result.stderr).unwrap()
+    };
+    let mut id = String::new();
+    for mut args in [
+        vec!["create", "space", &a],
+        vec!["update", "space", &a, &b],
+        vec!["remove", "space"],
+    ] {
+        let preview = [&args[..], &["-n"]].concat();
+        let plan = h.group(&preview);
+        assert!(!lost(&preview).contains("committed"));
+        args.extend(["--confirm", plan["plan_id"].as_str().unwrap()]);
+        let error = lost(&args);
+        let list = h.group(&["list"]);
+        match args[0] {
+            "create" => id = list[0]["id"].as_str().unwrap().to_string(),
+            "update" => assert_eq!(list[0]["revision"], 2),
+            _ => assert_eq!(list, serde_json::json!([])),
+        }
+        assert!(error.contains(&format!("selection committed ({id})")));
+        assert!(!error.contains(&a) && !error.contains(&b));
+    }
+}
+
+#[test]
 fn removal_and_quarantine_are_reviewed_against_the_exact_selection() {
     let h = Host::new();
     let left = h.enroll("left");
