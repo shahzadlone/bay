@@ -1790,10 +1790,43 @@ pub(crate) fn running_history(ws: &Path, cfg: &Config, args: &[String]) -> Resul
         [cmd] if cmd == "usage" => {
             output(&active_snapshot(ws, cfg, run, bay_history::try_usage(ws)?)?)
         }
+        [cmd, flags @ ..] if cmd == "receipts" => output(&active_snapshot(
+            ws,
+            cfg,
+            run,
+            receipt_listing(ws, flags, true)?,
+        )?),
         _ => Err(Error::Refused(
             "checkpoint usage | lookup HISTORY_UUID POINT".into(),
         )),
     }
+}
+
+fn receipt_listing(
+    ws: &Path,
+    flags: &[String],
+    running: bool,
+) -> Result<Vec<bay_history::Receipt>> {
+    let exchange = match flags {
+        [] => None,
+        [flag, id] if flag == "--exchange" => Some(id),
+        _ => {
+            return Err(Error::Refused(
+                "checkpoint receipts [--exchange EXCHANGE_UUID]".into(),
+            ));
+        }
+    };
+    let receipts = if running {
+        bay_history::settled_receipts(ws)?
+    } else {
+        bay_history::receipts(ws)?
+    };
+    if let Some(id) = exchange {
+        return Ok(bay_peers::import_receipt(receipts, id)?
+            .into_iter()
+            .collect());
+    }
+    Ok(receipts)
 }
 
 // Finish reading under custody. A slow reader must not keep a stopped
@@ -1825,12 +1858,7 @@ fn checkpoint(
         [cmd,history,id] if cmd=="lookup"=>return snapshot(&bay_history::lookup(ws,history,id)?,guard),
         [cmd,..] if cmd=="lookup"=>return Err(Error::Refused("checkpoint lookup HISTORY_UUID POINT".into())),
         [cmd,flags @ ..] if cmd=="list"=>return snapshot(&history_listing(ws,flags,false)?,guard),
-        [cmd] if cmd=="receipts"=>return snapshot(&bay_history::receipts(ws)?,guard),
-        [cmd,flag,id] if cmd=="receipts" && flag=="--exchange"=>{
-            let receipt = bay_peers::import_receipt(ws,id)?;
-            return snapshot(&receipt.as_slice(),guard)
-        }
-        [cmd,..] if cmd=="receipts"=>return Err(Error::Refused("checkpoint receipts [--exchange EXCHANGE_UUID]".into())),
+        [cmd,flags @ ..] if cmd=="receipts"=>return snapshot(&receipt_listing(ws,flags,false)?,guard),
         [cmd] if cmd=="usage"=>return snapshot(&bay_history::usage(ws)?,guard),
         [cmd,amount,options @ ..] if cmd=="budget"=>{
             let (review,hash)=budget_review(ws,cfg,amount).map_err(|error| match error {

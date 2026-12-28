@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**W5 · Undo receipts during host work (Partial).** Linux debug
+`ef0342f7c171…`: `rust-grace.py` withheld an object referenced only by
+Undo. Receipt listing and `origin` verification succeeded, while `--all`
+refused. Restoring the object, stopping and confirming Undo recovered the
+exact file. Missing exchange and malformed filters, restore staging,
+pending cleanup and writer contention were checked. Four focused Rust
+cases covered Live and Draft peer acceptance and Restore recovery.
+
 **W5 · Verify during a host run (Partial).** Linux debug `6c9ea5f1f306…`:
 `rust-grace.py` replaced a stored object with a same-size, same-mode
 copy differing by one bit. The affected point and `--all` failed;

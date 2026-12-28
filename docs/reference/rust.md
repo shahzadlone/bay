@@ -1412,6 +1412,14 @@ retries a failed Stop during a host-supervised run. If a capture holds the
 history lock, wait and retry the read. A long verification or usage scan
 can likewise cause a concurrent save to report busy.
 
+**Find an Undo receipt without stopping.** `bay checkpoint receipts`
+lists Restore records newest first, including on a running or detached
+host terminal. Add `--exchange EXCHANGE_UUID` to look up an accepted
+peer file locally. An empty result is not permission to repeat an import.
+The receipt identifies the operation, not the health of its saved data.
+Use `bay checkpoint verify --all` to check Undo data and stop before
+previewing `bay restore --undo RECEIPT -n`.
+
 **Check contents while you work.** `bay checkpoint verify POINT` and
 `bay checkpoint verify --all` also work on a running or detached host
 terminal. The latter includes retained Undo data. Both read saved bytes,

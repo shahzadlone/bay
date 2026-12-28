@@ -218,6 +218,7 @@ def exercise(bay, base):
             cp('list', refused=True)
             cp('list', '--limit', '1', refused=True)
             cp('lookup', history, point, refused=True)
+            cp('receipts', refused=True)
             cp('usage', refused=True)
             for target in (point, '--all'):
                 cp('verify', target, refused=True)
@@ -233,6 +234,7 @@ def exercise(bay, base):
             for query in [[], ['--latest'], ['--point', point], ['--limit', '1']]:
                 cp('list', *query, refused=True)
             cp('lookup', history, point, refused=True)
+            cp('receipts', refused=True)
             cp('usage', refused=True)
             cp('verify', point, refused=True)
             cp('verify', '--all', refused=True)
@@ -266,7 +268,36 @@ def exercise(bay, base):
         run('start', frozen.name)
         run('checkpoint', 'pin', 'origin', '--id', frozen.name, '-n', refused=True)
         run('stop', frozen.name)
+        active_receipts()
         active_pin_review()
+
+    def active_receipts():
+        ws = enroll('undo-only', 'on_empty="keep"\n[checkpoints]\nfrequency="manual"')
+        def cp(*args, **kwargs):
+            return run('checkpoint', *args, '--id', ws.name, **kwargs)
+        (ws / 'project/note').write_bytes(b'only in Undo')
+        restore = ['restore', 'origin', '--id', ws.name]
+        run(*restore, '--confirm', json.loads(run(*restore, '-n'))['plan_id'])
+        receipts = json.loads(cp('receipts'))
+        assert len(receipts) == 1 and not (ws / 'project/note').exists()
+        run('start', ws.name)
+        assert json.loads(cp('receipts')) == receipts
+        assert json.loads(cp('receipts', '--exchange', ws.name)) == []
+        cp('receipts', '--exchange', 'invalid', refused=True)
+        cp('receipts', '--exchange', refused=True)
+        assert json.loads(cp('verify', '--all'))['verified_points'] == 1
+        obj, = (ws / 'history/objects').iterdir()
+        intact = obj.rename(base / 'undo-object')
+        try:
+            assert cp('verify', 'origin') == 'verified origin'
+            cp('verify', '--all', refused=True)
+            assert json.loads(cp('receipts')) == receipts
+        finally:
+            intact.replace(obj)
+        run('stop', ws.name)
+        undo = ['restore', '--undo', receipts[0]['id'], '--id', ws.name]
+        run(*undo, '--confirm', json.loads(run(*undo, '-n'))['plan_id'])
+        assert (ws / 'project/note').read_bytes() == b'only in Undo'
 
     def active_pin_review():
         ws = enroll('pin-manual', 'on_empty="keep"\n[checkpoints]\nfrequency="manual"')
@@ -364,6 +395,7 @@ def exercise(bay, base):
         index = ws / 'history/index'
         original = index.read_bytes()
         cp('lookup', json.loads(cp('list'))[0]['history_id'], 'origin', refused=True)
+        cp('receipts', refused=True)
         cp('verify', 'origin', refused=True)
         cp('verify', '--all', refused=True)
         assert index.read_bytes() == original and capture.read_bytes() == b'1'
