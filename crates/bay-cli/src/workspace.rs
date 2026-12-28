@@ -677,9 +677,13 @@ fn create(
                 policy.include_session && policy.include_private_notes
             )?;
         }
-        writeln!(details, "{}", policy.to_string().replace('·', "|"))?;
+        writeln!(
+            details,
+            "{}",
+            locked.checkpoint_summary().to_string().replace('·', "|")
+        )?;
     } else {
-        writeln!(out, "{}", locked.checkpoints)?;
+        writeln!(out, "{}", locked.checkpoint_summary())?;
         writeln!(
             out,
             "Entry command: {:?} · cwd {:?}",
@@ -691,7 +695,14 @@ fn create(
     if policy.limit().is_some() {
         writeln!(out, "Expiry: New saves can retire older manual saves.")?;
         if policy.open() {
-            writeln!(out, "Opening or reattaching can use a rolling slot.")?;
+            if locked.barrier.private_kernel() {
+                writeln!(
+                    out,
+                    "A cold open can use a rolling slot. Reattaching cannot."
+                )?;
+            } else {
+                writeln!(out, "Opening or reattaching can use a rolling slot.")?;
+            }
         }
     } else {
         writeln!(out, "No count expiry. Storage can still fill up.")?;
@@ -1247,9 +1258,9 @@ pub(crate) fn preview(
         report,
         "Active:\n{}\n{}\nProposed:\n{}\n{}",
         toml::to_string_pretty(cfg)?,
-        cfg.checkpoints,
+        cfg.checkpoint_summary(),
         toml::to_string_pretty(&next)?,
-        next.checkpoints
+        next.checkpoint_summary()
     )?;
     let hash = scoped_review(
         root,

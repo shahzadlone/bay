@@ -352,7 +352,7 @@ fn plan(root: &Path, row: &Value, plain: bool) -> Result<(String, Option<String>
             cfg.network.mode,
             cfg.generation,
             cfg.entry.kind,
-            cfg.checkpoints,
+            cfg.checkpoint_summary(),
             policy.on_detach
         ),
         journal,

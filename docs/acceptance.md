@@ -6,6 +6,13 @@
 
 ## Development checks outside the frozen kit
 
+**R3 · Provider summaries (Partial).** Linux debug `8fad35dfd94e…`.
+All 25 source/target policy comparisons distinguished warm reattachment
+from cold opens. Plain Plan, interactive Plan and Compare showed the
+correct distinction in a synthetic cold guest registry. Named settings
+PTY, three unit and seven CLI tests, Clippy and Dylint passed. These are
+display checks, not runtime migration results.
+
 **W5 · Automatic save review (Partial).** Linux debug `3b071ecd4f22…`.
 Three unit and seven CLI cases passed, including both directions of
 the guest reattachment policy change, overrides masking preset changes

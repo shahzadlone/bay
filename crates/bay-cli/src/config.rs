@@ -279,8 +279,24 @@ impl Checkpoints {
         }
     }
 }
-impl std::fmt::Display for Checkpoints {
+pub(crate) struct CheckpointSummary<'a>(&'a Config);
+
+impl Config {
+    pub(crate) fn checkpoint_summary(&self) -> CheckpointSummary<'_> {
+        CheckpointSummary(self)
+    }
+}
+
+impl std::fmt::Display for CheckpointSummary<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0
+            .checkpoints
+            .describe(f, self.0.barrier.private_kernel())
+    }
+}
+
+impl Checkpoints {
+    fn describe(&self, f: &mut std::fmt::Formatter<'_>, guest: bool) -> std::fmt::Result {
         let on = |enabled| if enabled { "on" } else { "off" };
         write!(f, "Checkpoints: {} · retain ", self.frequency)?;
         match self.limit() {
@@ -289,8 +305,13 @@ impl std::fmt::Display for Checkpoints {
         }
         write!(
             f,
-            "\nSave on Stop: {} · Open or reattach: {} · Handoff: {}\nBefore writes: ",
+            "\nSave on Stop: {} · {}: {} · Handoff: {}\nBefore writes: ",
             on(self.stop()),
+            if guest {
+                "Cold Open only"
+            } else {
+                "Open or reattach"
+            },
             on(self.open()),
             on(self.handoff())
         )?;

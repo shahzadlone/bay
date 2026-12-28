@@ -330,6 +330,7 @@ fn barrier_comparison_counts_presets_without_showing_their_commands() -> Result<
     let mut cfg = resolve(&root, &text, 1)?;
     for from in ["process", "container", "gvisor", "microvm", "fullvm"] {
         cfg.barrier.kind = from.into();
+        cfg.checkpoints.on_open = Some(true);
         let report = compare::comparison(&cfg, false)?;
         let summary = compare::summary(&cfg, true)?;
         assert!(!report.to_string().contains("private-") && !summary.contains("private-"));
@@ -341,6 +342,19 @@ fn barrier_comparison_counts_presets_without_showing_their_commands() -> Result<
         };
         assert_eq!(summary.matches(effect).count(), if host { 2 } else { 3 });
         for (name, target) in report["targets"].as_object().unwrap() {
+            let next_guest = matches!(name.as_str(), "microvm" | "fullvm");
+            let changes = target["checkpoint_trigger_changes"].as_array().unwrap();
+            if host == next_guest {
+                let message = if host {
+                    "No longer auto-save at: reattach."
+                } else {
+                    "New automatic saves at: reattach."
+                };
+                assert_eq!(changes[0], message);
+                assert!(summary.contains(message));
+            } else {
+                assert!(changes.is_empty());
+            }
             assert_eq!(
                 target["named_entries"],
                 serde_json::json!({

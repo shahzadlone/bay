@@ -47,6 +47,7 @@ struct Target<'a> {
     removed: &'static [super::Loss],
     needs_entry_override: bool,
     named_entries: NamedEntries,
+    checkpoint_trigger_changes: Vec<String>,
     incompatible_settings: &'a [&'static str],
 }
 
@@ -86,6 +87,11 @@ fn each_target(active: &Config, visit: &mut Visit<'_>) -> Result<()> {
                 removed: Boundary::new(from, to).removed,
                 needs_entry_override: route != "no_migration" && !keeps_entry(&active.entry, name),
                 named_entries: named_entries(active, guest),
+                checkpoint_trigger_changes: active.checkpoints.trigger_changes(
+                    &active.checkpoints,
+                    active.barrier.private_kernel(),
+                    guest,
+                ),
                 incompatible_settings: fields,
             },
         );
@@ -156,6 +162,9 @@ pub(crate) fn summary(active: &Config, plain: bool) -> Result<String> {
                 "inactive, not deleted"
             };
             writeln!(out, "  Named entries: {} · {effect}", entries.configured).unwrap();
+        }
+        for change in target.checkpoint_trigger_changes {
+            writeln!(out, "  {change}").unwrap();
         }
         for field in target.incompatible_settings {
             writeln!(out, "  Incompatible: {field}").unwrap();

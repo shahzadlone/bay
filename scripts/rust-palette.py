@@ -1451,7 +1451,8 @@ def returned_guest(bay, base, env, run):
     ws = base / 'state/workspaces' / ident.decode()
     lock = ws / 'bay.lock'
     lock.write_text(lock.read_text().replace('kind = "process"', 'kind = "microvm"\nimage = "' + 'a' * 64 + '"')
-                    .replace('kind = "shell"', 'kind = "pi"'))
+                    .replace('kind = "shell"', 'kind = "pi"')
+                    .replace('frequency = "minimal"', 'frequency = "minimal"\non_open = true'))
     record = ws / 'home/.bay/terminal.json'
     record.parent.mkdir(mode=0o700, exist_ok=True)
     sessions = ws / 'home/.pi/agent/sessions'
@@ -1475,15 +1476,17 @@ def returned_guest(bay, base, env, run):
     try:
         ui.step(None, b'| q > ')
         line = b'bay entry verify --expect-id ' + first.encode() + b' --id ' + ident
-        frame = ui.step(b'plan\r', line, b'| q > ')
-        assert b'private-canary' not in frame
+        frame = ui.step(b'plan\r', line, b'Cold Open only: on', b'| q > ')
+        assert b'private-canary' not in frame and b'Open or reattach' not in frame
         assert json.loads(run(*line.split()[1:]))['id'] == first
     finally:
         ui.abort()
     ui = Console(bay, base, env, '--id', ident, size=(70, 55))
     try:
         ui.step(None, QUIT)
-        frame = ui.step(b'p', b'Returned by guest', first.encode(), b'J journal', BACK)
+        ui.step(b'X', b'New automatic saves at: reattach.', BACK)
+        ui.step(ESC, QUIT)
+        frame = ui.step(b'p', b'Returned by guest', first.encode(), b'J journal', b'Cold Open only: on', BACK)
         command = b'bay entry verify --expect-id \\\n ' + first.encode() + b'\\\n   --id \\\n ' + ident
         assert command in frame.replace(b'\r', b'')
         assert b'Will resume' not in frame and b'private-canary' not in frame

@@ -325,7 +325,7 @@ pub(crate) fn describe(
         }
     }
     println!("{operator}");
-    println!("{}", cfg.checkpoints);
+    println!("{}", cfg.checkpoint_summary());
     if let Some((name, readiness)) = agent {
         println!("{name} {readiness}");
     }
