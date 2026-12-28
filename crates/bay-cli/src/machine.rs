@@ -304,6 +304,14 @@ fn configured_entry(cfg: &Config) -> bool {
     cfg.entry.kind != "shell" || !cfg.entry.argv.is_empty() || cfg.entry.cwd != "project:/"
 }
 
+fn missing_disk(ws: &Path) -> Result<Error> {
+    if crate::workspace::present(&ws.join("scope"))? {
+        Ok(Error::StopUnconfirmed)
+    } else {
+        Ok(Error::AlreadyStopped)
+    }
+}
+
 // Both sides hold the workspace lock. History alone does not identify a
 // run: Manual Stop followed by a cold boot can leave it byte-for-byte equal.
 pub(crate) fn stop_review(
@@ -316,7 +324,7 @@ pub(crate) fn stop_review(
         "expected guest Stop"
     );
     if !present(ws)? {
-        return Err(Error::AlreadyStopped);
+        return Err(missing_disk(ws)?);
     }
     let record = read(ws, cfg)?;
     require!(
@@ -408,11 +416,7 @@ pub(crate) fn handle(
     } else {
         require!(cfg.barrier.private_kernel(), "workspace changed; reopen it");
         if command == "stop" {
-            return Err(if crate::workspace::present(&ws.join("scope"))? {
-                Error::StopUnconfirmed
-            } else {
-                Error::AlreadyStopped
-            });
+            return Err(missing_disk(ws)?);
         }
         if command == "emergency-stop" {
             return Ok(());

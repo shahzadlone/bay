@@ -1389,10 +1389,7 @@ fn save_effect(
         && !cfg.barrier.private_kernel()
         && matches!(row["phase"].as_str(), Some("running" | "detached"))
     {
-        let reply = runtime::request(&mut runtime::connect(&ws)?, "stop-census")?;
-        let census: runtime::StopCensus = serde_json::from_str(&reply)?;
-        hash.push(':');
-        hash.push_str(&census.revision);
+        let census = runtime::stop::census(&ws, &mut hash)?;
         occupancy = format!("\n{census}");
         clients = census.other_clients();
     }

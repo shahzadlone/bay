@@ -6,6 +6,17 @@
 
 ## Development checks outside the frozen kit
 
+**D2/W5 · Reviewed CLI Stop (Partial).** Linux debug `854e01b35b0a…`.
+`scripts/rust-grace.py`, `scripts/rust-console.py --stop-review` and
+a separate bound-folder test covered changed expiry after Pin, Manual
+versus explicit save, a new run with unchanged history, new and replaced
+clients, pending handoff, invalid options and successful confirmation.
+Four Draft regressions passed. `scripts/rust-vm.py` cases `cuts-microvm`
+and `cuts-fullvm` rejected substituted disk IDs, treated outstanding
+scope without a disk as uncertain, and took a single explicit checkpoint
+after reopening to repair an unsupported file. Guest review identified
+a disk, not individual boots on it. No independent host qualification.
+
 **W5 · Active History listing (Partial).** Linux debug `debaa0f1ad25…`:
 11 Draft and parallel-reader regressions, three restore tests, two inspector
 model tests and `scripts/rust-grace.py`. Detached History matched the CLI

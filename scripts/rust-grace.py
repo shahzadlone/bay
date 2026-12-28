@@ -142,6 +142,16 @@ def exercise(bay, base):
         preview = json.loads(cp(*pin, '-n'))
         assert preview['running'] and preview['point'] == point and preview['expire'] == []
         approve = [*pin, '--confirm', preview['plan_id']]
+        stop = ['stop', ws.name]
+        before = (ws / 'history/index').read_bytes()
+        review = json.loads(run(*stop, '--dry-run'))
+        assert review['workspace'] == ws.name and review['terminals']['primary']
+        assert not review['terminals']['writer'] and not review['guest']
+        assert review['checkpoint']['expiring'] == [*older, point]
+        assert not review['checkpoint']['additional_expiry_possible']
+        assert before == (ws / 'history/index').read_bytes()
+        run(*stop, '--checkpoint', '--confirm', review['plan_id'], refused=True)
+        run(*stop, '-n', '--confirm', review['plan_id'], refused=True)
         saved = json.loads(cp('list'))
         assert [r['id'] for r in saved] == [point, *reversed(older), 'origin']
         assert json.loads(cp('list', '--latest')) == saved[:1]
@@ -181,6 +191,8 @@ def exercise(bay, base):
         assert json.loads(cp(*pin, '-n')) == preview
         cp(*approve)
         cp(*more, refused=True)
+        run(*stop, '--confirm', review['plan_id'], refused=True)
+        assert json.loads(run(*stop, '-n'))['checkpoint']['expiring'] == older
         saved[0]['pinned'] = True
         assert json.loads(cp('list')) == saved
         assert json.loads(cp('list', '--pinned')) == saved[:1]
@@ -190,7 +202,8 @@ def exercise(bay, base):
         old = json.loads(cp('pin', 'origin', '-n'))['plan_id']
         cp('--label', 'advance')
         cp('pin', 'origin', '--confirm', old, refused=True)
-        run('stop', ws.name)
+        run(*stop, '--confirm', json.loads(run(*stop, '-n'))['plan_id'])
+        run(*stop, '-n', refused=True)
         retained = wait_stopped(ws, 5)
         assert [r['cause'] for r in retained] == ['stop', 'manual', 'beginning']
         assert retained[1]['id'] == point and retained[1]['pinned']
@@ -207,12 +220,20 @@ def exercise(bay, base):
         pin = ['checkpoint', 'pin', point, '--id', ws.name]
         run('start', ws.name)
         stale = json.loads(run(*pin, '-n'))['plan_id']
+        stop = ['stop', '--id', ws.name]
+        no_save = json.loads(run(*stop, '-n'))
+        assert no_save['checkpoint'] is None
+        assert json.loads(run(*stop, '--checkpoint', '-n'))['checkpoint'] is not None
         index = ws / 'history/index'
         unchanged = index.read_bytes()
         run('stop', ws.name)
         run('start', ws.name)
         assert index.read_bytes() == unchanged
         run(*pin, '--confirm', stale, refused=True)
+        run(*stop, '--confirm', no_save['plan_id'], refused=True)
+        empty = json.loads(run(*stop, '-n'))
+        terminal(ws, b'\x1d')
+        run(*stop, '--confirm', empty['plan_id'], refused=True)
         plan = json.loads(run(*pin, '-n'))['plan_id']
         console = runpy.run_path(str(Path(__file__).with_name('rust-palette.py')))['Console']
         ui = console(bay, base, dict(env, NO_COLOR='1'), '--id', ws.name, size=(96, 25))

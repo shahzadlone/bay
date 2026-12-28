@@ -18,6 +18,71 @@ struct Completion {
 
 const PROOF: &str = "stop-proof";
 
+pub(crate) fn census(ws: &Path, hash: &mut String) -> Result<super::StopCensus> {
+    let reply = request(&mut connect(ws)?, "stop-census")?;
+    let census: super::StopCensus = serde_json::from_str(&reply)?;
+    require!(
+        bay_core::valid_digest(&census.revision),
+        "invalid terminal review"
+    );
+    hash.push(':');
+    hash.push_str(&census.revision);
+    Ok(census)
+}
+
+/// The same opaque Stop review as History. Never accept a user-supplied
+/// control frame, even when it begins with a well-formed review.
+pub(crate) fn command(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
+    let (op, flags) = match &args[1..] {
+        [flag, flags @ ..] if flag == "--checkpoint" => ("checkpoint-stop", flags),
+        rest => ("stop", rest),
+    };
+    let approval = match flags {
+        [flag] if matches!(flag.as_str(), "-n" | "--dry-run") => None,
+        [flag, id] if flag == "--confirm" => Some(id),
+        _ => {
+            return Err(Error::Refused(
+                "stop [--checkpoint] (--dry-run | --confirm PLAN)".into(),
+            ));
+        }
+    };
+    let guest = cfg.barrier.private_kernel() || crate::machine::present(ws)?;
+    let (hash, save, terminals) = if guest {
+        let _lock = store::DirectoryLock::Shared.acquire(ws)?;
+        require!(
+            crate::config::load(root, ws)? == *cfg,
+            "settings changed; review again"
+        );
+        let (hash, save) = crate::machine::stop_review(ws, cfg, op)?;
+        (hash, save, None)
+    } else {
+        if state(ws) == "stopped" {
+            return Err(Error::AlreadyStopped);
+        }
+        let (mut hash, save) = crate::actions::save_review(ws, cfg, op)?;
+        let terminals = census(ws, &mut hash)?;
+        (hash, save, Some(terminals))
+    };
+    if let Some(id) = approval {
+        require!(*id == hash, "Stop review changed; preview again");
+        if guest {
+            return crate::machine::handle(root, ws, cfg, &args[..args.len() - 2], Some(&hash));
+        }
+        return super::client(ws, cfg, &format!("reviewed {hash} {op}"));
+    }
+    let checkpoint = save.map(|impact| serde_json::json!({
+        "history_id":impact.next.history_id, "expiring":impact.next.expiring,
+        "expiring_sessions":impact.next.expiring_sessions, "byte_budget":impact.next.byte_budget,
+        "additional_expiry_possible":impact.next.byte_budget.is_some(),
+        "low_space":impact.space.low(), "available_bytes":impact.space.available_bytes,
+        "available_inodes":impact.space.available_inodes,
+    }));
+    crate::actions::output(&serde_json::json!({
+        "workspace":cfg.id, "action":op, "plan_id":hash, "guest":guest,
+        "checkpoint":checkpoint, "terminals":terminals
+    }))
+}
+
 /// Publish before accepting clients. The same private slot is replaced by
 /// the completion receipt; a new supervisor invalidates either old value.
 pub(super) fn announce(ws: &Path, epoch: Uuid) -> Result<()> {

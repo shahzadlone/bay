@@ -7,7 +7,7 @@ pub(crate) use durability::{batch_capture, finish, retired};
 mod empty;
 pub(crate) mod pin;
 pub(crate) mod routes;
-mod stop;
+pub(crate) mod stop;
 mod target;
 use crate::clients::{self, Pending, Shell};
 use crate::{

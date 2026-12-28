@@ -412,6 +412,16 @@ def stale_guest_stop(lab, ws):
     plan = json.loads(lab.bay('plan', ws.name).stdout)
     before = history_index(ws)
     marker = ws / 'machine.json'
+    scope = ws / 'scope'
+    scope.touch(exist_ok=False)
+    try:
+        for options in ([], ['-n'], ['--confirm', '0' * 64]):
+            response = lab.bay('stop', ws.name, *options, expect=False)
+            require(response.returncode and 'Stop unconfirmed' in response.stderr,
+                    'missing disk with outstanding scope was reported stopped')
+        require(before == history_index(ws), 'missing disk changed history')
+    finally:
+        scope.unlink()
     record = dict(workspace=ws.name, full=plan['barrier'] == 'fullvm', generation=plan['generation'],
                   phase='active', machine=str(uuid.uuid4()), image=plan['image'])
     with marker.open('x') as f:
@@ -424,11 +434,18 @@ def stale_guest_stop(lab, ws):
             for key, prompt, effect in [(b'S', b'Confirm stop?', b'No Stop checkpoint'),
                                         (b'C', b'Confirm checkpoint-stop?', b'One Stop checkpoint')]:
                 ui.step(key, prompt, b'Stop the guest before capture', effect)
+                stop = ['stop', ws.name] + (['--checkpoint'] if key == b'C' else [])
+                review = json.loads(lab.bay(*stop, '-n').stdout)
+                require(review['guest'] and review['terminals'] is None
+                        and (review['checkpoint'] is None) == (key == b'S'), 'wrong guest review')
                 record['machine'] = str(uuid.uuid4())
                 with tempfile.NamedTemporaryFile(dir=ws, mode='w', delete=False) as tmp:
                     json.dump(record, tmp)
                 os.replace(tmp.name, marker)
                 ui.step(b'y', b'Guest or save impact changed')
+                stale = lab.bay(*stop, '--confirm', review['plan_id'], expect=False)
+                require(stale.returncode and 'Stop review changed' in stale.stderr,
+                        'CLI accepted a different guest disk')
                 require(json.loads(marker.read_bytes()) == record and before == history_index(ws),
                         'stale approval changed guest or history')
                 require(b'Guest or save impact changed' not in ui.step(b'R', b'q quit', b'VM custody'),
@@ -562,7 +579,9 @@ def rolling(lab, key, image, guest, *, cuts=False):
         lab.admit()
         lab.guest(ident, 'unlink', 'transient')
         lab.admit()
-        lab.bay('stop', ident, '--checkpoint')
+        stop = ['stop', ident, '--checkpoint']
+        reviewed = json.loads(lab.bay(*stop, '--dry-run').stdout)
+        lab.bay(*stop, '--confirm', reviewed['plan_id'])
         repaired = points()
         require(repaired[0]['explicit_stop'] and repaired[0]['parent'] == retained[0]['id']
                 and repaired[1:] == [*retained[:2], origin] and tree(ws / 'project') == snapshot,

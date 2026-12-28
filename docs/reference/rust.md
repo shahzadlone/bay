@@ -2215,6 +2215,29 @@ Before lowering `retain`, run `bay config refresh -n` in a private terminal or c
 
 From the host, use `bay stop --checkpoint` or **C** in `bay -i` to request one stop checkpoint even under Manual. A successful explicit save appears as `cause: stop`, `reason: operator`, `explicit_stop: true`. It never adds a second manual point. A failed capture does not silently become a successful Stop. Repair unsupported files and retry. For a stopped Bay use `bay checkpoint` instead. Independent legacy VM registrations do not support this flag.
 
+**Review before ending work.** Plain `bay stop` still acts immediately.
+For an active host-managed Bay, preview instead from a second host shell:
+
+```sh
+bay stop -n
+bay checkpoint list --pinned
+# After reviewing, use the exact plan_id, including any colon.
+bay stop --confirm "$plan_id"
+```
+
+`--dry-run` is the long form. The JSON names the workspace and shows
+the primary terminal, viewers, extra shells and pending handoff that
+Stop will end. Guest disks have no host terminal census (`terminals:
+null`). `checkpoint: null` means no new point. Otherwise `expiring` lists
+the IDs at risk by count, with encrypted conversations identified by
+`expiring_sessions`. A byte budget can retire more after capture.
+On a host-supervised terminal, pin anything important first and preview
+again. To override Manual, put `--checkpoint` before `-n` and again before
+`--confirm`. A changed review is refused, not silently replaced. This
+checks the host run or guest disk and save policy, not the contents of
+files that keep changing during review. A preview neither stops the
+clock nor reserves disk space.
+
 **Did Stop finish?** For Process, Container and gVisor, Bay sends Stop once to the selected run. If the connection breaks, Bay checks for that request’s completion receipt, a retired workload and the matching latest checkpoint when required. It never replays the save. **Already stopped by empty** means the last shell exited first: the ID shown belongs to automatic Stop, not your explicit request. **Stop unconfirmed** means Bay lacks proof. Check `bay status` and `bay checkpoint list --latest` before doing anything else. A checkpoint error with a still-running workspace is different: fix the cause and review a fresh Stop. A receipt describes a past operation, not edits made afterward.
 
 On a cold microVM or Full VM Draft, both `bay stop` and `bay stop --checkpoint`
@@ -2223,7 +2246,7 @@ Use `bay checkpoint` to save stopped work. A retained guest disk after
 emergency shutdown is different: it still owns the latest files. Finish
 the guest Stop before trusting the host copy.
 
-Guest Stop reviews in `bay -i` apply to one private disk. If another
+Guest Stop reviews in `bay -i` and `bay stop -n` apply to one private disk. If another
 terminal stops and reopens the workspace, review again even if Manual
 policy left the history unchanged. This identifies the disk, not each
 boot: emergency shutdown and repair can reuse that disk. Cancel and
