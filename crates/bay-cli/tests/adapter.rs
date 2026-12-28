@@ -2220,6 +2220,42 @@ fn observe_active_batch(host: &Host, scope: &std::path::Path) {
 }
 
 #[test]
+fn busy_batch_completion_preserves_work_and_never_replays_the_command() {
+    use rustix::fs::{FlockOperation, flock};
+    let host = Host::new();
+    let ws = host.workspace();
+    let history = || host.cli(&["checkpoint", "list", "--id", "trial"]);
+    let before = history();
+    let mut pipe = host.connect();
+    let target = pipe.inspect(host.id);
+    let operation = Uuid::new_v4();
+    let program = "touch running; until test -f release; do sleep .02; done; echo done >> work";
+    let action = || exec(&target, operation, program, 5000);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let reply = std::thread::scope(|scope| {
+        scope.spawn(|| tx.send(pipe.call(action(), &[]).0).unwrap());
+        active_scope(&ws);
+        let lock = fs::File::open(ws.join("history")).unwrap();
+        flock(&lock, FlockOperation::NonBlockingLockShared).unwrap();
+        fs::write(ws.join("project/release"), "").unwrap();
+        let result = rx.recv_timeout(Duration::from_secs(4));
+        drop(lock);
+        result.expect("batch exit waited for history")
+    });
+    assert_eq!(reply.state, State::Lost);
+    let receipt = reply.receipt.unwrap();
+    assert_eq!(receipt.code, Some(0));
+    assert!(receipt.checkpoint.is_none());
+    assert!(!ws.join("scope").exists());
+    let replay = host.connect().call(action(), &[]).0;
+    assert!(replay.replay && replay.state == State::Lost);
+    assert_eq!(fs::read(ws.join("project/work")).unwrap(), b"done\n");
+    assert_eq!(history(), before);
+    host.cli(&["checkpoint", "--id", "trial"]);
+    host.cli(&["checkpoint", "verify", "--all", "--id", "trial"]);
+}
+
+#[test]
 fn batch_completion_during_a_hold_keeps_work_without_advancing_history() {
     let program = "touch running; for i in {1..250}; do if test -e release; then echo done >> work; exit; fi; sleep .02; done; exit 1";
     for adapter in [false, true] {

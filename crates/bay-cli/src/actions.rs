@@ -1186,7 +1186,7 @@ pub(crate) fn manual_save(
     // Reconcile interrupted restores before reading the save queue. Do not
     // hold the writer lock across an operator prompt.
     let stopped = || {
-        let guard = runtime::manual_transition(ws).map_err(save_error)?;
+        let guard = runtime::try_transition(ws)?;
         require!(
             config::load(root, ws)? == *cfg,
             "Workspace changed; review again"

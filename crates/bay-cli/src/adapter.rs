@@ -1200,7 +1200,7 @@ impl Job<'_> {
         };
         let policy = &self.cfg.checkpoints;
         if policy.open() {
-            crate::sealed::automatic::save(self.ws, self.cfg, "open", None, None)?;
+            runtime::batch_capture(self.ws, self.cfg, "open")?;
         }
         let (mut command, mut ready) = bay_sandbox::batch_ready(
             self.ws,
@@ -1252,7 +1252,7 @@ impl Job<'_> {
         response.out = output.stdout;
         response.err = output.stderr;
         if !emergency.get() {
-            record.checkpoint = runtime::finish(self.ws, self.cfg, false, None)?;
+            record.checkpoint = runtime::finish(self.ws, self.cfg)?;
         }
         record.state = if output.cancelled || emergency.get() {
             State::Cancelled

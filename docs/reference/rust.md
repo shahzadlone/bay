@@ -2121,6 +2121,16 @@ edits remain but the automatic Stop checkpoint is refused. The adapter
 records `lost` rather than replaying the command. Inspect the project
 before deciding whether to run anything again.
 
+If a reader holds history when a batch finishes, Bay reports a missed
+Stop save instead of waiting with the workspace locked. Check the files,
+then use `bay checkpoint` after the reader finishes. An adapter receipt
+can say `lost` with exit code `0` and no checkpoint: the command finished,
+but its recovery point did not. Reusing that operation ID returns the
+same receipt, not another execution.
+Bay attempts to flush the private Draft project even when the batch
+cannot save. If that flush also fails, treat edits as potentially
+volatile. A flush is not a checkpoint or a backup.
+
 Finish a pending ownership transfer before refreshing settings or running `bay config recover`. A held follower is excluded from group approval. If that changes the recipient list after preview, Bay rejects the old group approval. Preview again and check the eligible UUIDs. A batch is not atomic: a hold that appears during activation can leave earlier recipients updated. Review the remaining recipients separately.
 
 `bay -i` refreshes the local inventory on focus and every five seconds. It keeps your search and selection by ID, freezes confirmation details during review and blocks actions on stale or missing selections. Use **R** to refresh manually.

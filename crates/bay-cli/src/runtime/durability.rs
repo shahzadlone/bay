@@ -57,16 +57,32 @@ pub(crate) fn retired(ws: &Path) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn finish(
-    ws: &Path,
-    cfg: &Config,
-    explicit: bool,
-    reason: Option<&str>,
-) -> Result<Option<String>> {
-    let Some(cause) = persist_for_stop(ws, cfg, explicit)? else {
+pub(crate) fn batch_capture(ws: &Path, cfg: &Config, cause: &str) -> Result<String> {
+    let report = crate::sealed::automatic::interactive(ws, cfg, cause, None);
+    crate::sealed::automatic::warn_omission(report.omission);
+    report.result
+}
+
+pub(crate) fn finish(ws: &Path, cfg: &Config) -> Result<Option<String>> {
+    let Some(cause) = persist_for_stop(ws, cfg, false)? else {
         return Ok(None);
     };
-    crate::sealed::automatic::save(ws, cfg, cause, reason, None).map(Some)
+    match batch_capture(ws, cfg, cause) {
+        Ok(id) => Ok(Some(id)),
+        Err(error) => {
+            // A batch cannot thaw and keep working like a supervisor.
+            // Admission can fail before capture has synced a single file.
+            if cfg.workspace.original().is_none() {
+                let dir = File::open(ws).map_err(crate::Error::from);
+                if let Err(flush) = dir.and_then(|dir| persist(&dir, "project")) {
+                    return Err(crate::Error::Refused(format!(
+                        "{error}; Draft project flush also failed: {flush}. Durability uncertain."
+                    )));
+                }
+            }
+            Err(error)
+        }
+    }
 }
 
 pub(super) fn persist_for_stop(

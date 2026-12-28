@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**W7 · Batch history contention (Partial).** Linux debug `daea49c07b36…`:
+23 Rust cases, PTY retries and disposable CLI batches. Held readers
+and writers refused cold launches. When contention began during Exec,
+the host reported the actual exit (0 or 7) and an unconfirmed save.
+The adapter retained a terminal `lost` receipt, not permission to rerun.
+GDB observed `fsync` on both an edited Draft file and its directory after
+a refused save. An unreadable file produced both diagnostics. This is
+syscall evidence, not a physical power-loss test.
+
 **D2/W5/W7 · Paused workload custody (Partial).** Linux debug
 `6018d155f7b5…`: 30 focused Rust tests, including all seven interactive
 trigger variants and the adapter's failed-operation replay. A live PTY

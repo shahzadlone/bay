@@ -646,7 +646,15 @@ impl SavedView {
 }
 
 pub fn verify_protected(ws: &Path) -> Result<()> {
-    let store = Store::read(ws)?;
+    check_protected(Store::read(ws)?)
+}
+
+/// Launch admission must not queue while holding controller custody.
+pub fn try_verify_protected(ws: &Path) -> Result<()> {
+    check_protected(Store::try_read(ws)?)
+}
+
+fn check_protected(store: Store) -> Result<()> {
     store.verified(&store.state.protected)?;
     Ok(())
 }

@@ -3,7 +3,7 @@ pub(crate) mod budget;
 pub(crate) mod clone;
 mod control;
 mod durability;
-pub(crate) use durability::{finish, retired};
+pub(crate) use durability::{batch_capture, finish, retired};
 mod empty;
 pub(crate) mod routes;
 mod stop;
@@ -304,8 +304,8 @@ pub(crate) fn transition(ws: &Path) -> Result<Locks> {
     transition_with(ws, bay_history::reconcile)
 }
 
-pub(crate) fn manual_transition(ws: &Path) -> Result<Locks> {
-    transition_with(ws, bay_history::try_reconcile)
+pub(crate) fn try_transition(ws: &Path) -> Result<Locks> {
+    transition_with(ws, bay_history::try_reconcile).map_err(crate::actions::save_error)
 }
 
 fn transition_with(ws: &Path, reconcile: Reconcile) -> Result<Locks> {
@@ -457,7 +457,7 @@ pub(crate) fn prepare(
     );
     require_custody(ws)?;
     crate::operator::admit(ws, cfg, start)?;
-    bay_history::verify_protected(ws)?;
+    bay_history::try_verify_protected(ws).map_err(|e| crate::actions::save_error(e.into()))?;
     if cfg.workspace.exchange {
         bay_reconcile::ensure_ready(ws)?;
     }
@@ -503,7 +503,7 @@ pub(crate) fn require_routes(cfg: &Config, broker: Option<&bay_broker::Broker>) 
 
 pub(crate) fn execute(ws: &Path, cfg: &Config, argv: &[String]) -> Result<()> {
     require!(!argv.is_empty(), "exec needs a command after --");
-    let _lock = transition(ws).map_err(|error| match error {
+    let _lock = try_transition(ws).map_err(|error| match error {
         Error::Busy(path) if path == ws && matches!(state(ws).as_str(), "running" | "detached") =>
             Error::Refused(format!("Workspace busy. Use bay open --id {0} to join, or bay stop {0} before batch execution.", cfg.id)),
         other => other,
@@ -512,7 +512,7 @@ pub(crate) fn execute(ws: &Path, cfg: &Config, argv: &[String]) -> Result<()> {
     require!(&active == cfg, "workspace settings changed; retry");
     let (scope, broker) = prepare(ws, cfg, crate::operator::Start::Batch(argv))?;
     if cfg.checkpoints.open() {
-        crate::sealed::automatic::save(ws, cfg, "open", None, None)?;
+        durability::batch_capture(ws, cfg, "open")?;
     }
     let mut cmd = if let Some(path) = cfg.workspace.original() {
         eprintln!("Live Mode — Original Workspace · Edits change {path:?} immediately");
@@ -547,7 +547,11 @@ pub(crate) fn execute(ws: &Path, cfg: &Config, argv: &[String]) -> Result<()> {
     drop(broker);
     drop(scope);
     retired(ws)?;
-    finish(ws, cfg, false, None)?;
+    if let Err(error) = finish(ws, cfg) {
+        return Err(Error::Refused(format!(
+            "Command ended ({status}); Stop save unconfirmed: {error}. Check files and History before repeating any work."
+        )));
+    }
     if !status.success() {
         return Err(Error::Exit(status.code().unwrap_or(1) as u8));
     }
@@ -1826,7 +1830,7 @@ fn selected(op: &str) -> Option<(&str, &str)> {
 }
 
 pub(crate) fn serve(root: &Path, ws: &Path) -> Result<()> {
-    let lock = transition(ws)?;
+    let lock = try_transition(ws)?;
     let cfg = config::load(root, ws)?;
     let launch_pin = config::digest(&cfg)?;
     require!(
