@@ -2429,7 +2429,7 @@ pub(crate) fn stopped_at(
                 )));
             }
             [verb, options @ ..] if cmd == "config" && verb == "recover" => {
-                return workspace::adoption::recover(root, ws, &cfg, options);
+                return workspace::adoption::recover(root, ws, &cfg, options, _guard);
             }
             [verb] if verb == "explain" => {
                 use std::io::Write;

@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**W1 · Settings cleanup (Partial).** Debug `f0f212048711…`:
+in GDB stop at `bay::workspace::adoption::finish`, catch the following
+`fsync` exit and substitute `-EIO`. Both Refresh and Recover reported
+visible but uncertain cleanup, with the reviewed generation readable.
+Block preview and confirmation stdout on a full 4 KiB pipe; a second
+workspace lock succeeded in both cases. Closing the reader reported
+commit only for confirmation. This does not simulate power loss.
+
 **W1 · Individual adoption (Partial).** Debug `3b04ce6a863b…`:
 a blocked preview and an unanswered dashboard prompt both allowed
 another review. A competing adoption, changed proposal or pending

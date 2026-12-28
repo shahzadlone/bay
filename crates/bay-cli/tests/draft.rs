@@ -5658,7 +5658,26 @@ fn config_recovery_binds_the_private_marker_and_never_adopts_newer_preferences()
     assert!(marker.exists() && hold.is_symlink());
     assert_eq!(read(&ws.join("bay.lock")), old);
     fs::remove_file(&hold).unwrap();
-    f.ok(&approve);
+    let lost = |args: &[&str]| {
+        let result = Command::new(env!("CARGO_BIN_EXE_bay"))
+            .env_clear()
+            .env("BAY_HOME", &f.root)
+            .current_dir(&f.src)
+            .args(args)
+            .stdout(fs::File::options().write(true).open("/dev/full").unwrap())
+            .output()
+            .unwrap();
+        assert!(!result.status.success());
+        String::from_utf8(result.stderr).unwrap()
+    };
+    assert!(!lost(&preview).contains("recovery committed"));
+    assert!(marker.exists());
+    let message = lost(&approve);
+    assert!(message.contains("Settings recovery committed but output failed"));
+    assert!(message.contains(&format!(
+        "bay config explain --id {}",
+        ws.file_name().unwrap().to_str().unwrap()
+    )));
     assert!(!marker.exists());
     assert_eq!(read(&ws.join("bay.lock")), old);
     assert_eq!(f.json(&["plan"])["network"], "balanced");

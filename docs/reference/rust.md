@@ -1788,6 +1788,13 @@ An absent `$BAY_HOME/defaults.toml` means no global overrides. A symbolic link, 
 
 If `lower_retention_next_save` is present, review `expiring`, the encrypted session subset and the byte budget. No checkpoint expires during recovery. Changes to the rolling queue, pins or budget invalidate confirmation of a lower limit. Recovery refuses an unknown home ledger, conflicting managed edits or changed rollback decisions. A missing ledger is not proof that the last profile was removed.
 
+**Lost recovery result?** “Recovery committed” means the settings
+transaction finished but the reply failed. “Storage sync failed” means
+cleanup is visible but might not survive a crash. Do not repeat the old
+approval. Keep the Bay stopped, inspect `bay status --id UUID` and
+`bay config explain --id UUID`, and preview recovery again only if
+the interruption remains. Check any pending exchange separately.
+
 `bay -i` shows preference status for the selected workspace. When opening a stopped Process or container workspace interactively, `bay` offers **review** if settings changed. Enter keeps the old approved settings for now. Type `review` to see both versions and profile file changes, then `adopt` to approve that exact version. `cancel` exits without opening. Reattaching does not prompt or replace running settings. `bay shell` bypasses the offer, not the approved policy.
 
 Missed a change while Bay was stopped? The next check compares current revisions, without replaying intermediate ones. If the profile catalog is unavailable, a cold Process launch can still use intact approved local copies. A missing or edited managed file **inside** the Bay is different: preserve the private changes separately and repair the approved copy before opening. A conflicting preview gives no review ID. A conflict discovered at confirmation leaves the prior lock and private edits intact without starting an update.

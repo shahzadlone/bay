@@ -22,10 +22,13 @@ struct Intent {
     lock: String,
 }
 
-fn finish(ws: &Path) -> Result<()> {
+fn finish(ws: &Path, cfg: &Config) -> Result<()> {
+    let dir = File::open(ws)?;
     fs::remove_file(ws.join("updating"))?;
-    File::open(ws)?.sync_all()?;
-    Ok(())
+    dir.sync_all().map_err(|_| Error::Refused(format!(
+        "Settings cleanup visible but storage sync failed. Keep stopped. Inspect bay status --id {0} and bay config explain --id {0}. If interrupted, preview bay config recover --id {0} -n. Do not repeat the old approval.",
+        cfg.id
+    )))
 }
 
 pub(super) fn commit(root: &Path, ws: &Path, cfg: &Config, next: &Config, id: &str) -> Result<()> {
@@ -47,7 +50,7 @@ pub(super) fn commit(root: &Path, ws: &Path, cfg: &Config, next: &Config, id: &s
         store::put(&ws.join("updating"), &bytes).map_err(io::Error::other)
     })?;
     store::put(&ws.join("bay.lock"), intent.lock.as_bytes())?;
-    finish(ws)
+    finish(ws, cfg)
 }
 
 fn target(
@@ -181,7 +184,13 @@ fn recovery(root: &Path, ws: &Path, cfg: &Config) -> Result<Recovery> {
     })
 }
 
-pub(crate) fn recover(root: &Path, ws: &Path, cfg: &Config, options: &[String]) -> Result<()> {
+pub(crate) fn recover(
+    root: &Path,
+    ws: &Path,
+    cfg: &Config,
+    options: &[String],
+    guard: crate::runtime::Locks,
+) -> Result<()> {
     let marker = ws.join("updating");
     let Recovery {
         raw,
@@ -192,8 +201,8 @@ pub(crate) fn recover(root: &Path, ws: &Path, cfg: &Config, options: &[String]) 
     } = recovery(root, ws, cfg)?;
     let selected = next.as_ref().unwrap_or(cfg);
     match options {
-        [] => return actions::output(&serde_json::json!({"plan_id":plan,"recovery":review})),
-        [flag] if flag == "-n" || flag == "--dry-run" => {
+        args if args.is_empty() || args == ["-n"] || args == ["--dry-run"] => {
+            drop(guard);
             return actions::output(&serde_json::json!({"plan_id":plan,"recovery":review}));
         }
         [flag, id] if flag == "--confirm" && id == &plan => (),
@@ -221,6 +230,10 @@ pub(crate) fn recover(root: &Path, ws: &Path, cfg: &Config, options: &[String]) 
             toml::to_string_pretty(&next)?.as_bytes(),
         )?;
     }
-    finish(ws)?;
-    actions::output(&review)
+    finish(ws, cfg)?;
+    drop(guard);
+    actions::output(&review).map_err(|_| Error::Refused(format!(
+        "Settings recovery committed but output failed. Do not repeat. Inspect bay status --id {0} first. Resolve any pending exchange before bay config explain --id {0}.",
+        cfg.id
+    )))
 }
