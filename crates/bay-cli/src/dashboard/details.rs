@@ -350,13 +350,7 @@ fn empty_delay(policy: &Value, origins: &Value) -> String {
     } else {
         (format!("{preset} preset"), "lifecycle.empty_preset")
     };
-    let source = origins[key].as_str().unwrap_or_else(|| {
-        if explicit.is_none() && preset == "standalone" && origins.is_object() {
-            "built-in"
-        } else {
-            "unknown"
-        }
-    });
+    let source = origins[key].as_str().unwrap_or("unknown");
     if policy["inactive_reason"] == "guest_managed" {
         return "not monitored by host".into();
     }

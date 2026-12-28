@@ -712,7 +712,7 @@ fn create(
     if let Some(revision) = &locked.defaults_sha256 {
         writeln!(info, "  defaults.toml SHA-256: {revision}")?;
     }
-    for (field, source) in Config::enrollment_sources(&origins) {
+    for (field, source) in Config::display_origins(&origins) {
         writeln!(info, "  {field}: {source}")?;
     }
     locked.origins = Some(origins);

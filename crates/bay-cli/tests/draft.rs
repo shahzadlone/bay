@@ -5291,6 +5291,18 @@ fn enrollment_discloses_inherited_and_default_conversation_policy_once() {
     let report = String::from_utf8(preview.stderr).unwrap();
     assert!(preview.status.success(), "{report}");
     let summary = review_words(&report);
+    for provenance in [
+        "lifecycle.empty_preset: built-in",
+        "lifecycle.empty_grace_seconds: lifecycle.empty_preset",
+        "network.required: built-in",
+        "updates.approval: built-in",
+    ] {
+        assert_eq!(
+            report.lines().filter(|s| s.trim() == provenance).count(),
+            1,
+            "{report}"
+        );
+    }
     for (field, label, effective, source) in [
         ("include_session", "OMP Pi conversations", "on", "built-in"),
         ("include_attachments", "Attachments", "on", "built-in"),

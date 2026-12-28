@@ -1979,6 +1979,12 @@ The host-owned `$BAY_HOME/workspaces/UUID/bay.toml` is the candidate, not the ap
 
 **Approved versus proposed.** `active_sources` records the winning policy sources at enrollment or the last approved refresh. `candidate_sources` reports today’s inputs. For one field, compare `active_source` with `source`. A change of winner can mark settings pending even if the value is unchanged. Changes to a hidden default are not a change of winner. This is a record of effective values and sources, not a copy of every defaults file. `pending` compares the full configuration, not just the displayed sections. Reading it never approves, installs or launches anything.
 
+Enrollment and `--sources` include implicit settings too. For example,
+`lifecycle.empty_grace_seconds: lifecycle.empty_preset` means the delay
+comes from the chosen preset. An explicit zero instead names the file or
+profile that supplied it. `network.required: built-in` means no required
+routes; `updates.approval: built-in` means individual review.
+
 **What if I remove just the preset?** Run `bay config explain checkpoints.frequency`
 or `bay config explain lifecycle.empty_preset`. Compare `preset_effects.active`,
 `candidate` and `without_override`. For example, inheriting Frequent can

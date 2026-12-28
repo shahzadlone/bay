@@ -85,6 +85,24 @@ fn effective_empty_delay_tracks_hidden_presets_and_inactive_overrides() -> Resul
     };
     let preset = review("")?;
     assert_eq!(preset["active_shutdown"]["effective_seconds"], 0);
+    for key in [
+        "network.required",
+        "updates.approval",
+        "lifecycle.empty_preset",
+        "lifecycle.empty_grace_seconds",
+    ] {
+        let field = explain_sources(&root, &ws, &active, Some(key))?;
+        assert_eq!(preset["active_sources"][key], field["active_source"]);
+        assert_eq!(preset["candidate_sources"][key], field["source"]);
+    }
+    assert_eq!(
+        preset["active_sources"]["lifecycle.empty_preset"],
+        "built-in"
+    );
+    assert_eq!(
+        preset["candidate_sources"]["lifecycle.empty_grace_seconds"],
+        "lifecycle.empty_preset"
+    );
     assert_eq!(preset["candidate_shutdown"]["effective_seconds"], 600);
     assert_eq!(
         preset["candidate_sources"]["lifecycle.empty_preset"],
@@ -93,6 +111,10 @@ fn effective_empty_delay_tracks_hidden_presets_and_inactive_overrides() -> Resul
     let zero = review("empty_grace_seconds=0\n")?;
     assert_eq!(zero["candidate_shutdown"]["effective_seconds"], 0);
     assert_eq!(zero["candidate_shutdown"]["source"], "explicit");
+    assert_eq!(
+        zero["candidate_sources"]["lifecycle.empty_grace_seconds"],
+        "bay.toml"
+    );
     assert_eq!(zero["candidate_shutdown"]["preset"], "gentrix");
     let inactive = review("on_empty='keep'\nempty_grace_seconds=30\nidle_shutdown_minutes=1\n")?;
     assert_eq!(inactive["candidate_shutdown"]["idle_shutdown_minutes"], 1);

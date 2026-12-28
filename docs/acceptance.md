@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**W1 · Effective source parity (Partial).** Debug host
+`d9664185959452de83b67c00707b08abeadaf88939aea85591280930a8fff654`:
+10 configuration and 12 Draft cases, routes and Settings PTYs, enrollment
+picker, Clippy and code-shape checks passed. Enrollment and `--sources`
+identify the default route requirement, individual approval and derived
+shutdown delay without changing existing locks. No provenance is inferred
+for locks missing the source record.
+
 **W4/W6 · Private WIP deadline display (Partial).** Linux debug
 `605900b61453…`. A 100×20 PTY showed the original expiry in UTC on
 **W** and after a pause in plain `wip`. Without a recorded deadline

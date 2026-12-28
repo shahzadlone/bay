@@ -931,19 +931,11 @@ fn effective_origins(mut winners: Origins) -> Origins {
 
 impl Config {
     /// Display implicit sources without changing old lock digests.
-    pub(crate) fn enrollment_sources(origins: &Origins) -> impl Iterator<Item = (&str, &str)> {
-        origins.iter().map(|(k, v)| (k.as_str(), v.as_str())).chain(
-            Checkpoints::SESSION_FIELDS
-                .into_iter()
-                .chain([
-                    "checkpoints.compression",
-                    "checkpoints.deduplication",
-                    "entry.on_exit",
-                    "entry.when",
-                ])
-                .filter(|key| !origins.contains_key(*key))
-                .map(|key| (key, "built-in")),
-        )
+    pub(crate) fn display_origins(origins: &Origins) -> impl Iterator<Item = (&str, &str)> {
+        origins
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_str()))
+            .chain(implicit_sources().filter(|(key, _)| !origins.contains_key(*key)))
     }
 
     /// A migration writes these fields into private preferences, without
@@ -967,20 +959,27 @@ impl Config {
 
 // Record only explicit policy sources for new fields in locks. Otherwise resolving
 // unchanged preferences would invalidate approvals and flag settings drift.
+fn implicit_sources<'a>() -> impl Iterator<Item = (&'a str, &'a str)> {
+    Checkpoints::SESSION_FIELDS
+        .into_iter()
+        .chain([
+            "checkpoints.compression",
+            "checkpoints.deduplication",
+            "entry.on_exit",
+            "entry.when",
+            "lifecycle.empty_preset",
+            "network.required",
+            "updates.approval",
+        ])
+        .map(|key| (key, "built-in"))
+        .chain([("lifecycle.empty_grace_seconds", "lifecycle.empty_preset")])
+}
+
 fn policy_source<'a>(origins: &'a Origins, key: &str) -> Option<&'a str> {
-    origins.get(key).map(String::as_str).or_else(|| match key {
-        "entry.on_exit"
-        | "entry.when"
-        | "lifecycle.empty_preset"
-        | "updates.approval"
-        | "network.required"
-        | "checkpoints.compression"
-        | "checkpoints.deduplication" => Some("built-in"),
-        "lifecycle.empty_grace_seconds" => Some("lifecycle.empty_preset"),
-        _ => Checkpoints::SESSION_FIELDS
-            .contains(&key)
-            .then_some("built-in"),
-    })
+    origins
+        .get(key)
+        .map(String::as_str)
+        .or_else(|| implicit_sources().find_map(|(field, source)| (field == key).then_some(source)))
 }
 
 // Include defaults supplied by deserialization, without serializing them into
@@ -1324,19 +1323,14 @@ pub(crate) fn explain_sources(
 }
 
 fn display_sources(saved: Option<&Origins>) -> serde_json::Value {
-    let mut sources = serde_json::json!(saved);
-    if let Some(origins) = sources.as_object_mut() {
-        for key in Checkpoints::SESSION_FIELDS.into_iter().chain([
-            "updates.approval",
-            "entry.on_exit",
-            "entry.when",
-            "checkpoints.compression",
-            "checkpoints.deduplication",
-        ]) {
-            origins.entry(key).or_insert_with(|| "built-in".into());
-        }
-    }
-    sources
+    let Some(origins) = saved else {
+        return serde_json::Value::Null;
+    };
+    serde_json::Value::Object(
+        Config::display_origins(origins)
+            .map(|(field, source)| (field.to_owned(), source.into()))
+            .collect(),
+    )
 }
 
 // Pin values normally omitted from the lock so a new default cannot change
