@@ -3848,6 +3848,11 @@ reports `[history_busy]` rather than waiting for another reader or writer
 while the terminal is paused. Let the conflicting operation finish, check
 History, then request another Save if needed. `--save-anyway` only
 acknowledges low space; it cannot override a lock.
+The same lock rule applies to supervisor captures on Open, reattachment,
+handoff, timer and Stop. A refused Stop resumes the workload instead of
+ending it without the required checkpoint. A timer failure appears in
+status and leaves the next attempt to the normal schedule. This is not
+a timeout on disk I/O, and a batch job that has exited cannot resume.
 
 **Notify me when this command returns.** On a host-managed workspace:
 

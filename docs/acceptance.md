@@ -6,6 +6,16 @@
 
 ## Development checks outside the frozen kit
 
+**D2/W5/W7 · Paused workload custody (Partial).** Linux debug
+`6018d155f7b5…`: 30 focused Rust tests, including all seven interactive
+trigger variants and the adapter's failed-operation replay. A live PTY
+wrote six lines after six refused saves (manual, normal Stop, explicit
+Stop, each under shared and exclusive history locks). No new manifests
+until release; one explicit Stop then verified. Private-bus and
+`rust-stop-race.py` checks passed. Timer admission was tested directly,
+not by waiting for a wall-clock deadline. This supersedes the timer
+lock limitation below; it does not bound filesystem latency.
+
 **D2/W5 · Manual Save contention (Partial).** Linux debug
 `b693ab2489a7…`: 21 focused tests plus a private-bus Process run.
 Exclusive and shared locks on running history returned review notices,

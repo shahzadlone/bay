@@ -63,6 +63,17 @@ pub(crate) fn finish(
     explicit: bool,
     reason: Option<&str>,
 ) -> Result<Option<String>> {
+    let Some(cause) = persist_for_stop(ws, cfg, explicit)? else {
+        return Ok(None);
+    };
+    crate::sealed::automatic::save(ws, cfg, cause, reason, None).map(Some)
+}
+
+pub(super) fn persist_for_stop(
+    ws: &Path,
+    cfg: &Config,
+    explicit: bool,
+) -> Result<Option<&'static str>> {
     let dir = File::open(ws)?;
     let save = explicit || cfg.checkpoints.stop();
     // Capture already fsyncs the project. Manual Draft stops have no capture;
@@ -78,6 +89,5 @@ pub(crate) fn finish(
         return Ok(None);
     }
     custody?;
-    let cause = if explicit { "explicit_stop" } else { "on_stop" };
-    crate::sealed::automatic::save(ws, cfg, cause, reason, None).map(Some)
+    Ok(Some(if explicit { "explicit_stop" } else { "on_stop" }))
 }

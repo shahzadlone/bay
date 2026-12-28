@@ -1291,17 +1291,28 @@ impl Run<'_> {
     fn capture(&self, cause: &str, label: Option<&str>) -> Result<String> {
         require_custody(self.ws)?;
         self.scope.freeze()?;
-        let result = crate::sealed::automatic::save(self.ws, &self.cfg, cause, label, None);
+        let report = crate::sealed::automatic::interactive(self.ws, &self.cfg, cause, label);
         self.scope.thaw()?;
-        result
+        crate::sealed::automatic::warn_omission(report.omission);
+        report.result
     }
     fn prepare_stop(&self, explicit: bool, reason: Option<&str>) -> Result<Option<String>> {
         self.scope.freeze()?;
-        let result = finish(self.ws, &self.cfg, explicit, reason);
-        if result.is_err() {
+        let result = durability::persist_for_stop(self.ws, &self.cfg, explicit);
+        let cause = match result {
+            Ok(Some(cause)) => cause,
+            Ok(None) => return Ok(None),
+            Err(error) => {
+                self.scope.thaw()?;
+                return Err(error);
+            }
+        };
+        let report = crate::sealed::automatic::interactive(self.ws, &self.cfg, cause, reason);
+        if report.result.is_err() {
             self.scope.thaw()?;
         }
-        result
+        crate::sealed::automatic::warn_omission(report.omission);
+        report.result.map(Some)
     }
     fn notify_clients(&mut self, notice: &[u8]) {
         // Best effort: a blocked viewer must not hold up a shutdown.

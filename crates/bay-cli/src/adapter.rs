@@ -1127,9 +1127,10 @@ impl Job<'_> {
     ) -> Result<()> {
         match task {
             Task::Checkpoint {} => {
-                record.checkpoint = Some(crate::sealed::automatic::save(
-                    self.ws, self.cfg, "manual", None, None,
-                )?);
+                let report =
+                    crate::sealed::automatic::interactive(self.ws, self.cfg, "manual", None);
+                crate::sealed::automatic::warn_omission(report.omission);
+                record.checkpoint = Some(report.result?);
                 record.state = State::Collected;
             }
             Task::Upload { bundle } => {

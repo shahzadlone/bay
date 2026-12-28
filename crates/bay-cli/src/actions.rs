@@ -1675,7 +1675,7 @@ fn checkpoint(
     let retain = cfg.checkpoints.limit();
     match args {
         [] | [_, _] if args.is_empty() || args[0] == "--label" => {
-            let report = automatic::save_prepared(ws, cfg, "manual", args.get(1).map(String::as_str), None);
+            let report = automatic::interactive(ws, cfg, "manual", args.get(1).map(String::as_str));
             drop(guard);
             automatic::warn_omission(report.omission);
             return history_result(cfg, &report.result?, "Checkpoint");

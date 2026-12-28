@@ -21,6 +21,46 @@ fn workspace() -> Result<(TempDir, PathBuf)> {
 }
 
 #[test]
+fn frozen_events_never_queue_behind_history_or_expire_on_refusal() -> Result<()> {
+    use rustix::fs::{FlockOperation, flock};
+    let (_tmp, ws) = workspace()?;
+    let first = save_with_session(&ws, "manual", None, Some(1), None, Encrypted(b"keep"))?;
+    let history = fs::File::open(ws.join("history"))?;
+    flock(&history, FlockOperation::NonBlockingLockShared)?;
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            for cause in [
+                "manual",
+                "timer",
+                "explicit_stop",
+                "on_stop",
+                "open",
+                "reattach",
+                "handoff",
+            ] {
+                let result = bay_history::try_capture(&ws, cause, None, Some(1), Encrypted(b"new"));
+                assert!(
+                    matches!(result, Err(Error::Filesystem(rustix::io::Errno::AGAIN))),
+                    "{cause}: {result:?}"
+                );
+            }
+            tx.send(()).unwrap();
+        });
+        let done = rx.recv_timeout(std::time::Duration::from_secs(4));
+        drop(history);
+        done.expect("paused workload waited on history");
+    });
+    assert_eq!(list(&ws)?[0].id, first);
+    let next = bay_history::try_capture(&ws, "explicit_stop", None, Some(1), Encrypted(b"new"))?;
+    let points = list(&ws)?;
+    assert_eq!(points[0].id, next);
+    assert!(points[0].explicit_stop);
+    assert_eq!(latest_session(&ws, |_| true)?.unwrap(), b"new");
+    Ok(())
+}
+
+#[test]
 fn timer_compares_files_ciphertext_and_incomplete_coverage() -> Result<()> {
     let (_tmp, ws) = workspace()?;
     let timer = |capture| save_with_session(&ws, "timer", None, Some(2), None, capture);

@@ -1958,6 +1958,40 @@ fn exec(target: &Target, operation: Uuid, cmd: &str, ms: u64) -> Action {
 }
 
 #[test]
+fn contended_manual_checkpoint_returns_a_terminal_receipt_without_waiting() {
+    use rustix::fs::{FlockOperation, flock};
+    let host = Host::new();
+    let mut pipe = host.connect();
+    let target = pipe.inspect(host.id);
+    let action = |operation| Action::Run {
+        target: target.clone(),
+        operation,
+        task: Task::Checkpoint {},
+    };
+    let operation = Uuid::new_v4();
+    let points = || host.cli(&["checkpoint", "list", "--id", "trial"]);
+    let before = points();
+    let lock = fs::File::open(host.workspace().join("history")).unwrap();
+    flock(&lock, FlockOperation::NonBlockingLockShared).unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let reply = std::thread::scope(|scope| {
+        scope.spawn(|| tx.send(pipe.call(action(operation), &[]).0).unwrap());
+        let reply = rx.recv_timeout(Duration::from_secs(4));
+        drop(lock);
+        reply.expect("adapter waited on a history reader")
+    });
+    assert_eq!(reply.state, State::SetupFailed);
+    assert!(reply.receipt.unwrap().checkpoint.is_none());
+    let replay = pipe.call(action(operation), &[]).0;
+    assert!(replay.replay && replay.state == State::SetupFailed);
+    assert_eq!(points(), before);
+    let retry = pipe.call(action(Uuid::new_v4()), &[]).0;
+    assert_eq!(retry.state, State::Collected);
+    let after: serde_json::Value = serde_json::from_str(&points()).unwrap();
+    assert_eq!(after[0]["id"], retry.receipt.unwrap().checkpoint.unwrap());
+}
+
+#[test]
 fn bounded_binary_exit_receipt_is_not_authority_to_repeat() {
     let host = Host::new();
     let mut pipe = host.connect();

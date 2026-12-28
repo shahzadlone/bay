@@ -227,9 +227,22 @@ pub(crate) fn save_prepared(
     label: Option<&str>,
     operation: Option<&str>,
 ) -> SaveReport {
-    let manual = cause == "manual" && operation.is_none();
+    let capture = prepare(ws, cfg, snapshot(ws, cfg));
+    append_prepared(&capture, &|session| {
+        bay_history::save_with_session(
+            ws,
+            cause,
+            label,
+            cfg.checkpoints.limit(),
+            operation,
+            session,
+        )
+    })
+}
+
+pub(crate) fn interactive(ws: &Path, cfg: &Config, cause: &str, label: Option<&str>) -> SaveReport {
     let capture = match snapshot(ws, cfg) {
-        Ok(Some(data)) if manual => match bay_history::try_latest_session(ws, managed) {
+        Ok(Some(data)) => match bay_history::try_latest_session(ws, managed) {
             Err(error @ bay_history::Error::Filesystem(rustix::io::Errno::AGAIN)) => {
                 return SaveReport {
                     result: Err(crate::actions::save_error(error.into())),
@@ -243,20 +256,10 @@ pub(crate) fn save_prepared(
         },
         other => prepare(ws, cfg, other),
     };
-    let append = |session| {
-        bay_history::save_with_session(
-            ws,
-            cause,
-            label,
-            cfg.checkpoints.limit(),
-            operation,
-            session,
-        )
-    };
-    let mut report = append_prepared(&capture, &append);
-    if manual {
-        report.result = report.result.map_err(crate::actions::save_error);
-    }
+    let mut report = append_prepared(&capture, &|session| {
+        bay_history::try_capture(ws, cause, label, cfg.checkpoints.limit(), session)
+    });
+    report.result = report.result.map_err(crate::actions::save_error);
     report
 }
 

@@ -194,23 +194,8 @@ pub fn save_with_session(
         return beginning(ws, None, label, retain, capture);
     }
     validate_retain(retain)?;
-    let cause = match cause {
-        "on_stop" => "stop",
-        "explicit_stop" => cause,
-        "on_open" => "open",
-        "on_handoff" => "handoff",
-        "manual" | "stop" | "restore" | "absorb" | "peer-accept" | "apply" | "migrate" | "open"
-        | "reattach" | "handoff" | "timer" => cause,
-        _ => return Err(Error::Invalid("unknown or reserved checkpoint cause")),
-    };
-    // An interactive manual save may have frozen a terminal. Admission
-    // must still be nonblocking if a reader arrived after the review.
-    let mut store = if cause == "manual" && operation.is_none() {
-        Store::open(ws, rustix::fs::FlockOperation::NonBlockingLockExclusive)?
-    } else {
-        Store::write(ws)?
-    };
-    store.append(
+    let cause = capture_cause(cause)?;
+    Store::write(ws)?.append(
         Capture {
             cause,
             label,
@@ -220,6 +205,49 @@ pub fn save_with_session(
         },
         retain,
     )
+}
+
+/// For a paused workload or interactive manual Save. Never wait for a
+/// history observer, including when retrying a capture without its session.
+/// Journaled host or guest operations must use `save_with_session`.
+pub fn try_capture(
+    ws: &Path,
+    cause: &str,
+    label: Option<&str>,
+    retain: Option<usize>,
+    session: SessionCapture<'_>,
+) -> Result<String> {
+    validate_retain(retain)?;
+    let cause = capture_cause(cause)?;
+    check(
+        matches!(
+            cause,
+            "manual" | "open" | "reattach" | "handoff" | "timer" | "stop" | "explicit_stop"
+        ),
+        "not an interactive capture",
+    )?;
+    Store::open(ws, rustix::fs::FlockOperation::NonBlockingLockExclusive)?.append(
+        Capture {
+            cause,
+            label,
+            host: None,
+            operation: None,
+            session,
+        },
+        retain,
+    )
+}
+
+fn capture_cause(cause: &str) -> Result<&str> {
+    Ok(match cause {
+        "on_stop" => "stop",
+        "explicit_stop" => cause,
+        "on_open" => "open",
+        "on_handoff" => "handoff",
+        "manual" | "stop" | "restore" | "absorb" | "peer-accept" | "apply" | "migrate" | "open"
+        | "reattach" | "handoff" | "timer" => cause,
+        _ => return Err(Error::Invalid("unknown or reserved checkpoint cause")),
+    })
 }
 
 /// For use only after an authorized, nonempty, successful Apply. Requires
