@@ -221,9 +221,10 @@ def exercise(bay, base, runsc):
         if name == 'paused':
             command = ['/bin/bash', '-c', 'echo once >>count; echo running; while [[ ! -e go ]]; do sleep .05; done; '
                        'printf "%12000sfinal-marker\\n" ""; exit 19']
+        empty = 'stop' if name == 'missing-claim' else 'keep'
         (state / 'defaults.toml').write_text(
             f'[entry]\nkind="exec"\ncwd="project:/src"\nargv={json.dumps(command)}\n'
-            f'on_exit="{policy}"\n[lifecycle]\non_empty="keep"\n[checkpoints]\non_open=true\n')
+            f'on_exit="{policy}"\n[lifecycle]\non_empty="{empty}"\n[checkpoints]\non_open=true\n')
         ident = run('enroll', name, '--from', source, '--quiesced', '--barrier', provider,
                     *args, '--network', 'off', '--yes')
         ws = state / 'workspaces' / ident
@@ -290,6 +291,11 @@ def exercise(bay, base, runsc):
                     if name == 'missing-claim':
                         assert b'receipt not saved' in client.captured
                         (ws / 'withheld').rename(claim)
+                        warning = json.loads(run('terminals', '--id', ident))['error']
+                        assert 'Could not record one-shot exit' in warning
+                        run('checkpoint', '--id', ident)
+                        after = json.loads(run('terminals', '--id', ident))
+                        assert after['error'] == warning and after['shutdown']['remaining_seconds'] is None
                     if name != 'paused':
                         control = json.loads(run('terminals', '--id', ident))
                         assert not control['primary'] and not control['writer']

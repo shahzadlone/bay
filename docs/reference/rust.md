@@ -1096,6 +1096,10 @@ A paused reader can still see the result after Stop if the program
 finished first. `receipt not saved` means Bay observed an exit but
 could not save the outcome. Inspect the work before resetting the
 command. Stop itself is not a program result.
+A successful checkpoint cannot recover that exit status. `bay terminals`
+continues to report the receipt failure even after a manual or timed save.
+Automatic shutdown stays suspended for this run. Use an explicit host
+Stop and inspect `bay entry status` before deciding whether to repeat work.
 
 **Program unavailable inside the sandbox?** Bay couldn't find an
 executable for that command in the selected environment. Check the

@@ -1159,6 +1159,65 @@ struct FollowOffer {
     writer: UnixStream,
 }
 
+// A checkpoint can demonstrate storage recovery, not reconstruct the
+// exit status of a command whose receipt could not be persisted.
+#[derive(Default)]
+struct Problems {
+    storage: Option<String>,
+    receipt: Option<String>,
+}
+
+impl Problems {
+    fn any(&self) -> bool {
+        self.storage.is_some() || self.receipt.is_some()
+    }
+
+    fn message(&self) -> Option<std::borrow::Cow<'_, str>> {
+        // Allow up to six JSON bytes per input byte, leaving over 1.5 KiB
+        // of the 4096-byte frame for shutdown, preset and four shell rows.
+        let receipt = self.receipt.as_deref().map(|s| {
+            if s.len() <= 192 {
+                s
+            } else {
+                "Could not record one-shot exit (detail too long)"
+            }
+        });
+        let storage = self.storage.as_deref().map(|s| {
+            if s.len() <= 192 {
+                s
+            } else {
+                "Checkpoint or shutdown failed (detail too long); inspect storage and project files"
+            }
+        });
+        match (receipt, storage) {
+            (Some(receipt), Some(storage)) => Some(format!("{receipt}; {storage}").into()),
+            (Some(error), None) | (None, Some(error)) => Some(error.into()),
+            (None, None) => None,
+        }
+    }
+}
+
+#[test]
+fn terminal_warnings_preserve_lost_receipts_when_storage_recovers() -> Result<()> {
+    let mut problems = Problems {
+        storage: Some("unsupported path".repeat(300)),
+        receipt: Some("Could not record one-shot exit: missing claim".into()),
+    };
+    let (mut reader, mut writer) = UnixStream::pair()?;
+    writeln!(
+        writer,
+        "{}",
+        serde_json::json!({"error":problems.message()})
+    )?;
+    let frame: serde_json::Value = serde_json::from_str(&message(&mut reader)?)?;
+    let warning = frame["error"].as_str().unwrap();
+    assert!(warning.contains("missing claim") && warning.contains("Checkpoint"));
+    problems.storage = None;
+    assert!(problems.any());
+    assert_eq!(problems.message().as_deref(), problems.receipt.as_deref());
+    Ok(())
+}
+
 struct Run<'a> {
     ws: &'a Path,
     cfg: Config,
@@ -1185,7 +1244,7 @@ struct Run<'a> {
     shells: Vec<Shell>,
     empty: empty::Monitor,
     last_save: Instant,
-    problem: Option<String>,
+    problems: Problems,
 }
 impl Run<'_> {
     fn census(&self) -> Result<StopCensus> {
@@ -1506,7 +1565,7 @@ impl Run<'_> {
                     shells: self.shells.len(),
                     attached: self.shells.iter().filter(|sh| sh.stream.is_some()).count(),
                     request_pending: self.pending.is_some(),
-                    needs_attention: self.problem.is_some(),
+                    needs_attention: self.problems.any(),
                 };
                 writeln!(
                     s,
@@ -1534,7 +1593,7 @@ impl Run<'_> {
                     self.empty.cancel();
                 }
                 require!(
-                    self.problem.is_none()
+                    !self.problems.any()
                         && self.job.is_none()
                         && self.shells.is_empty()
                         && self.follow_offer.is_none()
@@ -1558,10 +1617,10 @@ impl Run<'_> {
                 writeln!(
                     s,
                     "{}",
-                    serde_json::json!({"primary":self.job.is_some(),"writer":self.writer.is_some(),"viewers":self.watchers.len(),"request_pending":self.pending.is_some(),"error":self.problem,
+                    serde_json::json!({"primary":self.job.is_some(),"writer":self.writer.is_some(),"viewers":self.watchers.len(),"request_pending":self.pending.is_some(),"error":self.problems.message(),
                     "primary_preset":self.job.as_ref().and(self.primary_name.as_deref()),
                     "primary_shell":self.job.as_ref().map(|_|self.primary_shell),
-                    "shutdown":self.empty.report(&self.cfg.lifecycle, self.problem.is_some()),
+                    "shutdown":self.empty.report(&self.cfg.lifecycle, self.problems.any()),
                     "shells":self.shells.iter().map(|sh|serde_json::json!({"id":sh.id,"attached":sh.stream.is_some()})).collect::<Vec<_>>()})
                 )?;
             }
@@ -1664,7 +1723,7 @@ impl Run<'_> {
             _ if op.starts_with("checkpoint ") => {
                 let label = &op["checkpoint ".len()..];
                 let point = self.capture("manual", (!label.is_empty()).then_some(label))?;
-                self.problem = None;
+                self.problems.storage = None;
                 writeln!(s, "{point}")?;
             }
             _ => return self.control(s, op, ticket),
@@ -1690,7 +1749,7 @@ impl Run<'_> {
             if self.one_shot {
                 let entry = self.cfg.entry_for(self.primary_name.as_deref());
                 if let Err(e) = bay_entry::record_exit(self.ws, &entry.argv, &entry.path()?, exit) {
-                    self.problem = Some(format!("Could not record one-shot exit: {e}"));
+                    self.problems.receipt = Some(format!("Could not record one-shot exit: {e}"));
                     saved = false;
                 }
             }
@@ -1953,7 +2012,7 @@ pub(crate) fn serve(root: &Path, ws: &Path) -> Result<()> {
         pending: None,
         shells: vec![],
         last_save: Instant::now(),
-        problem: None,
+        problems: Problems::default(),
     };
     let result = run.serve(listener, &launch_pin);
     drop(run);

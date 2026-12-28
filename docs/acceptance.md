@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**W4/W5 · Unrecorded exits (Partial).** Debug host `4cb15e9c918c…`.
+With Stop-on-empty enabled, a missing claim prevented recording a real
+command exit. A subsequent successful manual save kept the warning and
+left shutdown suspended. Explicit Stop preserved the unresolved claim.
+The control decoder accepted a combined warning with an oversized
+storage detail. Runtime tests, entry PTYs, Clippy and code-shape checks
+passed. No wall-clock timer soak in this check.
+
 **W4 · Lost working directory (Partial).** Debug host `8d1c968824b7…`.
 Process Draft and Live PTYs rejected missing and symlinked directories
 with unchanged history and an unclaimed command. After repair the command

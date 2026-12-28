@@ -270,7 +270,7 @@ impl Run<'_> {
         {
             return Ok(());
         }
-        self.problem = self.capture("timer", None).err().map(|err| err.to_string());
+        self.problems.storage = self.capture("timer", None).err().map(|err| err.to_string());
         self.last_save = Instant::now();
         Ok(())
     }
@@ -310,7 +310,7 @@ impl Run<'_> {
             self.empty.busy();
             return Ok(false);
         }
-        if self.problem.is_some() || !self.empty.armed(&self.cfg.lifecycle) {
+        if self.problems.any() || !self.empty.armed(&self.cfg.lifecycle) {
             return Ok(false);
         }
         if !self.scope.verified_empty() || super::require_custody(self.ws).is_err() {
@@ -337,7 +337,7 @@ impl Run<'_> {
             Ok(point) => self.record_stop(None, reason, false, point),
             Err(e) => {
                 self.empty.cancel();
-                self.problem = Some(e.to_string());
+                self.problems.storage = Some(e.to_string());
                 return Ok(false);
             }
         }
