@@ -181,6 +181,13 @@ pub struct TransferStep {
     through_chunk: Option<NonZeroU64>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum TransferAuthority {
+    Advance,
+    Stage,
+    Publish,
+}
+
 fn required_chunk(offset: u64, size: u64) -> u64 {
     if offset == size {
         size.div_ceil(CHUNK)
@@ -199,6 +206,8 @@ impl TransferStep {
             host: Binding,
             #[arg(long)]
             stage_only: bool,
+            #[arg(long, conflicts_with_all = ["stage_only", "through_chunk", "bytes_per_second"])]
+            publish_only: bool,
             #[arg(long)]
             through_chunk: Option<NonZeroU64>,
             #[arg(long)]
@@ -216,6 +225,7 @@ impl TransferStep {
         }
         observer.0.max_chunks = NonZeroU64::new(1);
         observer.0.stage_only = opts.stage_only;
+        observer.0.publish_only = opts.publish_only;
         observer.0.bytes_per_second = opts.bytes_per_second;
         Ok(Self {
             observer,
@@ -223,8 +233,14 @@ impl TransferStep {
         })
     }
 
-    pub fn stage_only(&self) -> bool {
-        self.observer.0.stage_only
+    pub fn authority(&self) -> TransferAuthority {
+        if self.observer.0.stage_only {
+            TransferAuthority::Stage
+        } else if self.observer.0.publish_only {
+            TransferAuthority::Publish
+        } else {
+            TransferAuthority::Advance
+        }
     }
 
     pub fn observer(&self) -> &TransferObserver {
@@ -235,7 +251,7 @@ impl TransferStep {
         let args = &self.observer.0;
         let key = storage::key(&args.key)?;
         let plan = Plan::new(root, args)?;
-        let stage = Stage::resume(&plan, &key, false)?;
+        let stage = Stage::resume(&plan, &key, args.publish_only)?;
         if stage.cancelled || stage.published {
             return Ok(None);
         }
@@ -250,6 +266,13 @@ impl TransferStep {
         };
         if expected != offset {
             return Ok(None);
+        }
+        if args.publish_only {
+            if offset != plan.size {
+                return Ok(None);
+            }
+            let status = stage.publish_verified(&plan, args, &key)?;
+            return Ok(Some(serde_json::to_vec(&status)?));
         }
         // Absolute ceiling survives reconnect. A staged final chunk still
         // needs its own authorization before publishing, even at exact MiB.
@@ -744,6 +767,16 @@ impl Stage {
         Ok(meta)
     }
 
+    fn publish_verified(self, plan: &Plan, args: &Args, key: &[u8; 32]) -> Result<Progress> {
+        self.publication_metadata(plan, args)?;
+        plan.out.check_space(0)?;
+        // A previous invocation may have died before the final data sync.
+        // The read-only payload handle cannot append or repair a single byte.
+        self.payload.sync_all()?;
+        self.finish(plan, args, key)?;
+        Ok(Progress::new(plan.id, plan.size, plan.size, plan.size))
+    }
+
     fn publish_step(
         mut self,
         plan: &Plan,
@@ -1099,13 +1132,7 @@ fn copy(root: &Path, args: &Args, key: &[u8; 32], plan: Plan<'_>) -> Result<Prog
         return stage.observe(&plan, args, key);
     }
     if args.publish_only {
-        stage.publication_metadata(&plan, args)?;
-        plan.out.check_space(0)?;
-        // A previous invocation may have died before the final data sync.
-        // The read-only payload handle cannot append or repair a single byte.
-        stage.payload.sync_all()?;
-        stage.finish(&plan, args, key)?;
-        return Ok(Progress::new(plan.id, plan.size, plan.size, plan.size));
+        return stage.publish_verified(&plan, args, key);
     }
     let present = stage.payload.metadata()?.len();
     // An earlier call may have reached the ceiling or left a torn suffix

@@ -51,10 +51,12 @@ def connect(bay, env, required=('batch', 'receipt'), args=()):
 
 def call(child, action, data=b'', disconnect=False):
     request = str(uuid.uuid4())
+    if disconnect:
+        # Close before even a buffered write can reach the server.
+        child.stdout.close()
     child.stdin.write(frame(1, {'request': request, 'action': action}) + frame(2, data))
     child.stdin.flush()
     if disconnect:
-        child.stdout.close()
         return
     result = receive(child.stdout, 1)
     assert result['request'] == request
@@ -82,6 +84,16 @@ def transfer_drill(bay, base, env, cli, ws):
         assert refused.returncode and not refused.stdout
     for options, required in [([], ['transfer_stage_v1']), (['--stage-only'], features),
                               (['--stage-only'], ['transfer_inspect_v1'])]:
+        refused = subprocess.run([bay, 'adapter', *launch, *options, *pinned], env=env, timeout=5,
+                                 input=frame(1, {'major': 1, 'required': required}), capture_output=True)
+        assert refused.returncode and not refused.stdout
+    only = ['transfer_publish_v1', 'transfer_inspect_v1']
+    for options, required in [([], only), (['--publish-only'], features),
+                              (['--publish-only'], ['transfer_stage_v1']),
+                              (['--publish-only'], ['transfer_inspect_v1']),
+                              (['--publish-only', '--stage-only'], only),
+                              (['--publish-only', '--through-chunk', '5'], only),
+                              (['--publish-only', '--bytes-per-second', '8'], only)]:
         refused = subprocess.run([bay, 'adapter', *launch, *options, *pinned], env=env, timeout=5,
                                  input=frame(1, {'major': 1, 'required': required}), capture_output=True)
         assert refused.returncode and not refused.stdout
@@ -113,6 +125,21 @@ def transfer_drill(bay, base, env, cli, ws):
         assert hashlib.file_digest(stream, 'sha256').hexdigest() == digest
     cli('verify', '--key', key, dest)
     print('v1: explicit advance and pin required; lost chunk and publication replies recovered; copy verified')
+    held = base / 'held-copy'
+    held_args = ['--sha256', digest, '--key', key, '--out', held, source]
+    ready = json.loads(cli('transfer', '--stage-only', *held_args))
+    assert ready['phase'] == 'staged' and not held.exists()
+    uid = ready['transfer_id']
+    limited = ['advance', '--publish-only', '--resume', uid, *held_args]
+    finalize = dict(advance, op='transfer_publish', transfer=uid, verified_bytes=ready['verified_bytes'])
+    with connect(bay, env, only, limited) as pipe:
+        call(pipe, finalize, disconnect=True)
+    assert pipe.returncode != 0
+    with connect(bay, env, only, limited) as pipe:
+        assert call(pipe, finalize)[0]['state'] == 'stale'
+        assert json.loads(call(pipe, dict(inspect, transfer=uid))[1])['phase'] == 'complete'
+    cli('verify', '--key', key, '--sha256', digest, held)
+    print('v1: isolated publication grant recovered a lost reply without copying again')
 
 
 def exercise(bay, base):

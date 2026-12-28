@@ -2471,7 +2471,22 @@ cannot advance on this pipe, even with a ceiling covering the last chunk.
 The host must authorize publication separately. A normal advance pipe
 refuses staging requests, so a launcher mismatch cannot silently publish.
 
-To limit that authority, set an **absolute** last chunk and a write rate on the host launcher:
+**Delegate only the final step.** Start a separate pipe with the original
+pin and paths. Do not include chunk, rate or staging flags.
+
+```sh
+bay adapter advance --publish-only --resume "$transfer_id" --sha256 "$pin" \
+  --key "$key" --out "$dest" "$archive"
+```
+
+Require `transfer_publish_v1`, inspect the transfer and pass the `staged`
+observation to `Client::publish_transfer`. The host rechecks the full
+payload under the journal lock. This pipe cannot fill a missing chunk or
+repair a damaged one. If the reply is lost, inspect again: a completed
+publication reports `complete`; repeating the old request returns `stale`.
+No archive operation changes workspace ownership.
+
+To limit copying on an advance or staging pipe, set an **absolute** last chunk and a write rate on the host launcher:
 
 ```sh
 bay adapter advance --resume "$transfer_id" --sha256 "$backup_sha256" \

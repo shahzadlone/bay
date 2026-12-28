@@ -122,6 +122,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay adapter status UUID [--git]        read-only compact status; Git opt-in at launch
   bay adapter transfer --resume ID --key KEY --out DEST ARCHIVE    read-only observation pipe
   bay adapter advance --resume ID --sha256 SHA --key KEY --out DEST [--stage-only] [--through-chunk N] [--bytes-per-second BYTES] ARCHIVE
+  bay adapter advance --publish-only --resume ID --sha256 SHA --key KEY --out DEST ARCHIVE
   bay trial create | list | inspect | exec | import | promote | discard
   bay trial exec UUID [--operation RUN_ID] [--timeout-ms MS] [--output-limit BYTES] -- ARGV...
   bay trial receipt UUID RUN_ID           inspect one run without repeating it

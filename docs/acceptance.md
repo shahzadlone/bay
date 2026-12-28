@@ -6,6 +6,8 @@
 
 ## Development checks outside the frozen kit
 
+**W7 · Pinned publication pipe (Partial).** Linux debug `b1a83fda8377…`. The Rust client and `scripts/rust-adapter.py` exercised `transfer_publish_v1` with conflicting handshakes, short staging, wrong offsets, unexpected input, mixed authority, lost replies and verified replay. The restricted client published an already staged archive without allowing new payload writes. Focused transfer, adapter, sync-interruption, Clippy and Dylint checks passed. No distributed handoff or ownership claim.
+
 **R1 · Publish-only Resume (Partial).** Linux debug `e2f2f9994343…`. Targeted transfer and adapter tests, `scripts/rust-adapter.py`, `scripts/rust-settings-crash.py --transfer`, Clippy and Dylint passed. Short, damaged and occupied targets refused publication. Repeated publication preserved the inode and copied zero bytes. Failed staging sync left no destination. Displacing the journal during directory sync withheld success even when the file was already visible. Local storage only.
 
 **R1/W7 · Hold publication (Partial).** Linux debug `1dd9955f8732…`. 25 transfer tests plus the pinned progress and observer adapter tests passed. A one-chunk and multi-chunk copy, including repair after damage, reached `staged` without a destination. The restricted pipe refused publication after reconnect; a separately authorized launcher published the same bytes. `scripts/rust-adapter.py`, `scripts/rust-settings-crash.py --transfer`, Clippy and Dylint passed. A local archive copy, not a two-device custody transfer. `--stage-only` is an invocation limit, not a durable policy.

@@ -90,10 +90,13 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
             api::GROUP_CHECK,
             api::GROUP_EXPORTS,
         ]
-    } else if advance.is_some_and(bay_transfer::TransferStep::stage_only) {
-        &[api::TRANSFER_INSPECT, api::TRANSFER_STAGE]
-    } else if advance.is_some() {
-        &[api::TRANSFER_INSPECT, api::TRANSFER_ADVANCE]
+    } else if let Some(step) = advance {
+        use bay_transfer::TransferAuthority;
+        match step.authority() {
+            TransferAuthority::Advance => &[api::TRANSFER_INSPECT, api::TRANSFER_ADVANCE],
+            TransferAuthority::Stage => &[api::TRANSFER_INSPECT, api::TRANSFER_STAGE],
+            TransferAuthority::Publish => &[api::TRANSFER_INSPECT, api::TRANSFER_PUBLISH],
+        }
     } else if observer.is_some() {
         &[api::TRANSFER_INSPECT]
     } else {
@@ -439,6 +442,7 @@ fn transfer_request(
     if !input.is_empty() {
         return State::PolicyDenied;
     }
+    use bay_transfer::TransferAuthority;
     let (expected, transfer, step) = match (action, advance) {
         (Action::TransferInspect { owner, transfer }, _) => (owner, transfer, None),
         (
@@ -448,7 +452,9 @@ fn transfer_request(
                 verified_bytes,
             },
             Some(step),
-        ) if !step.stage_only() => (owner, transfer, Some((step, verified_bytes))),
+        ) if step.authority() == TransferAuthority::Advance => {
+            (owner, transfer, Some((step, verified_bytes)))
+        }
         (
             Action::TransferStage {
                 owner,
@@ -456,7 +462,19 @@ fn transfer_request(
                 verified_bytes,
             },
             Some(step),
-        ) if step.stage_only() => (owner, transfer, Some((step, verified_bytes))),
+        ) if step.authority() == TransferAuthority::Stage => {
+            (owner, transfer, Some((step, verified_bytes)))
+        }
+        (
+            Action::TransferPublish {
+                owner,
+                transfer,
+                verified_bytes,
+            },
+            Some(step),
+        ) if step.authority() == TransferAuthority::Publish => {
+            (owner, transfer, Some((step, verified_bytes)))
+        }
         _ => return State::PolicyDenied,
     };
     if !bound.matches(transfer) || owner != expected {
@@ -692,6 +710,7 @@ fn dispatch(root: &Path, action: Action, input: &[u8], response: &mut Response) 
         | Action::Status { .. }
         | Action::TransferInspect { .. }
         | Action::TransferStage { .. }
+        | Action::TransferPublish { .. }
         | Action::TransferAdvance { .. } => {
             response.meta.state = State::Unsupported;
             return Ok(());

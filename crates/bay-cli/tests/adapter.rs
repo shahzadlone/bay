@@ -1397,12 +1397,12 @@ fn group_graph_requires_owner_and_revision_but_never_starts_the_member() {
 
 #[test]
 fn advancing_a_pinned_copy_is_offset_bound_across_reconnects() {
-    for staged in [false, true] {
-        advance_pinned_copy(staged);
+    for mode in ["copy", "ceiling", "publication"] {
+        advance_pinned_copy(mode);
     }
 }
 
-fn advance_pinned_copy(fully_staged: bool) {
+fn advance_pinned_copy(mode: &str) {
     use bay_execution::{TRANSFER_ADVANCE, TRANSFER_INSPECT, TransferPhase};
     use std::os::unix::fs::PermissionsExt;
     let h = Host::new();
@@ -1520,12 +1520,29 @@ fn advance_pinned_copy(fully_staged: bool) {
     let next = step.client.advance_transfer(&owner, &progress).unwrap();
     assert_eq!(next.verified_bytes, 3 << 20);
     assert!(!out.exists());
-    if !fully_staged {
+    if mode == "copy" {
         let complete = step.client.advance_transfer(&owner, &next).unwrap();
         assert_eq!(complete.phase, TransferPhase::Complete);
         assert!(step.client.advance_transfer(&owner, &next).is_err());
         assert_eq!(fs::read(out).unwrap(), bytes);
         return;
+    }
+    let publication = [&args[..], &["--publish-only"]].concat();
+    let finalize = |verified_bytes| Action::TransferPublish {
+        owner: owner.clone(),
+        transfer,
+        verified_bytes,
+    };
+    if mode == "publication" {
+        let mut pipe = h.pipe(&publication, bay_execution::TRANSFER_PUBLISH);
+        assert!(pipe.client.publish_transfer(&owner, &next).is_err());
+        assert_eq!(
+            pipe.call(finalize(next.verified_bytes), &[]).0.state,
+            State::Stale
+        );
+        assert_eq!(pipe.call(action(&owner), &[]).0.state, State::PolicyDenied);
+        assert_eq!(payload.metadata().unwrap().len(), next.verified_bytes);
+        assert!(!out.exists());
     }
     let private = [&args[..], &["--stage-only"]].concat();
     let mut staging = h.pipe(&private, bay_execution::TRANSFER_STAGE);
@@ -1574,6 +1591,35 @@ fn advance_pinned_copy(fully_staged: bool) {
         Err(bay_execution::Error::Transfer(State::PolicyDenied))
     ));
     assert!(!out.exists());
+    if mode == "publication" {
+        assert_eq!(
+            staging.call(finalize(staged.verified_bytes), &[]).0.state,
+            State::PolicyDenied
+        );
+        assert_eq!(
+            step.call(finalize(staged.verified_bytes), &[]).0.state,
+            State::PolicyDenied
+        );
+        let mut pipe = h.pipe(&publication, bay_execution::TRANSFER_PUBLISH);
+        assert_eq!(
+            pipe.call(finalize(next.verified_bytes), &[]).0.state,
+            State::Stale
+        );
+        assert_eq!(
+            pipe.call(finalize(staged.verified_bytes), b"extra").0.state,
+            State::PolicyDenied
+        );
+        assert!(!out.exists());
+        let done = pipe.client.publish_transfer(&owner, &staged).unwrap();
+        assert_eq!(done.phase, TransferPhase::Complete);
+        assert_eq!(done.verified_bytes, staged.verified_bytes);
+        assert_eq!(
+            pipe.call(finalize(staged.verified_bytes), &[]).0.state,
+            State::Stale
+        );
+        assert_eq!(fs::read(out).unwrap(), bytes);
+        return;
+    }
     let exact = [&args[..], &["--through-chunk", "4"]].concat();
     let mut step = h.pipe(&exact, TRANSFER_ADVANCE);
     let complete = step.client.advance_transfer(&owner, &staged).unwrap();

@@ -7,6 +7,7 @@ use uuid::Uuid;
 pub const TRANSFER_INSPECT: &str = "transfer_inspect_v1";
 pub const TRANSFER_ADVANCE: &str = "transfer_advance_v1";
 pub const TRANSFER_STAGE: &str = "transfer_stage_v1";
+pub const TRANSFER_PUBLISH: &str = "transfer_publish_v1";
 
 #[derive(Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -122,6 +123,28 @@ where
         )
     }
 
+    /// Reverify and publish an already staged archive without authorizing
+    /// any additional payload writes. Inspect before retrying a lost reply.
+    pub fn publish_transfer(
+        &mut self,
+        owner: &str,
+        prior: &TransferProgress,
+    ) -> Result<TransferProgress> {
+        if !prior.valid(prior.transfer_id) || prior.phase != TransferPhase::Staged {
+            return Err(Error::Transfer(State::Stale));
+        }
+        self.transfer_step(
+            owner,
+            prior,
+            Action::TransferPublish {
+                owner: owner.into(),
+                transfer: prior.transfer_id,
+                verified_bytes: prior.verified_bytes,
+            },
+            TransferPhase::Complete,
+        )
+    }
+
     fn transfer_step(
         &mut self,
         owner: &str,
@@ -149,6 +172,7 @@ where
         let feature = match action {
             Action::TransferInspect { .. } => TRANSFER_INSPECT,
             Action::TransferStage { .. } => TRANSFER_STAGE,
+            Action::TransferPublish { .. } => TRANSFER_PUBLISH,
             Action::TransferAdvance { .. } => TRANSFER_ADVANCE,
             _ => return Err(Error::Unsupported),
         };
