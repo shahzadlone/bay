@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**W3 · Scoped expiry cleanup (Partial).** Linux debug `53a0313f9405…`.
+In two disposable Balanced Bays, six synthetic grants shared one account.
+After removing its host binding, route cleanup kept the other expired
+route and the active grant in each Bay. A fresh account review removed
+only the expired remainder. Broader, stale and malformed approvals
+refused; no private values appeared. Focused broker, CLI and adapter
+tests, Clippy and Dylint passed. No provider requests.
+
 **W4 · Pinned group selection (Partial).** Linux debug `1f20832771ad…`.
 The command copied from the membership pager returned both selected
 UUIDs. Plain mode retained independent pins for overlapping groups.

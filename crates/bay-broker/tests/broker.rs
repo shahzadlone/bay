@@ -1237,6 +1237,29 @@ fn expired_withdrawal_preserves_unexpired_routes_and_refuses_ambiguous_requests(
         2
     );
     let retained = bay_broker::GrantFilter::route("retained").unwrap();
+    let old_only = bay_broker::GrantFilter::route("old")
+        .unwrap()
+        .expired_only();
+    assert_eq!(
+        old_only.inventory(&ws).unwrap(),
+        vec![json!({"operation":"model.chat","expires":boundary-60})]
+    );
+    assert!(
+        bay_broker::GrantFilter::route("retained")
+            .unwrap()
+            .expired_only()
+            .inventory(&ws)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        bay_broker::GrantFilter::account("work")
+            .unwrap()
+            .expired_only()
+            .inventory(&ws)
+            .unwrap()
+            .is_empty()
+    );
     assert!(
         bay_broker::expiring(&ws, through - 1, Some(&retained))
             .unwrap()

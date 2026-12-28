@@ -3966,6 +3966,22 @@ procedure with `--expired` instead of `--account SLOT`. Choose 1–128 distinct
 workspace UUIDs with expired grants. This includes direct routes and all
 accounts, not just the account used for your last inventory.
 
+To restrict cleanup, put `--expired` **first**, then choose one account
+or one exact route. Every selected Bay must have an expired match.
+This removes only that intersection; active grants and unrelated expired
+grants stay saved. It still interrupts **all live routes** in each
+selected Bay. Reopen to use the remaining grants. A broader withdrawal
+needs a separate review, even if its current matches are identical.
+
+```sh
+bay policy inventory --expires-within 0 --account work
+bay policy withdraw --expired --account work "$a" "$b" -n
+bay policy withdraw --expired --account work "$a" "$b" --confirm "$plan"
+bay policy withdraw --expired --route chat "$a" -n
+```
+
+For unfiltered expiry cleanup:
+
 ```sh
 bay policy inventory --expires-within 0
 bay policy withdraw --expired "$a" "$b" -n

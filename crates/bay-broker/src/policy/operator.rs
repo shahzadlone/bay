@@ -385,16 +385,28 @@ pub struct GrantFilter<'a>(Withdrawal<'a>);
 impl<'a> GrantFilter<'a> {
     pub fn account(alias: &'a str) -> Result<Self> {
         super::account::validate_name(alias)?;
-        Ok(Self(Withdrawal::Account(alias)))
+        Ok(Self(Withdrawal::Account(alias, None)))
     }
 
     pub fn route(name: &'a str) -> Result<Self> {
         verify(super::route_name(name), "invalid grant name")?;
-        Ok(Self(Withdrawal::Name(name)))
+        Ok(Self(Withdrawal::Name(name, None)))
     }
 
     pub fn expired() -> Self {
         Self(Withdrawal::Expired(unix_time()))
+    }
+
+    /// Intersect a validated account or route with one broker-owned cutoff.
+    /// Reapplying the restriction must not widen the selection.
+    #[must_use]
+    pub fn expired_only(self) -> Self {
+        match self.0 {
+            Withdrawal::Name(name, None) => Self(Withdrawal::Name(name, Some(unix_time()))),
+            Withdrawal::Account(alias, None) => Self(Withdrawal::Account(alias, Some(unix_time()))),
+            Withdrawal::All => Self::expired(),
+            _ => self,
+        }
     }
 
     /// Report saved scope only. No account file or credential is consulted.
@@ -580,16 +592,20 @@ pub fn revoke_all(ws: &Path) -> Result<()> {
 enum Withdrawal<'a> {
     All,
     Expired(u64),
-    Name(&'a str),
-    Account(&'a str),
+    Name(&'a str, Option<u64>),
+    Account(&'a str, Option<u64>),
 }
 
 impl Withdrawal<'_> {
     fn matches(self, grant: &Grant) -> bool {
         match self {
-            Self::Name(route) => grant.fields().0 == route,
+            Self::Name(route, cutoff) => {
+                grant.fields().0 == route && cutoff.is_none_or(|end| grant.fields().2 <= end)
+            }
             Self::Expired(cutoff) => grant.fields().2 <= cutoff,
-            Self::Account(alias) => grant.uses_account(alias),
+            Self::Account(alias, cutoff) => {
+                grant.uses_account(alias) && cutoff.is_none_or(|end| grant.fields().2 <= end)
+            }
             Self::All => true,
         }
     }
@@ -981,8 +997,8 @@ impl PolicyCommand {
                 expired: false,
             } => {
                 let target = match (name.as_deref(), account.as_deref(), all) {
-                    (Some(route), None, false) => Withdrawal::Name(route),
-                    (None, Some(alias), false) => Withdrawal::Account(alias),
+                    (Some(route), None, false) => Withdrawal::Name(route, None),
+                    (None, Some(alias), false) => Withdrawal::Account(alias, None),
                     (None, None, true) => Withdrawal::All,
                     _ => return Err(Error::Denied),
                 };

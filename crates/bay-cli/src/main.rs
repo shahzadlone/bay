@@ -197,6 +197,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay policy inventory --route NAME          exact saved route across registered Bays
   bay policy inventory --expires-within SECONDS [--account SLOT | --route NAME] [--desktop]   saved deadlines (0 = expired)
   bay policy withdraw (--account SLOT | --route NAME | --expired) UUID... {-n | --confirm PLAN}
+  bay policy withdraw --expired (--account SLOT | --route NAME) UUID... {-n | --confirm PLAN}
   bay policy audit [--unknown | --capacity | --correlation UUID]  broker decisions or journal space
   bay policy grant-package NAME --url URL --sha256 HEX --ttl TTL {-n | --confirm PLAN}
   bay policy grant-model NAME --model ID (--url URL | --account SLOT) --ttl TTL [-n | --confirm PLAN]
