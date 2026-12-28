@@ -2050,6 +2050,12 @@ For the same reviewed workspace capture without a conversation, use `bay checkpo
 
 **How much file data is new?** In `checkpoint create -n` read `capture.files`. `logical_bytes` counts regular file contents on each selected side, once per hard-linked file within a tree. `new_objects` excludes existing addresses and counts shared files or chunks once across both sides. `estimated_bytes` rounds each missing object to whole storage blocks, including frame headers and assuming no compression savings. `storage.low` warns if that estimate would cross the byte or inode threshold, even if current space looks healthy. It excludes manifests, indexes, conversation data, filesystem metadata and concurrent writes. An existing address is not proof that its contents verify. Capture still verifies the data before publication.
 
+In **History → Save**, compare **Logical file bytes** with **Estimated
+file writes**. For example, if the same new file appears in both halves
+of a Paired checkpoint, the review counts both copies but estimates
+storage for the shared content only once. Even zero new file objects
+can require space for the checkpoint record and encrypted conversation.
+
 **Save only the original.** Stop the exchange-enabled Draft and external writers. To preserve the authorized host project without capturing the private copy, review the path and use the plan ID from the first command:
 
 ```sh

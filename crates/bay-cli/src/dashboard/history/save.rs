@@ -191,10 +191,23 @@ pub(super) fn review(root: &Path, row: &Value, ws: &Path, named: bool) -> Result
             retention["byte_budget"]
         ));
     }
-    let storage = &preview["storage"];
+    let files = &preview["capture"]["files"];
     lines.push(format!(
-        "Free: {} bytes. Available inodes: {}.",
-        storage["available_bytes"], storage["available_inodes"]
+        "Logical file bytes: {}. New objects: {}.",
+        files["logical_bytes"], files["new_objects"]
+    ));
+    lines.push(format!(
+        "Estimated file writes: {} bytes before compression.",
+        files["estimated_bytes"]
+    ));
+    lines.push("Excludes metadata and conversations. Not a reservation.".into());
+    let storage = &preview["storage"];
+    let inodes = storage["available_inodes"]
+        .as_u64()
+        .map_or_else(|| "unknown".to_owned(), |n| n.to_string());
+    lines.push(format!(
+        "Free: {} bytes. Available inodes: {inodes}.",
+        storage["available_bytes"]
     ));
     if let Some(warning) = storage["warning"].as_str() {
         lines.push(warning.into());

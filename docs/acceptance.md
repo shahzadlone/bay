@@ -6,6 +6,13 @@
 
 ## Development checks outside the frozen kit
 
+**W5 · Save estimates (Partial).** Linux debug `2a02508e415a…`.
+History matched CLI previews for Workspace, Host and Paired in an
+80×18 PTY. Two identical changed seven-byte files on opposite sides
+showed 14 logical bytes and one new object. Cancellation preserved
+Beginning alone. Budget and mixed-history PTYs, both paired capture
+tests, CLI Clippy and Dylint passed. Not a disk reservation.
+
 **W5 · Rolling count override (Partial).** Linux debug `c50a2d6fb773…`.
 Three TOML/cutover tests and five retention and budget CLI tests passed,
 including a lost output receipt and pending defaults. Isolated PTYs

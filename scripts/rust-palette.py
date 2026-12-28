@@ -1290,6 +1290,47 @@ def history_reset(bay, base, env, run):
         ui.abort()
 
 
+def history_estimates(bay, base, env, run):
+    host = base / 'estimate-source'
+    host.mkdir()
+    (host / 'data').write_bytes(b'shared')
+    ident = run('enroll', 'estimates', '--from', host, '--allow-exchange', '--quiesced', '--yes')
+    draft = Path(env['BAY_HOME']) / 'workspaces' / ident.decode() / 'project'
+    ui = Console(bay, base, env, '--id', ident, size=(80, 18))
+    try:
+        ui.step(None, QUIT)
+        ui.step(b'h', b'BAY / History')
+        def review(keys, scope, logical, objects):
+            args = ['checkpoint', 'create', '--scope', scope, '--id', ident, '-n']
+            if scope != 'workspace':
+                args.append('--quiesced')
+            estimate = json.loads(run(*args))['capture']['files']
+            assert (estimate['logical_bytes'], estimate['new_objects']) == (logical, objects)
+            ui.step(b'c', b'History / Save')
+            if scope != 'workspace':
+                ui.step(keys + ENTER, b'Y confirm writers stopped')
+                keys = b'Y'
+            else:
+                keys = ENTER
+            frames = [ui.step(keys, b'BAY / Save', b'any other key cancels')]
+            while b'Space next page' in frames[-1]:
+                frames.append(ui.step(b' ', b'BAY / Save', b'any other key cancels'))
+            text = b''.join(frames)
+            assert f'Logical file bytes: {logical}. New objects: {objects}.'.encode() in text
+            assert f'Estimated file writes: {estimate["estimated_bytes"]} bytes'.encode() in text
+            assert b'Not a reservation.' in text and b'Y confirm save' in frames[-1]
+            ui.step(ESC, b'Cancelled')
+        review(b'jj', 'paired', 12, 0)
+        (host / 'data').write_bytes(b'changed')
+        review(b'j', 'host', 7, 1)
+        (draft / 'data').write_bytes(b'changed')
+        review(b'', 'workspace', 7, 1)
+        review(b'jj', 'paired', 14, 1)
+        assert len(json.loads(run('checkpoint', 'list', '--id', ident))) == 1
+    finally:
+        ui.abort()
+
+
 def history_retention(bay, base, env, run):
     ident = run('enroll', 'rolling-limit', '--empty', '--yes')
     def cp(*args):
@@ -3238,6 +3279,7 @@ def exercise(bay, base):
     group_review(bay, base, env, run, ids)
     tool_review(bay, base, env, run, ids)
     independent_paths(bay, base, env, run)
+    history_estimates(bay, base, env, run)
     history_retention(bay, base, env, run)
     history_budget(bay, base, env, run)
     history_reset(bay, base, env, run)
