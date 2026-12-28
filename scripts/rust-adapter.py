@@ -80,6 +80,11 @@ def transfer_drill(bay, base, env, cli, ws):
         refused = subprocess.run([bay, 'adapter', *launch, *flags], env=env, timeout=5,
                                  input=frame(1, {'major': 1, 'required': required}), capture_output=True)
         assert refused.returncode and not refused.stdout
+    for options, required in [([], ['transfer_stage_v1']), (['--stage-only'], features),
+                              (['--stage-only'], ['transfer_inspect_v1'])]:
+        refused = subprocess.run([bay, 'adapter', *launch, *options, *pinned], env=env, timeout=5,
+                                 input=frame(1, {'major': 1, 'required': required}), capture_output=True)
+        assert refused.returncode and not refused.stdout
     inspect = dict(op='transfer_inspect', owner=owner, transfer=uid)
     advance = dict(inspect, op='transfer_advance', verified_bytes=chunk)
     args = launch + pinned

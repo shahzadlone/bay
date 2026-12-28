@@ -49,6 +49,9 @@ pub(super) struct Args {
     /// Authenticate progress without copying, finalizing or publishing.
     #[arg(long, requires = "resume", conflicts_with_all = ["max_chunks", "bytes_per_second"])]
     inspect: bool,
+    /// Verify the full copy but leave publication to a separate Resume.
+    #[arg(long, conflicts_with_all = ["inspect", "cancel"])]
+    stage_only: bool,
     /// Pause after at most N additional 1 MiB chunks (default: finish).
     #[arg(long, value_name = "N")]
     max_chunks: Option<NonZeroU64>,
@@ -151,6 +154,7 @@ impl TransferObserver {
             begin: None,
             repair: false,
             inspect: true,
+            stage_only: false,
             bytes_per_second: None,
             max_chunks: None,
             through_chunk: None,
@@ -190,6 +194,8 @@ impl TransferStep {
             #[command(flatten)]
             host: Binding,
             #[arg(long)]
+            stage_only: bool,
+            #[arg(long)]
             through_chunk: Option<NonZeroU64>,
             #[arg(long)]
             bytes_per_second: Option<NonZeroU64>,
@@ -205,11 +211,16 @@ impl TransferStep {
             return Err(Error::WrongDigest);
         }
         observer.0.max_chunks = NonZeroU64::new(1);
+        observer.0.stage_only = opts.stage_only;
         observer.0.bytes_per_second = opts.bytes_per_second;
         Ok(Self {
             observer,
             through_chunk: opts.through_chunk,
         })
+    }
+
+    pub fn stage_only(&self) -> bool {
+        self.observer.0.stage_only
     }
 
     pub fn observer(&self) -> &TransferObserver {
@@ -238,6 +249,9 @@ impl TransferStep {
         }
         // Absolute ceiling survives reconnect. A staged final chunk still
         // needs its own authorization before publishing, even at exact MiB.
+        if args.stage_only && present == plan.size {
+            return Err(Error::ProgressLimit);
+        }
         let requested = required_chunk(offset, plan.size);
         if self
             .through_chunk
@@ -246,12 +260,13 @@ impl TransferStep {
             return Err(Error::ProgressLimit);
         }
         let progress = stage.publish_step(&plan, args, &key, present)?;
-        let observed = Progress::new(
+        let mut observed = Progress::new(
             plan.id,
             plan.size,
             progress.verified_bytes,
             progress.verified_bytes,
         );
+        observed.phase = progress.phase;
         Ok(Some(serde_json::to_vec(&observed)?))
     }
 }
@@ -727,16 +742,17 @@ impl Stage {
         if self.published {
             return self.observe(plan, args, key);
         }
-        let progress = self.copy(plan, args, present)?;
-        if progress.missing_bytes == 0 {
+        let mut progress = self.copy(plan, args, present)?;
+        if progress.missing_bytes == 0 && !args.stage_only {
             self.finish(plan, args, key)?;
         } else {
             // A paced write can outlive an earlier verified range or a path
-            // binding. Acknowledge only the prefix a reconnect would observe.
-            let paused = self.inspect(plan, args, key)?;
-            if paused.phase != "paused" || paused.verified_bytes != progress.verified_bytes {
+            // binding. Acknowledge only the state a reconnect would observe.
+            let observed = self.inspect(plan, args, key)?;
+            if observed.verified_bytes != progress.verified_bytes {
                 return Err(Error::Transfer);
             }
+            progress.phase = observed.phase;
         }
         Ok(progress)
     }
@@ -794,6 +810,7 @@ pub(super) enum Outcome {
     },
     RepairPreview {
         phase: &'static str,
+        would_publish: bool,
         transfer_id: Uuid,
         total_bytes: u64,
         staged_bytes: u64,
@@ -826,6 +843,7 @@ pub(super) enum Outcome {
     },
     Preview {
         phase: &'static str,
+        would_publish: bool,
         backup_sha256: String,
         total_bytes: u64,
         total_chunks: u64,
@@ -871,6 +889,7 @@ fn preview_repair(
     let intact_chunks = ranges.reused.div_ceil(CHUNK);
     Ok(Outcome::RepairPreview {
         phase: "repair_preview",
+        would_publish: !args.stage_only,
         transfer_id: plan.id,
         total_bytes: plan.size,
         staged_bytes,
@@ -986,7 +1005,7 @@ fn preview_resume(plan: &Plan<'_>, args: &Args, key: &[u8; 32]) -> Result<Outcom
         } else {
             0
         },
-        would_publish: admitted && end == plan.size,
+        would_publish: !args.stage_only && admitted && end == plan.size,
     })
 }
 
@@ -1024,6 +1043,7 @@ fn preview(plan: Plan<'_>, args: &Args, key: &[u8; 32]) -> Result<Outcome> {
     Ok(Outcome::Preview {
         phase: "preview",
         backup_sha256,
+        would_publish: !args.stage_only && invocation_bytes == plan.size,
         total_bytes: plan.size,
         total_chunks,
         invocation_bytes,

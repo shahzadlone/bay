@@ -67,7 +67,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay group compare GROUP --key KEY --sha256 DIGEST ARCHIVE   check current Drafts against a group kit
   bay group fork --key KEY --sha256 DIGEST --out NEW_REGISTRY ARCHIVE [--defer-images] [-n | --confirm PLAN]
   bay group receipt --plan-id PLAN --sha256 DIGEST [--compare ARCHIVE --key KEY]
-  bay transfer --key KEY --out NEW_ARCHIVE [--sha256 DIGEST] [--dry-run | --begin ID | --resume ID [--dry-run | --inspect | --repair [-n] | --cancel [-n]]] [--max-chunks N | --through-chunk N] [--bytes-per-second N] ARCHIVE
+  bay transfer --key KEY --out NEW_ARCHIVE [--sha256 DIGEST] [--dry-run | --begin ID | --resume ID [--dry-run | --inspect | --repair [-n] | --cancel [-n]]] [--stage-only] [--max-chunks N | --through-chunk N] [--bytes-per-second N] ARCHIVE
   bay trash put NAME | list              quarantine a stopped Bay or inspect retained data
   bay trash restore | purge UUID         preview recovery or permanent removal; --confirm PLAN
   bay trash recover UUID -n              review legacy quarantine with unfinished work
@@ -121,7 +121,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay adapter deadlines UUID             saved grant counts: expired and next hour
   bay adapter status UUID [--git]        read-only compact status; Git opt-in at launch
   bay adapter transfer --resume ID --key KEY --out DEST ARCHIVE    read-only observation pipe
-  bay adapter advance --resume ID --sha256 SHA --key KEY --out DEST [--through-chunk N] [--bytes-per-second BYTES] ARCHIVE
+  bay adapter advance --resume ID --sha256 SHA --key KEY --out DEST [--stage-only] [--through-chunk N] [--bytes-per-second BYTES] ARCHIVE
   bay trial create | list | inspect | exec | import | promote | discard
   bay trial exec UUID [--operation RUN_ID] [--timeout-ms MS] [--output-limit BYTES] -- ARGV...
   bay trial receipt UUID RUN_ID           inspect one run without repeating it

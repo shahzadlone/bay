@@ -90,6 +90,8 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
             api::GROUP_CHECK,
             api::GROUP_EXPORTS,
         ]
+    } else if advance.is_some_and(bay_transfer::TransferStep::stage_only) {
+        &[api::TRANSFER_INSPECT, api::TRANSFER_STAGE]
     } else if advance.is_some() {
         &[api::TRANSFER_INSPECT, api::TRANSFER_ADVANCE]
     } else if observer.is_some() {
@@ -114,7 +116,7 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
     let hello: Hello = api::read_json(&mut reader)?;
     require!(
         hello.major == 1
-            && (advance.is_none() || hello.required.iter().any(|s| s == api::TRANSFER_ADVANCE))
+            && (advance.is_none() || hello.required.iter().any(|s| s == features[1]))
             && (meter.is_none() || hello.required.iter().any(|s| s == features[0]))
             && (group_reader.is_none() || hello.required.iter().any(|s| s == api::GROUP_READER))
             && hello
@@ -446,7 +448,15 @@ fn transfer_request(
                 verified_bytes,
             },
             Some(step),
-        ) => (owner, transfer, Some((step, verified_bytes))),
+        ) if !step.stage_only() => (owner, transfer, Some((step, verified_bytes))),
+        (
+            Action::TransferStage {
+                owner,
+                transfer,
+                verified_bytes,
+            },
+            Some(step),
+        ) if step.stage_only() => (owner, transfer, Some((step, verified_bytes))),
         _ => return State::PolicyDenied,
     };
     if !bound.matches(transfer) || owner != expected {
@@ -681,6 +691,7 @@ fn dispatch(root: &Path, action: Action, input: &[u8], response: &mut Response) 
         | Action::Deadlines { .. }
         | Action::Status { .. }
         | Action::TransferInspect { .. }
+        | Action::TransferStage { .. }
         | Action::TransferAdvance { .. } => {
             response.meta.state = State::Unsupported;
             return Ok(());

@@ -15,7 +15,9 @@ pub mod status;
 pub mod terminals;
 pub mod traffic;
 pub mod trials;
-pub use progress::{TRANSFER_ADVANCE, TRANSFER_INSPECT, TransferPhase, TransferProgress};
+pub use progress::{
+    TRANSFER_ADVANCE, TRANSFER_INSPECT, TRANSFER_STAGE, TransferPhase, TransferProgress,
+};
 mod pipes;
 mod transfer;
 pub use pipes::{Control, Output};
@@ -189,6 +191,11 @@ pub enum Action {
     TransferInspect {
         owner: String,
         transfer: Uuid,
+    },
+    TransferStage {
+        owner: String,
+        transfer: Uuid,
+        verified_bytes: u64,
     },
     GroupInventory {
         owner: String,

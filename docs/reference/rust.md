@@ -2366,6 +2366,24 @@ does not repair, copy or publish. Repeat any original `--sha256` pin.
 
 `--max-chunks` counts additional 1 MiB chunks. `--bytes-per-second 4194304` limits new ciphertext writes to 4 MiB/s for this invocation, not reads, verification, metadata or other transfers. Repeat the flag to keep the limit on resume. Omit it for unrestricted copying.
 
+**Verify all bytes but hold publication.** Add `--stage-only` to the
+copy, Resume or Repair. This works even for a one-chunk archive. Look
+for `paused` if chunks remain or `staged` when the full archive has been
+verified inside the private journal. No destination file is created.
+Keep the source and journal. A separate ordinary Resume verifies again
+and publishes without recopying the staged payload. Inspect and Cancel
+are separate commands. An already published copy still reports `complete`.
+
+```sh
+bay transfer --key "$key" --out "$dest" --sha256 "$pin" --stage-only "$archive"
+bay transfer --key "$key" --out "$dest" --sha256 "$pin" --resume "$transfer_id" -n "$archive"
+bay transfer --key "$key" --out "$dest" --sha256 "$pin" --resume "$transfer_id" "$archive"
+```
+
+Check `would_publish` on new, resumed and repair previews. The hold
+applies to **this invocation**, not to the journal or other operators.
+Repeat `--stage-only` on every step that must not publish.
+
 **Lost progress output?** Keep the journal and use the ID from stderr
 or the UUID you saved before Begin. Repeat only the same paths, key and
 original digest pin with `--resume ID --inspect`. Do not include a write
@@ -2436,6 +2454,15 @@ but its directory sync or final verification failed. Keep the journal
 and inspect again. Do not start a second transfer or infer a byte count.
 
 **Delegate bounded progress.** Only for a copy started with the same archive pin, the operator can instead launch `bay adapter advance --resume TRANSFER_ID --sha256 SHA --key KEY --out DEST ARCHIVE`. Require `transfer_advance_v1` explicitly at connection time. Inspect first, then pass the trusted owner and that observation to `Client::advance_transfer`. Each request can write at most one additional 1 MiB chunk and the final request publishes the verified copy. A fully staged copy needs just publication. The client can repeat requests to finish the entire copy, but cannot start another, change paths, repair or cancel. Close the pipe to stop delegating; an in-flight step may finish.
+
+**Delegate staging without publication.** Add `--stage-only` to
+`bay adapter advance` and require `transfer_stage_v1` **instead of**
+`transfer_advance_v1`. Use `Client::stage_transfer` with the inspected
+progress. Each request copies at most one chunk. The final reply is
+`staged`, never `complete`. Inspect after reconnecting. A staged copy
+cannot advance on this pipe, even with a ceiling covering the last chunk.
+The host must authorize publication separately. A normal advance pipe
+refuses staging requests, so a launcher mismatch cannot silently publish.
 
 To limit that authority, set an **absolute** last chunk and a write rate on the host launcher:
 

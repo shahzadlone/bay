@@ -839,6 +839,59 @@ fn transfer_rejects_modified_journal_and_invalid_kits() -> Result<()> {
 }
 
 #[test]
+fn stage_only_keeps_the_verified_copy_private_until_an_explicit_resume() -> Result<()> {
+    for size in [0, MIB + 97] {
+        let f = Fixture::new(size)?;
+        assert_eq!(f.options(&["-n", "--stage-only"])?["would_publish"], false);
+        assert_eq!(f.options(&["-n"])?["would_publish"], true);
+        let staged = f.options(&["--stage-only"])?;
+        let id = staged["transfer_id"].as_str().unwrap();
+        assert_eq!(staged["phase"], "staged");
+        assert_eq!(staged["missing_bytes"], 0);
+        assert!(!f.out.exists());
+        assert_eq!(f.inspect(id)?["phase"], "staged");
+        for conflict in ["--inspect", "--cancel"] {
+            assert!(matches!(
+                f.options(&["--resume", id, "--stage-only", conflict]),
+                Err(Error::Usage(_))
+            ));
+        }
+        let repeat = f.options(&["--resume", id, "--stage-only"])?;
+        assert_eq!(repeat["phase"], "staged");
+        assert_eq!(repeat["copied_bytes"], 0);
+        assert_eq!(
+            f.options(&["--resume", id, "--stage-only", "-n"])?["would_publish"],
+            false
+        );
+        assert_eq!(f.options(&["--resume", id, "-n"])?["would_publish"], true);
+        let payload = f.stage(id).join("payload");
+        let bytes = fs::read(&f.source)?;
+        File::options()
+            .write(true)
+            .open(&payload)?
+            .write_all_at(&[bytes[0] ^ 1], 0)?;
+        assert!(f.options(&["--resume", id]).is_err());
+        assert_eq!(
+            f.options(&["--resume", id, "--repair", "--stage-only", "-n"])?["would_publish"],
+            false
+        );
+        let repaired = f.options(&["--resume", id, "--repair", "--stage-only"])?;
+        assert_eq!(repaired["phase"], "staged");
+        assert!(!f.out.exists());
+        assert_eq!(fs::read(payload)?, bytes);
+        let published = f.options(&["--resume", id])?;
+        assert_eq!(published["phase"], "complete");
+        assert_eq!(published["copied_bytes"], 0);
+        assert_eq!(
+            f.options(&["--resume", id, "--stage-only"])?["phase"],
+            "complete"
+        );
+        assert_eq!(fs::read(&f.out)?, bytes);
+    }
+    Ok(())
+}
+
+#[test]
 fn transfer_one_chunk_empty_file_and_no_duplicate_publication() -> Result<()> {
     let f = Fixture::new(0)?;
     assert!(matches!(f.copy(None, "0"), Err(Error::Usage(_))));

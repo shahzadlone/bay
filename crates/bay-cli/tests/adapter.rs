@@ -1527,10 +1527,45 @@ fn advance_pinned_copy(fully_staged: bool) {
         assert_eq!(fs::read(out).unwrap(), bytes);
         return;
     }
-    let mut staged = fs::OpenOptions::new().append(true).open(&payload).unwrap();
-    staged.write_all(&bytes[3 << 20..]).unwrap();
-    staged.sync_all().unwrap();
-    drop(staged);
+    let private = [&args[..], &["--stage-only"]].concat();
+    let mut staging = h.pipe(&private, bay_execution::TRANSFER_STAGE);
+    assert!(matches!(
+        staging.client.advance_transfer(&owner, &next),
+        Err(bay_execution::Error::Unsupported)
+    ));
+    assert!(matches!(
+        step.client.stage_transfer(&owner, &next),
+        Err(bay_execution::Error::Unsupported)
+    ));
+    let staged = staging.client.stage_transfer(&owner, &next).unwrap();
+    assert_eq!(staged.phase, TransferPhase::Staged);
+    assert_eq!(staged.missing_bytes, 0);
+    assert!(!out.exists());
+    drop(staging);
+    let mut staging = h.pipe(&private, bay_execution::TRANSFER_STAGE);
+    for op in [
+        Action::TransferAdvance {
+            owner: owner.clone(),
+            transfer,
+            verified_bytes: staged.verified_bytes,
+        },
+        Action::TransferStage {
+            owner: owner.clone(),
+            transfer,
+            verified_bytes: staged.verified_bytes,
+        },
+    ] {
+        assert_eq!(staging.call(op, &[]).0.state, State::PolicyDenied);
+    }
+    assert_eq!(
+        staging
+            .client
+            .inspect_transfer(&owner, transfer)
+            .unwrap()
+            .phase,
+        TransferPhase::Staged
+    );
+    assert!(!out.exists());
     let mut limited = h.pipe(&bounded, TRANSFER_ADVANCE);
     let staged = limited.client.inspect_transfer(&owner, transfer).unwrap();
     assert_eq!(staged.phase, TransferPhase::Staged);

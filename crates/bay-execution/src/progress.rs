@@ -6,6 +6,7 @@ use uuid::Uuid;
 
 pub const TRANSFER_INSPECT: &str = "transfer_inspect_v1";
 pub const TRANSFER_ADVANCE: &str = "transfer_advance_v1";
+pub const TRANSFER_STAGE: &str = "transfer_stage_v1";
 
 #[derive(Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -65,7 +66,14 @@ where
 {
     /// Pass the trusted registry owner and ID returned by the original transfer.
     pub fn inspect_transfer(&mut self, owner: &str, transfer: Uuid) -> Result<TransferProgress> {
-        self.transfer_request(owner, transfer, None)
+        self.transfer_request(
+            owner,
+            transfer,
+            Action::TransferInspect {
+                owner: owner.into(),
+                transfer,
+            },
+        )
     }
 
     /// Advance one chunk from a previously verified observation. On a lost
@@ -80,11 +88,52 @@ where
         {
             return Err(Error::Transfer(State::Stale));
         }
-        let next = self.transfer_request(owner, prior.transfer_id, Some(prior.verified_bytes))?;
+        self.transfer_step(
+            owner,
+            prior,
+            Action::TransferAdvance {
+                owner: owner.into(),
+                transfer: prior.transfer_id,
+                verified_bytes: prior.verified_bytes,
+            },
+            TransferPhase::Complete,
+        )
+    }
+
+    /// Stage one chunk on a restricted pipe. The last step verifies but
+    /// never publishes. A different launcher must authorize publication.
+    pub fn stage_transfer(
+        &mut self,
+        owner: &str,
+        prior: &TransferProgress,
+    ) -> Result<TransferProgress> {
+        if !prior.valid(prior.transfer_id) || prior.phase != TransferPhase::Paused {
+            return Err(Error::Transfer(State::Stale));
+        }
+        self.transfer_step(
+            owner,
+            prior,
+            Action::TransferStage {
+                owner: owner.into(),
+                transfer: prior.transfer_id,
+                verified_bytes: prior.verified_bytes,
+            },
+            TransferPhase::Staged,
+        )
+    }
+
+    fn transfer_step(
+        &mut self,
+        owner: &str,
+        prior: &TransferProgress,
+        action: Action,
+        final_phase: TransferPhase,
+    ) -> Result<TransferProgress> {
+        let next = self.transfer_request(owner, prior.transfer_id, action)?;
         if next.total_bytes != prior.total_bytes
             || next.verified_bytes
                 != prior.verified_bytes + prior.missing_bytes.min(prior.chunk_bytes)
-            || !matches!(next.phase, TransferPhase::Paused | TransferPhase::Complete)
+            || (next.phase != TransferPhase::Paused && next.phase != final_phase)
         {
             return Err(Error::Frame);
         }
@@ -95,12 +144,13 @@ where
         &mut self,
         owner: &str,
         transfer: Uuid,
-        offset: Option<u64>,
+        action: Action,
     ) -> Result<TransferProgress> {
-        let feature = if offset.is_some() {
-            TRANSFER_ADVANCE
-        } else {
-            TRANSFER_INSPECT
+        let feature = match action {
+            Action::TransferInspect { .. } => TRANSFER_INSPECT,
+            Action::TransferStage { .. } => TRANSFER_STAGE,
+            Action::TransferAdvance { .. } => TRANSFER_ADVANCE,
+            _ => return Err(Error::Unsupported),
         };
         if !self.welcome.features.iter().any(|f| f == feature) {
             return Err(Error::Unsupported);
@@ -110,17 +160,7 @@ where
         }
         let request = Request {
             request: Uuid::new_v4(),
-            action: match offset {
-                Some(verified_bytes) => Action::TransferAdvance {
-                    owner: owner.into(),
-                    transfer,
-                    verified_bytes,
-                },
-                None => Action::TransferInspect {
-                    owner: owner.into(),
-                    transfer,
-                },
-            },
+            action,
         };
         let (reply, out, err) = self.call(&request, &[])?;
         if reply.state != State::Ready {
