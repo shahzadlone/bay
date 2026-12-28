@@ -5,6 +5,8 @@ from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
+import runpy
+import select
 import socket
 import struct
 import subprocess
@@ -12,17 +14,112 @@ import tempfile
 import time
 
 
-def exercise(bay, base):
+def native(writer, watch, attach, send, census):
+    """Only the first writer stops reading. Watch keeps consuming live PTY output."""
+    import pyte
+
+    size = (100, 30)
+    resize = struct.pack('!BHH', 0, *size)
+    writer.sendall(resize)
+    screens = {}
+
+    def view(s, token, timeout=10):
+        if s not in screens:
+            screen = pyte.Screen(*size)
+            screens[s] = screen, pyte.ByteStream(screen)
+        screen, stream = screens[s]
+        end = time.monotonic() + timeout
+        while (left := end - time.monotonic()) > 0 and select.select([s], [], [], left)[0]:
+            chunk = s.recv(65536)
+            assert chunk, 'terminal closed during native review'
+            stream.feed(chunk)
+            if not select.select([s], [], [], .08)[0]:
+                rows = '\n'.join(screen.display)
+                if token in rows:
+                    return rows
+        raise RuntimeError(f'expected {token!r} in native frame: {screen.display[-9:]!r}')
+
+    view(writer, 'BayDaily', 30)
+    prefix = 'unsent'
+    send(writer, prefix.encode())
+    view(writer, prefix)
+    view(watch, prefix)
+    initial, = [row for row in screens[watch][0].display if prefix in row]
+    assert initial.count(prefix) == 1
+    start_col = initial.index(prefix) + len(prefix)
+
+    def check_editor(s, suffix):
+        screen = screens[s][0]
+        row, = [line for line in screen.display if prefix in line]
+        end_col = start_col + len(suffix)
+        assert initial[start_col:end_col].isspace()
+        assert row == initial[:start_col] + suffix + initial[end_col:], (initial, row)
+        return screen.cursor.x, screen.cursor.y, screen.cursor.hidden
+    before = census()
+    assert before['primary'] and before['writer'] and before['viewers'] == 1
+
+    # Native editor redraws only. Never press Enter or ask a model to respond.
+    # A replay from before the stall must fail even if Ctrl-L redraws
+    # leave the final composer otherwise unchanged.
+    marker = prefix + '-731'
+    send(writer, b'-731')
+    burst = bytearray()
+    start = time.monotonic()
+    while time.monotonic() - start < 15 and len(burst) < 2 << 20:
+        try:
+            send(writer, b'\x0c')
+        except (BrokenPipeError, ConnectionResetError):
+            break
+        if select.select([watch], [], [], .08)[0]:
+            data = watch.recv(65536)
+            assert data, 'lost the drained reader'
+            burst.extend(data)
+    while select.select([watch], [], [], .25)[0]:
+        data = watch.recv(65536)
+        assert data and len(burst) < 4 << 20 and time.monotonic() - start < 20
+        burst.extend(data)
+    after = census()
+    assert after['primary'] and not after['writer'] and after['viewers'] == 1, (after, len(burst))
+    # UNIX send queues charge each small frame, not just its byte count.
+    # Confirm retirement while the original client still holds unread output.
+    assert burst and writer.recv(1, socket.MSG_PEEK)
+    screens[watch][1].feed(bytes(burst))
+    witness = '\n'.join(screens[watch][0].display)
+    assert witness.count('BayDaily') == witness.count(marker) == 1, (len(burst), witness)
+    cursor = check_editor(watch, '-731')
+    writer.close()
+    resumed, _ = attach(b'open')
+    resumed.sendall(resize)
+    repaint = view(resumed, marker)
+    assert witness == repaint, [(i, a, b) for i, (a, b) in enumerate(
+        zip(witness.splitlines(), repaint.splitlines())) if a != b]
+    assert cursor == check_editor(resumed, '-731')
+    send(resumed, b'-continued')
+    combined = marker + '-continued'
+    edited = view(watch, combined)
+    assert edited == view(resumed, combined)
+    assert edited.count('BayDaily') == edited.count(marker) == edited.count('-continued') == 1
+    assert check_editor(watch, '-731-continued') == check_editor(resumed, '-731-continued')
+    print(f'OMP {size[0]}x{size[1]}: {len(burst)} redraw bytes drained; same frame, one status and one edited input')
+    return marker
+
+
+def exercise(bay, base, omp=None):
     state = base / 'state'
     env = {'HOME': str(base), 'BAY_HOME': str(state), 'PATH': '/usr/bin:/bin', 'TERM': 'xterm-256color'}
 
     def run(*args):
         return subprocess.run([bay, *args], cwd=base, env=env, capture_output=True,
-                              text=True, timeout=10, check=True).stdout.strip()
+                              text=True, timeout=90 if args[0] == 'enroll' else 10, check=True).stdout.strip()
 
     run('init')
-    ident = run('enroll', 'atlas', '--empty', '--network', 'off', '--yes')
+    options = ['--omp-binary', omp, '--entry', 'omp', '--yes', '--', 'omp', '--offline',
+               '--model', 'fixture/daily', '--no-extensions'] if omp else ['--yes']
+    ident = run('enroll', 'atlas', '--empty', '--network', 'off', *options)
     ws = state / 'workspaces' / ident
+    if omp:
+        daily = runpy.run_path(str(Path(__file__).with_name('rust-daily.py')))
+        home, _ = daily['configure_daily'](ws)
 
     def census():
         return json.loads(run('terminals', '--id', ident))
@@ -52,6 +149,14 @@ def exercise(bay, base):
         run('start', ident)
         with ExitStack() as stack:
             writer, lease = attach(b'open')
+            if omp:
+                marker = native(writer, attach(b'watch')[0], attach, send, census)
+                assert run('stop', ident).startswith('stopped')
+                for journal in (home / 'sessions').rglob('*.jsonl'):
+                    assert marker.encode() not in journal.read_bytes()
+                points = json.loads(run('checkpoint', 'list', '--id', ident))
+                assert [p['cause'] for p in points] == ['stop', 'beginning']
+                return
             writer.sendall(struct.pack('!BHH', 0, 100, 28))
             send(writer, b"stty -echo; PS1=''; printf 'ready=%s' 731\r")
             receive(writer, b'ready=731')
@@ -100,9 +205,11 @@ def exercise(bay, base):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bay', required=True, type=Path)
+    parser.add_argument('--omp', type=Path, help='test a trusted native OMP offline instead of shell fan-out (needs pyte)')
     args = parser.parse_args()
     if not __debug__ or os.getuid() == 0:
         raise SystemExit('run unprivileged without -O')
     os.umask(0o077)
     with tempfile.TemporaryDirectory(dir='/tmp', prefix='bay-stall-') as directory:
-        exercise(args.bay.resolve(strict=True), Path(directory))
+        exercise(args.bay.resolve(strict=True), Path(directory),
+                 args.omp.resolve(strict=True) if args.omp else None)
