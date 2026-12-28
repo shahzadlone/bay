@@ -301,9 +301,17 @@ pub(crate) fn settings(ws: &Path, recovering: bool) -> Result<Locks> {
 /// New transitions must not settle unrelated recovery while another operation
 /// holds custody. Keep this same lock through Live source admission and commit.
 pub(crate) fn transition(ws: &Path) -> Result<Locks> {
+    transition_with(ws, bay_history::reconcile)
+}
+
+pub(crate) fn manual_transition(ws: &Path) -> Result<Locks> {
+    transition_with(ws, bay_history::try_reconcile)
+}
+
+fn transition_with(ws: &Path, reconcile: Reconcile) -> Result<Locks> {
     let lock = store::lock(ws)?;
     require_custody(ws)?;
-    settle_offline(ws, lock, false, bay_history::reconcile)
+    settle_offline(ws, lock, false, reconcile)
 }
 
 /// Recover only the child under its original isolated policy. A host

@@ -925,7 +925,15 @@ type SessionFilter = fn(&[u8]) -> bool;
 /// Return the newest retained ciphertext matching the requested custody.
 /// A damaged candidate is an error, not permission to reuse an older one.
 pub fn latest_session(ws: &Path, matches: SessionFilter) -> Result<Option<Vec<u8>>> {
-    let store = Store::read(ws)?;
+    find_session(Store::read(ws)?, matches)
+}
+
+/// A manual save can run with a frozen workload. Never queue for a reuse hint.
+pub fn try_latest_session(ws: &Path, matches: SessionFilter) -> Result<Option<Vec<u8>>> {
+    find_session(Store::try_read(ws)?, matches)
+}
+
+fn find_session(store: Store, matches: SessionFilter) -> Result<Option<Vec<u8>>> {
     if store.state.version > 1 {
         for (index, _) in store.retained().rev() {
             if store.state.events[index].may_have_session() {

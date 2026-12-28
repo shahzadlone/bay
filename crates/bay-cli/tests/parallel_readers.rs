@@ -310,6 +310,39 @@ fn failed_verification_output_is_not_a_panic_or_an_integrity_failure() {
 }
 
 #[test]
+fn manual_save_never_waits_for_a_history_observer_or_publisher() {
+    let lab = Lab::new();
+    let (id, _) = lab.enroll("amber");
+    let history = lab.root.join("workspaces").join(&id).join("history");
+    let points = lab.ok(&["checkpoint", "list"]);
+    for mode in [
+        FlockOperation::NonBlockingLockExclusive,
+        FlockOperation::NonBlockingLockShared,
+    ] {
+        let lock = hold(&history, mode);
+        let (send, receive) = std::sync::mpsc::channel();
+        let error = thread::scope(|scope| {
+            scope.spawn(|| {
+                send.send(lab.run(&["checkpoint", "--label", "retry"]))
+                    .unwrap()
+            });
+            let reply = receive.recv_timeout(std::time::Duration::from_secs(4));
+            drop(lock);
+            reply.expect("manual save waited behind history")
+        });
+        assert_eq!(error.status.code(), Some(1));
+        assert!(
+            String::from_utf8_lossy(&error.stderr).contains("[history_busy]"),
+            "{error:?}"
+        );
+        assert_eq!(lab.ok(&["checkpoint", "list"]), points);
+    }
+    let saved = lab.ok(&["checkpoint", "--label", "retry"]);
+    let last: Value = serde_json::from_str(&lab.ok(&["checkpoint", "list", "--latest"])).unwrap();
+    assert_eq!(last[0]["id"], saved);
+}
+
+#[test]
 fn writer_contention_is_not_a_verification_result() {
     let lab = Lab::new();
     let (id, _) = lab.enroll("amber");

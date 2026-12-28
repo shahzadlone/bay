@@ -3843,6 +3843,12 @@ goes to the desktop; it can be visible on a lock screen. As for profile
 alerts, a local session bus and `/usr/bin/gdbus` are required for delivery.
 A partial scan or failed delivery exits nonzero. Neither changes the Bay.
 
+**History busy?** A manual Save that cannot acquire the history lock
+reports `[history_busy]` rather than waiting for another reader or writer
+while the terminal is paused. Let the conflicting operation finish, check
+History, then request another Save if needed. `--save-anyway` only
+acknowledges low space; it cannot override a lock.
+
 **Notify me when this command returns.** On a host-managed workspace:
 
 ```sh

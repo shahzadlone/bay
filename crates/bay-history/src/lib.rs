@@ -34,7 +34,7 @@ pub use store::{
 };
 pub use store::{
     Point, RetentionRecord, SessionCapture, latest_session, lookup, retained_point, session_bytes,
-    session_issue, verified_point, verify_sessions,
+    session_issue, try_latest_session, verified_point, verify_sessions,
 };
 
 use rustix::fs::{CWD, RenameFlags, renameat_with};
@@ -203,7 +203,14 @@ pub fn save_with_session(
         | "reattach" | "handoff" | "timer" => cause,
         _ => return Err(Error::Invalid("unknown or reserved checkpoint cause")),
     };
-    Store::write(ws)?.append(
+    // An interactive manual save may have frozen a terminal. Admission
+    // must still be nonblocking if a reader arrived after the review.
+    let mut store = if cause == "manual" && operation.is_none() {
+        Store::open(ws, rustix::fs::FlockOperation::NonBlockingLockExclusive)?
+    } else {
+        Store::write(ws)?
+    };
+    store.append(
         Capture {
             cause,
             label,

@@ -1113,12 +1113,10 @@ pub(crate) fn save_review(
     }
     let space = bay_history::capacity(&ws.join("history"))?;
     space.check_write(1)?;
-    // Stop review runs on the terminal loop, including failed-save retries.
-    let next = if matches!(op, "stop" | "checkpoint-stop") {
-        bay_history::try_stop_impact(ws, cfg.checkpoints.limit())?
-    } else {
-        bay_history::next_save(ws, cfg.checkpoints.limit())?
-    };
+    // Save and Stop are both rechecked on the terminal loop. A previous
+    // failed capture may need collection by this writer, not during review.
+    let next = bay_history::try_stop_impact(ws, cfg.checkpoints.limit())
+        .map_err(|e| save_error(e.into()))?;
     // Ordinary free-block fluctuations must not invalidate a review, but
     // crossing the warning threshold requires a fresh operator decision.
     let hash = review_id(cfg, op, (&cfg.owner, &next.history_id, &next, space.low()))?;
@@ -1161,6 +1159,15 @@ pub(crate) fn after_save(path: &Path) {
     }
 }
 
+pub(crate) fn save_error(error: Error) -> Error {
+    match error {
+        Error::History(bay_history::Error::Filesystem(rustix::io::Errno::AGAIN)) => Error::Refused(
+            "[history_busy] Checkpoint history busy. Check History before retrying.".into(),
+        ),
+        other => other,
+    }
+}
+
 pub(crate) fn manual_save(
     root: &Path,
     ws: &Path,
@@ -1179,7 +1186,7 @@ pub(crate) fn manual_save(
     // Reconcile interrupted restores before reading the save queue. Do not
     // hold the writer lock across an operator prompt.
     let stopped = || {
-        let guard = runtime::transition(ws)?;
+        let guard = runtime::manual_transition(ws).map_err(save_error)?;
         require!(
             config::load(root, ws)? == *cfg,
             "Workspace changed; review again"

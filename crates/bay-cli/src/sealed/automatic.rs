@@ -98,6 +98,10 @@ pub(crate) fn selected_snapshot(
 
 pub(crate) fn seal(ws: &Path, cfg: &Config, data: &[u8]) -> Result<Capture> {
     let previous = bay_history::latest_session(ws, managed)?;
+    seal_using(ws, cfg, data, previous)
+}
+
+fn seal_using(ws: &Path, cfg: &Config, data: &[u8], previous: Option<Vec<u8>>) -> Result<Capture> {
     let root = ws.parent().unwrap().parent().unwrap();
     encrypt(
         root,
@@ -223,7 +227,22 @@ pub(crate) fn save_prepared(
     label: Option<&str>,
     operation: Option<&str>,
 ) -> SaveReport {
-    let capture = prepare(ws, cfg, snapshot(ws, cfg));
+    let manual = cause == "manual" && operation.is_none();
+    let capture = match snapshot(ws, cfg) {
+        Ok(Some(data)) if manual => match bay_history::try_latest_session(ws, managed) {
+            Err(error @ bay_history::Error::Filesystem(rustix::io::Errno::AGAIN)) => {
+                return SaveReport {
+                    result: Err(crate::actions::save_error(error.into())),
+                    omission: None,
+                };
+            }
+            previous => previous
+                .map_err(crate::Error::from)
+                .and_then(|bytes| seal_using(ws, cfg, &data, bytes))
+                .unwrap_or(Capture::Incomplete("key")),
+        },
+        other => prepare(ws, cfg, other),
+    };
     let append = |session| {
         bay_history::save_with_session(
             ws,
@@ -234,7 +253,11 @@ pub(crate) fn save_prepared(
             session,
         )
     };
-    append_prepared(&capture, &append)
+    let mut report = append_prepared(&capture, &append);
+    if manual {
+        report.result = report.result.map_err(crate::actions::save_error);
+    }
+    report
 }
 
 type Append<'capture, 'callback> =

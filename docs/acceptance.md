@@ -6,6 +6,13 @@
 
 ## Development checks outside the frozen kit
 
+**D2/W5 · Manual Save contention (Partial).** Linux debug
+`b693ab2489a7…`: 21 focused tests plus a private-bus Process run.
+Exclusive and shared locks on running history returned review notices,
+left the manifest set unchanged and allowed status while held. Save and
+Stop succeeded after release. This resolves the blocked manual admission
+below, not a concurrent automatic timer already waiting on a lock.
+
 **W4/W5 · Completion notifications (Partial).** Linux debug
 `3ea769e121ef…`: nine Rust cases and a disposable Process workspace
 with a private notification bus. Stopped and active Save, workspace
