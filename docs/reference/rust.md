@@ -5911,6 +5911,16 @@ On **both** channel entries, below `review = "each"`, add `[peers.channels.bridg
 
 ### One status exchange over PINC
 
+**Did I already prepare a poll?** On the recipient, use
+`bay peer requests "$peer" work --direct`. Unlike `prepare-poll`, this
+never creates a question. It checks the approved direct route and
+helper pins, settles expiry and reports only pending IDs and Unix
+deadlines. It doesn't start a helper, sign a packet, contact the peer
+or charge quota. Manual channels use `requests` without `--direct`.
+A pending ID doesn't prove the peer hasn't seen the question; an empty
+list isn't a delivery receipt. If preparation lost its output, compare
+the ID in the diagnostic with this list before continuing.
+
 For automation, save the request UUID **before** sending:
 
 ```sh

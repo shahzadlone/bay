@@ -208,7 +208,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay peer transform PEER_UUID CHANNEL MODULE < TEXT    review a pinned Wasm projection
   bay peer identity | answer|accept|receipt PEER_UUID CHANNEL [--request UUID]
   bay peer request PEER_UUID CHANNEL [--resume UUID]   create or recover a manual question
-  bay peer requests PEER_UUID CHANNEL   pending manual IDs and deadlines only
+  bay peer requests PEER_UUID CHANNEL [--direct]   pending IDs and deadlines without dialing
   bay peer prepare-poll PEER_UUID CHANNEL  reserve a question without dialing
   bay peer cancel-request PEER_UUID CHANNEL REQUEST_UUID   retire one pending status question locally
   bay peer poll PEER_UUID CHANNEL [--request UUID]  one direct PINC exchange

@@ -6,6 +6,16 @@
 
 ## Development checks outside the frozen kit
 
+**X3 · Inspect a prepared poll (Partial).** Linux debug `a470e7e5b946…`:
+21 peer device tests and two private registries. With local PINC and
+Vera helper pins, `peer requests --direct` returned no rows before
+preparation and after cancellation. `/dev/full` on preparation reported
+the pending UUID. Repeating preparation preserved its deadline. Manual
+resume of that UUID and inspection with either helper absent failed.
+Manual request and receipt replay controls passed. `tests/pair/status.sh`
+was syntax-checked; its two-guest UDP and post-acceptance checks were
+not run on this build.
+
 **D2/D6 · Source-free receiver rehearsal (Partial).** Linux x86-64,
 extracted `2673bf59` and development `b044066ff589`, each tested
 separately. Run [Prepare and Receive](reference/rust.md#rehearse-a-handoff-to-a-second-operator)

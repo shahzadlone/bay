@@ -166,7 +166,7 @@ impl Devices {
         Ok(())
     }
 
-    fn manual_questions(&self, grant: &Grant<'_>, resume: Option<Uuid>) -> Result<Value> {
+    fn pending_questions(&self, grant: &Grant<'_>, resume: Option<Uuid>) -> Result<Value> {
         let mut pending = Vec::new();
         for (nonce, slot) in &self.requests {
             let q = &slot.question;
@@ -480,22 +480,22 @@ fn process<'a>(
     state.journal.advance(start)?;
     let result = state.journal.observe(id, &endpoint).and_then(|()| {
         let endpoint = endpoint?;
-        let manual = match args {
+        let lookup = match args {
             [verb, other, channel] if verb == "requests" => Some((other, channel, None)),
             [verb, other, channel, flag, request] if verb == "request" && flag == "--resume" => {
                 Some((other, channel, Some(uuid(request)?)))
             }
             _ => None,
         };
-        if let Some((other, channel, resume)) = manual {
+        if let Some((other, channel, resume)) = lookup {
             let peer = uuid(other)?;
-            if connection.is_some()
-                || endpoint
-                    .status_grant(peer, channel, false)?
-                    .direct
-                    .is_some()
-            {
-                return Err(Error::Denied);
+            let policy = endpoint.status_grant(peer, channel, false)?;
+            match (connection, policy.direct, resume) {
+                (None, None, _) => {}
+                // A direct route may expose pending IDs locally, never the
+                // signed question for transport outside PINC.
+                (Some(route), Some(_), None) if route.matches(&endpoint, peer, channel) => {}
+                _ => return Err(Error::Denied),
             }
             let devices = &mut state.journal.devices;
             let grant = Grant::new(
@@ -506,7 +506,7 @@ fn process<'a>(
                 false,
                 start,
             )?;
-            let packet = devices.manual_questions(&grant, resume)?;
+            let packet = devices.pending_questions(&grant, resume)?;
             state.journal.recheck(ws, &endpoint, &owner)?;
             return Ok((packet, endpoint));
         }
@@ -647,6 +647,19 @@ pub fn device(root: &Path, ws: &Path, args: &[String], probe: WorktreeProbe) -> 
             let route = direct::Route::load(root, ws, uuid(other)?, channel, false)?;
             process(root, ws, args, &[], now, || unreachable!(), Some(&route))?.packet
         }
+        [verb, other, channel, flag] if verb == "requests" && flag == "--direct" => {
+            let route = direct::Route::load(root, ws, uuid(other)?, channel, false)?;
+            process(
+                root,
+                ws,
+                &args[..3],
+                &[],
+                now,
+                || unreachable!(),
+                Some(&route),
+            )?
+            .packet
+        }
         [verb, other, channel] if verb == "prepare-poll" => {
             direct::prepare(root, ws, uuid(other)?, channel)?
         }
@@ -682,6 +695,11 @@ pub fn device(root: &Path, ws: &Path, args: &[String], probe: WorktreeProbe) -> 
     if result.is_err() && args[0] == "answer" {
         return Err(Error::AnswerOutput(uuid(
             packet["body"]["nonce"].as_str().ok_or(Error::Replay)?,
+        )?));
+    }
+    if result.is_err() && args[0] == "prepare-poll" {
+        return Err(Error::PrepareOutput(uuid(
+            packet["request"].as_str().ok_or(Error::Replay)?,
         )?));
     }
     if result.is_err() && args[0] == "poll" {

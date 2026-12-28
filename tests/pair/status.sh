@@ -59,6 +59,7 @@ approve() {
 }
 exchange() { bay peer "$verb" "$remote" work --id "$id"; }
 recover() { bay peer poll-receipt "$remote" work "$request" --id "$id"; }
+pending() { bay peer requests "$remote" work --direct --id "$id"; }
 refused() {
     if exchange >../output 2>../error; then exit 1; fi
     test ! -s ../output
@@ -105,10 +106,16 @@ for observation in unknown clean dirty restored unsafe; do
         wait "$server"
     else
         offline=$(sent)
+        test "$(pending)" = '{"pending":[]}'
         prepared=$(bay peer prepare-poll "$remote" work --id "$id")
         test "$(bay peer prepare-poll "$remote" work --id "$id")" = "$prepared"
+        test "$(pending)" = "{\"pending\":[$prepared]}"
         pin=$(printf '%s' "$prepared" | sed -n 's/.*"request":"\([^"]*\)".*/\1/p')
         test -n "$pin"
+        if bay peer prepare-poll "$remote" work --id "$id" >/dev/full 2>../lost; then exit 1; fi
+        grep -Fq "Poll question $pin saved" ../lost
+        if bay peer request "$remote" work --resume "$pin" --id "$id" >../output 2>../error; then exit 1; fi
+        test ! -s ../output
         if bay peer poll "$remote" work --request "$id" --id "$id" >../output 2>../error; then exit 1; fi
         test ! -s ../output
         test "$(sent)" = "$offline"
@@ -129,6 +136,7 @@ for observation in unknown clean dirty restored unsafe; do
         if bay peer poll "$remote" work --request "$pin" --id "$id" >../output 2>../error; then exit 1; fi
         test ! -s ../output
         test "$(recover)" = "$receipt"
+        test "$(pending)" = '{"pending":[]}'
         if bay peer poll-receipt "$remote" work "$id" --id "$id" >../output 2>../error; then exit 1; fi
         test ! -s ../output
         test "$(sent)" = "$offline"
