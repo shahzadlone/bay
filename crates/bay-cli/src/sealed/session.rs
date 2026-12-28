@@ -338,10 +338,6 @@ impl Operation {
         }
         let (registry, guard) = self.guards(root, ws, self.mode(), verify.as_ref())?;
         let cfg = config::load(root, ws)?;
-        require!(
-            !cfg.barrier.private_kernel() || matches!(self, Self::Verify),
-            "use a normal checkpoint to capture the stopped guest conversation"
-        );
         if cfg.workspace.exchange {
             bay_reconcile::ensure_ready(ws)?;
         }
@@ -747,9 +743,21 @@ impl<'a> Custody<'a> {
             .map(|(_, generation, digest)| (generation, digest));
         let kind = &cfg.entry.kind;
         let cwd = cfg.entry.path()?;
-        let id = bay_entry::selected(ws, kind)?.ok_or_else(|| {
-            Error::Refused("select a saved conversation with bay entry select first".into())
-        })?;
+        let selected = || -> Result<String> {
+            if cfg.barrier.private_kernel() {
+                require!(
+                    matches!(kind.as_str(), "pi" | "omp"),
+                    "guest session capture requires a native OMP or Pi entry"
+                );
+                return bay_entry::guest_selected(ws, kind, &cwd)?.ok_or_else(|| {
+                    Error::Refused("no verified guest conversation; finish a native turn and stop the guest first".into())
+                });
+            }
+            bay_entry::selected(ws, kind)?.ok_or_else(|| {
+                Error::Refused("select a saved conversation with bay entry select first".into())
+            })
+        };
+        let id = selected()?;
         let snapshot = || {
             bay_entry::snapshot_with_options(
                 ws,
@@ -830,7 +838,10 @@ impl<'a> Custody<'a> {
             bay_transfer::open_session(&self.path, &context, &encrypted)? == data,
             "encrypted session verification failed"
         );
-        require!(snapshot()? == data, "conversation changed during capture");
+        require!(
+            selected()? == id && snapshot()? == data,
+            "conversation changed during capture"
+        );
         self.check()?;
         let low = low.then_some(space);
         if reset {

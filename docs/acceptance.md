@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**W5 · External conversation keys after guest Stop (Partial).** Linux
+debug `77bdc076f1ea…`. With synthetic cold homes, the CLI saved and
+verified the returned Pi conversation rather than the prior host choice.
+Missing, unverified, switched or unresolved guest state refused. Bound
+reset refused; a source-free OMP reset rejected a stale selection, then
+replaced and verified `origin` with the external key. Native selection,
+host-managed session and mixed-context controls, Clippy and Dylint passed.
+No live guest or user transcript was used.
+
 **R3 · Guest return reserve (Partial).** Linux debug `ffa5b979bc05…`.
 A failed download of an otherwise complete stream left both roots empty;
 retry restored both. Checked extraction at the reserve boundary and

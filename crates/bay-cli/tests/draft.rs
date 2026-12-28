@@ -1352,6 +1352,147 @@ fn pi_workspace(f: &Fixture, access: &str) -> (String, &'static str, std::path::
 }
 
 #[test]
+fn strict_guest_checkpoint_uses_only_the_stopped_native_selection() {
+    let f = Fixture::in_dir(tempfile::tempdir_in("/tmp").unwrap());
+    let (uuid, host_id, journal, bytes) = managed_pi(&f);
+    let ws = f.root.join("workspaces").join(&uuid);
+    let lock = ws.join("bay.lock");
+    let mut cfg: toml::Table = toml::from_str(&read(&lock)).unwrap();
+    cfg["network"]["mode"] = "off".into();
+    cfg["workspace"]["exchange"] = false.into();
+    cfg["barrier"]["kind"] = "microvm".into();
+    cfg["barrier"]
+        .as_table_mut()
+        .unwrap()
+        .insert("image".into(), "a".repeat(64).into());
+    fs::write(&lock, toml::to_string(&cfg).unwrap()).unwrap();
+    let key = f._dir.path().join("recovery");
+    let key = key.to_str().unwrap();
+    f.ok(&["keygen", key]);
+    let save = ["checkpoint", "create", "--include-session", "--key", key];
+    let terminal = ws.join("home/.bay/terminal.json");
+    fs::create_dir_all(terminal.parent().unwrap()).unwrap();
+    let guest_id = "00000000-0000-4000-8000-000000000002";
+    let guest = journal.with_file_name(format!("2026-01-02T00-00-00-000Z_{guest_id}.jsonl"));
+    let select = |id: &str, verified: bool| {
+        let record = serde_json::json!({"Config":{"mode":"pi","cwd":"/work/repo","argv":["pi"]},
+            "LastCwd":"/work/repo","ID":id,"Verified":verified,"IdleStopped":false});
+        fs::write(&terminal, record.to_string()).unwrap();
+    };
+    let index = ws.join("history/index");
+    let before = fs::read(&index).unwrap();
+    f.bad(&save);
+    select(guest_id, true);
+    f.bad(&save);
+    fs::write(&guest, bytes.replace(host_id, guest_id)).unwrap();
+    select(guest_id, false);
+    f.bad(&save);
+    select(guest_id, true);
+    let preview = f.json(&save);
+    assert_eq!(preview["session"]["id"], guest_id);
+    f.bad(&[
+        "checkpoint",
+        "reset",
+        "--include-session",
+        "--key",
+        key,
+        "--quiesced",
+    ]);
+    assert!(!preview.to_string().contains("private transcript"));
+    let confirm = [
+        &save[..],
+        &["--confirm", preview["plan_id"].as_str().unwrap()],
+    ]
+    .concat();
+    select(host_id, true);
+    f.bad(&confirm);
+    select(guest_id, true);
+    let custody = ws.join("machine.json");
+    fs::write(&custody, "unresolved").unwrap();
+    f.bad(&confirm);
+    fs::remove_file(&custody).unwrap();
+    assert_eq!(fs::read(index).unwrap(), before);
+    let point = f.ok(&confirm);
+    let verify = f.json(&["checkpoint", "verify", &point, "--key", key]);
+    assert_eq!(verify["verified_sessions"], 1);
+    f.bad(&["checkpoint", "verify", &point, "--include-session"]);
+    assert_eq!(
+        bay_entry::selected(&ws, "pi").unwrap().as_deref(),
+        Some(host_id)
+    );
+    assert_eq!(read(&journal), bytes);
+}
+
+#[test]
+fn strict_guest_reset_replaces_a_source_free_beginning_with_the_reviewed_omp_session() {
+    let f = Fixture::in_dir(tempfile::tempdir_in("/tmp").unwrap());
+    fs::set_permissions(f._dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    let uuid = f.ok(&["enroll", "guest", "--empty", "--yes"]);
+    let ws = f.root.join("workspaces").join(&uuid);
+    let lock = ws.join("bay.lock");
+    let mut cfg: toml::Table = toml::from_str(&read(&lock)).unwrap();
+    cfg["network"]["mode"] = "off".into();
+    cfg["barrier"]["kind"] = "microvm".into();
+    cfg["barrier"]
+        .as_table_mut()
+        .unwrap()
+        .insert("image".into(), "a".repeat(64).into());
+    cfg["entry"]["kind"] = "omp".into();
+    fs::write(&lock, toml::to_string(&cfg).unwrap()).unwrap();
+    let sessions = ws.join("home/.omp/agent/sessions/--work-repo--");
+    fs::create_dir_all(&sessions).unwrap();
+    fs::create_dir_all(ws.join("home/.bay")).unwrap();
+    let select = |id: &str| {
+        let header = serde_json::json!({"type":"session","version":3,"id":id,"cwd":"/work/repo","timestamp":"2026-01-01T00:00:00.000Z"});
+        let message = serde_json::json!({"type":"message","id":"b","parentId":null,"message":{"role":"user","content":"private omp"}});
+        fs::write(
+            sessions.join(format!("2026-01-01T00-00-00-000Z_{id}.jsonl")),
+            format!("{header}\n{message}\n"),
+        )
+        .unwrap();
+        let record = serde_json::json!({"Config":{"mode":"omp","cwd":"/work/repo","argv":["omp"]},
+            "LastCwd":"/work/repo","ID":id,"Verified":true,"IdleStopped":false});
+        fs::write(ws.join("home/.bay/terminal.json"), record.to_string()).unwrap();
+    };
+    let key = f._dir.path().join("recovery");
+    let key = key.to_str().unwrap();
+    f.ok(&["keygen", key]);
+    let a = "00000000-0000-4000-8000-000000000003";
+    select(a);
+    let reset = [
+        "checkpoint",
+        "reset",
+        "--include-session",
+        "--key",
+        key,
+        "--quiesced",
+        "--id",
+        &uuid,
+    ];
+    let plan = f.json(&reset);
+    assert_eq!(plan["session"]["id"], a);
+    let confirm = [
+        &reset[..],
+        &["--confirm", plan["plan_id"].as_str().unwrap()],
+    ]
+    .concat();
+    select("00000000-0000-4000-8000-000000000004");
+    f.bad(&confirm);
+    select(a);
+    assert_eq!(f.ok(&confirm), "origin");
+    let verified = f.json(&[
+        "checkpoint",
+        "verify",
+        "origin",
+        "--key",
+        key,
+        "--id",
+        &uuid,
+    ]);
+    assert_eq!(verified["verified_sessions"], 1);
+}
+
+#[test]
 fn native_resume_previews_leave_pending_pi_switch_for_cold_launch() {
     let f = Fixture::in_dir(tempfile::tempdir_in("/tmp").unwrap());
     let (uuid, last, journal, bytes) = managed_pi(&f);

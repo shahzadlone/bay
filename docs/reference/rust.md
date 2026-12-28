@@ -1911,7 +1911,15 @@ Use the recovery copy from `bay checkpoint key --out` for `--managed-key`. An ex
 
 New session saves use a separate object namespace: identical project bytes cannot substitute for a missing encrypted component. Older session points remain readable at their original addresses. Once a new session point is saved, earlier builds cannot manage that history. Keep a verified pre-upgrade export and the matching installation; never downgrade in place.
 
-**Require a specific external key instead.** Stop the Bay. Use `bay entry status` to check which native OMP or Pi conversation is selected. Use `bay entry select UUID` first if necessary. The following strict request refuses a shell entry, VM guest, missing transcript or unsupported format rather than saving a partial result.
+**Require a specific external key instead.** Stop the Bay. On host-managed
+barriers, use `bay entry status` to check the native OMP or Pi selection
+and `bay entry select UUID` to change it. For a microVM, finish a native
+turn and run `bay stop` first. Check `session.id` in the preview: only
+the verified selection returned in the guest home is eligible. A prior
+host selection is never a fallback. The strict request refuses unresolved
+guest custody, a shell entry, a missing transcript or an unsupported format
+rather than saving a partial result. Verify with `bay checkpoint verify
+POINT --key "$keys/session"`, not the automatic managed key.
 
 ```sh
 bay keygen "$keys/session"   # once, in a private directory outside Bay and all projects
@@ -2040,6 +2048,11 @@ bay restore origin --session-only --key "$keys/session" -n
 ```
 
 The protected Beginning contains current files and the selected OMP or Pi conversation. A bound Draft needs authorized paired capture. Ordinary reset follows the current conversation settings and uses the managed key. Both variants retire historical copies but leave active transcripts in place. A changed conversation or private note invalidates an earlier managed reset approval.
+
+A stopped microVM with no original can use the same external-key reset.
+A microVM with a host source cannot: paired capture needs host exchange,
+which is disabled for guests. Create a regular session checkpoint instead,
+or return to a host-managed Draft and review exchange before resetting.
 
 **Recover files from a retired history.** Reset preserves restore receipts, not every old checkpoint. `bay checkpoint receipts` lists their IDs. `bay checkpoint extract RECEIPT_ID --out NEW_DIRECTORY --receipt` extracts the complete workspace as it was immediately before that restore, including Git metadata. Use an absolute new path under a private directory outside Bay and the original. Review the files separately: the old receipt cannot authorize in-place Undo in the new history.
 
