@@ -848,6 +848,33 @@ def exercise(bay, base):
     run('trial', 'compare', branch, '--path', 'src/bin', '--text', ok=False)
     (result_dir / 'bin').write_bytes(b'a' * 65536)
     assert compare('src/bin', '--text')['result']['bytes'] == 65536
+    compare_cmd = ('trial', 'compare', branch, '--path', 'src/bin', '--text')
+    owners = (result_dir.parent.parent, ws)
+    for owner in owners:
+        hold = owner / 'transfer.hold'
+        hold.symlink_to('missing')
+        try:
+            assert not run(*compare_cmd, ok=False)
+            assert hold.is_symlink()
+        finally:
+            hold.unlink()
+    with subprocess.Popen([bay, *compare_cmd], cwd=source, env=env, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE, pipesize=4096) as reader:
+        try:
+            assert select.select([reader.stdout], [], [], 5)[0] and reader.poll() is None
+            for owner in owners:
+                fd = os.open(owner, os.O_DIRECTORY | os.O_RDONLY)
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                finally:
+                    os.close(fd)
+            (result_dir / 'bin').write_bytes(b'newer')
+            snapshot, error = reader.communicate(timeout=5)
+            assert not error and json.loads(snapshot)['result']['escaped_text'] == 'a' * 65536
+            assert compare('src/bin', '--text')['result']['escaped_text'] == 'newer'
+        finally:
+            if reader.poll() is None:
+                reader.kill()
     (result_dir / 'bin').write_bytes(b'a' * 65537)
     run('trial', 'compare', branch, '--path', 'src/bin', '--text', ok=False)
     assert not run('trial', 'compare', branch, '--path', 'added', '--path', 'src/bin', '--text', ok=False)

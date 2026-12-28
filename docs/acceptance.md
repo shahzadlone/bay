@@ -6,6 +6,12 @@
 
 ## Development checks outside the frozen kit
 
+**W4/R2 · Trial comparison custody (Partial).** Debug `445e617914de…`:
+`rust-trials.py` refused a dangling transfer hold on either workspace.
+With a 64 KiB comparison blocked on a 4 KiB pipe, both exclusive locks
+were available. The pending report retained the original bytes; a new
+comparison showed the subsequent edit.
+
 **W7 · Explicit Trial input (Partial).** Debug `0a84b5d19e73…`:
 `rust-trials.py` verified default EOF, binary round-trip, exact 8 MiB
 digest, over-limit and terminal refusal before registration, replay

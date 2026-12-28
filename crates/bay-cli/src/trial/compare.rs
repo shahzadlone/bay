@@ -87,7 +87,8 @@ pub(super) fn run(root: &Path, id: Uuid, paths: &[String], text: bool) -> Result
     }
     let ws = root.join("trials").join(id.to_string());
     store::private(&ws)?;
-    let _child = runtime::inspect_stopped(&ws)?;
+    let child = runtime::inspect_stopped(&ws)?;
+    runtime::require_custody(&ws)?;
     let trial_cfg = config::load(root, &ws)?;
     let trial: Trial = super::load(&ws, &trial_cfg)?;
     require!(
@@ -96,7 +97,8 @@ pub(super) fn run(root: &Path, id: Uuid, paths: &[String], text: bool) -> Result
     );
     let parent = root.join("workspaces").join(trial.parent.to_string());
     store::private(&parent)?;
-    let _guard = runtime::inspect_stopped(&parent)?;
+    let guard = runtime::inspect_stopped(&parent)?;
+    runtime::require_custody(&parent)?;
     let cfg = config::load(root, &parent)?;
     require!(
         cfg.id == trial.parent
@@ -110,6 +112,10 @@ pub(super) fn run(root: &Path, id: Uuid, paths: &[String], text: bool) -> Result
         reports.push(compare(&trial, &ws, &parent, path, text)?);
     }
     require!(super::now()? < trial.expires, "expired Trial");
+    // The comparison is an owned snapshot, not authorization. A blocked
+    // reader must not keep either workspace from stopping or moving.
+    drop(guard);
+    drop(child);
     if reports.len() == 1 {
         return actions::output(&reports[0]);
     }
