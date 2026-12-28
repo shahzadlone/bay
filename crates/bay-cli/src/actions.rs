@@ -2753,13 +2753,28 @@ pub(crate) fn stopped_at(
             drop(_guard);
             return output(&report);
         }
+        "entry" if matches!(rest, [op] if op == "verify") => {
+            let report = verify_entry(ws, &cfg, None)?;
+            drop(_guard);
+            return output(&report);
+        }
         "entry" if cfg.barrier.private_kernel() => {
             require!(
                 matches!(rest, [op] if op == "status"),
                 "VM entries use guest records; edit and approve the stopped configuration instead"
             );
+            let mut status = serde_json::json!({"entry":cfg.entry,"state":"guest"});
+            if matches!(cfg.entry.kind.as_str(), "omp" | "pi") {
+                // The returned record is not a promise about the next guest boot.
+                status["returned_selection"] =
+                    match bay_entry::guest_selected(ws, &cfg.entry.kind, &cfg.entry.path()?) {
+                        Ok(Some(id)) => serde_json::json!({"state":"recorded","id":id}),
+                        Ok(None) => serde_json::json!({"state":"none"}),
+                        Err(_) => serde_json::json!({"state":"unverified"}),
+                    };
+            }
             drop(_guard);
-            return output(&serde_json::json!({"entry":cfg.entry,"state":"guest"}));
+            return output(&status);
         }
         "entry" => match rest {
             [op, ..] if matches!(op.as_str(), "select" | "reset") => {
@@ -2777,11 +2792,6 @@ pub(crate) fn stopped_at(
                 }
                 drop(_guard);
                 return output(&status);
-            }
-            [op] if op == "verify" => {
-                let report = verify_entry(ws, &cfg, None)?;
-                drop(_guard);
-                return output(&report);
             }
             [op] if op == "status" => {
                 let omp = bay_entry::selected(ws, "omp")?;

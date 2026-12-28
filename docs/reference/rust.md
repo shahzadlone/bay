@@ -754,6 +754,15 @@ is not evidence that a save was lost. Preview does not repair it.
 
 `"saved": false` is deliberate. This does not scan the project, test an encryption key, save a checkpoint or promise the harness will resume. To check an **existing encrypted save**, use `bay checkpoint verify POINT --include-session` instead.
 
+**After microVM Stop**, `bay entry status` reports `returned_selection`
+for native OMP and Pi. `recorded` identifies the conversation returned by
+the guest, even if the journal is now missing. `none` means no saved
+selection was reported. `unverified` means the guest record could not be
+trusted for this entry. Run `bay entry verify` to check the actual package
+before saving. Neither command predicts what the next guest boot will
+launch or selects an older host conversation. Both require guest custody
+to have ended.
+
 **Did the last answer finish?** A saved reply can be a partial stream. In `bay -i` press **p** for Next open. For a stopped host-managed OMP or Pi Bay with conversation capture enabled, **J** checks the displayed resume journal, like `bay entry verify`. If the selected conversation changed, reopen the preview. Escape returns to a refreshed plan. No save or launch occurs. To check an encrypted checkpoint instead, use **h** → **J** or `bay checkpoint browse POINT --conversation`. Neither preview reads messages for this purpose until you request the check.
 
 `error` or `aborted` can follow visible text. `length` means a limit; `toolUse` is a tool handoff. `stop` means the journal recorded a normal end, **not** proof of a successful task or a file edit. Check the diff separately before retrying. Bay follows parent links from the last record rather than borrowing another branch's answer. A new unanswered user message, an unsupported stop reason or no identifiable answer returns `null`. Auxiliary usage is not an answer. The workspace can write its own journal; this report never authorizes a retry.

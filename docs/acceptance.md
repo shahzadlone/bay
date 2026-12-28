@@ -6,6 +6,13 @@
 
 ## Development checks outside the frozen kit
 
+**W5 · Inspect a returned conversation (Partial).** Linux debug
+`b9bb86f108e2…`. Synthetic guest homes exercised `entry status` with
+absent, recorded and unverified Pi selections. `entry verify` rejected
+missing history and unresolved custody, matched the external checkpoint
+preview for Pi, and verified a returned OMP journal. Host entry controls,
+native cold selection, Clippy and Dylint passed. No guest launch.
+
 **W5 · External conversation keys after guest Stop (Partial).** Linux
 debug `77bdc076f1ea…`. With synthetic cold homes, the CLI saved and
 verified the returned Pi conversation rather than the prior host choice.

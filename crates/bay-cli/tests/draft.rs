@@ -1381,14 +1381,30 @@ fn strict_guest_checkpoint_uses_only_the_stopped_native_selection() {
     };
     let index = ws.join("history/index");
     let before = fs::read(&index).unwrap();
+    let status = || f.json(&["entry", "status"])["returned_selection"].clone();
+    let check = ["entry", "verify"];
+    assert_eq!(status()["state"], "none");
+    f.bad(&check);
     f.bad(&save);
     select(guest_id, true);
+    assert_eq!(
+        status(),
+        serde_json::json!({"state":"recorded","id":guest_id})
+    );
+    f.bad(&check);
     f.bad(&save);
     fs::write(&guest, bytes.replace(host_id, guest_id)).unwrap();
     select(guest_id, false);
+    assert_eq!(status(), serde_json::json!({"state":"unverified"}));
+    f.bad(&check);
     f.bad(&save);
     select(guest_id, true);
+    let verified = f.json(&check);
+    assert_eq!(verified["id"], guest_id);
+    assert_eq!(verified["saved"], false);
+    assert!(!verified.to_string().contains("private transcript"));
     let preview = f.json(&save);
+    assert_eq!(preview["session"]["inventory"], verified["inventory"]);
     assert_eq!(preview["session"]["id"], guest_id);
     f.bad(&[
         "checkpoint",
@@ -1409,6 +1425,8 @@ fn strict_guest_checkpoint_uses_only_the_stopped_native_selection() {
     select(guest_id, true);
     let custody = ws.join("machine.json");
     fs::write(&custody, "unresolved").unwrap();
+    f.bad(&check);
+    f.bad(&["entry", "status"]);
     f.bad(&confirm);
     fs::remove_file(&custody).unwrap();
     assert_eq!(fs::read(index).unwrap(), before);
@@ -1469,6 +1487,7 @@ fn strict_guest_reset_replaces_a_source_free_beginning_with_the_reviewed_omp_ses
         "--id",
         &uuid,
     ];
+    assert_eq!(f.json(&["entry", "verify", "--id", &uuid])["id"], a);
     let plan = f.json(&reset);
     assert_eq!(plan["session"]["id"], a);
     let confirm = [
