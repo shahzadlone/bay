@@ -6,6 +6,16 @@
 
 ## Development checks outside the frozen kit
 
+**D0 · BAY-03 · Nested help (Partial).** Linux debug `14b286de7c39…`.
+`cargo test --locked -p bay-cli --test draft operator_guidance`
+checked command aliases, key rotation, typos, positional enrollment
+and version help with no home, an absent registry and a locked vault.
+An inotify watch saw no owner open from help or typos, before or after
+binding, and observed the explicit owner query. The delegated
+`rust-resources.py --require-memory` drill passed literal `--help`
+through `exec` to the batch shell. Clippy and Dylint passed. This is
+command discovery, not validation of arbitrary arguments before binding.
+
 **D4/D2 · BAY-06 · Rejoin guidance (Partial).** Linux debug
 `dcc2c8f6eac1…`. Repeat the exact-primary and resource drills below
 (`rust-console.py --stop-review` and `rust-resources.py --require-memory`).

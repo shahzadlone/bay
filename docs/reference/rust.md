@@ -315,10 +315,12 @@ applies.
 
 ### Which executable do I need?
 
-`bay --help` lists commands. `bay help checkpoint` or `bay checkpoint -h`
-shows usage without opening a registry. An unknown top-level command
-exits with status 2 before looking up `BAY_HOME`. Don't initialize a new
-registry to fix a typo.
+`bay --help` lists commands. Narrow the list with `bay help checkpoint`,
+`bay checkpoint extract -h` or `bay help checkpoint key rotate`.
+Use command words only, without a workspace name or other arguments.
+An unknown command or help topic exits with status 2 before looking up
+`BAY_HOME`. Don't initialize a registry to fix a typo. After `--`, help
+belongs to the program inside Bay: `bay exec demo -- git --help` runs Git.
 
 Copying a folder into a Draft, switching Live to Draft and promoting a
 Trial need GNU coreutils at `/usr/bin/cp` **on the host**. Review checks

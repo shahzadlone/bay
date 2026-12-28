@@ -544,7 +544,8 @@ def exercise(bay, root, delegated):
                 done = ws / 'project/batch-done'
                 before = run('checkpoint', 'list', '--id', ident)
                 process = subprocess.Popen([bay, 'exec', ident, '--', 'sh', '-c',
-                                            'touch batch-ready; while ! test -f batch-done; do sleep 0.01; done'],
+                                            'test "$1" = --help || exit 9; touch batch-ready; '
+                                            'while ! test -f batch-done; do sleep 0.01; done', 'sh', '--help'],
                                            env=env, cwd=root, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
                 def wait_until(predicate):
                     deadline = time.monotonic() + 5

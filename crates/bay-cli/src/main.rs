@@ -73,7 +73,8 @@ const HELP: &str = "Bay · Rust Linux preview
   bay group receipt --plan-id PLAN --sha256 DIGEST [--compare ARCHIVE --key KEY]
   bay transfer --key KEY --out NEW_ARCHIVE [--sha256 DIGEST] [--dry-run | --begin ID | --resume ID [--dry-run | --inspect | --repair [-n [--after-chunk N]] | --cancel [-n] | --publish-only [-n]]] [--stage-only] [--max-chunks N | --through-chunk N] [--bytes-per-second N] ARCHIVE
   bay transfer --resume ID --repair [--expect-repair DIGEST]   pin the entire preview across pages or execution
-  bay trash put NAME | list              quarantine a stopped Bay or inspect retained data
+  bay trash put NAME                     quarantine a stopped Bay
+  bay trash list                         inspect retained data
   bay trash restore | purge UUID         preview recovery or permanent removal; --confirm PLAN
   bay trash recover UUID -n              review legacy quarantine with unfinished work
   bay trash revoke UUID -n               review withdrawal of an orphaned route approval
@@ -156,13 +157,15 @@ const HELP: &str = "Bay · Rust Linux preview
   bay trial storage UUID [--retired | --staged]  estimate remaining private storage
   bay trial cleanup [UUID {-n | --confirm PLAN}]  find or finish interrupted discards
   bay trial cleanup --staged [UUID {-n | --confirm PLAN}]  recover interrupted staging
-  bay wip save [--if-changed] | status   verified local Git bundle, separate from checkpoints
+  bay wip save [--if-changed]            verified local Git bundle, separate from checkpoints
+  bay wip status                         inspect the local Git shelf
   bay wip list [--before NUMBER]          find earlier Git save numbers
   bay wip inspect NUMBER                  verify one retained local Git save
   bay wip compare [NUMBER]                compare saved Git parent and tree with current work offline
   bay wip publish --account SLOT --label LABEL (-n | --confirm PLAN)   create a private WIP ref
   bay wip schedule --account SLOT --prefix daily- --interval-seconds 300 (-n | --confirm PLAN)
-  bay wip tick --policy UUID | unschedule [--policy UUID | --if-match SHA256]   no timer installed
+  bay wip tick --policy UUID             run a scheduled check; no timer installed
+  bay wip unschedule [--policy UUID | --if-match SHA256]
   bay wip unschedule --account SLOT UUID... {-n | --confirm PLAN}  disable selected upload schedules
   bay checkpoint [--notify] [--save-anyway] [--label TEXT]   save a recovery point
   bay checkpoint [--label TEXT] (-n | --dry-run | --confirm PLAN)   review count losses before saving
@@ -301,13 +304,17 @@ const HELP: &str = "Bay · Rust Linux preview
   bay recipe --add TOOL {--from FILE | --from-store} --sha256 PIN {-n | --confirm PLAN}
   bay recipe --replace TOOL {--from FILE | --from-store} --sha256 PIN {-n | --confirm PLAN}
   bay recipe --remove TOOL {-n | --confirm PLAN}  remove one staged tool, keep siblings
-  bay tool list | tool verify [--all] | tool prune SHA256 {-n | --confirm PLAN}
+  bay tool list
+  bay tool verify [--all]
+  bay tool prune SHA256 {-n | --confirm PLAN}
   bay tool verify --id NAME_OR_UUID      check staged tools in one stopped Bay
   bay tool verify --bundle DIR --sha256 MANIFEST_PIN   no registry required
   bay tool restore SHA256 --from FILE {-n | --confirm PLAN}
   bay task task-v1|transform-v1 MODULE --module-sha256 HEX --engine-sha256 HEX < TEXT
-  bay sealed list | sealed capture SLOT --from FILE --recipient PUBLIC --age BIN --age-sha256 HEX [--portable] -n
-  bay checkpoint create --scope workspace [--sealed REVISION] -n | bay sealed status --point ID
+  bay sealed list
+  bay sealed capture SLOT --from FILE --recipient PUBLIC --age BIN --age-sha256 HEX [--portable] -n
+  bay checkpoint create --scope workspace [--sealed REVISION] -n
+  bay sealed status --point ID
   bay sealed verify REVISION --identity FILE --age BIN --age-sha256 HEX {-n | --confirm PLAN}
     restored kit only: add --kit-source UUID --slot SLOT --ciphertext-sha256 HEX
   bay sealed validate REVISION --identity FILE --age BIN --age-sha256 HEX {-n | --confirm PLAN} < RECORD.json
@@ -398,12 +405,48 @@ fn unknown_command(cmd: &str) -> Error {
     .into()
 }
 
-fn usage(cmd: &str) -> Result<()> {
-    if cmd == "enroll" {
+// Match only the public command words, never words in the explanatory
+// column. Help supports both "entry status | reset" and "entry status|reset".
+fn topic(line: &str, path: &[String]) -> bool {
+    let Some((verb, rest)) = path.split_first() else {
+        return true;
+    };
+    let syntax = line.split_once("  ").map_or(line, |(syntax, _)| syntax);
+    let mut words = syntax.split_ascii_whitespace();
+    words.next();
+    while let Some(option) = words.next() {
+        if option.split('|').any(|name| name == verb) {
+            return rest.iter().all(|part| words.next() == Some(part.as_str()));
+        }
+        if words.next() != Some("|") {
+            break;
+        }
+    }
+    false
+}
+
+fn usage(path: &[String]) -> Result<()> {
+    let cmd = path[0].as_str();
+    if cmd == "enroll" && path.len() == 1 {
         return workspace::enroll(Path::new(""), &["enroll".into(), "--help".into()]).map(|_| ());
     }
-    let mut lines = usage_lines(cmd).peekable();
+    let command_words = path[1..].iter().all(|word| {
+        word.starts_with(|c: char| c.is_ascii_lowercase())
+            && word
+                .bytes()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
+    });
+    let mut lines = usage_lines(cmd)
+        .filter(|line| command_words && topic(line, &path[1..]))
+        .peekable();
     if lines.peek().is_none() {
+        if path.len() > 1 && usage_lines(cmd).next().is_some() {
+            return Err(clap::Error::raw(
+                clap::error::ErrorKind::UnknownArgument,
+                format!("unknown help topic; see bay {cmd} --help\n"),
+            )
+            .into());
+        }
         return Err(unknown_command(cmd));
     }
     for line in lines {
@@ -431,12 +474,30 @@ fn run(mut args: Vec<String>) -> Result<()> {
     let bare = args.is_empty();
     if bare {
         args.push("open".into())
+    } else if args.len() > 1
+        && !matches!(
+            args[0].as_str(),
+            "help" | "version" | "--version" | "-h" | "--help"
+        )
+        && matches!(args[args.len() - 1].as_str(), "--help" | "-h")
+        && args[1..args.len() - 1]
+            .iter()
+            .all(|word| !word.starts_with('-'))
+    {
+        let end = if args[0] == "enroll" {
+            1
+        } else {
+            args.len() - 1
+        };
+        return usage(&args[..end]);
     } else if args[0] == "--entry" {
         args.insert(0, "open".into());
     }
     let cmd = args[0].as_str();
     match cmd {
-        "help" if args.len() == 2 => return usage(&args[1]),
+        "help" if args.len() > 1 && !matches!(args[1].as_str(), "-h" | "--help") => {
+            return usage(&args[1..]);
+        }
         "help" | "--help" | "-h" => {
             println!("{HELP}");
             return Ok(());
@@ -445,7 +506,6 @@ fn run(mut args: Vec<String>) -> Result<()> {
             println!("bay {} (Rust preview)", env!("CARGO_PKG_VERSION"));
             return Ok(());
         }
-        _ if args.len() == 2 && matches!(args[1].as_str(), "--help" | "-h") => return usage(cmd),
         "verify" => return Ok(bay_transfer::run(Path::new(""), &args)?),
         "combine" => return portable::combine(&args),
         "tool" if matches!(&args[1..], [op, flag, ..] if op == "verify" && flag == "--bundle") => {

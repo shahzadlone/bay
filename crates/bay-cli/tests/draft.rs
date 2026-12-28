@@ -1191,6 +1191,43 @@ fn operator_guidance_before_and_after_binding() {
         Some(missing.clone()),
         Some(f.root.with_file_name("locked.bay-vault")),
     ] {
+        for (args, expected) in [
+            (
+                &["checkpoint", "extract", "--help"][..],
+                "--out NEW_DIRECTORY",
+            ),
+            (&["help", "checkpoint", "key", "rotate"], "--previous FILE"),
+            (&["policy", "runtime", "-h"], "--check RUN_UUID"),
+            (&["help", "entry", "select"], "select UUID"),
+            (&["peer", "receipt", "--help"], "answer|accept|receipt"),
+            (&["help", "tool", "prune"], "prune SHA256"),
+            (&["trash", "list", "-h"], "trash list"),
+            (&["wip", "status", "--help"], "wip status"),
+            (&["sealed", "status", "--help"], "status --point ID"),
+            (&["enroll", "demo", "--help"], "other writers"),
+            (&["version", "--help"], "Rust preview"),
+            (&["--version", "-h"], "Rust preview"),
+            (&["help", "checkpoint", "extrcat"], ""),
+        ] {
+            let mut cmd = Command::new(env!("CARGO_BIN_EXE_bay"));
+            cmd.env_clear().current_dir(&f.src);
+            if let Some(path) = &home {
+                cmd.env("BAY_HOME", path);
+            }
+            let out = cmd.args(args).output().unwrap();
+            let message = String::from_utf8(out.stderr).unwrap();
+            if expected.is_empty() {
+                assert_eq!(out.status.code(), Some(2));
+                assert!(out.stdout.is_empty() && message.contains("bay checkpoint --help"));
+            } else {
+                assert!(out.status.success(), "{args:?}: {message}");
+                let text = String::from_utf8(out.stdout).unwrap();
+                assert!(
+                    text.contains(expected) && !text.contains("checkpoint budget"),
+                    "{text}"
+                );
+            }
+        }
         for verb in ["not-a-command", "checkpiont", "--staus"] {
             let mut cmd = Command::new(env!("CARGO_BIN_EXE_bay"));
             cmd.env_clear().current_dir(&f.src);
@@ -1220,6 +1257,17 @@ fn operator_guidance_before_and_after_binding() {
         let events =
             inotify::init(inotify::CreateFlags::NONBLOCK | inotify::CreateFlags::CLOEXEC).unwrap();
         inotify::add_watch(&events, f.root.join("owner"), inotify::WatchFlags::OPEN).unwrap();
+        f.ok(&["checkpoint", "browse", "--help"]);
+        for topic in [
+            ["enroll", "nonexistent"],
+            ["checkpoint", "ID"],
+            ["entry", "--preset"],
+        ] {
+            let out = f.run(&["help", topic[0], topic[1]]);
+            assert_eq!(out.status.code(), Some(2));
+            assert!(out.stdout.is_empty());
+        }
+        assert_eq!(f.run(&["entry", "selct", "-h"]).status.code(), Some(2));
         let typo = f.run(&["not-a-command"]);
         assert_eq!(typo.status.code(), Some(2));
         assert!(
