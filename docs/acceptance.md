@@ -6,6 +6,13 @@
 
 ## Development checks outside the frozen kit
 
+**X4 · Lost dispatch replies (Partial).** Linux placement lab
+`d54a60fd236e…`. A missing reservation reply, heartbeat or grade
+each stopped the coordinator at the shared deadline. Only the last
+case consumed dispatch. None recorded a result or retried. An already
+expired exchange did not start. Fifteen lab tests, Clippy, Dylint and
+build passed. Local coordinator checks only, not device qualification.
+
 **R3 · Provider summaries (Partial).** Linux debug `8fad35dfd94e…`.
 All 25 source/target policy comparisons distinguished warm reattachment
 from cold opens. Plain Plan, interactive Plan and Compare showed the

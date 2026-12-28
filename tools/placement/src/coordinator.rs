@@ -72,6 +72,23 @@ impl Assignment {
     }
 }
 
+// Abort the whole stream on timeout: cancellation can leave a partial
+// frame. Never restart the clock between reservation, heartbeat and grade.
+async fn within_lease<F>(until: Instant, exchange: F) -> Result<Reply>
+where
+    F: Future<Output = Result<Reply>>,
+{
+    // Tokio polls even an already-expired operation before its timer.
+    if Instant::now() >= until {
+        return Err(Error::Protocol);
+    }
+    let reply = tokio::time::timeout_at(until.into(), exchange).await??;
+    if Instant::now() >= until {
+        return Err(Error::Protocol);
+    }
+    Ok(reply)
+}
+
 async fn carrier(state: &str) -> Result<()> {
     while std::fs::read_to_string("/sys/class/net/eth0/carrier")?.trim() != state {
         tokio::time::sleep(Duration::from_millis(10)).await;
@@ -104,17 +121,36 @@ where
     }
 }
 
+trait Exchange: AsyncFnMut(Request) -> Result<Reply> {}
+impl<F> Exchange for F where F: AsyncFnMut(Request) -> Result<Reply> {}
+
+impl Assignment {
+    async fn dispatch_once<F>(&mut self, mut ask: F) -> Result<Reply>
+    where
+        F: Exchange,
+    {
+        let lease = self.lease;
+        if self.dispatched
+            || within_lease(self.until, ask(Request::Reserve(lease))).await?
+                != Reply::Reserved(lease)
+        {
+            return Err(Error::Protocol);
+        }
+        let pulse = within_lease(self.until, ask(Request::Inspect(lease))).await?;
+        let dispatch = self.dispatch(pulse, Instant::now())?;
+        within_lease(self.until, ask(dispatch)).await
+    }
+}
+
 pub(super) async fn run(wire: &mut Wire<impl Hosted>, job: Job) -> Result<()> {
     let mut assignment = Assignment::start(job, Instant::now());
     let first = assignment.lease;
-    if wire.ask(Request::Assign(first)).await? != Reply::Denied
-        || wire.ask(Request::Reserve(first)).await? != Reply::Reserved(first)
+    if within_lease(assignment.until, wire.ask(Request::Assign(first))).await? != Reply::Denied
+        || assignment
+            .dispatch_once(async |request| wire.ask(request).await)
+            .await?
+            != Reply::Interrupted(first)
     {
-        return Err(Error::Protocol);
-    }
-    let pulse = wire.ask(Request::Inspect(first)).await?;
-    let dispatch = assignment.dispatch(pulse, Instant::now())?;
-    if wire.ask(dispatch).await? != Reply::Interrupted(first) {
         return Err(Error::Protocol);
     }
     interrupt(assignment.until).await?;
@@ -135,14 +171,14 @@ pub(super) async fn run(wire: &mut Wire<impl Hosted>, job: Job) -> Result<()> {
     let retirement = wire.ask(Request::Reconcile(first)).await?;
     assignment.reissue(retirement, Instant::now())?;
     if assignment.accept(late, Instant::now()) != Decision::Fenced
-        || wire.ask(Request::Assign(first)).await? != Reply::Denied
-        || wire.ask(Request::Reserve(next)).await? != Reply::Reserved(next)
+        || within_lease(assignment.until, wire.ask(Request::Assign(first))).await? != Reply::Denied
     {
         return Err(Error::Protocol);
     }
-    let pulse = wire.ask(Request::Inspect(next)).await?;
-    let dispatch = assignment.dispatch(pulse, Instant::now())?;
-    let Reply::Completed(grade) = wire.ask(dispatch).await? else {
+    let Reply::Completed(grade) = assignment
+        .dispatch_once(async |request| wire.ask(request).await)
+        .await?
+    else {
         return Err(Error::Protocol);
     };
     if grade.passed != late.passed
@@ -153,6 +189,9 @@ pub(super) async fn run(wire: &mut Wire<impl Hosted>, job: Job) -> Result<()> {
     // Reconstruct the terminal state from disk before the next reply.
     let expected = assignment.result.take().ok_or(Error::Protocol)?;
     assignment.result = Some(crate::decision::interrupt(job, expected).await?);
+    // This checks the worker's durable cache after the decision. No
+    // additional reserve or heartbeat may admit a fresh execution.
+    let dispatch = Request::Assign(next);
     let Reply::Cached(replay) = wire.ask(dispatch).await? else {
         return Err(Error::Protocol);
     };
@@ -178,6 +217,52 @@ pub(super) async fn run(wire: &mut Wire<impl Hosted>, job: Job) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn expired_exchange_never_sends_and_lost_reply_does_not_reopen_dispatch() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let expired = Instant::now();
+            let refused = within_lease(expired, async { panic!("polled an expired send") }).await;
+            assert!(matches!(refused, Err(Error::Protocol)));
+
+            for stalled in 1..=3 {
+                let mut active = Assignment::start([9; 32], Instant::now());
+                active.until = Instant::now() + Duration::from_millis(50);
+                let lease = active.lease;
+                let mut sent = 0;
+                let exchange = active.dispatch_once(async |request| {
+                    sent += 1;
+                    match request {
+                        Request::Reserve(id) if sent == 1 => assert_eq!(id, lease),
+                        Request::Inspect(id) if sent == 2 => assert_eq!(id, lease),
+                        Request::Assign(id) if sent == 3 => assert_eq!(id, lease),
+                        _ => panic!("unexpected request {request:?}"),
+                    }
+                    if sent == stalled {
+                        return std::future::pending().await;
+                    }
+                    Ok(Reply::Reserved(lease))
+                });
+                let lost = tokio::time::timeout(Duration::from_secs(1), exchange)
+                    .await
+                    .unwrap();
+                assert!(matches!(lost, Err(Error::Timeout(_))));
+                assert_eq!(sent, stalled);
+                assert_eq!(active.dispatched, stalled == 3);
+                assert!(active.result.is_none());
+                assert!(
+                    active
+                        .dispatch_once(async |_| panic!("retry"))
+                        .await
+                        .is_err()
+                );
+            }
+        });
+    }
 
     #[test]
     fn stale_or_conflicting_evidence_cannot_win() {

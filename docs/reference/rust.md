@@ -6721,7 +6721,10 @@ The one worker slot requires a reservation for the exact pinned job and epoch. R
 Before each dispatch the coordinator requests a heartbeat for the exact
 job and epoch. The worker reports an active reservation only while the
 original start window is open. A delayed reply cannot extend either
-side's deadline. A heartbeat does not prove that memory is still available;
+side's deadline. Reservation, heartbeat and first assignment reply share
+one coordinator deadline. A timeout ends the exchange, even mid-frame;
+the coordinator does not retry, release the slot or infer a result.
+A heartbeat does not prove that memory is still available;
 the worker checks again at dispatch. This is a pre-start check, not
 continuous monitoring of long jobs.
 The coordinator accepts a new grade only after dispatching that exact
