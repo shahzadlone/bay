@@ -38,13 +38,13 @@ def client(argv, base, env):
     screen = Screen(160, 42)
     stream = pyte.ByteStream(screen)
 
-    def see(*expected, absent=()):
-        until = time.monotonic() + 7
+    def see(*expected, absent=(), timeout=7):
+        until = time.monotonic() + timeout
         while (remaining := until - time.monotonic()) > 0 and select.select([master], [], [], remaining)[0]:
             stream.feed(os.read(master, 65536))
             rows = '\n'.join(screen.display)
             if all(word in rows for word in expected) and not any(word in rows for word in absent):
-                return
+                return rows
         raise RuntimeError((expected, '\n'.join(s.rstrip() for s in screen.display if s.strip())[:2000]))
 
     try:
@@ -61,7 +61,7 @@ def client(argv, base, env):
         child.wait(5)
 
 
-def exercise(base, bay, herdr):
+def exercise(base, bay, herdr, omp=None):
     env = dict(PATH='/usr/bin:/bin', SHELL='/bin/bash', LANG='C.UTF-8', TERM='xterm-256color',
                HOME=str(base), PS1='host-fixture> ', BAY_HOME=str(base / 'registry with spaces'), HERDR_DISABLE_SOUND='1')
     for key in ('CONFIG_HOME', 'CACHE_HOME', 'STATE_HOME', 'DATA_HOME', 'RUNTIME_DIR'):
@@ -70,8 +70,8 @@ def exercise(base, bay, herdr):
     herd = [herdr, '--session', 'private']
     socket = base / 'CONFIG_HOME/herdr/sessions/private/herdr.sock'
 
-    def run(*argv, refused=False):
-        result = subprocess.run(argv, env=env, cwd=base, capture_output=True, text=True, timeout=8)
+    def run(*argv, refused=False, timeout=8):
+        result = subprocess.run(argv, env=env, cwd=base, capture_output=True, text=True, timeout=timeout)
         if (result.returncode == 0) == refused:
             raise RuntimeError((argv, result.stdout, result.stderr))
         return result.stdout.strip()
@@ -134,6 +134,47 @@ def exercise(base, bay, herdr):
             assert b'Page Down' in frame, frame
             frame = ui.step(b'\x1b[6~', b'BAY / Review', wid.encode(), b'Esc to cancel')
         assert b'Confirm herdr-' + verb in frame and b'Socket:' in frame, frame
+
+    def offline_composer(terminal, see, original):
+        ident = run(bay, 'enroll', 'amber', '--empty', '--network', 'off',
+                    '--omp-binary', omp, '--entry', 'omp', '--yes', '--',
+                    'omp', '--auto-approve', '--model', 'fixture/daily', timeout=90)
+        ws = Path(env['BAY_HOME']) / 'workspaces' / ident
+        configure = runpy.run_path(str(Path(__file__).with_name('rust-daily.py')))['configure_daily']
+        home, _ = configure(ws)
+        args = options.copy()
+        args[5] = ident
+
+        def enter():
+            view = action('new', args)
+            assert view['tab'] != original
+            see('amber / Draft', 'Type open', ident, absent=('unsent-93',))
+            os.write(terminal, b'open\r')
+            see('amber / Draft', 'BayDaily', timeout=30)
+            return view
+
+        old = enter()
+        os.write(terminal, b'unsent-93')
+        see('amber / Draft', 'unsent-93')
+        run(*herd, 'tab', 'close', old['tab'])
+        see('host-fixture>', absent=('unsent-93', 'BayDaily'))
+        deadline = time.monotonic() + 5
+        while 'detached' not in run(bay, 'status', ident, '--compact'):
+            if time.monotonic() >= deadline:
+                raise RuntimeError('offline OMP did not detach')
+            time.sleep(0.05)
+        action('focus', args, refused=True)
+        assert enter()['pane'] != old['pane']
+        # A stale repaint alone cannot pass: edit the existing composer.
+        os.write(terminal, b'-continued')
+        rows = see('amber / Draft', 'BayDaily', 'unsent-93-continued')
+        assert rows.count('unsent-93') == 1
+        os.write(terminal, b'\x1d')
+        see('host-fixture>', absent=('unsent-93', 'BayDaily'))
+        run(bay, 'stop', ident)
+        for journal in (home / 'sessions').rglob('*.jsonl'):
+            assert b'unsent-93' not in journal.read_bytes()
+        print('Herdr: native offline OMP composer edited after abrupt tab loss; no submitted marker in journals')
 
     proc = start()
     try:
@@ -248,6 +289,8 @@ def exercise(base, bay, herdr):
             action('focus', refused=True)
             assert 'detached' in run(bay, 'status', wid, '--compact')
             run(bay, 'stop', wid)
+            if omp:
+                offline_composer(terminal, see, original)
             stale = action('new')
             see('Type open', wid)
             run(*herd, 'tab', 'focus', original)
@@ -309,9 +352,11 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ('bay', 'herdr'):
         parser.add_argument('--' + name, required=True, type=lambda p: Path(p).resolve(strict=True))
+    parser.add_argument('--omp', type=lambda p: Path(p).resolve(strict=True),
+                        help='also test an offline native OMP composer after forced tab loss')
     args = parser.parse_args()
     if not __debug__ or not os.getuid():
         parser.error('requires an unprivileged user without -O')
     os.umask(0o077)
     with tempfile.TemporaryDirectory(prefix='bay-herdr-', dir='/tmp') as lab:
-        exercise(Path(lab), args.bay, args.herdr)
+        exercise(Path(lab), args.bay, args.herdr, args.omp)

@@ -6,6 +6,19 @@
 
 ## Development checks outside the frozen kit
 
+**D4 · BAY-11/21 · Native OMP draft text in Herdr (Partial).**
+Linux debug `77c2bb4e0a3d…`, OMP `91383cac9bee…`, Herdr 0.9.5,
+160×42. Repeat the private Herdr drill below with `--omp /absolute/path/to/omp`.
+The initial eight-second enrollment deadline expired copying and checking
+the large executable; only the tool enrollment allowance changed to 90 s.
+Both optional and shell-only runs passed. With networking off and a
+synthetic model configuration, closing the tab left OMP detached. A
+fresh approved pane showed the Draft label and a single editable line
+combining the original unsent text with the newly typed suffix. After
+detach and Stop, no discovered session JSONL contained the marker (an
+unused composer need not create a journal). No inference, streaming
+reply, cold composer recovery or multi-agent capacity claim.
+
 **D4 · BAY-11/21 · Herdr tab loss (Partial).** Linux debug `77c2bb4e0a3d…`,
 `python3 -IB scripts/rust-herdr.py --bay target/debug/bay --herdr /absolute/path/to/herdr`
 with pyte and a private Herdr 0.9.5 server. Closing the registered Draft
