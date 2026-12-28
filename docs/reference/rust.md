@@ -1401,6 +1401,12 @@ key was published but its storage could not be synchronized, leave the
 key and its generation proof alone. After resolving the storage issue,
 save again and verify the **new** point with `--include-session`. This
 does not add a conversation to the earlier checkpoint.
+Before publication, an interrupted save may leave a private
+`session-keys/.initial-UUID` directory. Keep it private like the key
+itself. Bay resumes a complete staged key only if its generation proof
+matches. It refuses partial or conflicting key bytes and unexpected
+entries instead of replacing them. Preserve the directory for recovery
+if a new save still reports a key issue.
 
 **If the local key is missing**, stop the Bay and pin a surviving managed checkpoint before more saves can expire it. Restore local custody from the separately exported key:
 

@@ -1,4 +1,6 @@
 //! Host custody is separate from workspace data, checkpoints and transfers.
+mod initial;
+use initial::generate;
 mod rotate;
 use super::{automatic, exists, export::destination, local_dir, source};
 use crate::{Error, Result, actions, config, fork, runtime, store};
@@ -7,11 +9,11 @@ use rustix::fs::{AtFlags, CWD, Mode, OFlags, RenameFlags, linkat, openat, rename
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::{
-    fs::{self, File, OpenOptions, Permissions},
+    fs::{self, File, Permissions},
     io::{self, Seek, Write},
     os::{
         fd::AsRawFd,
-        unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
+        unix::fs::{MetadataExt, PermissionsExt},
     },
     path::{Path, PathBuf},
 };
@@ -127,43 +129,6 @@ impl Identity {
     }
 }
 
-// Publish the entire directory. An existing directory without a key is
-// evidence of loss, not permission to silently start a different lineage.
-fn generate(root: &Path, id: Uuid, base: &File, name: &str) -> Result<()> {
-    let parent = format!("/proc/self/fd/{}", base.as_raw_fd());
-    let mut staged = tempfile::Builder::new()
-        .prefix(".key-")
-        .permissions(Permissions::from_mode(0o700))
-        .tempdir_in(parent)?;
-    let mut key = OpenOptions::new()
-        .create_new(true)
-        .write(true)
-        .mode(0o600)
-        .open(staged.path().join("key"))?;
-    bay_transfer::write_random_key(&mut key)?;
-    key.set_permissions(Permissions::from_mode(0o400))?;
-    key.sync_all()?;
-    drop(key);
-    // Publish proof of generation with the key. If interrupted before
-    // the separate registry witness is durable, retry only that exact key.
-    let identity = Identity::inspect(root, id, &File::open(staged.path().join("key"))?)?;
-    publish_identity(&staged.path().join("birth"), &identity.digest)?;
-    File::open(staged.path())?.sync_all()?;
-    match renameat_with(
-        base,
-        staged.path().file_name().unwrap(),
-        base,
-        name,
-        RenameFlags::NOREPLACE,
-    ) {
-        Ok(()) => staged.disable_cleanup(true),
-        Err(rustix::io::Errno::EXIST) => (), // Validate the winning key below.
-        Err(e) => return Err(e.into()),
-    }
-    // The caller fences this rename on first use, including after a crash.
-    Ok(())
-}
-
 pub(crate) fn path(root: &Path, id: Uuid, create: bool) -> Result<PathBuf> {
     store::private(root)?;
     let registry = File::open(root)?;
@@ -204,9 +169,11 @@ pub(crate) fn path(root: &Path, id: Uuid, create: bool) -> Result<PathBuf> {
         // A visible rename or witness may have survived a failed directory
         // sync. Retry the fences even when both names already exist.
         parent.sync_all()?;
+        initial::check_entries(&dir)?;
         identity.bind(true)?;
         File::open(marker.parent().unwrap())?.sync_all()?;
         registry.sync_all()?;
+        initial::check_entries(&dir)?;
         input.check_reader(&lease)?;
         input.check(&key)?;
         fs::remove_file(birth)?;

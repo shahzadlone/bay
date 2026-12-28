@@ -632,7 +632,7 @@ quit 1
     assert (base / 'destination').read_bytes() == (base / 'archive').read_bytes()
 
 
-def interrupt_rotation(base, env, command, target, *, creating=False, files_only=False):
+def interrupt_rotation(base, env, command, target, *, creating=False, files_only=False, staged=False, insert=None):
     # Observe creation at openat return, or fail a particular fsync at
     # entry without letting it reach the real descriptor. Never log bytes.
     script = base / 'key-cut.gdb'
@@ -646,12 +646,17 @@ if {"$rax >= 0" if creating else "$rax == -38"}
 import os
 fd = int(gdb.parse_and_eval('{"$rax" if creating else "$rdi"}'))
 path = os.readlink('/proc/%s/fd/%s' % (gdb.selected_inferior().pid, fd))
-gdb.set_convenience_variable('matched', int(path == {str(target)!r}))
+matched = path == {str(target)!r} and (not {staged} or os.path.isfile(path + '/key'))
+extra = {str(insert) if insert else None!r}
+if matched and extra:
+    with open(extra, 'xb') as f:
+        f.write(b'keep')
+gdb.set_convenience_variable('matched', int(matched))
   end
   if $matched
     echo rotation boundary\\n
-    {"kill" if creating else "set $rdi=-1"}
-    {"quit 0" if creating else ""}
+    {"kill" if creating or staged else "" if insert else "set $rdi=-1"}
+    {"quit 0" if creating or staged else ""}
   end
 end
 continue
@@ -670,7 +675,7 @@ quit 1
     if files_only:
         assert 'omit conversation (key)' in result.stderr, result
     else:
-        assert 'killed' in result.stdout if creating else 'bay:' in result.stderr
+        assert 'killed' in result.stdout if creating or staged else 'bay:' in result.stderr
 
 
 def generation_cuts(bay, base):
@@ -682,7 +687,28 @@ def generation_cuts(bay, base):
     checkpoint = ['checkpoint', '--id', wid]
     # First fail the post-rename fence, then retry with the directory present.
     # Repeat for a visible but not yet durably published identity.
-    original = None
+    stage = parent / f'.initial-{wid}'
+    interrupt_rotation(base, env, [bay, *checkpoint], stage, staged=True)
+    assert set(parent.iterdir()) == {stage} and not marker.exists()
+    original = (stage / 'key').stat().st_ino
+    assert (stage / 'key').stat().st_mode & 0o777 == 0o400
+    held = base / 'held'
+    (stage / 'key').rename(held)
+    for payload in (b'', b'partial', bytes(32)):
+        damaged = stage / 'key'
+        damaged.write_bytes(payload)
+        damaged.chmod(0o400)
+        run(*checkpoint)
+        assert json.loads(run('checkpoint', 'list', '--id', wid))[0]['session_issue'] == 'key'
+        assert not marker.exists() and not directory.exists() and damaged.read_bytes() == payload
+        damaged.unlink()
+    held.rename(stage / 'key')
+    extra = directory / 'key.next'
+    interrupt_rotation(base, env, [bay, *checkpoint], parent, files_only=True, insert=extra)
+    run(*checkpoint)
+    assert json.loads(run('checkpoint', 'list', '--id', wid))[0]['session_issue'] == 'key'
+    assert extra.read_bytes() == b'keep' and not marker.exists() and (directory / 'birth').exists()
+    extra.unlink()
     for target in (parent, parent, marker.parent, marker.parent, root):
         interrupt_rotation(base, env, [bay, *checkpoint], target, files_only=True)
         saved = json.loads(run('checkpoint', 'list', '--id', wid))[0]
@@ -692,8 +718,7 @@ def generation_cuts(bay, base):
         assert proof.is_file()
         if marker.exists():
             assert marker.read_bytes() == proof.read_bytes()
-        if original is None:
-            original = (directory / 'key').stat().st_ino
+        assert set(parent.iterdir()) == {directory}
         assert (directory / 'key').stat().st_ino == original
     point = run(*checkpoint)
     assert not proof.exists() and (directory / 'key').stat().st_ino == original
