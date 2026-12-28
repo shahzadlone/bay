@@ -1215,6 +1215,17 @@ A committed purge awaiting cleanup shows
 only the UUID and directions to `bay trash list`, never a confirmation
 value. Close and reopen the list to refresh it.
 
+If cleanup stops after removing the private tree but before recording
+completion, the entry still appears as `purging`. Run `bay trash list`
+to obtain its `retry_confirmation`. For that same UUID only, resume
+with `bay trash purge UUID --confirm RETRY_CONFIRMATION`. This finishes
+the existing decision, not a new approval. A replacement directory blocks
+cleanup. Do not recreate missing directories or remove registration files.
+If the completion receipt became visible but its final directory sync
+failed, the entry may already be absent. After resolving the storage
+error, retry the original confirmation for that same UUID to sync it.
+This applies to **cleanup unconfirmed**, not a lost output reply.
+
 Quarantine, restoration and permanent removal require a stopped Bay
 with settled history and no pending host exchange. A busy checkpoint
 store, unfinished capture or Restore, conflicting Live marker or unreadable

@@ -6,6 +6,16 @@
 
 ## Development checks outside the frozen kit
 
+**W5 · Interrupted Purge (Partial).** Linux debug `a9b8897a283d…`:
+17 focused Rust cases. Killed before cleanup and again in a separate
+run after last unlink, before the completion record. Both CLI listings
+exposed the retry confirmation; plain and full-screen PTYs hid it.
+Separate replay cuts forced `EIO` on each rename parent, inventory and
+owner read; all preserved the retired tree. Failed completion directory
+sync and failed resync both identified the committed purge. Retrying
+preserved the final receipt inode and timestamp. These were process cuts
+and synthetic I/O errors, not physical power failures.
+
 **W5 · Quarantine reply recovery (Partial).** Linux debug `68ecbb3c7ce7…`:
 16 Draft/group cases, trash PTYs and both local Git upload fixtures.
 Forced `EIO` on each directory sync after Put and Restore: the move was

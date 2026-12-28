@@ -240,6 +240,55 @@ fn next_review(root: &Path, ws: &Path, cfg: &config::Config) -> Option<&'static 
     }
 }
 
+fn pending(id: &str, hash: &str, detailed: bool) -> Value {
+    let mut row = json!({"id":id,"phase":"purging"});
+    if detailed {
+        row["retry_confirmation"] = hash.into();
+    }
+    row
+}
+
+// The last unlink and final receipt are separate durable decisions. If
+// interrupted between them there is no directory to enumerate in purging/.
+fn unfinished_receipts(root: &Path, detailed: bool, rows: &mut Vec<Value>) -> Result<()> {
+    let records = root.join("registrations");
+    if !exists(&records)? {
+        return Ok(());
+    }
+    store::private(&records)?;
+    let active = root.join("workspaces");
+    let trash = root.join("trash");
+    let purging = root.join("purging");
+    store::private(&active)?;
+    for entry in fs::read_dir(records)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        if exists(&active.join(&name))?
+            || exists(&trash.join(&name))?
+            || exists(&purging.join(&name))?
+        {
+            continue;
+        }
+        let id = name.to_string_lossy();
+        store::private(&entry.path())?;
+        if !exists(&entry.path().join("purge"))? {
+            continue;
+        }
+        require!(
+            Uuid::parse_str(&id).is_ok_and(|key| key.to_string() == id),
+            "invalid purge identity"
+        );
+        let proof = decision(root, &id)?;
+        let (hash, tail) = proof
+            .split_once(':')
+            .ok_or_else(|| Error::Refused("invalid purge record".into()))?;
+        if !tail.starts_with("done:") {
+            rows.push(pending(&id, hash, detailed));
+        }
+    }
+    Ok(())
+}
+
 fn entries(root: &Path, detailed: bool) -> Result<Vec<Value>> {
     let mut rows = Vec::new();
     for dir in ["trash", "purging"] {
@@ -268,11 +317,7 @@ fn entries(root: &Path, detailed: bool) -> Result<Vec<Value>> {
                     decision.starts_with(&format!("{}:", binding(&path, hash)?)),
                     "purge directory changed"
                 );
-                let mut row = json!({"id":id,"phase":"purging"});
-                if detailed {
-                    row["retry_confirmation"] = hash.into();
-                }
-                rows.push(row);
+                rows.push(pending(&id, hash, detailed));
             } else {
                 let cfg = config::load(root, &path)?;
                 let mut next = next_review(root, &path, &cfg);
@@ -298,6 +343,7 @@ fn entries(root: &Path, detailed: bool) -> Result<Vec<Value>> {
             }
         }
     }
+    unfinished_receipts(root, detailed, &mut rows)?;
     rows.sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
     Ok(rows)
 }
@@ -325,28 +371,62 @@ fn record(root: &Path, key: &str, owner: &str, binding: &str) -> Result<()> {
     store::put(&receipt(root, key), format!("{binding}:{proof}").as_bytes())
 }
 
-fn finish(root: &Path, key: &str, hash: &str) -> Result<Value> {
-    let dir = root.join("purging");
-    store::private(&dir)?;
-    let dest = dir.join(key);
-    let decision = decision(root, key)?;
+fn finish(root: &Path, key: &str, hash: &str, replay: bool) -> Result<Value> {
+    let pending = |error: Error| {
+        Error::Refused(format!(
+            "Purge committed for {key}; cleanup unconfirmed: {error}. Inspect bay trash list. If absent, retry the original confirmation to sync the completion receipt."
+        ))
+    };
+    let decision = decision(root, key).map_err(pending)?;
     require!(
         decision.split(':').next() == Some(hash),
         "purge confirmation changed"
     );
-    if exists(&dest)? {
-        store::private(&dest)?;
+    let dir = root.join("purging");
+    store::private(&dir).map_err(pending)?;
+    let dest = dir.join(key);
+    let present = exists(&dest).map_err(pending)?;
+    let done = format!("{hash}:done");
+    if decision.starts_with(&format!("{done}:")) {
+        require!(!present, "purge directory changed");
+        // A previous reply can have failed after publishing the final
+        // decision but before syncing its containing directory.
+        File::open(root.join("registrations").join(key))
+            .and_then(|dir| dir.sync_all())
+            .map_err(|error| pending(error.into()))?;
+        return Ok(json!({"id":key,"phase":"purged"}));
+    }
+    let expected = if present {
+        store::private(&dest).map_err(pending)?;
+        let meta = dest
+            .symlink_metadata()
+            .map_err(|error| pending(error.into()))?;
         require!(
-            decision.starts_with(&format!("{}:", binding(&dest, hash)?)),
+            decision.starts_with(&format!("{hash}:{}:{}:", meta.dev(), meta.ino())),
             "purge directory changed"
         );
-        inventory(&dest)?;
-        store::discard(&dest)?;
-    }
-    let done = format!("{hash}:done");
-    if !decision.starts_with(&format!("{done}:")) {
-        record(root, key, &store::owner(root)?, &done)?;
-    }
+        Some((meta.dev(), meta.ino()))
+    } else {
+        None
+    };
+    let cleanup = || -> Result<()> {
+        let owner = store::owner(root)?;
+        let parent = File::open(&dir)?;
+        if replay {
+            // A visible rename is not proof either parent was synced. Also
+            // fence the last unlink if there is no longer a directory to scan.
+            let trash = root.join("trash");
+            store::private(&trash)?;
+            parent.sync_all()?;
+            File::open(trash)?.sync_all()?;
+        }
+        if let Some(identity) = expected {
+            inventory(&dest)?;
+            store::discard_at(&parent, key.as_ref(), Some(identity))?;
+        }
+        record(root, key, &owner, &done)
+    };
+    cleanup().map_err(pending)?;
     Ok(json!({"id":key,"phase":"purged"}))
 }
 
@@ -472,6 +552,7 @@ fn transact(
             confirmed.ok_or_else(|| {
                 Error::Refused("purge committed; see bay trash list for cleanup".into())
             })?,
+            true,
         );
     }
     let ws = if action == "put" { &active } else { &cold };
@@ -621,7 +702,7 @@ fn transact(
     if action == "purge" {
         record(root, key, &cfg.owner, &binding(ws, &hash)?)?;
         relocate(ws, &root.join("purging").join(key))?;
-        return finish(root, key, &hash);
+        return finish(root, key, &hash, false);
     }
     if exists(&receipt(root, key))? {
         fs::remove_file(receipt(root, key))?;
@@ -629,4 +710,32 @@ fn transact(
     }
     relocate(ws, if action == "put" { &cold } else { &active })?;
     Ok(details)
+}
+
+#[test]
+fn purge_remains_discoverable_between_final_unlink_and_receipt() -> Result<()> {
+    let temp = tempfile::tempdir_in("/tmp")?;
+    let root = temp.path().join("state");
+    let owner = store::init(&root)?;
+    let id = Uuid::new_v4();
+    store::remember(&root, id)?;
+    let key = id.to_string();
+    let cold = root.join("trash").join(&key);
+    let retired = root.join("purging").join(&key);
+    store::dir(cold.parent().unwrap())?;
+    store::dir(&cold)?;
+    let plan = config::digest(&key)?;
+    record(&root, &key, &owner, &binding(&cold, &plan)?)?;
+    relocate(&cold, &retired)?;
+    store::discard(&retired)?;
+    let list = entries(&root, true)?;
+    assert_eq!(list[0]["id"], key);
+    assert_eq!(list[0]["retry_confirmation"], plan);
+    assert!(!summary(&root)?.contains(&plan));
+    assert!(finish(&root, &key, "different", true).is_err());
+    assert_eq!(entries(&root, true)?, list);
+    finish(&root, &key, &plan, true)?;
+    assert!(entries(&root, true)?.is_empty());
+    assert!(!retired.exists() && !cold.exists());
+    Ok(())
 }
