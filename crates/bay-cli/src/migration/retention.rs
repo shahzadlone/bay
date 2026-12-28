@@ -16,7 +16,22 @@ fn parse(amount: &str) -> Result<Retain> {
         .ok_or_else(|| Error::Refused("Expected a positive rolling count or all".into()))
 }
 
-fn edit(source: &str, retain: &Retain) -> Result<String> {
+#[derive(Clone, Copy)]
+pub(crate) enum Setting<'a> {
+    Retain(&'a str),
+    Frequency(&'a str),
+}
+
+impl Setting<'_> {
+    fn key(self) -> &'static str {
+        match self {
+            Self::Retain(_) => "retain",
+            Self::Frequency(_) => "frequency",
+        }
+    }
+}
+
+fn edit(source: &str, key: &str, mut value: toml_edit::Value) -> Result<String> {
     let mut doc = source
         .parse::<DocumentMut>()
         .map_err(|_| Error::Refused("Cannot edit workspace preferences".into()))?;
@@ -25,18 +40,14 @@ fn edit(source: &str, retain: &Retain) -> Result<String> {
         .or_insert(Item::Table(Table::new()))
         .as_table_like_mut()
         .ok_or_else(|| Error::Refused("Invalid checkpoint section".into()))?;
-    let mut value = match retain {
-        Retain::Count(n) => toml_edit::Value::from(*n as i64),
-        Retain::All(s) => toml_edit::Value::from(s.as_str()),
-    };
-    if let Some(existing) = section.get_mut("retain") {
+    if let Some(existing) = section.get_mut(key) {
         let old = existing
             .as_value_mut()
-            .ok_or_else(|| Error::Refused("Invalid retention setting".into()))?;
+            .ok_or_else(|| Error::Refused("Invalid checkpoint setting".into()))?;
         *value.decor_mut() = old.decor().clone();
         *old = value;
     } else {
-        section.insert("retain", Item::Value(value));
+        section.insert(key, Item::Value(value));
     }
     let result = doc.to_string();
     let _: toml::Table = toml::from_str(&result)?;
@@ -48,40 +59,70 @@ pub(crate) struct Review {
     pub signer: Option<String>,
     pub losses: bay_history::CountReview,
     peer_impact: Option<&'static str>,
+    frequency: Option<Value>,
     intent: Intent,
     lock: String,
 }
 
 impl Review {
-    pub fn report(&self) -> Value {
-        json!({"plan_id":self.id,"transition":self.intent.receipt,"requires_fresh_routes":true,
+    pub fn report(self) -> Value {
+        let mut report = json!({"plan_id":self.id,"transition":self.intent.receipt,"requires_fresh_routes":true,
             "operator_sha256":self.signer,"next_save":self.losses.impact,"peer_impact":self.peer_impact,
             "retiring_charge_bytes":self.losses.retiring_charge_bytes,
             "retained_by_undo_bytes":self.losses.retained_by_undo_bytes,
-            "effect":"Workspace override. Nothing expires now. Next ordinary save applies the count, excluding protected and pinned points. A byte budget may expire more."})
+            "effect":"Workspace override. Nothing expires now. Next ordinary save applies the count, excluding protected and pinned points. A byte budget may expire more."});
+        if let Some(frequency) = self.frequency {
+            report["frequency"] = frequency;
+            report["effect"] = json!(
+                "Workspace preset only. Explicit triggers and timer remain. No save now. Future saves use existing retention and byte budget."
+            );
+        }
+        report
     }
 }
 
-pub(crate) fn review(ws: &Path, cfg: &Config, amount: &str) -> Result<Review> {
-    let retain = parse(amount)?;
+pub(crate) fn review(ws: &Path, cfg: &Config, setting: Setting<'_>) -> Result<Review> {
+    let key = setting.key();
     let prior = store::read(&ws.join("bay.toml"))?;
     require!(
         config::digest_source(&prior) == cfg.digest,
-        "Review pending workspace edits before changing retention"
+        "Review pending workspace edits before changing checkpoint settings"
     );
-    require!(
-        cfg.checkpoints.retain != retain,
-        "Already using this rolling limit"
-    );
-    let next = edit(&prior, &retain)?;
     let mut updated = cfg.clone();
     updated.generation = cfg
         .generation
         .checked_add(1)
         .ok_or_else(|| Error::Refused("Settings generation exhausted".into()))?;
-    updated.checkpoints.retain = retain;
+    let mut receipt = json!({"workspace":cfg.id,"generation":updated.generation});
+    let value = match setting {
+        Setting::Retain(amount) => {
+            let retain = parse(amount)?;
+            require!(
+                cfg.checkpoints.retain != retain,
+                "Already using this rolling limit"
+            );
+            receipt["previous_retain"] = json!(cfg.checkpoints.retain);
+            receipt["retain"] = json!(retain);
+            updated.checkpoints.retain = retain;
+            match &updated.checkpoints.retain {
+                Retain::Count(n) => toml_edit::Value::from(*n as i64),
+                Retain::All(s) => toml_edit::Value::from(s.as_str()),
+            }
+        }
+        Setting::Frequency(preset) => {
+            require!(
+                cfg.checkpoints.frequency != preset,
+                "Already using this preset"
+            );
+            receipt["previous_frequency"] = json!(cfg.checkpoints.frequency);
+            receipt["frequency"] = json!(preset);
+            preset.clone_into(&mut updated.checkpoints.frequency);
+            toml_edit::Value::from(preset)
+        }
+    };
+    let next = edit(&prior, key, value)?;
     if let Some(origins) = &mut updated.origins {
-        origins.insert("checkpoints.retain".into(), "bay.toml".into());
+        origins.insert(format!("checkpoints.{key}"), "bay.toml".into());
     }
     updated.digest = config::digest_source(&next);
     updated.validate()?;
@@ -95,15 +136,15 @@ pub(crate) fn review(ws: &Path, cfg: &Config, amount: &str) -> Result<Review> {
         after: config::digest_source(&lock),
         prior,
         next,
-        receipt: json!({"workspace":cfg.id,"generation":updated.generation,"previous_retain":cfg.checkpoints.retain,"retain":updated.checkpoints.retain}),
+        receipt,
     };
     intent.check_capacity(false)?;
-    require!(lock.len() <= 1 << 20, "Retention lock exceeds 1 MiB");
-    let signer = crate::operator::disclosure(ws, cfg, "retain", None)?;
+    require!(lock.len() <= 1 << 20, "Settings lock exceeds 1 MiB");
+    let signer = crate::operator::disclosure(ws, cfg, key, None)?;
     let losses = bay_history::next_save_review(ws, updated.checkpoints.limit())?;
     let id = actions::review_id(
         cfg,
-        "retain",
+        key,
         (
             &intent.before,
             &intent.after,
@@ -114,7 +155,13 @@ pub(crate) fn review(ws: &Path, cfg: &Config, amount: &str) -> Result<Review> {
             losses.retained_by_undo_bytes,
         ),
     )?;
+    let frequency = matches!(setting, Setting::Frequency(_)).then(|| {
+        let guest = cfg.barrier.private_kernel();
+        json!({"effective":updated.checkpoints.effective(),
+            "trigger_changes":cfg.checkpoints.trigger_changes(&updated.checkpoints,guest,guest)})
+    });
     Ok(Review {
+        frequency,
         peer_impact: cfg.peer_impact(),
         id,
         signer,
@@ -127,23 +174,24 @@ pub(crate) fn review(ws: &Path, cfg: &Config, amount: &str) -> Result<Review> {
 pub(crate) fn commit(
     ws: &Path,
     cfg: &Config,
-    amount: &str,
+    setting: Setting<'_>,
     plan: &str,
     console: bool,
 ) -> Result<Value> {
     let root = ws.parent().unwrap().parent().unwrap();
     let signed = crate::operator::settings_signer(root, cfg.id)?.is_some();
     if signed {
-        let change = review(ws, cfg, amount)?;
+        let change = review(ws, cfg, setting)?;
         require!(
             change.id == plan && change.signer.is_some(),
-            "Retention review changed; preview again"
+            "Checkpoint settings review changed; preview again"
         );
         require!(
             !console,
-            "Use bay checkpoint retain from a private host terminal for signed settings"
+            "Use bay checkpoint {} from a private host terminal for signed settings",
+            setting.key()
         );
-        let signer = crate::operator::disclosure(ws, cfg, "retain", Some(plan))?;
+        let signer = crate::operator::disclosure(ws, cfg, setting.key(), Some(plan))?;
         require!(signer == change.signer, "Settings signer changed");
     }
     let _registry = store::lock(root)?;
@@ -151,10 +199,10 @@ pub(crate) fn commit(
     if cfg.workspace.exchange {
         bay_reconcile::ensure_ready(ws)?;
     }
-    let change = review(ws, cfg, amount)?;
+    let change = review(ws, cfg, setting)?;
     require!(
         change.id == plan && signed == change.signer.is_some(),
-        "Retention review changed; preview again"
+        "Checkpoint settings review changed; preview again"
     );
     let bytes = serde_json::to_vec(&change.intent)?;
     // The count review can scan a large history. Don't start cutover
@@ -162,7 +210,7 @@ pub(crate) fn commit(
     require!(
         store::read(&ws.join("bay.toml"))? == change.intent.prior
             && config::digest_source(&store::read(&ws.join("bay.lock"))?) == change.intent.before,
-        "Workspace changed during retention review; preview again"
+        "Workspace changed during checkpoint settings review; preview again"
     );
     publish(ws, &change.lock, &bytes)?;
     Ok(change.intent.receipt)
@@ -172,12 +220,12 @@ pub(crate) fn commit(
 fn retention_edits_preserve_comments_and_inline_settings() -> Result<()> {
     let source = "checkpoints = { frequency = 'manual', retain = 2 } # local\n";
     assert_eq!(
-        edit(source, &Retain::Count(4))?,
+        edit(source, "retain", 4i64.into())?,
         source.replace("= 2", "= 4")
     );
     let source = "[checkpoints]\n# policy\nretain = 3 # keep\n";
     assert_eq!(
-        edit(source, &Retain::All("all".into()))?,
+        edit(source, "retain", "all".into())?,
         source.replace("= 3", "= \"all\"")
     );
     Ok(())

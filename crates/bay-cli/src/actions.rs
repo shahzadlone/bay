@@ -1863,17 +1863,18 @@ fn checkpoint(
         [cmd,flags @ ..] if cmd=="list"=>return snapshot(&history_listing(ws,flags,false)?,guard),
         [cmd,flags @ ..] if cmd=="receipts"=>return snapshot(&receipt_listing(ws,flags,false)?,guard),
         [cmd] if cmd=="usage"=>return snapshot(&bay_history::usage(ws)?,guard),
-        [cmd,amount,options @ ..] if cmd=="retain"=>{
-            use crate::migration::retention;
+        [cmd,amount,options @ ..] if cmd=="retain" || cmd=="frequency"=>{
+            use crate::migration::retention::{self, Setting};
+            let setting = if cmd == "retain" { Setting::Retain(amount) } else { Setting::Frequency(amount) };
             if let [flag, plan] = options {
                 if flag == "--confirm" {
-                    let receipt = retention::commit(ws,cfg,amount,plan,false)?;
+                    let receipt = retention::commit(ws,cfg,setting,plan,false)?;
                     drop(guard);
                     return crate::migration::report_committed(&receipt);
                 }
             }
-            require!(options.is_empty() || matches!(options, [flag] if flag=="-n" || flag=="--dry-run"), "checkpoint retain N|all [-n | --confirm PLAN]");
-            return snapshot(&retention::review(ws,cfg,amount)?.report(),guard)
+            require!(options.is_empty() || matches!(options, [flag] if flag=="-n" || flag=="--dry-run"), "checkpoint {cmd} VALUE [-n | --confirm PLAN]");
+            return snapshot(&retention::review(ws,cfg,setting)?.report(),guard)
         }
         [cmd,amount,options @ ..] if cmd=="budget"=>{
             let (review,hash)=budget_review(ws,cfg,amount).map_err(|error| match error {

@@ -96,7 +96,7 @@ pub(super) fn retention(root: &Path, row: &Value, ws: &Path) -> Result<bool> {
         if active.workspace.exchange {
             bay_reconcile::ensure_ready(ws)?;
         }
-        retention::review(ws, &active, &amount)?
+        retention::review(ws, &active, retention::Setting::Retain(&amount))?
     };
     require!(
         review.signer.is_none(),
@@ -137,7 +137,13 @@ pub(super) fn retention(root: &Path, row: &Value, ws: &Path) -> Result<bool> {
         return Ok(false);
     }
     let _guard = runtime::transition(ws)?;
-    retention::commit(ws, &current(root, row)?, &amount, &review.id, true)?;
+    retention::commit(
+        ws,
+        &current(root, row)?,
+        retention::Setting::Retain(&amount),
+        &review.id,
+        true,
+    )?;
     Ok(true)
 }
 

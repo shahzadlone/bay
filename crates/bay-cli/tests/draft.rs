@@ -7624,6 +7624,64 @@ fn lower_limit_guidance_uses_current_pin_authority() {
 }
 
 #[test]
+fn frequency_override_preserves_explicit_triggers_and_rechecks_history() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let path = ws.join("bay.toml");
+    let local =
+        "[checkpoints]\non_open=false # cold\nbefore_write=['apply']\ninterval_minutes=19\n";
+    fs::write(&path, format!("{}\n{local}", read(&path))).unwrap();
+    let preview = ["checkpoint", "frequency", "frequent", "-n"];
+    f.bad(&preview);
+    let pending = f.ok(&["config", "refresh", "-n"]);
+    let hash = pending.split_once("Review ID: ").unwrap().1;
+    f.ok(&["config", "refresh", "--confirm", hash]);
+    for invalid in ["minimal", "Frequent", "always", "all", "0"] {
+        f.bad(&["checkpoint", "frequency", invalid, "-n"]);
+    }
+    let first = f.json(&preview);
+    let confirm = |p: &Value, preset: &str| {
+        f.run(&[
+            "checkpoint",
+            "frequency",
+            preset,
+            "--confirm",
+            p["plan_id"].as_str().unwrap(),
+        ])
+    };
+    let held = f.ok(&["checkpoint"]);
+    assert!(!confirm(&first, "frequent").status.success());
+    let fresh = f.json(&preview);
+    let effects = &fresh["frequency"];
+    assert_eq!(effects["effective"]["on_open"], false);
+    assert_eq!(effects["effective"]["interval_minutes"], 19);
+    assert_eq!(
+        effects["effective"]["before_write"],
+        serde_json::json!(["apply"])
+    );
+    let changes = effects["trigger_changes"].to_string();
+    assert!(changes.contains("Handoff") && !changes.contains("reattach"));
+    assert!(!confirm(&fresh, "manual").status.success());
+    assert!(confirm(&fresh, "frequent").status.success());
+    assert!(read(&path).contains(local));
+    assert_eq!(f.json(&["plan"])["checkpoints"], effects["effective"]);
+    let generation = fresh["transition"]["generation"].to_string();
+    assert_eq!(
+        f.json(&["migrate", "receipts", &generation])["previous_frequency"],
+        "minimal"
+    );
+    assert!(!confirm(&fresh, "frequent").status.success());
+    let manual = f.json(&["checkpoint", "frequency", "manual", "--dry-run"]);
+    assert!(
+        manual["frequency"]["trigger_changes"]
+            .to_string()
+            .contains("bay stop --checkpoint")
+    );
+    assert!(confirm(&manual, "manual").status.success());
+    f.ok(&["checkpoint", "verify", &held]);
+}
+
+#[test]
 fn rolling_override_defers_expiry_and_preserves_the_reviewed_scope() {
     let f = Fixture::new();
     let ws = f.enroll();

@@ -473,6 +473,17 @@ fn transition_index(
                     );
                 }
                 "retain"
+            } else if value.get("previous_frequency").is_some() {
+                for key in ["previous_frequency", "frequency"] {
+                    require!(
+                        matches!(
+                            value[key].as_str(),
+                            Some("manual" | "minimal" | "balanced" | "frequent")
+                        ),
+                        "invalid frequency receipt"
+                    );
+                }
+                "frequency"
             } else if value.get("strategy").is_some() {
                 "migrate"
             } else if value.get("approve_live").is_some() {

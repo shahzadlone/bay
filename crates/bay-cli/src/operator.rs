@@ -328,6 +328,7 @@ fn authenticate_settings(
                     | "wip-schedule"
                     | "rename"
                     | "retain"
+                    | "frequency"
                     | "default"
                     | "recipe"
                     | "recipe-add"

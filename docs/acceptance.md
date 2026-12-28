@@ -6,6 +6,13 @@
 
 ## Development checks outside the frozen kit
 
+**W5 · Checkpoint presets (Partial).** Linux debug `2730f062e7fe…`.
+Five focused tests covered preset overrides, stale history, count changes,
+comments and receipts. The retention PTY and signed checkpoint section
+of `rust-operator.py` passed with disposable keys. Separate PTYs also
+refused edits during signing for both settings. Clippy and Dylint passed.
+These checks do not start a provider or wait for a timed save.
+
 **W3 · Lost withdrawal report (Partial).** Linux debug `3f5cba5758e9…`.
 With stdout sent to `/dev/full`, two route removals committed, an
 unrelated case-sensitive grant remained and replay was refused. The
