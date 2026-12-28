@@ -1048,6 +1048,8 @@ def exercise(bay, base, races):
                     plan = args[args.index('--confirm') + 1] if '--confirm' in args else args[-1].split('=', 1)[1]
                     if source_only:
                         verb = 'key-export-source'
+                    elif args[:2] == ['checkpoint', 'retain']:
+                        verb = 'retain'
                     elif args[:2] == ['checkpoint', 'key'] and args[2] in ('recover', 'rotate'):
                         verb = 'key-' + args[2]
                     if verb in ('kit', 'sealed', 'peer', 'entry', 'profile'):
@@ -1308,6 +1310,14 @@ def exercise(bay, base, races):
             if extra:
                 command.extend(['--approve-live', proposal['transition']['approve_live']])
             return command
+
+        rolling = run('enroll', 'signed-retention', '--empty', '--yes')
+        change = transition(['checkpoint', 'retain', 'all', '--id', rolling])
+        run(*change, ok=False)
+        interactive(change, 'wrong')
+        assert json.loads(run('plan', rolling))['checkpoints']['retain'] == 3
+        interactive(change, 'ok')
+        assert json.loads(run('plan', rolling))['checkpoints']['retain'] == 'all'
 
         def check_keys(uid):
             backup = signed_key_copy(root, run, interactive, transition, gate, public, other, uid)

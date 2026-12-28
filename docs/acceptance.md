@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**W5 · Rolling count override (Partial).** Linux debug `c50a2d6fb773…`.
+Three TOML/cutover tests and five retention and budget CLI tests passed,
+including a lost output receipt and pending defaults. Isolated PTYs
+covered Keep newest, Keep all, cancellation, stale approval after a
+save, budget changes, missing or wrong signatures, a host edit during
+signature review, successful approval and replay refusal. CLI Clippy
+and Dylint passed. Synthetic keys and local files; no power-loss drill.
+
 **W4 · Copying panel commands (Partial).** Linux debug `b4949b1a21ef…`.
 Six dashboard tests and CLI Clippy/Dylint passed. A 64-character profile
 kept its argument boundaries at every supported width through one-line

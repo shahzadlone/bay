@@ -196,7 +196,7 @@ fn storage(ws: &Path, phase: &str) -> Result<Option<KeyCode>> {
     )?;
     let can_raise = matches!(phase, "running" | "detached") && usage.max_storage.is_some();
     let actions = if stopped {
-        "Any key returns except: L budget  Z reset"
+        "Any key returns except: L budget  Z reset  T retain"
     } else if can_raise {
         "L raise budget only. Other keys return."
     } else {
@@ -206,7 +206,7 @@ fn storage(ws: &Path, phase: &str) -> Result<Option<KeyCode>> {
     out.flush()?;
     drop(out);
     Ok(match review_key(size)? {
-        Some(code @ KeyCode::Char('L' | 'Z')) if stopped => Some(code),
+        Some(code @ KeyCode::Char('L' | 'Z' | 'T')) if stopped => Some(code),
         Some(code @ KeyCode::Char('L')) if can_raise => Some(code),
         _ => None,
     })
@@ -467,6 +467,12 @@ fn actions(
                 "L",
                 "Budget",
                 "Change the byte budget. Review any losses first.",
+            ),
+            action(
+                "Storage",
+                "T",
+                "Retention",
+                "Keep newest N or all. Review next-save expiry.",
             ),
             action("Inspect", "v", "Verify", "Verify saved contents."),
         ]);
@@ -1511,6 +1517,21 @@ pub(super) fn show(root: &Path, row: &Value) -> Result<()> {
                     )) => " Reset blocked. Free space or inodes; review again.".into(),
                     Err(_) => " Reset unconfirmed. Reload; check checkpoint reset -n.".into(),
                 };
+            }
+            KeyCode::Char('T') if (key.modifiers - KeyModifiers::SHIFT).is_empty() => {
+                match budget::retention(root, row, &ws) {
+                    Ok(true) => {
+                        pager(
+                            "Retention saved",
+                            "No points removed. Refresh route approvals before use.",
+                        )?;
+                        return Ok(());
+                    }
+                    Ok(false) => message = " Cancelled".into(),
+                    Err(error) => {
+                        message = format!(" Retention unconfirmed. Check settings. {error}")
+                    }
+                }
             }
             KeyCode::Char('L') if (key.modifiers - KeyModifiers::SHIFT).is_empty() => {
                 message = match budget::review(root, row, &ws) {

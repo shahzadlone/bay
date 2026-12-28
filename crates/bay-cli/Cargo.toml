@@ -36,6 +36,7 @@ bay-terminal = { path = "../bay-terminal" }
 tempfile.workspace = true
 thiserror.workspace = true
 toml.workspace = true
+toml_edit = "0.22"
 uuid.workspace = true
 crossterm = "0.28"
 vt100 = "0.16.2"

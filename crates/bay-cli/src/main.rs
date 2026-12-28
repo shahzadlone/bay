@@ -172,6 +172,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay checkpoint key recover --from FILE [--adapter omp|pi --cwd project:/PATH] [-n | --confirm PLAN]
   bay checkpoint key rotate --previous FILE --next FILE [-n | --confirm PLAN]
   bay checkpoint reset [--include-session --key KEY --quiesced] [--sealed REVISION] [-n | --confirm PLAN]
+  bay checkpoint retain N|all [-n | --confirm PLAN]  change rolling count at the next save
   bay checkpoint budget BYTES|10GiB|unlimited [-n | --confirm PLAN]
   bay restore POINT [--path RELATIVE] [-n | --confirm PLAN]
   bay restore POINT --session-only [--ancestry] [--adapter omp|pi --cwd project:/PATH] [--key KEY] [-n | --confirm PLAN]

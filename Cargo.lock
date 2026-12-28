@@ -226,6 +226,7 @@ dependencies = [
  "thiserror",
  "time",
  "toml",
+ "toml_edit",
  "uuid",
  "vt100",
  "zeroize",

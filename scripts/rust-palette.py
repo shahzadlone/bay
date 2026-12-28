@@ -1290,6 +1290,41 @@ def history_reset(bay, base, env, run):
         ui.abort()
 
 
+def history_retention(bay, base, env, run):
+    ident = run('enroll', 'rolling-limit', '--empty', '--yes')
+    def cp(*args):
+        return run('checkpoint', *args, '--id', ident)
+    point = cp('--label', 'review before retirement')
+    ui = Console(bay, base, env, '--id', ident, size=(100, 28))
+    try:
+        ui.step(None, QUIT)
+        ui.step(b'h', b'BAY / History')
+        ui.step(b's', b'T retain')
+        ui.step(b'T', b'Keep newest N or all')
+        ui.step(b'1\r', b'Y confirm retention', point, b'No points removed now')
+        ui.step(ESC, b'Cancelled')
+        ui.step(b'T', b'Keep newest N or all')
+        ui.step(b'1\r', b'Y confirm retention', point)
+        another = cp()
+        ui.step(b'Y', b'Retention unconfirmed')
+        assert json.loads(run('plan', ident))['checkpoints']['retain'] == 3
+        ui.step(b'T', b'Keep newest N or all')
+        before = cp('list')
+        review = json.loads(cp('retain', '1', '-n'))
+        ui.step(b'1\r', b'Y confirm retention', point, another, review['plan_id'].encode())
+        ui.step(b'Y', b'Retention saved', BACK)
+        ui.step(ESC, QUIT)
+        assert before == cp('list')
+        assert json.loads(run('plan', ident))['checkpoints']['retain'] == 1
+        ui.step(b'h', b'BAY / History')
+        ui.step(b'T', b'Keep newest N or all')
+        ui.step(b'all\r', b'Y confirm retention', b'1 -> all')
+        ui.step(b'Y', b'Retention saved', BACK)
+        assert json.loads(run('plan', ident))['checkpoints']['retain'] == 'all'
+    finally:
+        ui.abort()
+
+
 def history_budget(bay, base, env, run):
     ident = run('enroll', 'budget-review', '--empty', '--yes')
 
@@ -3203,6 +3238,7 @@ def exercise(bay, base):
     group_review(bay, base, env, run, ids)
     tool_review(bay, base, env, run, ids)
     independent_paths(bay, base, env, run)
+    history_retention(bay, base, env, run)
     history_budget(bay, base, env, run)
     history_reset(bay, base, env, run)
     mixed_history(bay, base, env, run)

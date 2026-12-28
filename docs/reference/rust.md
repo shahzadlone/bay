@@ -1641,6 +1641,27 @@ Save and Stop reviews in `bay -i` warn how many encrypted sessions would expire 
 
 To stop adding pins, set `allow_pinning = false` under `[checkpoints]` in the host defaults or workspace preferences, or `[settings.checkpoints]` in a profile. Review and adopt the change. Existing pins remain protected from rolling expiry and can still be released. By default pinning is allowed. Neither a label nor a pin is an independent backup.
 
+**Keep newest N or keep all.** Stop the Bay. Press **h → s → T** in
+`bay -i`, or use the host CLI (required for signed settings). Enter a
+positive count or `all`. This changes only this Bay’s `checkpoints.retain`
+override. Protected and pinned points do not count. The change removes
+nothing immediately. Review `next_save.expiring` before confirming:
+these are the IDs that the next ordinary save would retire by count.
+A separate byte budget still applies even with `all`. Pin anything you
+need first and get a new review.
+
+```sh
+bay checkpoint retain 5 -n
+bay checkpoint retain 5 --confirm PLAN_ID
+bay checkpoint retain all -n
+```
+
+Review pending local edits first. This command does not adopt other
+profile or default changes. It advances the settings generation, so
+renew generation-bound routes. If interrupted, inspect `bay config
+explain checkpoints.retain` and `bay migrate receipts` before retrying.
+Use **Z** only to start new history, not to adjust the rolling count.
+
 Press **s** for Storage, or run `bay checkpoint usage`. `session_points` counts checkpoints with encrypted conversations, not distinct conversations or verified backups. Logical bytes include both components of paired saves and any saved conversation. Charged bytes count retained manifests and unique encoded objects. Undo-only bytes count extra recovery manifests and objects outside that budget. Allocated bytes use filesystem blocks for the history directory, index, manifests and objects, not the working copies, runtime disks or external backups. Shared filesystem blocks may not be reclaimed on deletion. Available bytes and inodes describe the filesystem, not a reservation.
 
 In **History → Storage** on a stopped Bay, press **L** to review a budget or **Z** to review replacing the entire history. Neither key alone deletes anything. Both open the same reviews as the History shortcuts, including any losses outside the current filter. **Esc** returns. If a writer holds History, wait for it to finish and retry **s**.

@@ -327,6 +327,7 @@ fn authenticate_settings(
                     | "wip-publish"
                     | "wip-schedule"
                     | "rename"
+                    | "retain"
                     | "default"
                     | "recipe"
                     | "recipe-add"

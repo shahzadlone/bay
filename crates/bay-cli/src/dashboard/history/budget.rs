@@ -74,6 +74,70 @@ fn raise(root: &Path, row: &Value, ws: &Path) -> Result<Option<String>> {
     ))
 }
 
+pub(super) fn retention(root: &Path, row: &Value, ws: &Path) -> Result<bool> {
+    use crate::migration::retention;
+    require!(row["phase"] == "stopped", "Stop before changing retention");
+    let cfg = current(root, row)?;
+    let old = cfg
+        .checkpoints
+        .limit()
+        .map_or_else(|| "all".to_owned(), |n| n.to_string());
+    let Some(amount) = prompt(
+        "Rolling retention",
+        &format!("Now: {old}. Excludes pins and protection."),
+        "Keep newest N or all",
+    )?
+    else {
+        return Ok(false);
+    };
+    let review = {
+        let _guard = runtime::transition(ws)?;
+        let active = current(root, row)?;
+        if active.workspace.exchange {
+            bay_reconcile::ensure_ready(ws)?;
+        }
+        retention::review(ws, &active, &amount)?
+    };
+    require!(
+        review.signer.is_none(),
+        "Signed settings: use bay checkpoint retain in a host terminal"
+    );
+    let size = terminal::size()?;
+    let impact = &review.losses.impact;
+    let mut lines = vec![
+        format!("Bay: {}", cfg.id),
+        format!("Rolling limit: {old} -> {amount} (workspace override)"),
+        "No points removed now. Protection and pins stay.".into(),
+        "Fresh route approvals required after this change.".into(),
+        format!(
+            "Next ordinary save expires by count: {}",
+            impact.expiring.len()
+        ),
+    ];
+    if let Some(bytes) = impact.byte_budget {
+        lines.push(format!("The {bytes}-byte budget may expire more."));
+    }
+    losses(
+        &mut lines,
+        size.0.saturating_sub(2),
+        &impact.expiring,
+        &review.losses.details,
+    );
+    lines.push(format!("Review: {}", review.id));
+    if !confirm_pages(
+        size,
+        "Retention",
+        "Rolling points",
+        "No reset. Next save applies the limit.",
+        &lines,
+    )? {
+        return Ok(false);
+    }
+    let _guard = runtime::transition(ws)?;
+    retention::commit(ws, &current(root, row)?, &amount, &review.id, true)?;
+    Ok(true)
+}
+
 fn limit(bytes: Option<u64>) -> String {
     bytes.map_or_else(|| "unlimited".into(), |n| format!("{n} bytes"))
 }

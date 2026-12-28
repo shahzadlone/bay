@@ -7577,6 +7577,110 @@ fn lower_limit_guidance_uses_current_pin_authority() {
 }
 
 #[test]
+fn rolling_override_defers_expiry_and_preserves_the_reviewed_scope() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let prefs = ws.join("bay.toml");
+    let original = read(&prefs);
+    for invalid in ["0", "-1", "+1", "01", "All", "9223372036854775808", "3"] {
+        f.bad(&["checkpoint", "retain", invalid, "-n"]);
+    }
+    let first = f.ok(&["checkpoint", "--label", "private-label"]);
+    let review = || f.json(&["checkpoint", "retain", "1", "-n"]);
+    let stale = review();
+    assert!(!stale.to_string().contains("private-label"));
+    assert_eq!(read(&prefs), original);
+    let pin = f.json(&["checkpoint", "pin", &first, "-n"]);
+    f.ok(&[
+        "checkpoint",
+        "pin",
+        &first,
+        "--confirm",
+        pin["plan_id"].as_str().unwrap(),
+    ]);
+    f.bad(&[
+        "checkpoint",
+        "retain",
+        "1",
+        "--confirm",
+        stale["plan_id"].as_str().unwrap(),
+    ]);
+    let next = f.ok(&["checkpoint"]);
+    let before = f.json(&["checkpoint", "list"]);
+    let fresh = review();
+    assert_eq!(fresh["next_save"]["expiring"], serde_json::json!([next]));
+    let id = fresh["plan_id"].as_str().unwrap();
+    fs::write(&prefs, format!("{original}# host edit\n")).unwrap();
+    f.bad(&["checkpoint", "retain", "1", "--confirm", id]);
+    assert!(read(&prefs).ends_with("# host edit\n"));
+    fs::write(&prefs, original).unwrap();
+    f.bad(&["checkpoint", "retain", "all", "--confirm", id]);
+    f.bad(&["checkpoint", "retain", "1", "-n", "--confirm", id]);
+    let receipt = f.json(&["checkpoint", "retain", "1", "--confirm", id]);
+    assert_eq!(receipt["previous_retain"], 3);
+    assert_eq!(receipt["retain"], 1);
+    assert_eq!(f.json(&["migrate", "receipts", "2"]), receipt);
+    assert_eq!(f.json(&["checkpoint", "list"]), before);
+    let explain = f.json(&["config", "explain", "checkpoints.retain"]);
+    assert_eq!(explain["active_source"], "bay.toml");
+    assert_eq!(explain["pending"], false);
+    f.ok(&["checkpoint"]);
+    f.bad(&["checkpoint", "verify", &next]);
+    for id in ["origin", &first] {
+        f.ok(&["checkpoint", "verify", id]);
+    }
+    let all = f.json(&["checkpoint", "retain", "all", "--dry-run"]);
+    f.ok(&[
+        "checkpoint",
+        "retain",
+        "all",
+        "--confirm",
+        all["plan_id"].as_str().unwrap(),
+    ]);
+    assert_eq!(f.json(&["plan"])["checkpoints"]["retain"], "all");
+    for _ in 0..4 {
+        f.ok(&["checkpoint"]);
+    }
+    assert_eq!(f.json(&["checkpoint", "list"]).as_array().unwrap().len(), 7);
+}
+
+#[test]
+fn lost_retention_reply_can_be_recovered_without_resolving_pending_defaults() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let defaults = f.root.join("defaults.toml");
+    fs::write(&defaults, "[checkpoints]\nfrequency='frequent'\n").unwrap();
+    fs::set_permissions(&defaults, fs::Permissions::from_mode(0o600)).unwrap();
+    let plan = f.json(&["checkpoint", "retain", "5", "-n"]);
+    let result = Command::new(env!("CARGO_BIN_EXE_bay"))
+        .env_clear()
+        .env("BAY_HOME", &f.root)
+        .current_dir(&f.src)
+        .args([
+            "checkpoint",
+            "retain",
+            "5",
+            "--confirm",
+            plan["plan_id"].as_str().unwrap(),
+        ])
+        .stdout(fs::File::options().write(true).open("/dev/full").unwrap())
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    let id = ws.file_name().unwrap().to_str().unwrap();
+    let message = String::from_utf8(result.stderr).unwrap();
+    assert!(message.contains(&format!("bay migrate receipts 2 --id {id}")));
+    let report = f.json(&["config", "explain", "checkpoints.frequency"]);
+    assert_eq!(report["active"], "minimal");
+    assert_eq!(report["candidate"], "frequent");
+    fs::write(defaults, "invalid").unwrap();
+    assert_eq!(
+        f.json(&["migrate", "receipts", "2", "--id", id])["retain"],
+        5
+    );
+}
+
+#[test]
 fn reducing_retention_requires_review_of_the_actual_rolling_order() {
     let f = Fixture::new();
     let ws = f.enroll();

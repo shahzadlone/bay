@@ -9,6 +9,7 @@ use crate::{
 pub(crate) mod compare;
 mod effects;
 pub(crate) mod mode;
+pub(crate) mod retention;
 use clap::Parser;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -464,6 +465,14 @@ fn transition_index(
                     "invalid rename receipt"
                 );
                 "rename"
+            } else if value.get("previous_retain").is_some() {
+                for key in ["previous_retain", "retain"] {
+                    require!(
+                        value[key] == "all" || value[key].as_i64().is_some_and(|n| n > 0),
+                        "invalid retention receipt"
+                    );
+                }
+                "retain"
             } else if value.get("strategy").is_some() {
                 "migrate"
             } else if value.get("approve_live").is_some() {
@@ -775,7 +784,7 @@ fn run(
     Ok(Reply::Committed(intent.receipt))
 }
 
-fn report_committed(receipt: &serde_json::Value) -> Result<()> {
+pub(crate) fn report_committed(receipt: &serde_json::Value) -> Result<()> {
     actions::output(receipt).map_err(|_| {
         let id = receipt["workspace"].as_str().unwrap();
         let generation = &receipt["generation"];
