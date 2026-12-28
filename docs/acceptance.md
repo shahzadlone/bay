@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**W5 · Quarantine reply recovery (Partial).** Linux debug `68ecbb3c7ce7…`:
+16 Draft/group cases, trash PTYs and both local Git upload fixtures.
+Forced `EIO` on each directory sync after Put and Restore: the move was
+visible and Bay reported uncertain durability, not failed output. Full
+pipes during List, Put, Restore, Recover, Revoke, Purge and replay left
+registry and relevant workspace locks available. Lost confirmations on
+`/dev/full` identified the committed UUID. Interrupted cleanup preserved
+the review and both redacted console views. No power-loss claim.
+
 **W5 · Quarantine loss review (Partial).** Linux debug `2e57b3e4b471…`:
 Draft, group, history and narrow/plain trash tests passed. A sparse
 1 GiB file, symlink and internal and external hard links matched both

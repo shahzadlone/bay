@@ -1149,6 +1149,13 @@ bay trash restore UUID -n
 bay trash restore UUID --confirm RESTORE_PLAN
 ```
 
+**Did the move finish?** If a confirmed trash command reports that it
+committed but could not print the result, inspect the UUID in `bay list --json`
+after Restore or Recover, or `bay trash list` otherwise. Do not repeat
+the write. A visible move with unconfirmed durability is different: check
+both lists and resolve storage errors before continuing. A slow report
+does not keep other Bays locked.
+
 **What will Purge lose?** In `trash list` and the reviewed workspace,
 `session_points` counts checkpoints carrying an encrypted conversation,
 not distinct chats. `incomplete_sessions` counts recorded omissions;

@@ -192,7 +192,7 @@ pub(crate) fn cancel_quarantined(
     root: &Path,
     cfg: &Config,
     approval: Option<&String>,
-) -> Result<()> {
+) -> Result<Value> {
     let policy = lookup(root, cfg.id, false)?
         .1
         .filter(|p| p.state != State::Disabled)
@@ -204,17 +204,18 @@ pub(crate) fn cancel_quarantined(
         "effect":"Disable recurring Git uploads and keep this Bay quarantined. No remote change. Remove the external timer separately."});
     let plan = config::digest(&(&review, &policy))?;
     let Some(approval) = approval else {
-        return actions::output(&json!({"plan_id":plan,"review":review}));
+        return Ok(json!({"plan_id":plan,"review":review}));
     };
     require!(approval == &plan, "WIP policy changed; preview again");
     let dir = root.join("wip").join(cfg.id.to_string());
     let lock = store::lock(&dir)?;
-    disable(
+    disable_locked(
         &dir,
         &lock,
-        cfg,
+        cfg.id,
         Some(Cancellation::Policy(&policy.id.to_string())),
-    )
+    )?;
+    Ok(disabled(cfg))
 }
 
 pub(super) fn overview(dir: &Path, workspace: Uuid) -> &'static str {
@@ -250,7 +251,11 @@ pub(super) fn disable(
     expected: Option<Cancellation<'_>>,
 ) -> Result<()> {
     disable_locked(dir, lock, cfg.id, expected)?;
-    actions::output(&json!({"workspace":cfg.id,"outcome":"disabled"}))
+    actions::output(&disabled(cfg))
+}
+
+fn disabled(cfg: &Config) -> Value {
+    json!({"workspace":cfg.id,"outcome":"disabled"})
 }
 
 fn disable_locked(

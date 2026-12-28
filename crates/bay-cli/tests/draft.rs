@@ -2965,6 +2965,44 @@ fn purge_review_counts_conversation_loss_undo_and_shared_blocks() {
 }
 
 #[test]
+fn lost_trash_replies_distinguish_preview_and_committed_moves() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let id = ws.file_name().unwrap().to_str().unwrap();
+    let lost = |action: &str, flags: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_bay"))
+            .env_clear()
+            .env("BAY_HOME", &f.root)
+            .current_dir(&f.src)
+            .args(["trash", action, id])
+            .args(flags)
+            .stdout(fs::File::options().write(true).open("/dev/full").unwrap())
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1));
+        String::from_utf8(out.stderr).unwrap()
+    };
+    for action in ["put", "restore", "put", "purge"] {
+        assert!(!lost(action, &["-n"]).contains("committed"));
+        let plan = f.json(&["trash", action, id, "-n"]);
+        let message = lost(action, &["--confirm", plan["plan_id"].as_str().unwrap()]);
+        assert!(
+            message.contains(&format!("Trash {action} committed for {id}")),
+            "{message}"
+        );
+        assert!(message.contains(if action == "restore" {
+            assert_eq!(f.json(&["list", "--json"])[0]["id"], id);
+            "bay list --json"
+        } else {
+            "bay trash list"
+        }));
+        assert_eq!(ws.exists(), action == "restore");
+        assert_eq!(f.json(&["trash", "list"])[0]["id"] == id, action == "put");
+        assert_eq!(read(&f.src.join("hello")), "original");
+    }
+}
+
+#[test]
 fn trash_keeps_private_history_and_never_changes_the_host() {
     let f = Fixture::new();
     let ws = f.enroll();

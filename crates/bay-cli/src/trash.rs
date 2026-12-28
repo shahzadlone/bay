@@ -306,9 +306,13 @@ fn relocate(ws: &Path, dest: &Path) -> Result<()> {
     let base = dest.parent().unwrap();
     store::dir(base)?;
     renameat_with(CWD, ws, CWD, dest, RenameFlags::NOREPLACE)?;
-    File::open(base)?.sync_all()?;
-    File::open(ws.parent().unwrap())?.sync_all()?;
-    Ok(())
+    let sync = |dir: &Path| File::open(dir)?.sync_all();
+    sync(base).and_then(|()| sync(ws.parent().unwrap())).map_err(|error| {
+        Error::Refused(format!(
+            "Trash move visible but durability unconfirmed: {error}. Do not repeat blindly. Inspect bay trash list and bay list --json for {}.",
+            dest.file_name().unwrap().to_string_lossy()
+        ))
+    })
 }
 
 fn binding(ws: &Path, hash: &str) -> Result<String> {
@@ -321,7 +325,7 @@ fn record(root: &Path, key: &str, owner: &str, binding: &str) -> Result<()> {
     store::put(&receipt(root, key), format!("{binding}:{proof}").as_bytes())
 }
 
-fn finish(root: &Path, key: &str, hash: &str) -> Result<()> {
+fn finish(root: &Path, key: &str, hash: &str) -> Result<Value> {
     let dir = root.join("purging");
     store::private(&dir)?;
     let dest = dir.join(key);
@@ -343,7 +347,7 @@ fn finish(root: &Path, key: &str, hash: &str) -> Result<()> {
     if !decision.starts_with(&format!("{done}:")) {
         record(root, key, &store::owner(root)?, &done)?;
     }
-    actions::output(&json!({"id":key,"phase":"purged"}))
+    Ok(json!({"id":key,"phase":"purged"}))
 }
 
 // Older hosts could move a stopped Bay while capture or exchange was
@@ -398,7 +402,9 @@ fn recovery(ws: &Path, cfg: &config::Config) -> Result<Option<Value>> {
 pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
     let registry = store::lock(root)?;
     if matches!(args, [cmd] if cmd == "list") {
-        return actions::output(&entries(root, true)?);
+        let rows = entries(root, true)?;
+        drop(registry);
+        return actions::output(&rows);
     }
     let [action, id, flags @ ..] = args else {
         return Err(Error::Refused(
@@ -426,20 +432,43 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
         );
         id.clone()
     };
-    let active = root.join("workspaces").join(&key);
-    let cold = root.join("trash").join(&key);
-    store::private(&root.join("registrations"))?;
-    store::private(&root.join("registrations").join(&key))?;
     let confirmed = match flags {
         [] => None,
         [flag] if matches!(flag.as_str(), "-n" | "--dry-run") => None,
         [flag, hash] if flag == "--confirm" => Some(hash),
         _ => return Err(Error::Refused("expected -n or --confirm PLAN".into())),
     };
-    if action == "purge" && !archived(root, &key)? && !exists(&active)? && purged(root, &key)? {
+    let reply = transact(root, &registry, action, &key, confirmed)?;
+    drop(registry);
+    actions::output(&reply).map_err(|err| {
+        if confirmed.is_none() {
+            return err;
+        }
+        let inspect = match action.as_str() {
+            "restore" | "recover" => "bay list --json",
+            _ => "bay trash list",
+        };
+        Error::Refused(format!(
+            "Trash {action} committed for {key} but output failed. Do not repeat. Inspect {inspect}."
+        ))
+    })
+}
+
+fn transact(
+    root: &Path,
+    registry: &File,
+    action: &str,
+    key: &str,
+    confirmed: Option<&String>,
+) -> Result<Value> {
+    let active = root.join("workspaces").join(key);
+    let cold = root.join("trash").join(key);
+    store::private(&root.join("registrations"))?;
+    store::private(&root.join("registrations").join(key))?;
+    if action == "purge" && !archived(root, key)? && !exists(&active)? && purged(root, key)? {
         return finish(
             root,
-            &key,
+            key,
             confirmed.ok_or_else(|| {
                 Error::Refused("purge committed; see bay trash list for cleanup".into())
             })?,
@@ -476,14 +505,14 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
         });
         let plan = config::digest(&(&review, orphan.revision()))?;
         let Some(approval) = confirmed else {
-            return actions::output(&json!({"plan_id":plan,"review":review}));
+            return Ok(json!({"plan_id":plan,"review":review}));
         };
         require!(
             *approval == plan,
             "stale approval withdrawal; preview again"
         );
         orphan.withdraw()?;
-        return actions::output(&review);
+        return Ok(review);
     }
     if action == "unschedule" {
         return crate::wip::cancel_quarantined(root, &cfg, confirmed);
@@ -522,7 +551,7 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
         cfg.peers.disabled(),
         "remove peer channels before quarantine"
     );
-    if matches!(action.as_str(), "restore" | "recover") {
+    if matches!(action, "restore" | "recover") {
         workspace::unique(root, &cfg.name, None)?;
         workspace::check_overlap(root, &cfg.workspace, None)?;
         if let Some(path) = cfg.workspace.original() {
@@ -558,12 +587,8 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
             details["profile_recovery_effect"] = "Permanent loss of private profile edits. Workspace exports exclude these plaintext copies. Restore and preserve them separately before purging if needed.".into();
         }
     } else {
-        details["opening"] = match crate::opening::retirement(
-            root,
-            &cfg,
-            &registry,
-            action != "put",
-        ) {
+        details["opening"] = match crate::opening::retirement(root, &cfg, registry, action != "put")
+        {
             Ok(view) => view,
             // Return interrupted work by UUID even when the legacy VM
             // registry or opening preferences cannot be read.
@@ -580,7 +605,7 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
     let groups = crate::group::memberships(root, cfg.id)?;
     if !groups.is_empty() {
         details["groups"] = serde_json::to_value(groups)?;
-        details["group_effect"] = match action.as_str() {
+        details["group_effect"] = match action {
             "put" => "This member becomes unavailable until restored. Group backups will be blocked.",
             "restore" => "This UUID becomes available to these group selections again.",
             "recover" => "Membership returns. Backups remain blocked until recovery is complete.",
@@ -589,19 +614,19 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
     }
     let hash = config::digest(&details)?;
     let Some(review) = confirmed else {
-        return actions::output(&json!({"plan_id":hash,"review":details}));
+        return Ok(json!({"plan_id":hash,"review":details}));
     };
     require!(*review == hash, "stale trash review; preview again");
     let _policy = bay_broker::require_ungranted(ws)?;
     if action == "purge" {
-        record(root, &key, &cfg.owner, &binding(ws, &hash)?)?;
-        relocate(ws, &root.join("purging").join(&key))?;
-        return finish(root, &key, &hash);
+        record(root, key, &cfg.owner, &binding(ws, &hash)?)?;
+        relocate(ws, &root.join("purging").join(key))?;
+        return finish(root, key, &hash);
     }
-    if exists(&receipt(root, &key))? {
-        fs::remove_file(receipt(root, &key))?;
-        File::open(root.join("registrations").join(&key))?.sync_all()?;
+    if exists(&receipt(root, key))? {
+        fs::remove_file(receipt(root, key))?;
+        File::open(root.join("registrations").join(key))?.sync_all()?;
     }
     relocate(ws, if action == "put" { &cold } else { &active })?;
-    actions::output(&details)
+    Ok(details)
 }
