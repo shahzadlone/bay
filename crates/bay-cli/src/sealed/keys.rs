@@ -3,7 +3,7 @@ mod rotate;
 use super::{automatic, exists, export::destination, local_dir, source};
 use crate::{Error, Result, actions, config, fork, runtime, store};
 use clap::Parser;
-use rustix::fs::{RenameFlags, renameat_with};
+use rustix::fs::{AtFlags, CWD, Mode, OFlags, RenameFlags, linkat, openat, renameat_with};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::{
@@ -365,6 +365,35 @@ fn locate(root: &Path, registry: &File, id: Uuid, create: bool) -> Result<(File,
     Ok((parent, 2))
 }
 
+// A crash must never leave a second, randomly named recovery key. Do
+// not use EXCL here: it makes an O_TMPFILE inode permanently unlinkable.
+fn recovery_file(parent: &File) -> Result<File> {
+    openat(parent, ".", OFlags::TMPFILE | OFlags::WRONLY | OFlags::CLOEXEC, Mode::RUSR)
+        .map(File::from)
+        .map_err(|e| Error::Refused(format!(
+            "Cannot stage an anonymous key on this registry filesystem ({e}). Keep the backup and use --key for matching checkpoints."
+        )))
+}
+
+fn check_ancestor(dir: &File, depth: usize, reviewed: &File) -> Result<()> {
+    let mut current = dir.try_clone()?;
+    for _ in depth..2 {
+        current = File::from(openat(
+            &current,
+            "..",
+            OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC,
+            Mode::empty(),
+        )?);
+    }
+    let a = current.metadata()?;
+    let b = reviewed.metadata()?;
+    require!(
+        (a.dev(), a.ino()) == (b.dev(), b.ino()),
+        "key custody ancestor changed"
+    );
+    Ok(())
+}
+
 fn recover(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
     let opts = Recover::try_parse_from(args)?;
     let registry = store::lock(root)?;
@@ -421,18 +450,17 @@ fn recover(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
         level == depth && source::Stamp::from(&current.metadata()?) == destination,
         "key directory changed; review recovery again"
     );
+    let mut temp = recovery_file(&parent)?;
     consume(root, &registry, cfg.id, prior)?;
     identity.bind(sealed.is_some())?;
     let (dir, _) = target(root, &registry, cfg.id, true)?;
-    let parent = PathBuf::from(format!("/proc/self/fd/{}", dir.as_raw_fd()));
-    let mut temp = tempfile::NamedTempFile::new_in(&parent)?;
+    check_ancestor(&dir, depth, &parent)?;
     require!(
-        io::copy(&mut reader, temp.as_file_mut())? == 32,
+        io::copy(&mut reader, &mut temp)? == 32,
         "recovery key changed"
     );
-    temp.as_file()
-        .set_permissions(Permissions::from_mode(0o400))?;
-    temp.as_file().sync_all()?;
+    temp.set_permissions(Permissions::from_mode(0o400))?;
+    temp.sync_all()?;
     input.check_reader(&reader)?;
     input.check(&opts.from)?;
     let now = target(root, &registry, cfg.id, false)?.0.metadata()?;
@@ -441,8 +469,11 @@ fn recover(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
         (pinned.dev(), pinned.ino()) == (now.dev(), now.ino()),
         "key directory changed"
     );
-    temp.persist_noclobber(parent.join("key"))
-        .map_err(|e| e.error)?;
+    check_ancestor(&dir, depth, &parent)?;
+    require!(identity.matches()?, "managed key identity changed");
+    linkat(CWD, format!("/proc/self/fd/{}", temp.as_raw_fd()), &dir, "key", AtFlags::SYMLINK_FOLLOW)
+        .map_err(|e| Error::Refused(format!("Cannot install recovery key without replacement ({e}). Keep the backup and verify custody.")))?;
+    drop(temp);
     dir.sync_all().map_err(|_| Error::Refused("Checkpoint key installed; durability uncertain. Keep the recovery copy. Verify a matching saved conversation or the next managed save.".into()))?;
     actions::committed(
         &review,

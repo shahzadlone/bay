@@ -670,6 +670,103 @@ quit 1
     assert 'killed' in result.stdout if creating else 'bay:' in result.stderr
 
 
+def recovery_cut(bay, base, phase):
+    env, run, wid, _, _ = journal_fixture(bay, base)
+    root = Path(env['BAY_HOME'])
+    directory = root / 'session-keys' / wid
+    key = directory / 'key'
+    backup = base / 'backup'
+    point = run('checkpoint', '--id', wid)
+    export = ['checkpoint', 'key', '--id', wid, '--out', backup]
+    run(*export, '--confirm', json.loads(run(*export, '-n'))['plan_id'])
+    key.unlink()
+    if phase == 'created':
+        directory.rmdir()
+        directory.parent.rmdir()
+    elif phase == 'copied':
+        directory.rmdir()
+    else:
+        (directory / 'unrelated').write_text('preserve')
+    recover = ['checkpoint', 'key', 'recover', '--id', wid, '--from', backup]
+    token = json.loads(run(*recover, '-n'))['plan_id']
+    command = [bay, *recover, '--confirm', token]
+    cursor = root / 'key-reviews' / wid
+    prior = cursor.read_bytes()
+    ancestor = {'created': root, 'copied': directory.parent}.get(phase, directory)
+    initial = set(ancestor.iterdir())
+    # On x86-64, distinguish the anonymous open by O_TMPFILE and publication
+    # by its destination. Observe only descriptor metadata, never key data.
+    script = base / 'recover.gdb'
+    script.write_text(f'''set confirm off
+set disable-randomization off
+catch syscall openat linkat fsync
+commands
+silent
+  python
+import os
+phase = {phase!r}
+pid = gdb.selected_inferior().pid
+def reg(name):
+    return int(gdb.parse_and_eval('$' + name))
+def path(fd):
+    return os.readlink('/proc/%s/fd/%s' % (pid, fd))
+call = reg('orig_rax')
+result = reg('rax')
+matched = False
+if call == 257 and reg('rdx') & {os.O_TMPFILE} == {os.O_TMPFILE}:
+    matched = (phase == 'unsupported' and result == -38) or (phase == 'created' and result >= 0)
+elif call == 265 and result == -38 and path(reg('rdx')) == {str(directory)!r}:
+    matched = phase in ('copied', 'collision')
+    if phase == 'collision':
+        with open({str(key)!r}, 'xb') as f:
+            f.write(b'keep')
+elif call == 74 and result == -38 and path(reg('rdi')) == {str(directory)!r}:
+    matched = phase == 'sync' and os.path.exists({str(key)!r})
+gdb.set_convenience_variable('matched', int(matched))
+  end
+  if $matched
+    echo recovery boundary\\n
+    {"set $rdi=-1" if phase in ('unsupported', 'sync') else "kill" if phase in ('created', 'copied') else ""}
+    {"quit 0" if phase in ('created', 'copied') else ""}
+  end
+continue
+end
+run
+if $_exitcode == 1
+  quit 0
+end
+quit 1
+''')
+    result = subprocess.run(['gdb', '-nx', '-batch', '-iex', 'set auto-load off', '-x', script,
+                             '--args', *command], cwd=base, env=env, text=True,
+                            capture_output=True, timeout=20)
+    assert not result.returncode and 'recovery boundary' in result.stdout, result
+    if phase in ('created', 'copied'):
+        assert 'killed' in result.stdout and not key.exists()
+    elif phase == 'collision':
+        assert key.read_bytes() == b'keep'
+        key.unlink()
+    elif phase == 'sync':
+        assert 'durability uncertain' in result.stderr
+    else:
+        assert 'anonymous key' in result.stderr
+    assert (cursor.read_bytes() == prior) == (phase in ('unsupported', 'created'))
+    if phase != 'sync':
+        assert set(ancestor.iterdir()) == (initial | {directory} if phase == 'copied' else initial)
+        assert not directory.exists() or not list(directory.glob('.tmp*'))
+        fresh = json.loads(run(*recover, '-n'))['plan_id']
+        assert (fresh == token) == (phase in ('unsupported', 'created'))
+        run(*recover, '--confirm', fresh)
+    expected = {'key'}
+    if phase not in ('created', 'copied'):
+        assert (directory / 'unrelated').read_text() == 'preserve'
+        expected.add('unrelated')
+    assert {p.name for p in directory.iterdir()} == expected
+    assert key.read_bytes() == backup.read_bytes() and key.stat().st_mode & 0o777 == 0o400
+    verified = json.loads(run('checkpoint', 'verify', point, '--include-session', '--id', wid))
+    assert verified['verified_sessions'] == 1
+
+
 def rotation_cut(bay, base, phase):
     import shutil
     env, run, wid, ws, _ = journal_fixture(bay, base)
@@ -802,6 +899,7 @@ def main():
     parser.add_argument('--sha256', required=True)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--rotation', action='store_true', help='only interrupt managed key rotation')
+    mode.add_argument('--recovery', action='store_true', help='only interrupt managed key recovery')
     mode.add_argument('--broker', action='store_true', help='only interrupt broker journal sync')
     mode.add_argument('--transfer', action='store_true', help='only interrupt transfer acknowledgments')
     args = parser.parse_args()
@@ -825,6 +923,15 @@ def main():
             with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
                 transfer_cut(bay, Path(tmp), change)
             print('transfer', change, 'refused stale progress and recovered', flush=True)
+        return
+    if args.recovery:
+        for phase in ('unsupported', 'created', 'copied', 'collision', 'sync'):
+            with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
+                recovery_cut(bay, Path(tmp), phase)
+            print('recovery', phase, 'retained only the expected key', flush=True)
+        with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
+            rotation_cut(bay, Path(tmp), 'custody-sync')
+        print('custody ancestor durability checks passed')
         return
     if args.rotation:
         for phase in ('cursor', 'pending', 'resume-sync', 'stage-created', 'stage-sync',

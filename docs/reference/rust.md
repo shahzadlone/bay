@@ -1380,6 +1380,13 @@ Bay records a private key identity outside the workspace. A different key of the
 
 **Upgrading an older registry?** Pin the last managed checkpoint first. Save a conversation with its adapter and working directory or export the key to authenticate it. Even on a shell-only branch you can add `--adapter pi --cwd project:/` (substitute the original tool and directory) to both export commands. The preview names the authenticated session context. Only confirmation records the key identity. Without a local identity or retained conversation, Bay cannot authenticate an old key and will not silently adopt it.
 
+Recovery installs the backup from an anonymous file. The Linux registry
+filesystem must support `O_TMPFILE` and linking that file into place.
+If unsupported, keep the backup and use `--key` for matching saved
+conversations. Bay won't fall back to a named temporary key. If installation
+is interrupted, check the saved point before trying another recovery.
+Keep your backup even after successful verification.
+
 **If the local key is missing**, stop the Bay and pin a surviving managed checkpoint before more saves can expire it. Restore local custody from the separately exported key:
 
 ```sh
