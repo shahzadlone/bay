@@ -1446,6 +1446,15 @@ Repeat flags to include more files. Only named files are reviewed. `--use-source
 
 Review every path, especially automation and deletions. Stop external writers first. A change to even a skipped input before confirmation invalidates the review. One successful transfer gives one receipt; Undo reverses only its writes. Files can become visible individually. After interruption check `bay exchange receipts` rather than repeating the transfer.
 
+**Possible renames.** Review the old and new paths together. Bay links
+an addition and a deletion with identical contents and permissions when
+there is one match in your selection. The hints do not establish intent.
+Duplicate matches show as ambiguous. An edited or unselected counterpart
+may have no hint. The CLI includes `rename_hints` in JSON when applicable.
+In the console mark both paths; review the addition and explicitly choose
+**D** for the deletion. Cancelling either cancels the batch. The two writes
+share a receipt but are not an atomic filesystem rename.
+
 **Portable transfer names.** For additions, replacements and merges,
 Bay compares the selected names and parent components with directory
 entries on both sides. An existing file must have the exact spelling

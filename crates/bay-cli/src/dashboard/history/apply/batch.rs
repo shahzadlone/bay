@@ -24,7 +24,8 @@ pub(super) fn review(
     guard: &LockReview<'_>,
 ) -> Result<Option<String>> {
     let absorb = matches!(source, Source::Host);
-    let count = batch.files().len();
+    let files = batch.files();
+    let count = files.len();
     if preview_only {
         require!(
             batch.files().all(|file| file.conflict),
@@ -58,7 +59,7 @@ pub(super) fn review(
     }
     summary.extend(actions::shared_source_warning(root, policy.cfg));
     let mut decisions = Vec::with_capacity(count);
-    for (i, file) in batch.files().enumerate() {
+    for (i, mut file) in files.enumerate() {
         let path = file.path.escape_default();
         let mut lines = vec![
             format!("BAY / {title} / File {} of {count}", i + 1),
@@ -69,6 +70,10 @@ pub(super) fn review(
         ];
         if file.sensitive {
             lines.push("WARNING: automation or executable path.".into());
+        }
+        let detail_end = lines.len();
+        if let Some(hint) = file.rename_hint.take() {
+            lines.push(hint);
         }
         lines.push("No writes until final review. Esc cancels the batch.".into());
         let diff = || {
@@ -92,7 +97,9 @@ pub(super) fn review(
             BatchChoice::Copy => file.action,
         };
         summary.push(format!("{action}: {path}"));
-        lines.pop();
+        // Decisions can add a second matching deletion. Use only
+        // resolved-plan hints on the final confirmation screen.
+        lines.truncate(detail_end);
         summary.extend(lines.into_iter().skip(2));
         decisions.push(decision);
     }
@@ -103,6 +110,7 @@ pub(super) fn review(
     let Some(approval) = approval else {
         return Ok(None);
     };
+    summary.extend(approval.rename_hints);
     if let Some(impact) = approval.checkpoints {
         summary.extend(impact.notices());
     }

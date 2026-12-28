@@ -49,6 +49,7 @@ pub fn review_undo(
     if !plan.executable() {
         return Err(Error::Unsafe("no writes to undo"));
     }
+    let hints = plan.rename_hints();
     let changes = plan
         .entries
         .iter()
@@ -58,13 +59,18 @@ pub fn review_undo(
             } else {
                 ""
             };
-            format!(
+            let mut text = format!(
                 "{:?} {}{warning}\nCurrent: {}\nAfter: {}",
                 entry.action,
                 entry.path.escape_default(),
                 cli::describe(entry.before.as_ref()),
                 cli::describe(entry.source.as_ref())
-            )
+            );
+            if let Some(hint) = hints.get(entry.path.as_str()) {
+                text.push('\n');
+                text.push_str(&hint.to_string());
+            }
+            text
         })
         .collect();
     Ok(UndoReview {

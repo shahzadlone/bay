@@ -8,6 +8,7 @@ pub struct BatchReview(Plan);
 
 pub struct BatchFile<'a> {
     pub path: &'a str,
+    pub rename_hint: Option<String>,
     pub action: &'static str,
     pub conflict: bool,
     pub deletion: bool,
@@ -26,6 +27,7 @@ pub enum BatchChoice {
 }
 
 pub struct BatchApproval {
+    pub rename_hints: Vec<String>,
     pub cost: crate::TransferCost,
     pub id: String,
     pub checkpoints: Option<CheckpointImpact>,
@@ -69,7 +71,9 @@ impl BatchReview {
     }
 
     pub fn files(&self) -> impl ExactSizeIterator<Item = BatchFile<'_>> {
-        self.0.entries.iter().map(|entry| BatchFile {
+        let hints = self.0.rename_hints();
+        self.0.entries.iter().map(move |entry| BatchFile {
+            rename_hint: hints.get(entry.path.as_str()).map(ToString::to_string),
             path: &entry.path,
             action: match entry.action {
                 Action::Add => "Add",
@@ -151,6 +155,11 @@ impl BatchReview {
             policy.checkpoints(expected.request.direction.command(), false)?;
         expected.issued = cli::now()?;
         Ok(Some(BatchApproval {
+            rename_hints: expected
+                .rename_hints()
+                .into_iter()
+                .map(|(path, hint)| format!("{}: {hint}", path.escape_default()))
+                .collect(),
             cost: expected.cost(),
             id: store.remember(&expected)?,
             checkpoints: expected.request.checkpoints,

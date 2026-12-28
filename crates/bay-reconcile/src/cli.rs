@@ -140,6 +140,8 @@ struct Preview<'a> {
     confirm_with: &'a str,
     #[serde(flatten)]
     cost: crate::TransferCost,
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    rename_hints: std::collections::BTreeMap<&'a str, crate::review::RenameHint<'a>>,
     warning: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     diff: Option<Diffs<'a>>,
@@ -264,6 +266,9 @@ impl Preview<'_> {
                 ""
             };
             writeln!(out, "  {:?} {:?}{warning}", row.action, row.path)?;
+            if let Some(hint) = self.rename_hints.get(row.path.as_str()) {
+                writeln!(out, "    {hint}")?;
+            }
             if let Some(incoming) = &plan.incoming {
                 writeln!(
                     out,
@@ -563,6 +568,7 @@ pub(crate) fn run<G>(
             plan_id: id.as_deref(),
             confirm_with: confirmation(&plan),
             cost: plan.cost(),
+            rename_hints: plan.rename_hints(),
             warning: CONSENT,
             diff: show_diff
                 .then(|| Diffs::new(&pair, &store, &plan))

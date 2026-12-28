@@ -6,6 +6,16 @@
 
 ## Development checks outside the frozen kit
 
+**D5 · Possible renames (Partial).** Linux debug `87a5871a7012`.
+`rust-palette.py` verified selected matching bytes and modes in both
+directions, an omitted path, changed permissions, repeated content,
+cancellation before deletion and reversed links in Undo. Choosing to
+delete another identical file changed the final review from a possible
+pair to three ambiguous paths. An unscoped dry run still required exact
+selection. `rust-workspaces.py --exchange-only`, 27 reconciliation and
+eight Draft cases, Clippy and Dylint passed. This is not detection of
+renames with edits, an atomic rename or permission to infer a deletion.
+
 **D5 · Conflict continuation (Partial).** Linux debug `f727af402f87`.
 `rust-merge.py` followed printed Resolve commands for Apply, Absorb
 and saved Apply after the current Draft changed. Each preview retained

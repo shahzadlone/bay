@@ -750,6 +750,60 @@ def marked_exchange(bay, base, env, run):
             assert snapshot() == before and len(receipts()) == 2
         finally:
             ui.abort()
+    for key, operation in ((b'a', 'apply'), (b'b', 'absorb')):
+        host = base / ('rename-' + operation)
+        host.mkdir()
+        (host / 'old').write_bytes(b'text')
+        ident = run('enroll', host.name, '--from', host, '--allow-exchange', '--quiesced', '--yes')
+        draft = base / 'state/workspaces' / ident.decode() / 'project'
+        src, dst = (draft, host) if operation == 'apply' else (host, draft)
+        (src / 'old').rename(src / 'new')
+        def plan(*paths):
+            args = [arg for path in paths for arg in ('--path', path)]
+            return json.loads(run(operation, '--id', ident, *args, '-n', '--json'))
+        assert 'rename_hints' not in plan('old')
+        hints = {'new': {'possible_from': 'old'}, 'old': {'possible_to': 'new'}}
+        assert plan('old', 'new')['rename_hints'] == hints
+        wide = plan()
+        assert wide['rename_hints'] == hints and wide['plan_id'] is None
+        (src / 'new').chmod(0o755)
+        assert 'rename_hints' not in plan('old', 'new')
+        (src / 'new').chmod((dst / 'old').stat().st_mode & 0o777)
+        (src / 'other').write_bytes(b'text')
+        assert plan('old', 'new', 'other')['rename_hints'] == dict.fromkeys(('old', 'new', 'other'), 'ambiguous')
+        (src / 'other').unlink()
+        ui = Console(bay, base, env, '--id', ident, size=(140, 40))
+        try:
+            ui.step(None, QUIT)
+            def select_pair():
+                ui.step(key, b'Changed paths (2)')
+                ui.step(b'\x14\x1b[B\x14', b'2 marked')
+                ui.step(ENTER, b'Possible rename from: old', b'Enter include change')
+                ui.step(ENTER, b'Possible rename to: new', b'D Accept deletion')
+            select_pair()
+            ui.step(ESC, b'Cancelled')
+            assert (dst / 'old').read_bytes() == b'text' and not (dst / 'new').exists()
+            (dst / 'third').write_bytes(b'text')
+            ui.step(key, b'Changed paths (3)')
+            ui.step(b'\x14\x1b[B\x14\x1b[B\x14', b'3 marked')
+            ui.step(ENTER, b'Possible rename from: old', b'Enter include change')
+            ui.step(ENTER, b'Possible rename to: new', b'D Accept deletion')
+            ui.step(b'D', b'File 3 of 3', b'D Delete')
+            summary = ui.step(b'D', b'Multiple matching paths', b'3 writes', key.upper() + b' confirm')
+            assert b'Possible rename' not in summary and summary.count(b'Multiple matching paths') == 3
+            ui.step(ESC, b'Cancelled')
+            assert (dst / 'third').read_bytes() == b'text'
+            (dst / 'third').unlink()
+            select_pair()
+            ui.step(b'D', b'Possible rename from: old', b'Possible rename to: new', key.upper() + b' confirm')
+            ui.step(key.upper(), b'Receipt:')
+            assert (dst / 'new').read_bytes() == b'text' and not (dst / 'old').exists()
+            ui.step(b'e', b'Exchange receipts', b'2 planned writes')
+            ui.step(b'u', b'Possible rename from: new', b'Possible rename to: old', b'U confirm')
+            ui.step(b'U', b'Undo committed')
+            assert (dst / 'old').read_bytes() == b'text' and not (dst / 'new').exists()
+        finally:
+            ui.abort()
     host = base / 'marked-saved'
     host.mkdir()
     ident = run('enroll', host.name, '--from', host, '--allow-exchange', '--quiesced', '--yes')

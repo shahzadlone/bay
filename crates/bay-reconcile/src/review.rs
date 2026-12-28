@@ -154,7 +154,67 @@ pub(crate) fn operation(source: &Option<Image>, before: &Option<Image>) -> Actio
     }
 }
 
+/// Advisory relationships within the selected paths, never an instruction
+/// to move a file or to include another path in an approval.
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum RenameHint<'a> {
+    PossibleFrom(&'a str),
+    PossibleTo(&'a str),
+    Ambiguous,
+}
+
+impl std::fmt::Display for RenameHint<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::PossibleFrom(path) => {
+                write!(f, "Possible rename from: {}", path.escape_default())
+            }
+            Self::PossibleTo(path) => write!(f, "Possible rename to: {}", path.escape_default()),
+            Self::Ambiguous => f.write_str("Multiple matching paths; cannot pair a rename."),
+        }
+    }
+}
+
 impl Plan {
+    pub(crate) fn rename_hints(&self) -> BTreeMap<&str, RenameHint<'_>> {
+        let mut hints = BTreeMap::new();
+        if self.entries.len() < 2
+            || !self.entries.iter().any(|entry| entry.source.is_none())
+            || !self.entries.iter().any(|entry| entry.before.is_none())
+        {
+            return hints;
+        }
+        let mut groups = BTreeMap::new();
+        for entry in &self.entries {
+            let (image, side) = match (entry.action, &entry.before, &entry.source) {
+                (Action::Add | Action::RequiresExactPath, None, Some(image)) => (image, 0),
+                (Action::Delete | Action::RequiresExactPath, Some(image), None) => (image, 1),
+                _ => continue,
+            };
+            let key = (image.sha256.as_str(), image.mode, image.bytes);
+            let paths = groups
+                .entry(key)
+                .or_insert_with(|| [Vec::new(), Vec::new()]);
+            paths[side].push(entry.path.as_str());
+        }
+        for [added, deleted] in groups.into_values() {
+            match (added.as_slice(), deleted.as_slice()) {
+                ([], _) | (_, []) => {}
+                ([new], [old]) => {
+                    hints.insert(*new, RenameHint::PossibleFrom(old));
+                    hints.insert(*old, RenameHint::PossibleTo(new));
+                }
+                _ => {
+                    for path in added.into_iter().chain(deleted) {
+                        hints.insert(path, RenameHint::Ambiguous);
+                    }
+                }
+            }
+        }
+        hints
+    }
+
     pub(crate) fn cost(&self) -> crate::TransferCost {
         let mut cost = crate::TransferCost::default();
         for row in self.entries.iter().filter(|entry| entry.writes()) {
