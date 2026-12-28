@@ -1,9 +1,9 @@
 //! Snapshot the supervisor's own leases. This is not a grant, a provider
 //! probe, a credential-content check or evidence that a request succeeded.
-use super::{Config, Error, Path, Result, Scope, Uuid, config, connect, request};
+use super::{Config, Error, Path, Result, Scope, Uuid, config, observe, request};
 use bay_execution::resources::now_ms;
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, fmt::Write, time::Duration};
+use std::{collections::BTreeMap, fmt::Write};
 
 const OPERATIONS: [&str; 4] = ["model.chat", "git.fetch", "git.push", "package.download"];
 
@@ -235,6 +235,52 @@ pub(crate) struct Reading {
     missing_required: Vec<usize>,
 }
 
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case", tag = "state")]
+pub(crate) enum RunModel {
+    Unknown,
+    Offline {
+        run_epoch: Uuid,
+    },
+    Observed {
+        run_epoch: Uuid,
+        eligible: usize,
+        missing_required: usize,
+    },
+}
+
+impl std::fmt::Display for RunModel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Current run: ")?;
+        match self {
+            Self::Unknown => {
+                f.write_str("model routes unknown. Check bay policy runtime on the host.")
+            }
+            Self::Offline { .. } => f.write_str("network off. No brokered model access."),
+            Self::Observed {
+                eligible,
+                missing_required,
+                ..
+            } => {
+                if *eligible == 0 {
+                    f.write_str("no eligible model lease. Check Service routes on the host.")?;
+                } else {
+                    write!(
+                        f,
+                        "eligible model leases: {eligible}. Provider not verified."
+                    )?;
+                }
+                if *missing_required > 0 {
+                    f.write_str(
+                        " Required access missing. Review before starting another terminal.",
+                    )?;
+                }
+                Ok(())
+            }
+        }
+    }
+}
+
 impl Reading {
     pub(super) fn sample(
         cfg: &Config,
@@ -328,8 +374,7 @@ impl Reading {
         };
         let pin = config::digest(cfg)?;
         let epoch = Scope::recorded_epoch(ws).map_err(|_| unavailable())?;
-        let mut socket = connect(ws).map_err(|_| unavailable())?;
-        socket.set_read_timeout(Some(Duration::from_millis(500)))?;
+        let mut socket = observe(ws).map_err(|_| unavailable())?;
         let reply =
             request(&mut socket, &format!("runtime-routes {pin}")).map_err(|_| unavailable())?;
         let reading: Self = serde_json::from_str(&reply).map_err(|_| unavailable())?;
@@ -352,6 +397,19 @@ impl Reading {
             return Err(unavailable());
         }
         Ok(reading)
+    }
+
+    pub(crate) fn model(&self) -> RunModel {
+        let run_epoch = self.run_epoch;
+        if self.enabled {
+            RunModel::Observed {
+                run_epoch,
+                eligible: self.eligible.get("model.chat").copied().unwrap_or_default(),
+                missing_required: self.missing_required.len(),
+            }
+        } else {
+            RunModel::Offline { run_epoch }
+        }
     }
 
     pub(crate) fn counts(&self, cfg: &Config) -> bay_execution::requirements::Runtime {

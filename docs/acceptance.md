@@ -6,6 +6,19 @@
 
 ## Development checks outside the frozen kit
 
+**D3 · BAY-13 · Run-local access (Partial).** Linux debug
+`14b0c7662a80…`. In a delegated scope run `scripts/rust-routes.py
+--runtime --bay target/debug/bay`. With a staged Pi slot but no harness
+launch, Plan, Status and Next open distinguished loaded leases from
+saved replacements. Losing a required Git reference left one eligible
+model lease and one missing requirement. Withdrawing Git invalidated
+both live leases. A malformed scope yielded unknown. The observer
+didn't read the synthetic header (inotify positive control) or change
+the audit. Restart loaded the replacement. The offline OMP drill below
+checked the run epoch before and after writer loss with 43,646 redraw
+bytes. No provider call or inference. Focused CLI and adapter tests,
+Clippy and Dylint passed.
+
 **D3/D4 · BAY-17 · Warm selection (Partial).** Linux debug
 `11d04e4772a0…`. Delegated `scripts/rust-console.py --stop-review`
 used a Process shell, synthetic Pi selection and missing journal. Plan,

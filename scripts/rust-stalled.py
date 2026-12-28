@@ -155,6 +155,8 @@ def exercise(bay, base, omp=None):
                 def selection(phase):
                     preview = json.loads(run('status', ident, '--json', '--conversation'))
                     assert preview['phase'] == phase
+                    assert preview['run_model'] == dict(state='offline', run_epoch=census()['shutdown']['epoch'])
+                    assert 'agent_readiness' not in preview
                     record = preview['conversation']
                     assert record['state'] == 'warm' and record['will_resume'] is None
                     assert 'unsent' not in json.dumps(record)

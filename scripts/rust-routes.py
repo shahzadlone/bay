@@ -457,14 +457,36 @@ def runtime(bay, base, private):
         assert not run('policy','runtime','--check',epoch,'--id',ident,refused=refused)
 
     run('init')
+    # Only stage an executable to select the Pi policy. Start never
+    # enters it, contacts a provider or opens a real login.
+    import shutil
+    staged = base / 'inactive-pi'
+    shutil.copy('/usr/bin/true', staged)
+    entry = ['--entry', 'pi', '--pi-binary', staged]
+
+    def model(ident, epoch, expected, count=0, missing=0):
+        for verb in ('plan', 'status'):
+            data = json.loads(run(verb, ident, '--json'))
+            assert 'agent_readiness' not in data
+            want = dict(state=expected)
+            if expected != 'unknown':
+                want['run_epoch'] = epoch
+            if expected == 'observed':
+                want.update(eligible=count, missing_required=missing)
+            assert data['run_model'] == want, (data['run_model'], want)
+            assert data['decision'] == 'attach_or_start_entry'
+            assert not any(s in str(data) for s in ('hidden-', 'private-route', 'synthetic'))
+        assert 'run_model' not in json.loads(run('status', ident, '--compact', '--json'))
+
     for network in ('off','balanced'):
-        ident = run('enroll','empty-'+network,'--empty','--network',network,'--yes').strip()
+        ident = run('enroll','empty-'+network,'--empty','--network',network,'--yes',*entry).strip()
         run('policy','runtime','--id',ident,refused=True)
         try:
             run('start',ident)
             reading = check(ident)
             assert reading['enabled'] == (network != 'off') and reading['loaded'] == 0
             assert not reading['eligible'] and not reading['missing_required']
+            model(ident, reading['run_epoch'], 'offline' if network == 'off' else 'observed')
             require_run(ident, reading['run_epoch'])
             with observe(ident, reading) as client:
                 counts(client, reading, 0, 0)
@@ -475,8 +497,32 @@ def runtime(bay, base, private):
         run('policy','runtime','--id',ident,refused=True)
         require_run(ident, reading['run_epoch'], refused=True)
 
+    (state/'defaults.toml').write_text('[network]\nrequired=["repo:git.fetch"]\n')
+    mixed = run('enroll', 'mixed', '--empty', '--network', 'balanced', '--yes', *entry).strip()
+    git_header = private / 'hidden-git'
+    git_header.write_text('Bearer synthetic-git\n')
+    run('policy', 'grant-git', 'repo', '--operation', 'fetch', '--ttl', '1h',
+        '--url', 'https://private-route.example/hidden-project.git', '--id', mixed,
+        '--header', 'Authorization', '--credential-ref', git_header)
+    run('policy', 'grant-model', 'assistant', '--model', 'hidden-model', '--ttl', '1h',
+        '--url', 'https://private-route.example/v1/chat/completions', '--id', mixed)
+    try:
+        run('start', mixed)
+        both = check(mixed)
+        assert both['eligible'] == {'model.chat': 1, 'git.fetch': 1}
+        model(mixed, both['run_epoch'], 'observed', 1)
+        git_header.unlink()
+        model(mixed, both['run_epoch'], 'observed', 1, 1)
+        assert 'Required access missing' in run('status', mixed)
+        # Withdrawing one route invalidates the entire run's policy.
+        run('policy', 'revoke', 'repo', '--id', mixed)
+        model(mixed, both['run_epoch'], 'observed', 0, 1)
+    finally:
+        if (state / 'workspaces' / mixed / 'control.sock').exists():
+            run('stop', mixed)
+
     (state/'defaults.toml').write_text('[network]\nrequired=["local:model.chat"]\n')
-    ident = run('enroll','listener','--empty','--network','balanced','--yes').strip()
+    ident = run('enroll','listener','--empty','--network','balanced','--yes',*entry).strip()
     ws = state/'workspaces'/ident
     header = private/'hidden-reference'
     header.write_text('Bearer synthetic-only\n')
@@ -510,6 +556,8 @@ def runtime(bay, base, private):
             with observe(ident, first) as client:
                 counts(client, first, 1, 0)
             show(b'1 of 1 leases eligible',b'model.chat: 1')
+            model(ident, first['run_epoch'], 'observed', 1)
+            assert 'eligible model leases: 1. Provider not verified.' in run('status', ident)
             assert not select.select([watch],[],[],0)[0], 'header read during observation'
             header.read_bytes()
             assert select.select([watch],[],[],0)[0], 'missing positive access control'
@@ -521,12 +569,28 @@ def runtime(bay, base, private):
         assert check(ident)['missing_required'] == [0]
         require_run(ident, first['run_epoch'], refused=True)
         run('policy','revoke','local','--id',ident)
+        model(ident, first['run_epoch'], 'observed', 0, 1)
         require_run(ident, first['run_epoch'], refused=True)
         run(*grant)
         require_run(ident, first['run_epoch'], refused=True)
         reading = check(ident)
         assert not reading['eligible'] and reading['run_epoch'] == first['run_epoch']
         show(b'0 of 1 leases eligible',b'Missing now: local:model.chat',b'eligible for launch check')
+        model(ident, first['run_epoch'], 'observed', 0, 1)
+        ui = console(bay, base, env, '--id',ident,size=(110,40))
+        try:
+            ui.step(None,b'Workspaces')
+            frame = ui.step(b'p', b'Current run: no eligible model lease', b'Required access missing')
+            assert b'hidden-' not in frame and b'eligible on next run' not in frame
+        finally:
+            ui.abort()
+        scope = ws / 'scope'
+        original = scope.read_bytes()
+        try:
+            scope.write_bytes(b'not-a-scope')
+            model(ident, None, 'unknown')
+        finally:
+            scope.write_bytes(original)
         with observe(ident, first) as client:
             counts(client, first, 1, 1)
             run('stop',ident)
@@ -544,6 +608,7 @@ def runtime(bay, base, private):
         with observe(ident, current) as client:
             counts(client, current, 1, 0)
         assert current['eligible'] == first['eligible'] and current['run_epoch'] != first['run_epoch']
+        model(ident, current['run_epoch'], 'observed', 1)
         require_run(ident, first['run_epoch'], refused=True)
         require_run(ident, current['run_epoch'])
         policy = ws/'broker.json'

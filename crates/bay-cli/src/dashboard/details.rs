@@ -364,6 +364,9 @@ fn plan(root: &Path, row: &Value, plain: bool) -> Result<(String, Option<String>
     if let Some((name, readiness)) = agent {
         write!(next, "\n{name} {readiness}").unwrap();
     }
+    if let Some(model) = super::access::run_model(&ws, &cfg, &phase) {
+        write!(next, "\n{model}").unwrap();
+    }
     if let Some(message) = super::directory_guidance(entry.directory) {
         write!(next, "\n{message}").unwrap();
     }

@@ -82,6 +82,19 @@ pub(crate) fn preview(
     )
 }
 
+// No probing the provider, consulting saved replacements, or changing
+// the decision to rejoin an existing terminal.
+pub(super) fn run_model(
+    ws: &Path,
+    cfg: &crate::config::Config,
+    phase: &str,
+) -> Option<crate::runtime::routes::RunModel> {
+    use crate::runtime::routes::{Reading, RunModel};
+    process_agent(cfg)?;
+    matches!(phase, "running" | "detached")
+        .then(|| Reading::read(ws, cfg).map_or(RunModel::Unknown, |reading| reading.model()))
+}
+
 pub(super) fn sealed(root: &Path, row: &Value) -> Result<String> {
     let _registry = crate::store::DirectoryLock::Shared
         .acquire(root)

@@ -239,6 +239,7 @@ pub(crate) fn describe(
     let block = exchange_block(ws, cfg, phase);
     let managed = Managed::inspect(root, ws, cfg, phase);
     let (routes, agent) = access::preview(ws, cfg, phase);
+    let run_model = access::run_model(ws, cfg, phase);
     let operator = crate::operator::Readiness::inspect(root, cfg);
     let recovery = guest_recovery(ws, cfg, phase);
     let entry = cold_entry(root, ws, cfg, phase, conversation)?;
@@ -277,6 +278,9 @@ pub(crate) fn describe(
     value["required_routes"] = json!(routes);
     if let Some((_, readiness)) = agent {
         value["agent_readiness"] = json!(readiness);
+    }
+    if let Some(model) = run_model {
+        value["run_model"] = json!(model);
     }
     value["managed_files"] = managed.label().into();
     if let Managed::Conflict(path) = &managed {
@@ -336,6 +340,9 @@ pub(crate) fn describe(
     println!("{}", cfg.checkpoint_summary());
     if let Some((name, readiness)) = agent {
         println!("{name} {readiness}");
+    }
+    if let Some(model) = run_model {
+        println!("{model}");
     }
     if let Some(message) = routes.message() {
         println!("{message}");

@@ -3948,7 +3948,19 @@ expiry and withholding in Service routes (**r**). `unverified` means Bay
 couldn't check the policy. `tool_unavailable` means check staging first.
 `eligible` means at least one model route passed saved metadata checks,
 not that your chosen model or provider works. Optional access does not
-block launch. For a running Bay inspect `bay policy runtime` instead.
+block launch.
+
+**Did replacing the grant fix the running agent?** Check **Current run**
+in `bay status` or Next open (**p**). For a running or detached Process
+Bay configured for OMP or Pi, `bay plan` reports `run_model` instead of
+cold `agent_readiness`. `observed` counts eligible model leases and
+missing requirements across all operations for that run. A replacement
+can be saved for next start while the current count remains zero.
+`offline` means networking is off; `unknown` means no reliable reading.
+Neither a lease nor a visible reply proves provider success. Inspect
+`bay policy runtime --id NAME` and Service routes (**r**) before changing
+access. Don't paste a credential into the agent. Rejoining the existing
+terminal doesn't reload grants or repeat a request.
 
 **Compare access with settings.** In the full-size `bay -i` console, open Service routes (**r**), Broker audit (**A**), Sealed inputs (**K**) or Settings (**i**). Press **:** within any of those reports to search just these four read-only views. Enter reads the chosen report again for the same workspace. Esc closes the picker; Esc on a report returns to the library. This does not adopt preferences, grant access or run a peer queue review.
 
