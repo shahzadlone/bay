@@ -93,8 +93,16 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
     } else if let Some(step) = advance {
         use bay_transfer::TransferAuthority;
         match step.authority() {
-            TransferAuthority::Advance => &[api::TRANSFER_INSPECT, api::TRANSFER_ADVANCE],
-            TransferAuthority::Stage => &[api::TRANSFER_INSPECT, api::TRANSFER_STAGE],
+            TransferAuthority::Advance => &[
+                api::TRANSFER_INSPECT,
+                api::TRANSFER_ADVANCE,
+                api::TRANSFER_LIMITS,
+            ],
+            TransferAuthority::Stage => &[
+                api::TRANSFER_INSPECT,
+                api::TRANSFER_STAGE,
+                api::TRANSFER_LIMITS,
+            ],
             TransferAuthority::Publish => &[api::TRANSFER_INSPECT, api::TRANSFER_PUBLISH],
         }
     } else if observer.is_some() {
@@ -446,6 +454,29 @@ fn transfer_request(
     let (expected, transfer, step) = match (action, advance) {
         (Action::TransferInspect { owner, transfer }, _) => (owner, transfer, None),
         (
+            Action::TransferLimits {
+                owner: expected,
+                transfer,
+            },
+            Some(step),
+        ) if step.authority() != TransferAuthority::Publish => {
+            if owner != expected || !bound.matches(transfer) {
+                return State::Stale;
+            }
+            let limits = api::TransferLimits {
+                transfer_id: transfer,
+                through_chunk: step.through_chunk(),
+                bytes_per_second: step.bytes_per_second(),
+            };
+            return match serde_json::to_vec(&limits) {
+                Ok(bytes) => {
+                    *out = bytes;
+                    State::Ready
+                }
+                Err(_) => State::SetupFailed,
+            };
+        }
+        (
             Action::TransferAdvance {
                 owner,
                 transfer,
@@ -709,6 +740,7 @@ fn dispatch(root: &Path, action: Action, input: &[u8], response: &mut Response) 
         | Action::Deadlines { .. }
         | Action::Status { .. }
         | Action::TransferInspect { .. }
+        | Action::TransferLimits { .. }
         | Action::TransferStage { .. }
         | Action::TransferPublish { .. }
         | Action::TransferAdvance { .. } => {

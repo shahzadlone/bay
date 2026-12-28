@@ -243,6 +243,14 @@ impl TransferStep {
         }
     }
 
+    pub fn through_chunk(&self) -> Option<NonZeroU64> {
+        self.through_chunk
+    }
+
+    pub fn bytes_per_second(&self) -> Option<NonZeroU64> {
+        self.observer.0.bytes_per_second
+    }
+
     pub fn observer(&self) -> &TransferObserver {
         &self.observer
     }

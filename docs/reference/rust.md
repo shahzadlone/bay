@@ -2502,6 +2502,16 @@ bay adapter advance --resume "$transfer_id" --sha256 "$backup_sha256" \
 
 This allows chunks 1–8, not eight more chunks per connection. If six are verified, only two remain authorized. The client can still inspect progress at the ceiling; advancing past it returns `policy_denied`. A ceiling covering the last chunk permits publication, even if the copy was already staged. Choose a lower ceiling to prevent publication through this pipe. The rate paces newly written ciphertext only; a very low rate can hold the journal lock for a long time. Both limits must be positive. They apply only to this launcher, not to other operators. Repeat both flags on reconnect. The observation-only pipe accepts neither flag.
 
+**Check the limits after reconnecting.** Require `transfer_limits_v1`
+alongside `transfer_advance_v1` or `transfer_stage_v1`. Call
+`Client::transfer_limits(owner, transfer)` before sending a write.
+Compare `through_chunk` and `bytes_per_second` with the launch approval.
+An explicit `null` means no ceiling or no pacing respectively; missing
+fields or an unsupported capability are not permission to proceed.
+The reply describes only this pipe. It does not open the journal, inspect
+the source or prove that a write will succeed. Inspect progress separately.
+Read-only and publication-only pipes do not offer this operation.
+
 On a lost reply reconnect with identical arguments and inspect again. Bay compares the expected verified offset under the journal lock. An old offset, cancelled journal or already published copy refuses advancement. A torn chunk resumes only after checking its existing bytes. For large sequential copies prefer `bay transfer --resume`: every independent step rechecks the earlier prefix.
 
 Keep paths and keys stable for the entire copy. Before reporting `paused`, Bay checks the staged prefix again, including previously verified chunks. A conflicting destination, redirected output directory, replaced journal, changed key or damaged prefix can leave bytes on disk **without a progress acknowledgment**. Inspect the original transfer before retrying. Do not discard either source or journal on a failed response.

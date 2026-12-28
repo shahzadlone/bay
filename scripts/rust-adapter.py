@@ -100,6 +100,12 @@ def transfer_drill(bay, base, env, cli, ws):
     inspect = dict(op='transfer_inspect', owner=owner, transfer=uid)
     advance = dict(inspect, op='transfer_advance', verified_bytes=chunk)
     args = launch + pinned
+    for flags, required in [([], features), (['--stage-only'], ['transfer_stage_v1'])]:
+        with connect(bay, env, [*required, 'transfer_limits_v1'],
+                     [*args, *flags, '--through-chunk', '2']) as pipe:
+            reply, data, err = call(pipe, dict(inspect, op='transfer_limits'))
+            assert reply['state'] == 'ready' and not err
+            assert json.loads(data) == dict(transfer_id=uid, through_chunk=2, bytes_per_second=None)
     with connect(bay, env, features, args) as pipe:
         call(pipe, advance, disconnect=True)
     assert pipe.returncode != 0 and not dest.exists()

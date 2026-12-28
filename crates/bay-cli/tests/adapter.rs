@@ -1470,6 +1470,22 @@ fn advance_pinned_copy(mode: &str) {
     ]
     .concat();
     let mut step = h.pipe(&bounded, TRANSFER_ADVANCE);
+    let limits = step.client.transfer_limits(&owner, transfer).unwrap();
+    assert_eq!(limits.through_chunk.unwrap().get(), 2);
+    assert_eq!(limits.bytes_per_second.unwrap().get(), 4194304);
+    let policy = |transfer| Action::TransferLimits {
+        owner: owner.clone(),
+        transfer,
+    };
+    assert_eq!(step.call(policy(Uuid::new_v4()), &[]).0.state, State::Stale);
+    assert_eq!(
+        step.call(policy(transfer), b"extra").0.state,
+        State::PolicyDenied
+    );
+    assert_eq!(
+        watch.call(policy(transfer), &[]).0.state,
+        State::PolicyDenied
+    );
     assert_eq!(step.call(action("foreign"), &[]).0.state, State::Stale);
     assert_eq!(
         step.call(action(&owner), b"extra").0.state,
@@ -1489,6 +1505,10 @@ fn advance_pinned_copy(mode: &str) {
     );
     assert!(start.elapsed() >= Duration::from_millis(249));
     for mut limited in [step, h.pipe(&bounded, TRANSFER_ADVANCE)] {
+        assert_eq!(
+            limited.client.transfer_limits(&owner, transfer).unwrap(),
+            limits
+        );
         let observed = limited.client.inspect_transfer(&owner, transfer).unwrap();
         assert_eq!(observed.verified_bytes, 2 << 20);
         assert!(matches!(
@@ -1537,6 +1557,10 @@ fn advance_pinned_copy(mode: &str) {
         let mut pipe = h.pipe(&publication, bay_execution::TRANSFER_PUBLISH);
         assert!(pipe.client.publish_transfer(&owner, &next).is_err());
         assert_eq!(
+            pipe.call(policy(transfer), &[]).0.state,
+            State::PolicyDenied
+        );
+        assert_eq!(
             pipe.call(finalize(next.verified_bytes), &[]).0.state,
             State::Stale
         );
@@ -1546,6 +1570,11 @@ fn advance_pinned_copy(mode: &str) {
     }
     let private = [&args[..], &["--stage-only"]].concat();
     let mut staging = h.pipe(&private, bay_execution::TRANSFER_STAGE);
+    let limits = staging.client.transfer_limits(&owner, transfer).unwrap();
+    assert_eq!(
+        (limits.through_chunk, limits.bytes_per_second),
+        (None, None)
+    );
     assert!(matches!(
         staging.client.advance_transfer(&owner, &next),
         Err(bay_execution::Error::Unsupported)

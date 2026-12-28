@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**W7 · Transfer launcher limits (Partial).** Linux debug `c48df0f5c962…`.
+`bay-execution` progress, `bay-transfer` resume and transfer cases,
+`bay-cli` adapter transfer tests, `scripts/rust-adapter.py`,
+`scripts/rust-settings-crash.py --transfer`, Clippy and Dylint passed.
+The client recovered the same ceiling and pace on reconnect, distinguished
+explicit null from missing, zero or positional data, and refused unrelated
+pipe types and transfers. This inspects a launcher, not a remote lease.
+
 **R1 · Repair inventory (Partial).** Linux debug `74ad6e93607d…`.
 `cargo test -p bay-transfer --lib -- resume:: workspace::tests::transfer::`,
 `scripts/rust-settings-crash.py --transfer`, Clippy and Dylint passed.
