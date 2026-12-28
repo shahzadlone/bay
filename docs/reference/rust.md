@@ -3877,6 +3877,8 @@ couldn't check the policy. `tool_unavailable` means check staging first.
 not that your chosen model or provider works. Optional access does not
 block launch. For a running Bay inspect `bay policy runtime` instead.
 
+**Compare access with settings.** In the full-size `bay -i` console, open Service routes (**r**), Broker audit (**A**), Sealed inputs (**K**) or Settings (**i**). Press **:** within any of those reports to search just these four read-only views. Enter reads the chosen report again for the same workspace. Esc closes the picker; Esc on a report returns to the library. This does not adopt preferences, grant access or run a peer queue review.
+
 **Which dependency is blocking launch?** On a stopped Process Bay, run
 `bay policy required --id limited` or press **r** in the console.
 The command reports only required names and operations, not URLs, account

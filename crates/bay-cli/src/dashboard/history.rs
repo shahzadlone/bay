@@ -1475,7 +1475,7 @@ pub(super) fn show(root: &Path, row: &Value) -> Result<()> {
             && (key.modifiers - KeyModifiers::SHIFT).is_empty()
         {
             let items = actions(root, row, &ws, &points[at])?;
-            let Some(chosen) = super::palette::history(row, &items)? else {
+            let Some(chosen) = super::palette::panel(row, &items)? else {
                 continue;
             };
             chosen

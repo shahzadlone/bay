@@ -32,6 +32,31 @@ pub(super) const fn action(
     }
 }
 
+const ROUTES: Action = action(
+    "Access",
+    "r",
+    "Routes",
+    "Inspect service grants and expiry. No changes.",
+);
+const AUDIT: Action = action(
+    "Access",
+    "A",
+    "Broker audit",
+    "Check journal space and unknown outcomes. No routes.",
+);
+const SEALED: Action = action(
+    "Access",
+    "K",
+    "Sealed inputs",
+    "Check local ciphertext and capture counts. No secrets.",
+);
+const SETTINGS: Action = action(
+    "Settings",
+    "i",
+    "Settings",
+    "Compare proposed and approved settings. No changes.",
+);
+
 const ACTIONS: &[Action] = &[
     action(
         "Open",
@@ -135,24 +160,9 @@ const ACTIONS: &[Action] = &[
         "Save and stop",
         "Review saving, then stopping. Process memory is lost.",
     ),
-    action(
-        "Access",
-        "r",
-        "Routes",
-        "Inspect service grants and expiry. No changes.",
-    ),
-    action(
-        "Access",
-        "A",
-        "Broker audit",
-        "Check journal space and unknown outcomes. No routes.",
-    ),
-    action(
-        "Access",
-        "K",
-        "Sealed inputs",
-        "Check local ciphertext and capture counts. No secrets.",
-    ),
+    ROUTES,
+    AUDIT,
+    SEALED,
     action(
         "Access",
         "o",
@@ -165,12 +175,7 @@ const ACTIONS: &[Action] = &[
         "Peer queue",
         "Review expiry and revocation. Can retire offers.",
     ),
-    action(
-        "Settings",
-        "i",
-        "Settings",
-        "Compare proposed and approved settings. No changes.",
-    ),
+    SETTINGS,
     action(
         "Settings",
         "M",
@@ -445,28 +450,28 @@ impl Context<'_> {
 
 enum Menu<'a> {
     Library(Context<'a>),
-    History(&'a Value, &'a [Action]),
+    Panel(&'a Value, &'a [Action]),
 }
 
 impl<'a> Menu<'a> {
     fn disabled(&self, key: &str, view: &View) -> Option<&'static str> {
         match self {
             Self::Library(context) => context.disabled(key, view),
-            Self::History(..) => None,
+            Self::Panel(..) => None,
         }
     }
 
     fn selected(&self) -> Option<&Value> {
         match self {
             Self::Library(context) => context.selected,
-            Self::History(row, _) => Some(row),
+            Self::Panel(row, _) => Some(row),
         }
     }
 
     fn actions(&self) -> &'a [Action] {
         match self {
             Self::Library(_) => ACTIONS,
-            Self::History(_, actions) => actions,
+            Self::Panel(_, actions) => actions,
         }
     }
 }
@@ -644,8 +649,19 @@ pub(super) fn show(
     })
 }
 
-pub(super) fn history(row: &Value, actions: &[Action]) -> Result<Option<KeyEvent>> {
-    pick(Menu::History(row, actions), &mut || {
+pub(super) fn policies(row: &Value) -> Result<Option<&'static str>> {
+    let key = panel(row, &[ROUTES, AUDIT, SEALED, SETTINGS])?;
+    Ok(match key.map(|k| k.code) {
+        Some(KeyCode::Char('r')) => Some("routes"),
+        Some(KeyCode::Char('A')) => Some("audit"),
+        Some(KeyCode::Char('K')) => Some("sealed"),
+        Some(KeyCode::Char('i')) => Some("settings"),
+        _ => None,
+    })
+}
+
+pub(super) fn panel(row: &Value, actions: &[Action]) -> Result<Option<KeyEvent>> {
+    pick(Menu::Panel(row, actions), &mut || {
         super::modal_event().map(Some)
     })
 }
@@ -656,7 +672,7 @@ fn pick(context: Menu<'_>, read: &mut ReadEvent<'_>) -> Result<Option<KeyEvent>>
     let mut view = View::new();
     view.size = terminal::size()?;
     let (width, height) = view.size;
-    if width < 34 || height < 7 || (matches!(context, Menu::History(..)) && view.compact()) {
+    if width < 34 || height < 7 || (matches!(context, Menu::Panel(..)) && view.compact()) {
         return Ok(None);
     }
     let page = usize::from(height) - 6;

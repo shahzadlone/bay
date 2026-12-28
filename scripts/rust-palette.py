@@ -346,6 +346,7 @@ def cancellation(ui, ident):
     ui.step(ESC, QUIT, ident)
     ui.palette(b':r', b'Inspect service grants')
     ui.step(ENTER, b'BAY / Service routes', BACK, ident)
+    related_views(ui, ident)
     ui.step(ESC, QUIT, ident)
     ui.palette(b':broker audit', b'Check journal space')
     ui.step(ENTER, b'BAY / Broker audit', b'Journal: absent', b'No local journal', ident, BACK)
@@ -2809,6 +2810,28 @@ def trial_review(bay, base, env, run):
     assert run('trial', 'inspect', child) == before
     for _, attempt in children:
         approve('discard', attempt)
+
+
+def related_views(ui, ident):
+    size = ui.width, ui.height
+    ui.resize(59, 11)
+    compact = ui.step(b':', b'BAY / Service routes', b'j/k scroll', BACK)
+    assert b': views' not in compact
+    ui.resize(*size)
+    ui.step(b'\x1b[H', b'BAY / Service routes', b': views', BACK)
+    ui.palette(b':peer queue', b'No actions match')
+    ui.step(ESC, b'BAY / Service routes', BACK, ident)
+    ui.palette(b':broker audit', b'Check journal space')
+    ui.step(ENTER, b'BAY / Broker audit', b'Journal: absent', ident, BACK)
+    ui.palette(b':sealed', b'Check local ciphertext')
+    ui.step(ENTER, b'BAY / Sealed inputs', b'Local revisions: 0', ident, BACK)
+    ui.palette(b':settings', b'Compare proposed')
+    ui.step(ENTER, b'BAY / Settings', ident, BACK)
+    ui.step(b'/' + ident + ENTER, b'row ', ident, BACK)
+    ui.palette(b':routes', b'Inspect service grants')
+    ui.step(ESC, b'BAY / Settings', b'row ', ident, BACK)
+    ui.palette(b':routes', b'Inspect service grants')
+    ui.step(ENTER, b'BAY / Service routes', ident, BACK)
 
 
 def metadata_search(bay, base, env, run):

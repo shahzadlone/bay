@@ -1065,6 +1065,25 @@ fn channels(root: &Path, row: &Value) -> Result<(String, bool)> {
     }
 }
 
+fn policies(root: &Path, row: &Value, mut action: &str) -> Result<()> {
+    loop {
+        let (title, body) = match action {
+            "settings" => ("Settings", settings(root, row)?),
+            "sealed" => ("Sealed inputs", super::access::sealed(root, row)?),
+            "audit" => ("Broker audit", super::access::audit(root, row)?),
+            "routes" => ("Service routes", super::access::review(root, row, false)?),
+            _ => unreachable!(),
+        };
+        let Some(next) = page_with(title, &body, Some((':', ": views")), (60, 12), &|| {
+            super::palette::policies(row)
+        })?
+        else {
+            return Ok(());
+        };
+        action = next;
+    }
+}
+
 pub(super) fn show(root: &Path, selected: Option<&Value>, action: &str) -> Result<()> {
     let summary;
     let (title, content) = match (action, selected) {
@@ -1095,9 +1114,8 @@ pub(super) fn show(root: &Path, selected: Option<&Value>, action: &str) -> Resul
             let report = inspect_current(root, row, &id)?;
             pager("Next open / Current journal", &report)?;
         },
-        ("settings", Some(row)) => {
-            summary = settings(root, row)?;
-            ("Settings", summary.as_str())
+        ("settings" | "sealed" | "audit" | "routes", Some(row)) => {
+            return policies(root, row, action);
         }
         ("coverage", Some(row)) => {
             summary = coverage(root, row)?;
@@ -1138,18 +1156,6 @@ pub(super) fn show(root: &Path, selected: Option<&Value>, action: &str) -> Resul
         ("barriers", Some(row)) => {
             summary = transitions(root, row, action, false)?;
             ("Compare barriers", summary.as_str())
-        }
-        ("sealed", Some(row)) => {
-            summary = super::access::sealed(root, row)?;
-            ("Sealed inputs", summary.as_str())
-        }
-        ("audit", Some(row)) => {
-            summary = super::access::audit(root, row)?;
-            ("Broker audit", summary.as_str())
-        }
-        ("routes", Some(row)) => {
-            summary = super::access::review(root, row, false)?;
-            ("Service routes", summary.as_str())
         }
         _ => return Ok(()),
     };
@@ -1286,6 +1292,18 @@ fn narrow_command_search_preserves_long_names_and_exact_arguments() {
 }
 
 pub(super) fn page(title: &str, content: &str, action: Option<(char, &str)>) -> Result<bool> {
+    Ok(page_with(title, content, action, (40, 7), &|| Ok(Some(())))?.is_some())
+}
+
+type Activate<'panel, T> = dyn Fn() -> Result<Option<T>> + 'panel;
+
+fn page_with<T>(
+    title: &str,
+    content: &str,
+    shortcut: Option<(char, &str)>,
+    minimum: (u16, u16),
+    activate: &Activate<'_, T>,
+) -> Result<Option<T>> {
     let mut offset = 0usize;
     let mut lines = Vec::new();
     let mut wrapped_at = 0;
@@ -1294,6 +1312,7 @@ pub(super) fn page(title: &str, content: &str, action: Option<(char, &str)>) -> 
     loop {
         let (cols, rows) = terminal::size()?;
         let visible = cols >= 40 && rows >= 7;
+        let action = shortcut.filter(|_| cols >= minimum.0 && rows >= minimum.1);
         let width = usize::from(cols.saturating_sub(3)).max(1);
         let page = usize::from(rows.saturating_sub(4)).max(1);
         if visible && width != wrapped_at {
@@ -1370,21 +1389,21 @@ pub(super) fn page(title: &str, content: &str, action: Option<(char, &str)>) -> 
         };
         let Some(key) = key else { continue };
         match key.code {
-            KeyCode::Char('q') | KeyCode::Esc => return Ok(false),
+            KeyCode::Char('q') | KeyCode::Esc => return Ok(None),
             KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                return Ok(false);
+                return Ok(None);
             }
-            _ if !visible => continue,
+            _ if !visible || terminal::size()? != (cols, rows) => continue,
             KeyCode::Char(ch)
                 if action.is_some_and(|(code, _)| code == ch)
                     && (key.modifiers - KeyModifiers::SHIFT).is_empty() =>
             {
-                let (width, height) = terminal::size()?;
-                if width >= 40 && height >= 7 {
-                    return Ok(true);
+                pointer = None;
+                if let Some(result) = activate()? {
+                    return Ok(Some(result));
                 }
+                continue;
             }
-            _ if terminal::size()? != (cols, rows) => continue,
             KeyCode::Char(op @ ('/' | 'n' | 'N'))
                 if (key.modifiers - KeyModifiers::SHIFT).is_empty() =>
             {
