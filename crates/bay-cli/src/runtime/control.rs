@@ -21,6 +21,50 @@ fn require_writer(current: Option<&UnixStream>, request: &UnixStream) -> Result<
 }
 
 impl Run<'_> {
+    // A client may leave while the request line is arriving. Reject the
+    // stale review without pumping, consuming or discarding writer input.
+    fn review_current(&self, digest: &str) -> Result<bool> {
+        if digest != self.shell_review()? {
+            return Ok(false);
+        }
+        for viewer in &self.watchers {
+            if terminal::ready(viewer.as_raw_fd(), -1, 0)?.0 {
+                return Ok(false);
+            }
+        }
+        if let Some(pending) = &self.pending {
+            if Instant::now() >= pending.until
+                || terminal::ready(pending.socket.as_raw_fd(), -1, 0)?.0
+            {
+                return Ok(false);
+            }
+        }
+        // The client can remain connected after the PTY hangs up.
+        // POLLHUP is reported even when trailing output is still queued.
+        let clients = self
+            .writer
+            .iter()
+            .chain(self.shells.iter().filter_map(|s| s.stream.as_ref()))
+            .map(AsRawFd::as_raw_fd);
+        let terminals = self
+            .job
+            .iter()
+            .map(|(master, _)| master.as_raw_fd())
+            .chain(self.shells.iter().map(|shell| shell.master.as_raw_fd()));
+        for fd in clients.chain(terminals) {
+            let mut poll = [libc::pollfd {
+                fd,
+                events: libc::POLLRDHUP,
+                revents: 0,
+            }];
+            terminal::wait(&mut poll, 0)?;
+            if poll[0].revents != 0 {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     pub(super) fn shell_review(&self) -> Result<String> {
         crate::actions::review_id(
             &self.cfg,
@@ -122,6 +166,23 @@ impl Run<'_> {
             self.writer(s)?;
             return Ok(false);
         }
+        // A distinct verb makes older supervisors refuse rather than
+        // silently ignoring the review suffix. Keep raw control separate.
+        let choice = if let Some(action @ ("watch" | "request" | "separate")) =
+            choice.strip_prefix("join-")
+        {
+            require!(
+                self.writer.is_some() && self.lease == id,
+                "writer changed; reopen the review"
+            );
+            require!(
+                self.review_current(answer)?,
+                "Terminal occupancy changed; reopen the review"
+            );
+            action
+        } else {
+            choice
+        };
         if matches!(
             choice,
             "attach" | "rejoin" | "separate" | "request" | "grant"
@@ -130,7 +191,7 @@ impl Run<'_> {
         }
         if choice == "rejoin" {
             require!(
-                answer == self.shell_review()?,
+                self.review_current(answer)?,
                 "Terminal changed; review detached shells again"
             );
         }

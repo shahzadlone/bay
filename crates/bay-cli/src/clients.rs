@@ -161,7 +161,7 @@ fn rejoin(ws: &Path, cfg: &Config, id: Uuid, review: &str) -> Result<()> {
 pub(crate) fn pick_shell(ws: &Path, cfg: &Config) -> Result<()> {
     let pin = crate::config::digest(cfg)?;
     let status = request(&mut connect(ws)?, &format!("shell-status {pin}"))?;
-    match crate::join::choose(cfg, None, &serde_json::from_str(&status)?)? {
+    match crate::join::choose(cfg, false, &serde_json::from_str(&status)?)? {
         Some(crate::join::Choice::Rejoin(id, review)) => rejoin(ws, cfg, id, &review),
         None => Ok(()),
         Some(crate::join::Choice::Primary(_)) => {
@@ -173,9 +173,20 @@ pub(crate) fn pick_shell(ws: &Path, cfg: &Config) -> Result<()> {
 pub(crate) fn occupied(ws: &Path, cfg: &Config, lease: &str) -> Result<()> {
     let token =
         Uuid::parse_str(lease).map_err(|_| Error::Refused("invalid session owner".into()))?;
-    let status = request(&mut connect(ws)?, &format!("occupied-status {token}"))?;
-    let Some(action) = crate::join::choose(cfg, Some(token), &serde_json::from_str(&status)?)?
-    else {
+    let status = request(
+        &mut crate::runtime::observe(ws)?,
+        &format!("join-status-v1 {token}"),
+    ).map_err(|_| Error::Refused(
+        "Terminal review unavailable or incompatible. Leave the writer running. Check bay terminals with the supervisor's Bay version.".into()
+    ))?;
+    let status: serde_json::Value = serde_json::from_str(&status)?;
+    let review = status["shell_review"]
+        .as_str()
+        .filter(|value| bay_core::valid_digest(value))
+        .ok_or_else(|| {
+            Error::Refused("Terminal review unavailable. Check bay terminals.".into())
+        })?;
+    let Some(action) = crate::join::choose(cfg, true, &status)? else {
         return Ok(());
     };
     let action = match action {
@@ -189,7 +200,7 @@ pub(crate) fn occupied(ws: &Path, cfg: &Config, lease: &str) -> Result<()> {
             "Waiting up to 30 seconds. Ask the current writer to press Ctrl-] to review your request."
         );
     }
-    let reply = request(&mut stream, &format!("{action} {token}"))?;
+    let reply = request(&mut stream, &format!("join-{action} {token} {review}"))?;
     notify(&mut stream, action == "watch", ws, cfg, &reply)
 }
 

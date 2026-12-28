@@ -861,6 +861,22 @@ Press **h** on a Rust workspace to browse its saved checkpoints. **j/k** or the 
 
 **v** checks only the displayed revision. It can run alongside another settled check and never repairs interrupted storage. If the workspace or history is busy, wait for the writer before retrying. After Reset or expiry, press **R** and review the new selection. To check every point and undo receipt, use `bay checkpoint verify --all`.
 
+When another terminal has control, **What would you like to do?**
+shows the primary launch ID prefix, current entry, writer and viewer
+counts. Use `bay terminals` for the full launch ID. Hover to read a
+description, click to focus or navigate by keyboard. A first Enter
+while hovering another row restores the focused description. A changed
+writer, viewer, shell or pending request invalidates the review, even
+if one viewer replaced another. Reopen the menu before deciding.
+**After an upgrade**, use the same Bay version for every client of a
+running workspace. The new occupied menu and the previous menu cannot
+review one another's sessions. Both directions refuse without taking
+control. Keep the original writer running. Use its matching executable
+to check `bay terminals` and finish the work; switch versions after a
+planned Stop. Never restart to clear a menu error. This is a check on
+the shared-terminal picker, not a general guarantee of compatibility
+between versions.
+
 | Second terminal | Result |
 | --- | --- |
 | Watch | Output only. **Ctrl-]** leaves this viewer without detaching the writer. |

@@ -933,6 +933,88 @@ def live_stop(bay, base, env, ident, run):
                 ui.step(b'kk', b'>  Rejoin detached shell', shell_id, b'Enter select')
                 return ui
 
+            def type_primary(text):
+                writer.sendall(struct.pack('!BI', 1, len(text)) + text)
+
+            # The server has accepted a partial request but the last
+            # viewer leaves before its newline. No fresh admission.
+            for action in (b'watch', b'request', b'separate'):
+                spectator, _ = attach(b'watch')
+                revision = json.loads(response(connect(b'join-status-v1 ' + lease)))['shell_review']
+                slow = stack.enter_context(socket.socket(socket.AF_UNIX))
+                slow.settimeout(3)
+                slow.connect(address)
+                slow.sendall(b'join-' + action + b' ' + lease + b' ' + revision.encode())
+                time.sleep(.04)
+                spectator.close()
+                slow.sendall(b'\n')
+                assert b'Terminal occupancy changed' in response(slow)
+                assert census()['writer'] and not census()['request_pending'] and not census()['viewers']
+
+            # A terminal can finish while its client socket is still open.
+            retiring, _ = attach(b'separate ' + lease)
+            text = b'echo done=$((8*8)); sleep .09; exit\r'
+            retiring.sendall(struct.pack('!BI', 1, len(text)) + text)
+            received(retiring, b'done=64')
+            revision = json.loads(response(connect(b'join-status-v1 ' + lease)))['shell_review']
+            slow = stack.enter_context(socket.socket(socket.AF_UNIX))
+            slow.settimeout(3)
+            slow.connect(address)
+            slow.sendall(b'join-separate ' + lease + b' ' + revision.encode())
+            time.sleep(.16)
+            slow.sendall(b'\n')
+            assert b'Terminal occupancy changed' in response(slow)
+            assert [s['id'].encode() for s in census()['shells']] == [shell_id]
+            retiring.close()
+            witness, _ = attach(b'watch')
+            # Even the same number of viewers can hide a replacement.
+            for keys, label in [(b'j', b'>  Watch'), (b'kkk', b'>  Request control'),
+                                (b'k', b'>  Open separate shell')]:
+                spectator, _ = attach(b'watch')
+                ui = Console(bay, base, env, ident, command='open', size=(120, 24))
+                stack.callback(ui.abort)
+                frame = ui.step(None, b'Writer: 1', b'Viewers: 2', census()['primary_launch'][:8].encode())
+                assert lease not in frame
+                ui.step(keys, label, b'Enter select')
+                prefix = b'pending' + keys + b'='
+                type_primary(b'echo ' + prefix + b'$((6*')
+                received(witness, prefix)
+                spectator.close()
+                replacement, _ = attach(b'watch')
+                assert census()['viewers'] == 2
+                ui.step(b'\r', b'Terminal occupancy changed')
+                assert ui.process.wait(timeout=5) != 0
+                current = census()
+                assert current['writer'] and not current['request_pending']
+                assert current['viewers'] == 2 and len(current['shells']) == 1 and index.read_bytes() == saved
+                type_primary(b'9))\r')
+                for stream in (writer, witness, replacement):
+                    received(stream, prefix + b'54')
+                replacement.close()
+            witness.close()
+
+            watch_menu = Console(bay, base, env, ident, command='open', size=(120, 24))
+            stack.callback(watch_menu.abort)
+            watch_menu.step(None, b'Viewers: 0')
+            watch_menu.step(b'j', b'>  Watch')
+            watch_menu.step(b'\r', b'input disabled')
+            assert census()['viewers'] == 1
+            watch_menu.send(b'\x1d')
+            assert watch_menu.process.wait(timeout=5) == 0
+            requester = Console(bay, base, env, ident, command='open', size=(120, 24))
+            stack.callback(requester.abort)
+            requester.step(None, b'Viewers: 0')
+            requester.step(b'kkk', b'>  Request control', b'required checkpoint')
+            requester.step(b'\r', b'Waiting up to 30 seconds')
+            until = time.monotonic() + 4
+            while not census()['request_pending']:
+                assert time.monotonic() < until
+            prompt = response(connect(b'leaving ' + lease)).strip()
+            assert response(connect(b'decline ' + lease + b' ' + prompt)) == b'declined\n'
+            requester.step(None, b'request declined')
+            assert requester.process.wait(timeout=5) != 0
+            assert census()['writer'] and not census()['request_pending']
+
             outdated = choose_shell()
             shell, _ = attach(b'attach ' + shell_id)
             assert response(connect(b'leaving ' + shell_id)) == b'detach\n'
@@ -1010,13 +1092,62 @@ def live_stop(bay, base, env, ident, run):
     print('Stop review: viewer join and replacement, extra shell, pending handoff and one fresh Stop passed')
 
 
+def mixed_versions(server, client, base, expected):
+    env = {'HOME': str(base), 'BAY_HOME': str(base / 'state'),
+           'PATH': '/usr/bin:/bin', 'TERM': 'xterm-256color'}
+    console = runpy.run_path(str(Path(__file__).with_name('rust-palette.py')))['Console']
+
+    def run(*args):
+        return subprocess.check_output([server, *args], env=env, cwd=base, timeout=8,
+                                       stderr=subprocess.PIPE).strip().decode()
+
+    run('init')
+    ident = run('enroll', 'legacy', '--empty', '--network', 'off', '--yes')
+    writer = console(server, base, env, ident, command='open')
+    try:
+        writer.step(None, b'Ctrl-]')
+        writer.step(b'echo retained=$((9*', b'retained=')
+        before = run('checkpoint', 'list', '--id', ident)
+        other = console(client, base, env, ident, command='open')
+        try:
+            result = other.step(None, expected, b'Leave the writer running')
+            assert other.process.wait(timeout=5) != 0 and b'retained=' not in result
+        finally:
+            other.abort()
+        status = json.loads(run('terminals', ident))
+        assert status['writer'] and not status['viewers'] and not status['shells']
+        assert not status['request_pending'] and run('checkpoint', 'list', '--id', ident) == before
+        writer.step(b'8))\r', b'retained=72')
+    finally:
+        writer.abort()
+        if (base / 'state/workspaces' / ident / 'control.sock').exists():
+            run('stop', ident)
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bay', type=Path, default=Path(__file__).resolve().parents[1] / 'target/debug/bay')
     parser.add_argument('--stop-review', action='store_true', help='also race live terminal admissions against Stop')
+    parser.add_argument('--previous', type=Path, help='only check occupied menus against a trusted earlier host')
+    parser.add_argument('--previous-sha256', help='expected earlier host digest')
     args = parser.parse_args()
     if not __debug__ or os.getuid() == 0:
         raise SystemExit('use unprivileged Python without -O')
     os.umask(0o077)
+    if args.previous or args.previous_sha256:
+        import hashlib
+        if not args.previous or not args.previous_sha256 or args.stop_review:
+            parser.error('supply --previous and --previous-sha256 without --stop-review')
+        previous = args.previous.resolve(strict=True)
+        with previous.open('rb') as source:
+            if hashlib.file_digest(source, 'sha256').hexdigest() != args.previous_sha256:
+                parser.error('untrusted previous binary')
+        current = args.bay.resolve(strict=True)
+        for server, client, reason in [(previous, current, b'incompatible'),
+                                       (current, previous, b'Older terminal menu')]:
+            with tempfile.TemporaryDirectory(dir='/tmp', prefix='bay-mixed-') as tmp:
+                mixed_versions(server, client, Path(tmp), reason)
+        print('Both mixed occupied menus refused; existing writers kept pending input')
+        raise SystemExit(0)
     with tempfile.TemporaryDirectory(dir='/tmp', prefix='bay-console-') as tmp:
         exercise(args.bay.resolve(strict=True), Path(tmp), args.stop_review)

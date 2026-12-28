@@ -1703,10 +1703,13 @@ impl Run<'_> {
             }
             "stop-census" => writeln!(s, "{}", serde_json::to_string(&self.census()?)?)?,
             query if query.starts_with("terminal-preview ") => self.preview(s, query)?,
+            query if query.starts_with("occupied-status ") => {
+                return Err(Error::Refused("Older terminal menu. Leave the writer running. Reopen with the supervisor's Bay version.".into()));
+            }
             query
                 if query == "terminals"
                     || query.starts_with("shell-status ")
-                    || query.starts_with("occupied-status ") =>
+                    || query.starts_with("join-status-v1 ") =>
             {
                 if let Some(pin) = query.strip_prefix("shell-status ") {
                     require!(
@@ -1720,7 +1723,7 @@ impl Run<'_> {
                     "primary_shell":self.job.as_ref().map(|_|self.primary_shell),
                     "shutdown":self.empty.report(&self.cfg.lifecycle, self.problems.any()),
                     "shells":self.shells.iter().map(|sh|serde_json::json!({"id":sh.id,"attached":sh.stream.is_some()})).collect::<Vec<_>>()});
-                if let Some(lease) = query.strip_prefix("occupied-status ") {
+                if let Some(lease) = query.strip_prefix("join-status-v1 ") {
                     require!(
                         self.writer.is_some() && lease == self.lease.to_string(),
                         "Writer changed; rejoin again"

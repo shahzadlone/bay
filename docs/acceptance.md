@@ -6,6 +6,25 @@
 
 ## Development checks outside the frozen kit
 
+**D4/W4b · Occupied terminal review (Partial).** Linux debug `c8757d37e50a`.
+In a delegated scope, [the console drill](../scripts/rust-console.py)
+`live_stop` rejected Watch, Request control and Separate after equal-count
+viewer replacement. A continuing viewer, replacement and original writer
+saw the correct result when the writer finished the pending command.
+The checkpoint index stayed unchanged. Disconnect before the final
+newline rejected all three actions; an extra PTY exiting with its client
+still connected blocked Separate. Fresh Watch, decline, Live separate
+shells, paging, detached-shell rejoin and entry/exit checks passed.
+
+Run the same script with `--previous PATH --previous-sha256 SHA256`
+against the earlier Linux debug host `b4949b1a21ef`. Both combinations of
+old and new client/supervisor refused the occupied menu with advice to
+keep the writer running. The pending command finished in the original
+terminal without another viewer, shell, request or checkpoint. This is
+not a general downgrade test. Single-operator frozen eligibility stays
+unchanged. Shared-terminal use needs matching versions and separate
+qualification; the frozen kit does not include this check.
+
 **W3 · Interrupted withdrawal display (Partial).** Linux debug
 `dc718a246b1a…`. `python3 -IB scripts/rust-routes.py --bay target/debug/bay`
 removed one expired grant normally. In a second review at 100×45, closing

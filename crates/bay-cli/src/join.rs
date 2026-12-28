@@ -15,7 +15,7 @@ const CHOICES: [(&str, &str); 4] = [
     ),
     (
         "Request control",
-        "Ask the writer to hand you this same session. The writer keeps control until approval. If they decline or the request expires after 30 seconds, nothing changes. On approval the writer leaves; the agent keeps running.",
+        "Ask the writer to hand you this same session. They keep control until approval and any required checkpoint succeed. A refusal or 30-second timeout changes nothing. On success the writer leaves and the agent keeps running.",
     ),
     (
         "Open separate shell",
@@ -86,18 +86,28 @@ fn disabled(status: &Value) -> [Option<&'static str>; 4] {
     ]
 }
 
-pub(crate) fn choose(
-    cfg: &Config,
-    writer: Option<uuid::Uuid>,
-    status: &Value,
-) -> Result<Option<Choice>> {
+pub(crate) fn choose(cfg: &Config, occupied: bool, status: &Value) -> Result<Option<Choice>> {
     let name = &cfg.name;
     let (review, shells) = detached(status).unwrap_or_default();
     let mut shell = 0;
-    let (heading, target, mut choices, mut blocked, rejoin) = if let Some(token) = writer {
+    let (heading, target, mut choices, mut blocked, rejoin) = if occupied {
+        let launch = status["primary_launch"]
+            .as_str()
+            .and_then(|s| uuid::Uuid::parse_str(s).ok())
+            .filter(|id| !id.is_nil())
+            .ok_or_else(|| {
+                crate::Error::Refused("Primary identity unavailable. Check bay terminals.".into())
+            })?;
+        let viewers = status["viewers"]
+            .as_u64()
+            .filter(|n| *n <= crate::runtime::MAX_VIEWERS as u64)
+            .ok_or_else(|| {
+                crate::Error::Refused("Viewer count unavailable. Check bay terminals.".into())
+            })?;
+        let current = crate::runtime::primary_label(cfg, status)?;
         (
-            format!("In use · {:.8}", token.to_string()),
-            crate::runtime::primary_label(cfg, status)?,
+            format!("In use · {:.8}", launch.to_string()),
+            format!("{current} / Writer: 1 / Viewers: {viewers}"),
             CHOICES.to_vec(),
             disabled(status).to_vec(),
             2,
