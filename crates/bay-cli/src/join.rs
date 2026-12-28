@@ -158,6 +158,7 @@ pub(crate) fn choose(cfg: &Config, occupied: bool, status: &Value) -> Result<Opt
     let mut focus = cancel;
     let mut hover = None;
     let mut previous = terminal::size()?;
+    let mut help = String::new();
     loop {
         let (width, height) = terminal::size()?;
         if previous != (width, height) {
@@ -169,16 +170,24 @@ pub(crate) fn choose(cfg: &Config, occupied: bool, status: &Value) -> Result<Opt
         }
         let choice = hover.unwrap_or(focus);
         let fits_header = target.len() + 2 <= usize::from(width);
-        let mut help = if fits_header {
-            choices[choice].1.to_owned()
-        } else {
-            format!("{target}. {}", choices[choice].1)
-        };
+        let name_width = usize::from(width).saturating_sub(heading.chars().count() + 5);
+        help.clear();
+        if name.len() > name_width {
+            help.push_str(name);
+            help.push_str(". ");
+        }
+        if !fits_header {
+            help.push_str(&target);
+            help.push_str(". ");
+        }
         if is_shell(choice) {
-            help = format!("Shell {}. {help}", shells[shell]);
-            if shells.len() > 1 {
-                help.push_str(" Use Left/Right to choose another shell.");
-            }
+            help.push_str("Shell ");
+            help.push_str(&shells[shell].to_string());
+            help.push_str(". ");
+        }
+        help.push_str(choices[choice].1);
+        if is_shell(choice) && shells.len() > 1 {
+            help.push_str(" Use Left/Right to choose another shell.");
         }
         if choice != cancel && (choice != 0 || is_shell(choice)) {
             help.push(' ');
@@ -189,20 +198,25 @@ pub(crate) fn choose(cfg: &Config, occupied: bool, status: &Value) -> Result<Opt
             help.push_str(reason);
         }
         let available = usize::from(width.saturating_sub(2)).max(1);
-        let reserved = 7 + choices.len() as u16;
+        let blanks = height >= 13 && height > 7 + choices.len() as u16;
+        let reserved = 5 + choices.len() as u16 + if blanks { 2 } else { 0 };
         let page = usize::from(height.saturating_sub(reserved)).max(1);
-        let pages = help.len().div_ceil(available * page);
         let fits = width >= 40 && height > reserved;
+        let mut wrapped = Vec::new();
+        if fits {
+            crate::dashboard::wrap(&mut wrapped, &help, available);
+        }
+        let pages = wrapped.len().div_ceil(page).max(1);
         scroll = scroll.min(pages - 1);
         let reviewed = scroll + 1 == pages;
         let mut fresh = true;
         execute!(out, cursor::MoveTo(0, 0), Clear(ClearType::All))?;
         if !fits {
-            write!(out, "Resize for terminal actions. Esc cancels.")?;
+            write!(out, "Resize for terminal actions. Esc exits.")?;
         } else {
             writeln!(
                 out,
-                " {name:.18} · {heading}\r\n What would you like to do?\r\n {}\r",
+                " {name:.name_width$} · {heading}\r\n What would you like to do?\r\n {}\r",
                 if fits_header { &target } else { "" }
             )?;
             for (i, (title, _)) in choices.iter().enumerate() {
@@ -220,17 +234,11 @@ pub(crate) fn choose(cfg: &Config, occupied: bool, status: &Value) -> Result<Opt
                     }
                 )?;
             }
-            writeln!(out, "\r")?;
-            for (n, c) in help
-                .chars()
-                .skip(scroll * page * available)
-                .take(page * available)
-                .enumerate()
-            {
-                if n > 0 && n % available == 0 {
-                    writeln!(out, "\r")?;
-                }
-                write!(out, "{c}")?;
+            if blanks {
+                writeln!(out, "\r")?;
+            }
+            for line in wrapped.iter().skip(scroll * page).take(page) {
+                writeln!(out, "{line}\r")?;
             }
             if reviewed && is_shell(choice) {
                 // Publish the ID and warning before accepting input, even
@@ -245,7 +253,13 @@ pub(crate) fn choose(cfg: &Config, occupied: bool, status: &Value) -> Result<Opt
             } else {
                 "Enter select · Esc cancel"
             };
-            write!(out, "\r\n\r\n {hint}")?;
+            if blanks {
+                writeln!(out, "\r")?;
+            }
+            write!(out, " {hint}")?;
+            if pages > 1 {
+                write!(out, " {}/{pages}", scroll + 1)?;
+            }
         }
         out.flush()?;
         match event::read()? {

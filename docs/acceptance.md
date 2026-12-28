@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**W4b · Short terminal menus (Partial).** Linux debug `2c98f3695c43`.
+In a delegated scope the 40×12 Draft PTY showed all five choices. Hover
+preview, click focus, premature Enter, paging through the complete Apply
+warning and resize to 39 columns followed by Escape left the writer
+in place. `rust-workspaces.py --joining` passed the 60×13 Live review
+and disabled capacity cases; `rust-entry-exit.py` passed. This does
+not establish parity across all multiplexers or terminal emulators.
+
 **D4/W4b · Occupied terminal review (Partial).** Linux debug `c8757d37e50a`.
 In a delegated scope, [the console drill](../scripts/rust-console.py)
 `live_stop` rejected Watch, Request control and Separate after equal-count

@@ -868,6 +868,12 @@ description, click to focus or navigate by keyboard. A first Enter
 while hovering another row restores the focused description. A changed
 writer, viewer, shell or pending request invalidates the review, even
 if one viewer replaced another. Reopen the menu before deciding.
+
+At 40 columns by 12 rows even a fifth choice (a detached shell) fits.
+Page Down through the explanation and workspace warning before selecting.
+Page Up goes back. Long names continue in the explanation. Resizing
+returns focus to Cancel. Escape always closes the menu.
+
 **After an upgrade**, use the same Bay version for every client of a
 running workspace. The new occupied menu and the previous menu cannot
 review one another's sessions. Both directions refuse without taking

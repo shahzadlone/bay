@@ -1220,7 +1220,7 @@ pub(super) fn show(root: &Path, selected: Option<&Value>, action: &str) -> Resul
     pager(title, content)
 }
 
-pub(super) fn wrap<'text>(lines: &mut Vec<&'text str>, text: &'text str, width: usize) {
+pub(crate) fn wrap<'text>(lines: &mut Vec<&'text str>, text: &'text str, width: usize) {
     for mut line in text.lines() {
         while let Some((end, _)) = line.char_indices().nth(width) {
             // Preserve whitespace in paths and labels. A single overwide ID

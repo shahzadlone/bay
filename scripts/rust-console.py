@@ -936,6 +936,30 @@ def live_stop(bay, base, env, ident, run):
             def type_primary(text):
                 writer.sendall(struct.pack('!BI', 1, len(text)) + text)
 
+            compact = Console(bay, base, env, ident, command='open', size=(40, 12))
+            stack.callback(compact.abort)
+            compact.step(None, b'>  Cancel', b'Return to the calling terminal', b'PgDn read more')
+            compact.step(b'\x1b[<35;4;5M', b'* Request control', b'Ask the writer')
+            compact.step(b'\r', b'>  Cancel', b'Return to the calling terminal')
+            compact.step(b'\x1b[<0;4;7M', b'>  Open separate shell', b'Start a new prompt')
+            frame = compact.step(b'\r', b'PgDn read more', b'1/')
+            parts = []
+            while True:
+                rows = frame.split(b'\r\n')
+                assert len(rows) <= 12 and all(len(row.decode()) <= 40 for row in rows[1:]), rows
+                parts.extend(rows[8:-1])
+                if b'Enter select' in rows[-1]:
+                    break
+                assert len(parts) < 24
+                frame = compact.step(b'\x1b[6~', b'Esc cancel')
+            assert b'Draft Mode - Copy Workspace: edits change the shared copy, not the host until Apply.' in b''.join(parts)
+            assert not census()['request_pending'] and len(census()['shells']) == 1
+            compact.step(b'\x1b[5~', b'PgDn read more')
+            compact.resize(39, 12)
+            compact.step(b'\r', b'Resize for terminal actions')
+            compact.send(b'\x1b')
+            assert compact.process.wait(timeout=5) == 0
+
             # The server has accepted a partial request but the last
             # viewer leaves before its newline. No fresh admission.
             for action in (b'watch', b'request', b'separate'):

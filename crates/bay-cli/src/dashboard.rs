@@ -20,7 +20,7 @@ pub(crate) use access::{preview as route_preview, process_agent};
 mod confirmation;
 pub(crate) mod desktop;
 mod details;
-pub(crate) use details::pager;
+pub(crate) use details::{pager, wrap};
 mod exchange;
 mod fork;
 mod history;
