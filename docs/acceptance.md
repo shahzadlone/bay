@@ -3845,6 +3845,66 @@ rebuild, trusted signature, input approval or permission to launch.
 
 No prior receipt transfers to this build. Do not reuse an older manifest.
 
+**Local regressions · Partial.** All checks below used that extraction,
+disposable data and the source above. Run as an unprivileged operator
+with a delegated scope. Pass `--bay "$KIT/bay"` to the named scripts.
+These checks use no inference server or real accounts.
+
+- **D0/D1:** [rust-review.py](../scripts/rust-review.py) with the host
+  pin, pinned OMP, clean source as `--card` and a fresh private `--out`
+  passed the unchanged guard. Competing initialization had one winner;
+  invalid lock, missing store/tool and unavailable user namespace refused.
+  Two concurrent Drafts and a nested offline OMP extension kept separate
+  writes. Scope anonymous memory went from 34,824,192 bytes before the
+  shells to 244,240,384 during concurrent work and 38,313,984 after
+  release. Cleanup completed. This is not model capacity.
+- **D2:** controller loss preserved private edits and notes, unchanged
+  history and original; four extractions passed. `rust-storage.py`
+  exercised reserve refusals and ENOSPC during backup, journal, lock and
+  receipt writes. Run `rust-settings-crash.py --sha256 "$host" --recovery`
+  for first-key staging, sync failures, recovery and export cuts.
+  A separate Draft Restore took the root from 0750 to saved 0755;
+  Undo restored 0750 and newer bytes. Workspace and history stayed 0700.
+  With GDB interrupting immediately after a successful `fsync`, move the
+  backup parent and install an unrelated file at the requested name.
+  The staging-file cut refused publication. The directory cut reported
+  uncertain publication; the displaced archive imported inertly. Neither
+  touched the replacement.
+- **D3:** `rust-settings-crash.py --sha256 "$host" --broker`,
+  `rust-routes.py` and `rust-clone.py` passed journal interruption,
+  expiry, withheld credentials, stale grants, SHA-1/SHA-256 checkout
+  and abandoned socket cleanup. Loopback fixtures only.
+- **D4:** `rust-entry-exit.py`, `rust-console.py --stop-review` and
+  `rust-stalled.py` passed pasted detach, stale Stop and 15 stalled
+  viewers plus a writer. `rust-herdr.py --herdr "$herdr" --omp "$OMP"
+  --omp-resume` with private Herdr `14d9e8bc8b4a…` kept editable unsent
+  input after tab loss, omitted it from journals and recovered the older
+  selection through cold reentry and two encrypted Stops.
+- **D5:** `rust-approvals.py` rejected queued launch, Apply, Absorb, Undo
+  and Reset answers; fresh transfers and Reset passed. `rust-exchange-crash.py
+  --syscall` passed six forward, six Undo and four recovery interruption
+  cases and ten stale refusals.
+
+**Extracted-host CLI assertions.** Compile the [Draft integration
+fixture](../crates/bay-cli/tests/draft.rs) with `CARGO_BIN_EXE_bay`
+set at rustc invocation to the absolute extracted executable. Run each
+matching test separately and require an `IN_OPEN` event on that executable
+for each, comparing the executable hash before and after the set. All
+25 passed, including failed emergency output, lost withdrawal and Apply
+replies, stale paired Reset, both versions of the orphan-note collision
+(before and after approval), sibling branch recovery and fork replay.
+The unique test prefixes were:
+
+```text
+initialization_refuses_linked enrollment_confirmation_rejects emergency_withdrawal
+emergency_never_unlinks emergency_retires_only note_free_restore mixed_harness_verification
+managed_session_round_trip managed_key_rotation_resumes reviewed_route_withdrawal
+account_grants_bind credential_review policy_audit_distinguishes grant_reports_commit
+native_resume_failures resetting_paired_history lost_apply_receipt apply_protects_files
+partial_apply_allows saved_apply_stages protection_moves_without fork_approval_cannot
+verified_export_records compare_export_checks extraction_publishes_only
+```
+
 #### Why the pilot needs a successor
 
 **Package gate failed · `9b2c3342e61f1fb0ec247ecd5e2177c1279f9054`.**
