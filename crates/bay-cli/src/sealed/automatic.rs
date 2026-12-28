@@ -208,18 +208,6 @@ pub(crate) struct SaveReport {
     pub(crate) omission: Option<&'static str>,
 }
 
-pub(crate) fn save(
-    ws: &Path,
-    cfg: &Config,
-    cause: &str,
-    label: Option<&str>,
-    operation: Option<&str>,
-) -> Result<String> {
-    let report = save_prepared(ws, cfg, cause, label, operation);
-    warn_omission(report.omission);
-    report.result
-}
-
 pub(crate) fn save_prepared(
     ws: &Path,
     cfg: &Config,

@@ -1607,6 +1607,12 @@ paired-side and current-file comparisons show file changes only.
 
 A new Bay, an empty session without a saved turn, a host-only capture or a shell entry has no selected conversation to save. Starting OMP manually inside a shell does not turn on the OMP adapter. Emergency Stop skips new checkpoints.
 
+A guest checkpoint warning is separate from the Stop result. An Open
+warning may appear only after you leave the terminal. If the guest
+capture itself fails, inspect Next open before retrying: a retained
+disk may need repair. After reopening to repair it, repeat
+`bay stop --checkpoint` if you wanted an explicit save.
+
 **Portable microVM Drafts (experimental).** Stop first. Once the guest’s cold project and home are back, a normal checkpoint uses the guest’s verified OMP or Pi ID, never an old host selection. An idle reservation without a saved turn is not a conversation. An unsupported or incomplete record can leave a files-only save. Check `bay checkpoint list` and `bay checkpoint verify POINT --include-session`. Use `bay restore POINT --session-only -n` to preview a separate import without switching what reopens. A new-Bay conversation fork requires a host-managed barrier. Keep a complete cold backup for the rest of the guest home.
 
 ```toml

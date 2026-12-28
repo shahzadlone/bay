@@ -6,6 +6,16 @@
 
 ## Development checks outside the frozen kit
 
+**R3/W5 · Interrupted guest installation (Partial).** Linux debug
+`155eecb42330…`: nine focused cases passed. A validated offline Pi
+microVM configuration resumed after the project directory swap, retained
+the new files and torn terminal record, verified Beginning and a single
+explicit Stop point with the conversation omission, then replayed the
+committed phase without a second save. A synthetic missing Full VM
+tested regular and explicit capture failure: Next open was readable
+while stderr stalled and retry with `/dev/full` preserved the error.
+No live boot, attach or provider cleanup claim.
+
 **R3 · Backup report delivery (Partial).** Linux debug `9d2691703b08…`:
 15 focused checks passed. With stdout full, nonblocking exclusive locks
 succeeded on the registry, workspace, original, encryption key and

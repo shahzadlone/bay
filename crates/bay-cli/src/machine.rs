@@ -154,12 +154,53 @@ pub(crate) fn present(ws: &Path) -> Result<bool> {
     crate::workspace::present(&ws.join("machine.json"))
 }
 
+#[derive(Default)]
+struct Notices {
+    omission: Option<&'static str>,
+    capture_failed: Option<bool>,
+}
+
+impl Notices {
+    fn save(
+        &mut self,
+        ws: &Path,
+        cfg: &Config,
+        cause: &str,
+        operation: Option<&str>,
+    ) -> Result<()> {
+        let report = crate::sealed::automatic::save_prepared(ws, cfg, cause, None, operation);
+        self.omission = report.omission;
+        report.result.map(drop)
+    }
+}
+
+impl Drop for Notices {
+    fn drop(&mut self) {
+        use std::io::Write;
+        crate::sealed::automatic::warn_omission(self.omission);
+        if let Some(explicit) = self.capture_failed {
+            let mut err = io::stderr().lock();
+            let _ = writeln!(
+                err,
+                "Private disk retained. Reopen to repair unsupported files, or retry bay stop after resolving the error."
+            );
+            if explicit {
+                let _ = writeln!(
+                    err,
+                    "After reopening for repair, request bay stop --checkpoint again."
+                );
+            }
+        }
+    }
+}
+
 fn create<'root>(
     root: &'root Path,
     ws: &Path,
     cfg: &Config,
     target: &config::Barrier,
     probe: bool,
+    notices: &mut Notices,
 ) -> Result<Disk<'root>> {
     require!(!present(ws)?, "VM recovery required before provisioning");
     let mut record = Record {
@@ -191,7 +232,7 @@ fn create<'root>(
             // The cold tree still owns the data until Active. A missing image
             // or rejected seed must not rotate history on every failed open.
             if cfg.checkpoints.open() {
-                if let Err(error) = crate::sealed::automatic::save(ws, cfg, "open", None, None) {
+                if let Err(error) = notices.save(ws, cfg, "open", None) {
                     cleanup(ws, &record, &vm)?;
                     return Err(error);
                 }
@@ -211,7 +252,7 @@ pub(crate) fn qualify(
     target: &config::Barrier,
 ) -> Result<()> {
     crate::operator::vm(root, cfg.id)?;
-    create(root, ws, cfg, target, true).map(drop)
+    create(root, ws, cfg, target, true, &mut Notices::default()).map(drop)
 }
 
 fn install(ws: &Path, dir: &Path, name: &str, inode: u64) -> Result<()> {
@@ -245,7 +286,13 @@ fn capture(dir: &Path, vm: &Disk<'_>) -> Result<(u64, u64, String)> {
     Ok((project.metadata()?.ino(), home.metadata()?.ino(), digest))
 }
 
-fn finish(ws: &Path, cfg: &Config, r: &mut Record, vm: &Disk<'_>) -> Result<()> {
+fn finish(
+    ws: &Path,
+    cfg: &Config,
+    r: &mut Record,
+    vm: &Disk<'_>,
+    notices: &mut Notices,
+) -> Result<()> {
     let dir = stage(ws, r);
     if matches!(r.phase, Phase::Active | Phase::Capturing) {
         if let Disk::Micro(guest) = vm {
@@ -258,12 +305,8 @@ fn finish(ws: &Path, cfg: &Config, r: &mut Record, vm: &Disk<'_>) -> Result<()> 
             store::private(&dir)?;
             fs::remove_dir_all(&dir)?;
         }
-        let (project,home,digest)=capture(&dir,vm).inspect_err(|_| {
-            eprintln!("Private disk retained. Reopen to repair unsupported files, or retry bay stop after resolving the error.");
-            if r.explicit_stop {
-                eprintln!("After reopening for repair, request bay stop --checkpoint again.");
-            }
-        })?;
+        let (project, home, digest) =
+            capture(&dir, vm).inspect_err(|_| notices.capture_failed = Some(r.explicit_stop))?;
         update(
             ws,
             r,
@@ -274,20 +317,31 @@ fn finish(ws: &Path, cfg: &Config, r: &mut Record, vm: &Disk<'_>) -> Result<()> 
             },
         )?;
     }
+    commit_capture(ws, &dir, cfg, r, notices)?;
+    cleanup(ws, r, vm)
+}
+
+fn commit_capture(
+    ws: &Path,
+    dir: &Path,
+    cfg: &Config,
+    r: &mut Record,
+    notices: &mut Notices,
+) -> Result<()> {
     if let Phase::Install {
         project,
         home,
         ref digest,
     } = r.phase
     {
-        install(ws, &dir, "project", project)?;
-        install(ws, &dir, "home", home)?;
+        install(ws, dir, "project", project)?;
+        install(ws, dir, "home", home)?;
         require!(
             bay_portable::send(&ws.join("project"), &ws.join("home"), io::sink())? == *digest,
             "cold capture mismatch; preserved original disk"
         );
         if r.explicit_stop || cfg.checkpoints.stop() {
-            crate::sealed::automatic::save(
+            notices.save(
                 ws,
                 cfg,
                 if r.explicit_stop {
@@ -295,13 +349,12 @@ fn finish(ws: &Path, cfg: &Config, r: &mut Record, vm: &Disk<'_>) -> Result<()> 
                 } else {
                     "on_stop"
                 },
-                None,
                 Some(&format!("vm-stop:{}", r.machine)),
             )?;
         }
         update(ws, r, Phase::Committed)?;
     }
-    cleanup(ws, r, vm)
+    Ok(())
 }
 
 // The original paired guest's plain shell does not create entry metadata.
@@ -357,6 +410,9 @@ pub(crate) fn handle(
     args: &[String],
     review: Option<&str>,
 ) -> Result<()> {
+    // Drop in reverse order: release the workspace and any terminal
+    // writer lease before diagnostics, even on failure or detach.
+    let mut notices = Notices::default();
     let guard = store::lock(ws)?;
     if !matches!(args[0].as_str(), "stop" | "emergency-stop") {
         crate::runtime::require_custody(ws)?;
@@ -409,7 +465,7 @@ pub(crate) fn handle(
             return cleanup(ws, &record, &vm);
         }
         if command == "stop" {
-            return finish(ws, &cfg, &mut record, &vm);
+            return finish(ws, &cfg, &mut record, &vm, &mut notices);
         }
         if command == "emergency-stop" {
             // Fence before the provider call, but even a full registry
@@ -450,7 +506,7 @@ pub(crate) fn handle(
         bay_history::reconcile(ws)?;
         bay_history::verify_protected(ws)?;
         bay_profiles::verify_pins(ws, &cfg.pins)?;
-        create(root, ws, &cfg, &cfg.barrier, false)?
+        create(root, ws, &cfg, &cfg.barrier, false, &mut notices)?
     };
     // Hold a separate lease for the shared terminal while releasing the
     // workspace lock for stop, status and independent shells.
@@ -545,6 +601,84 @@ mod tests {
             assert_eq!(read(&ws, &cfg)?.machine, disk);
             assert_eq!(bay_history::verified_index(&ws)?, history);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn interrupted_guest_install_keeps_the_latest_work_despite_a_torn_selection() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let root = tmp.path().join("state");
+        store::init(&root)?;
+        let id = Uuid::new_v4();
+        let ws = root.join("workspaces").join(id.to_string());
+        store::dir(&ws)?;
+        store::dir(&ws.join("project"))?;
+        store::dir(&ws.join("home"))?;
+        fs::write(ws.join("project/item"), "original")?;
+        bay_history::save(&ws, "origin", None, None)?;
+        let text = format!(
+            "id='{id}'\nname='demo'\n[workspace]\nmode='copy'\nseed='empty'\n[network]\nmode='off'\n"
+        );
+        let image = "a".repeat(64);
+        let text =
+            format!("{text}[entry]\nkind='pi'\n[barrier]\nkind='microvm'\nimage='{image}'\n");
+        let cfg = config::offline_lock(
+            &root,
+            &text,
+            &config::Barrier {
+                kind: "microvm".into(),
+                image: Some(image),
+                inventory: None,
+            },
+        )?;
+        let mut record = Record {
+            workspace: id,
+            machine: Uuid::new_v4(),
+            admission: Some(Uuid::new_v4()),
+            full: false,
+            explicit_stop: true,
+            generation: cfg.generation,
+            image: cfg.barrier.image.clone().unwrap(),
+            phase: Phase::Capturing,
+        };
+        let dir = stage(&ws, &record);
+        let project = dir.join("project");
+        let home = dir.join("home");
+        for path in [&dir, &project, &home, &home.join(".bay")] {
+            store::dir(path)?;
+        }
+        fs::write(project.join("item"), "work before interruption")?;
+        store::put(&home.join(".bay/terminal.json"), b"{")?;
+        let digest = bay_portable::send(&project, &home, io::sink())?;
+        let project = project.metadata()?.ino();
+        let home = home.metadata()?.ino();
+        update(
+            &ws,
+            &mut record,
+            Phase::Install {
+                project,
+                home,
+                digest,
+            },
+        )?;
+        install(&ws, &dir, "project", project)?;
+        let mut notices = Notices::default();
+        commit_capture(&ws, &dir, &cfg, &mut record, &mut notices)?;
+        assert_eq!(notices.omission.take(), Some("unavailable"));
+        let mut resumed = read(&ws, &cfg)?;
+        assert!(resumed.phase == Phase::Committed);
+        commit_capture(&ws, &dir, &cfg, &mut resumed, &mut notices)?;
+        assert!(notices.omission.is_none());
+        assert_eq!(
+            fs::read(ws.join("project/item"))?,
+            b"work before interruption"
+        );
+        assert_eq!(fs::read(ws.join("home/.bay/terminal.json"))?, b"{");
+        let points = bay_history::settled_points(&ws)?;
+        assert_eq!(points.len(), 2);
+        assert!(points[0].explicit_stop && points[1].protected);
+        assert_eq!(points[0].session_issue.as_deref(), Some("unavailable"));
+        assert_eq!(bay_history::verify_all(&ws)?, 2);
         Ok(())
     }
 
