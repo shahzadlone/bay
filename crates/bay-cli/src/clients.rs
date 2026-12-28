@@ -106,7 +106,10 @@ pub(crate) fn notify(
         .and_then(|(id, _)| Uuid::parse_str(id).ok())
         .ok_or_else(|| Error::Refused("invalid shell attachment".into()))?;
     rustix::termios::tcflush(io::stdin(), rustix::termios::QueueSelector::IFlush)?;
-    eprintln!("\nBay · entry finished successfully · sandboxed Bash");
+    eprintln!(
+        "\nBay · entry finished successfully · sandboxed {}",
+        cfg.lifecycle.shell().label()
+    );
     terminal::attach(next, false, ws, lease, cfg, tab_label(cfg))?;
     Ok(())
 }

@@ -313,6 +313,7 @@ fn settings_valid(settings: &toml::Table) -> Result<()> {
                     .as_integer()
                     .is_some_and(|n| (0..=31_536_000).contains(&n)),
                 ("lifecycle", "empty_preset") => matches!(text, "standalone" | "gentrix"),
+                ("lifecycle", "host_shell") => matches!(text, "bash" | "sh"),
                 ("lifecycle", "on_empty" | "on_detach") => matches!(text, "keep" | "stop"),
                 _ => false,
             };

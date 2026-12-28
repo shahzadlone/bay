@@ -149,7 +149,7 @@ impl Run<'_> {
                     self.capture("open", None)?;
                 }
                 let (master, child) =
-                    self.spawn_terminal("shell", &["/bin/bash".into(), "-i".into()], None)?;
+                    self.spawn_terminal("shell", &self.cfg.lifecycle.shell().command(), None)?;
                 let id = Uuid::new_v4();
                 self.shells.push(Shell {
                     id,

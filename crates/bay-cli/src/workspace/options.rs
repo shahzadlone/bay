@@ -116,7 +116,7 @@ pub(super) fn configure(root: &Path, opt: &mut Enroll, ui: Option<&Picker>) -> R
         ),
         (
             "Shell",
-            "Start interactive Bash in the project. Run agents manually.",
+            "Start the approved shell in the project. Run agents manually.",
         ),
         ("None", "Start without attaching. Open a shell separately."),
     ];

@@ -52,17 +52,22 @@ fn command_receipt(ws: &Path, entry: &config::Entry) -> Result<Option<bay_entry:
     Ok(Some(receipt))
 }
 
-fn description(entry: &config::Entry) -> &'static str {
+fn description(entry: &config::Entry, shell: config::HostShell) -> &'static str {
     use config::{ExecWhen, OnExit};
     match (entry.when_or_default(), entry.on_exit.unwrap_or_default()) {
         (None, _) if entry.kind == "none" => "Start only. No terminal or command.",
-        (None, _) if entry.argv.is_empty() => "Open Bash in the approved directory.",
+        (None, _) if entry.argv.is_empty() => match shell {
+            config::HostShell::Bash => "Open Bash in the approved directory.",
+            config::HostShell::Sh => "Open sh in the approved directory.",
+        },
         (None, _) => "Run the configured custom shell command.",
         (Some(ExecWhen::Once), OnExit::Close) => "Run once. Close on exit.",
-        (Some(ExecWhen::Once), OnExit::Shell) => "Run once. Bash only after success.",
+        (Some(ExecWhen::Once), OnExit::Shell) => "Run once. Approved shell only after success.",
         (Some(ExecWhen::Once), OnExit::HoldOutput) => "Run once. Hold output on exit.",
         (Some(ExecWhen::ColdOpen), OnExit::Close) => "Cold open. Close on exit.",
-        (Some(ExecWhen::ColdOpen), OnExit::Shell) => "Cold open. Bash only after success.",
+        (Some(ExecWhen::ColdOpen), OnExit::Shell) => {
+            "Cold open. Approved shell only after success."
+        }
         (Some(ExecWhen::ColdOpen), OnExit::HoldOutput) => "Cold open. Hold output on exit.",
     }
 }
@@ -106,7 +111,7 @@ pub(super) fn choose(
         let first = at / room * room;
         let end = (first + room).min(entries.len());
         let (name, entry) = entries[at];
-        let detail = description(entry);
+        let detail = description(entry, cfg.lifecycle.shell());
         execute!(out, cursor::MoveTo(0, 0), Clear(ClearType::All))?;
         writeln!(
             out,

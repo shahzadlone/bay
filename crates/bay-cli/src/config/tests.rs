@@ -232,6 +232,55 @@ fn whole_section_explanation_keeps_hidden_image_and_argv_out_of_the_candidate() 
 }
 
 #[test]
+fn manual_shell_is_independent_of_entry_and_pinned_across_default_changes() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let (root, ws) = registry(&dir)?;
+    let text = preferences_for("shell");
+    let active = resolve(&root, &text, 1)?;
+    assert!(!toml::to_string(&active)?.contains("host_shell"));
+    let frozen = approved_preferences(&active)?;
+    store::put(
+        &root.join("defaults.toml"),
+        b"[lifecycle]\nhost_shell='sh'\n",
+    )?;
+    let cfg = resolve(&root, &text, 2)?;
+    assert_eq!(cfg.entry.projected_command(&cfg)?, ["/bin/sh", "-i"]);
+    let restored = resolve(&root, &frozen, 1)?;
+    assert_eq!(
+        restored.entry.projected_command(&restored)?,
+        ["/bin/bash", "-i"]
+    );
+    store::put(
+        &ws.join("bay.toml"),
+        format!("{text}[lifecycle]\nhost_shell='bash'\n").as_bytes(),
+    )?;
+    let field = explain_sources(&root, &ws, &active, Some("lifecycle.host_shell"))?;
+    assert_eq!(field["without_override"]["value"], "sh");
+    assert_eq!(field["source"], "bay.toml");
+    let custom = resolve(&root, &format!("{text}argv=['/bin/echo','manual']\n"), 2)?;
+    assert_eq!(
+        custom.entry.projected_command(&custom)?,
+        ["/bin/echo", "manual"]
+    );
+    assert_eq!(custom.lifecycle.shell().command(), ["/bin/sh", "-i"]);
+    for shell in ["sh -c", "/tmp/bash", "SH", ""] {
+        assert!(
+            resolve(
+                &root,
+                &format!("{text}[lifecycle]\nhost_shell='{shell}'\n"),
+                2
+            )
+            .is_err()
+        );
+    }
+    let mut guest = active;
+    guest.barrier.kind = "microvm".into();
+    assert_eq!(guest.entry.projected_command(&guest)?, ["/bin/sh"]);
+    assert!(entry_view(&guest.entry, &guest)?["interactive_shell"].is_null());
+    Ok(())
+}
+
+#[test]
 fn exit_policy_does_not_change_old_locks_or_leak_into_guest_entries() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let (root, _) = registry(&dir)?;

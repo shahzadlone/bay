@@ -668,7 +668,7 @@ takes you straight to review. In **Options**, choose with arrows and Enter
   does not grant a route. Explicit OCI choices are offline. Customizing
   Live fixes the barrier to Process and the network to Off. Inherited
   settings must form a supported combination or enrollment fails.
-- **Entry:** inherit your configured command, start Bash, or choose None
+- **Entry:** inherit your configured command, start the approved shell, or choose None
   to start without attaching. Use explicit `bay enroll` for custom arguments
   or importing an agent executable. Inherit leaves the local field unset;
   review the effective command and its source before approving.
@@ -900,11 +900,33 @@ or its receipt. They do not enroll an unbound folder. Use `default` for
 the normal settings review; `none` and `shell` use approved settings.
 A running application is not stopped by `none`.
 
-On Process, Container and gVisor, `--entry shell` starts sandboxed Bash
+On Process, Container and gVisor, `--entry shell` starts the approved interactive shell
 or rejoins an existing default or manual shell. It refuses to attach to
 an agent, one-shot command or custom shell command. Use ordinary `bay`
 to rejoin that terminal. Bay identifies what it launched, not programs
-you subsequently started inside Bash.
+you subsequently started inside it.
+
+**Choose the interactive shell.** In `bay.toml` or `defaults.toml`:
+
+```toml
+[lifecycle]
+host_shell = "sh"  # /bin/sh -i; default "bash" runs /bin/bash -i
+```
+
+Profiles can set the same key under `[settings.lifecycle]`. Check
+`bay config explain lifecycle.host_shell` for its source. After review
+and adoption, `bay plan` shows `interactive_shell` separately from
+`entry_argv`. The choice applies to `bay shell`, the separate shell
+in the join menu, shell entries without arguments and successful
+`on_exit = "shell"` transitions, including named entries. An explicit
+entry command stays independent: Bay never runs its arguments as part
+of a manual shell. A warm rejoin keeps the existing process.
+
+`host_shell` means **host-managed barrier**, not a host terminal. The
+program runs inside the boundary and must exist there. A Bash-only
+image cannot run `sh`. Choose `bash` or change images; Bay does not
+substitute shells. This selects an interactive command, not a new
+login account or `$SHELL` environment variable. VM shells are unaffected.
 
 A microVM Draft gives you a separate `/bin/sh -i` at the project root.
 A Full VM has just its primary shell; detach the current writer with F6
@@ -993,20 +1015,20 @@ This inspection never resets a command.
 `bay entry list` also works while attached or detached. Its `when`
 is null for shells and headless presets. `bay terminals` reports
 `primary_preset` while a named terminal is live, otherwise null.
-`primary_shell` is true for a Bay-launched Bash, false for another
+`primary_shell` is true for a Bay-launched interactive shell, false for another
 primary, and null when absent. This describes the program Bay launched,
 not what someone later typed inside it.
 
 Before Open or Watch in `bay -i`, check **Current** against the default
-entry. A named command that has finished and left you in Bash keeps its
-preset name but shows Bash. The review covers this run and primary,
+entry. A named command that has finished and left you in a shell keeps its
+preset name but shows Bash or sh. The review covers this run and primary,
 including the current writer and viewers. If the terminal changes, review
 again. A stale warm approval never starts a stopped workspace. When a
 writer is present, the co-access menu identifies the same primary before
 you choose Watch, Request control or Open separate shell.
 
 Ordinary Open rejoins the existing primary, including a named command
-or its successor Bash. A different name cannot take its place. Close
+or its successor shell. A different name cannot take its place. Close
 the current primary before launching another command. `none` is Start,
 not a switch. Identical `exec` arguments and directory share one receipt,
 even under another name or the main entry. Reset affects every such alias;
@@ -1081,19 +1103,19 @@ code 126 or 127 is a different outcome.
 
 **When you select `shell`:**
 
-- On exit **code 0**, the attached writer gets a fresh `/bin/bash -i`
+- On exit **code 0**, the attached writer gets a fresh interactive shell
   inside the same barrier at the configured directory. Wait for
   `entry finished successfully` before typing. The old terminal's input,
   viewers and pending handoffs do not follow. A new lease replaces the old
   one; the shell can detach and resume normally.
 - The original client has three seconds to request the shell automatically.
   Another Open cannot take its place during that interval. Bay checks
-  custody, routes and any required Open checkpoint before starting Bash.
+  custody, routes and any required Open checkpoint before starting the shell.
   The checkpoint may take longer. An unavailable shell never falls back
   to the host.
 - A detached exit, launch error, nonzero status, signal or failed one-shot
   receipt produces no new shell. Ctrl-C is input to the application,
-  not a command to launch Bash. `bay shell` and the replacement shell
+  not a command to launch a shell. `bay shell` and the replacement shell
   never chain into another shell. The ordinary empty-run policy applies
   when the last program finishes.
 

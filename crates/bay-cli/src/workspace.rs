@@ -647,14 +647,15 @@ fn create(
     if locked.entry.on_exit == Some(config::OnExit::Shell) {
         writeln!(
             out,
-            "After successful exit with a writer: open a sandboxed Bash shell"
+            "After successful exit with a writer: open a sandboxed {} shell",
+            locked.lifecycle.shell().label()
         )?;
     }
     if ui.is_some() {
         writeln!(
             out,
             "Entry command: {:?}  /  cwd {:?}",
-            locked.entry.projected_command(&locked.barrier)?,
+            locked.entry.projected_command(&locked)?,
             locked.entry.path()?
         )?;
         let policy = &locked.checkpoints;
@@ -682,7 +683,7 @@ fn create(
         writeln!(
             out,
             "Entry command: {:?} · cwd {:?}",
-            locked.entry.projected_command(&locked.barrier)?,
+            locked.entry.projected_command(&locked)?,
             locked.entry.path()?
         )?;
     }

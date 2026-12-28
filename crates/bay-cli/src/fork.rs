@@ -334,6 +334,7 @@ pub(crate) fn prepare(
     }
     request.insert("checkpoints".into(), toml::Value::try_from(triggers)?);
     let mut lifecycle = prefs.lifecycle;
+    lifecycle.host_shell = Some(lifecycle.shell());
     lifecycle.empty_grace_seconds = Some(lifecycle.grace());
     lifecycle
         .empty_preset

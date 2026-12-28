@@ -1231,10 +1231,11 @@ impl Run<'_> {
     }
     fn entry(&mut self, shell: bool, name: Option<String>) -> Result<()> {
         let entry = self.cfg.entry_for(name.as_deref());
+        let interactive = self.cfg.lifecycle.shell();
         let argv = if shell {
-            vec!["/bin/bash".into(), "-i".into()]
+            interactive.command()
         } else {
-            entry.command()?
+            entry.command(interactive)?
         };
         require!(!argv.is_empty(), "no automatic entry; use bay shell");
         let kind = if shell { "shell" } else { &entry.kind };
@@ -1777,7 +1778,11 @@ impl Run<'_> {
         Ok(())
     }
 
-    fn serve(&mut self, listener: UnixListener, launch_pin: &str) -> Result<()> {
+    fn serve(
+        &mut self,
+        listener: UnixListener,
+        launch_pin: &str,
+    ) -> Result<Option<(UnixStream, Error)>> {
         loop {
             let accept = self.wait_for_io(&listener)?;
             // The request body may arrive slowly. Timestamp the client census,
@@ -1839,14 +1844,16 @@ impl Run<'_> {
                         Ok(true) => break,
                         Ok(false) => (),
                         Err(e) => {
-                            let _ = writeln!(stream, "err {}", e.to_string().replace('\n', " "));
                             if opening
                                 && !self.opened
                                 && self.job.is_none()
                                 && self.shells.is_empty()
                             {
-                                break;
+                                // A failed first entry retires the supervisor. Do not let
+                                // the client race its dying socket or workspace lock.
+                                return Ok(Some((stream, e)));
                             }
+                            let _ = writeln!(stream, "err {}", e.to_string().replace('\n', " "));
                         }
                     }
                 }
@@ -1861,7 +1868,7 @@ impl Run<'_> {
             }
             self.timed_save(&listener)?;
         }
-        Ok(())
+        Ok(None)
     }
 }
 
@@ -1936,7 +1943,20 @@ pub(crate) fn serve(root: &Path, ws: &Path) -> Result<()> {
     };
     let result = run.serve(listener, &launch_pin);
     drop(run);
-    fs::remove_file(sock)?;
-    lock.workspace.sync_all()?;
-    result
+    let cleanup = fs::remove_file(sock).and_then(|()| lock.workspace.sync_all());
+    drop(lock);
+    if let Some((mut stream, error)) = result? {
+        let warning = if cleanup.is_err() {
+            "; supervisor cleanup failed"
+        } else {
+            ""
+        };
+        let _ = writeln!(
+            stream,
+            "err {}{warning}",
+            error.to_string().replace('\n', " ")
+        );
+    }
+    cleanup?;
+    Ok(())
 }

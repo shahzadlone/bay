@@ -258,7 +258,12 @@ fn plan(root: &Path, row: &Value, route_help: &str) -> Result<(String, Option<St
         n => format!("{n} min"),
     };
     let follow = match cfg.entry.on_exit.unwrap_or_default() {
-        crate::config::OnExit::Shell => "\nAfter successful exit with a writer: sandboxed Bash",
+        crate::config::OnExit::Shell => match policy.shell() {
+            crate::config::HostShell::Bash => {
+                "\nAfter successful exit with a writer: sandboxed Bash"
+            }
+            crate::config::HostShell::Sh => "\nAfter successful exit with a writer: sandboxed sh",
+        },
         crate::config::OnExit::HoldOutput => {
             "\nAfter exit: show status and wait for Enter in the attached client"
         }
@@ -587,6 +592,7 @@ fn settings(root: &Path, row: &Value) -> Result<String> {
         "entry.when",
         "barrier.kind",
         "updates.approval",
+        "lifecycle.host_shell",
         "lifecycle.on_detach",
         "lifecycle.on_empty",
         "lifecycle.idle_shutdown_minutes",
@@ -607,8 +613,10 @@ fn settings(root: &Path, row: &Value) -> Result<String> {
     ];
     for key in keys {
         let (section, field) = key.split_once('.').unwrap();
-        if matches!(key, "network.required" | "entry.when")
-            && report["active"][section][field].is_null()
+        if matches!(
+            key,
+            "network.required" | "entry.when" | "lifecycle.host_shell"
+        ) && report["active"][section][field].is_null()
             && report["candidate"][section][field].is_null()
         {
             continue;
@@ -616,9 +624,13 @@ fn settings(root: &Path, row: &Value) -> Result<String> {
         let describe = |state: &str, origins: &str| {
             let value = &report[state][section][field];
             let source = report[origins][key].as_str().unwrap_or("unknown");
-            let label = value
-                .as_str()
-                .map_or_else(|| value.to_string(), str::to_owned);
+            let label = if key == "lifecycle.host_shell" && value.is_null() {
+                "bash".to_owned()
+            } else {
+                value
+                    .as_str()
+                    .map_or_else(|| value.to_string(), str::to_owned)
+            };
             format!("{} [{}]", label.escape_default(), source.escape_default())
         };
         let active = describe("active", "active_sources");

@@ -6,6 +6,17 @@
 
 ## Development checks outside the frozen kit
 
+**W4 · Approved interactive shell (Partial).** Linux debug host
+`08a2e3bafd47b0bb6fccbee6de26445812756a305d752a37cc04941094874e02`.
+`scripts/rust-entry-exit.py` verified `/bin/sh` inside a Process Draft
+for the primary, separate prompt, warm rejoin after defaults changed,
+successful preset successor and manual shell. The command ran once.
+A Bash-only OCI image refused sh and reported stopped immediately,
+with the socket and scope retired before returning the launch error.
+Configuration, profile, Draft recovery and recipe cases, enrollment,
+routes, Settings, Clippy and code-shape checks passed. No gVisor run,
+guest shell change or automatic image shell discovery in this check.
+
 **W1 · Effective source parity (Partial).** Debug host
 `d9664185959452de83b67c00707b08abeadaf88939aea85591280930a8fff654`:
 10 configuration and 12 Draft cases, routes and Settings PTYs, enrollment

@@ -145,7 +145,7 @@ fn removals(cfg: &Config, old: &Recipe, next: &Recipe, remove: Option<&str>) -> 
         for entry in std::iter::once(&cfg.entry).chain(cfg.entries.values()) {
             require!(
                 !entry
-                    .command()?
+                    .command(cfg.lifecycle.shell())?
                     .first()
                     .is_some_and(|argv| Path::new(argv).ends_with(name)),
                 "change the configured entry before removing its executable"

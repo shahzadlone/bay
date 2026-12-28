@@ -64,7 +64,7 @@ fn root_cwd() -> String {
 pub(crate) const MAX_PRESETS: usize = 32;
 
 impl Entry {
-    pub fn command(&self) -> Result<Vec<String>> {
+    pub fn command(&self, shell: HostShell) -> Result<Vec<String>> {
         require!(
             self.when.is_none() || self.kind == "exec",
             "entry.when requires an exec entry"
@@ -76,7 +76,7 @@ impl Entry {
         require!(self.argv.iter().all(|s| !s.contains('\0')), "invalid argv");
         match self.kind.as_str() {
             "none" if self.argv.is_empty() => Ok(vec![]),
-            "shell" if self.argv.is_empty() => Ok(vec!["/bin/bash".into(), "-i".into()]),
+            "shell" if self.argv.is_empty() => Ok(shell.command()),
             "omp" | "pi" if self.argv.is_empty() => Ok(vec![self.kind.clone()]),
             "omp" | "pi" if self.argv[0] == self.kind => Ok(self.argv.clone()),
             "shell" | "exec" if !self.argv.is_empty() && !self.argv[0].is_empty() => {
@@ -265,9 +265,39 @@ pub(crate) struct Lifecycle {
     pub empty_grace_seconds: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub empty_preset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_shell: Option<HostShell>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum HostShell {
+    #[default]
+    Bash,
+    Sh,
+}
+
+impl HostShell {
+    pub(crate) fn command(self) -> Vec<String> {
+        let path = match self {
+            Self::Bash => "/bin/bash",
+            Self::Sh => "/bin/sh",
+        };
+        vec![path.into(), "-i".into()]
+    }
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Bash => "Bash",
+            Self::Sh => "sh",
+        }
+    }
 }
 
 impl Lifecycle {
+    pub(crate) fn shell(&self) -> HostShell {
+        self.host_shell.unwrap_or_default()
+    }
     fn preset_grace(&self) -> u64 {
         if self.empty_preset.as_deref() == Some("gentrix") {
             600
@@ -549,10 +579,14 @@ impl Config {
                 matches!(entry.kind.as_str(), "shell" | "exec" | "none"),
                 "named entries support shell, exec or none; keep native agents as the default entry"
             );
-            bay_entry::validate(&entry.kind, &entry.command()?, &entry.path()?)?;
+            bay_entry::validate(
+                &entry.kind,
+                &entry.command(self.lifecycle.shell())?,
+                &entry.path()?,
+            )?;
         }
         let cwd = self.entry.path()?;
-        let command = self.entry.command()?;
+        let command = self.entry.command(self.lifecycle.shell())?;
         if self.barrier.kind == "microvm" && matches!(self.entry.kind.as_str(), "omp" | "pi") {
             bay_entry::guest_options(&self.entry.kind, &command)?;
             bay_entry::validate("none", &[], &cwd)?;
@@ -968,6 +1002,7 @@ fn implicit_sources<'a>() -> impl Iterator<Item = (&'a str, &'a str)> {
             "entry.on_exit",
             "entry.when",
             "lifecycle.empty_preset",
+            "lifecycle.host_shell",
             "network.required",
             "updates.approval",
         ])
@@ -989,6 +1024,7 @@ fn implicit_layer(key: &str) -> Option<serde_json::Value> {
         "entry.on_exit" => Some("close".into()),
         "entry.when" => Some("once".into()),
         "lifecycle.empty_preset" => Some("standalone".into()),
+        "lifecycle.host_shell" => Some(serde_json::json!(HostShell::default())),
         "updates.approval" => Some(serde_json::json!(Approval::Individual)),
         "network.required" => Some(serde_json::json!([])),
         "lifecycle.on_detach" => Some(keep().into()),
@@ -1013,6 +1049,7 @@ fn explained_value(config: &Config, section: &str, name: &str) -> serde_json::Va
             .unwrap_or("standalone")
             .into(),
         ("lifecycle", "empty_grace_seconds") => config.lifecycle.grace().into(),
+        ("lifecycle", "host_shell") => serde_json::json!(config.lifecycle.shell()),
         _ => settings(config)[section][name].take(),
     }
 }
@@ -1075,7 +1112,8 @@ impl Entry {
         self.when == Some(ExecWhen::ColdOpen)
     }
 
-    pub(crate) fn projected_command(&self, barrier: &Barrier) -> Result<Vec<String>> {
+    pub(crate) fn projected_command(&self, cfg: &Config) -> Result<Vec<String>> {
+        let barrier = &cfg.barrier;
         let manual = barrier.kind == "microvm" && self.kind == "none";
         if barrier.private_kernel()
             && matches!(self.kind.as_str(), "shell" | "none")
@@ -1087,17 +1125,18 @@ impl Entry {
             }
             Ok(argv)
         } else {
-            self.command()
+            self.command(cfg.lifecycle.shell())
         }
     }
 }
 
-fn entry_view(entry: &Entry, barrier: &Barrier) -> Result<serde_json::Value> {
+fn entry_view(entry: &Entry, cfg: &Config) -> Result<serde_json::Value> {
     Ok(
         serde_json::json!({"kind":entry.kind,"argv":entry.argv,"cwd":entry.cwd,
         "on_exit":entry.on_exit.unwrap_or_default(),
         "when":entry.when_or_default(),
-        "command":entry.projected_command(barrier)?,"directory":entry.path()?,"barrier":barrier.kind}),
+        "command":entry.projected_command(cfg)?,"directory":entry.path()?,"barrier":cfg.barrier.kind,
+        "interactive_shell": (!cfg.barrier.private_kernel()).then(|| cfg.lifecycle.shell().command())}),
     )
 }
 
@@ -1127,14 +1166,14 @@ fn explain_section(
     let pending = policy_changed(active, &mut candidate);
     let view = |cfg: &Config| {
         if section == "entry" {
-            entry_view(&cfg.entry, &cfg.barrier)
+            entry_view(&cfg.entry, cfg)
         } else {
             Ok(barrier_view(&cfg.barrier))
         }
     };
     let inherited = if let Some((raw, origins)) = trace.inherited {
         let value = if section == "entry" {
-            entry_view(&raw.try_into()?, &candidate.barrier)?
+            entry_view(&raw.try_into()?, &candidate)?
         } else {
             let barrier: Barrier = raw.try_into()?;
             require!(
@@ -1352,6 +1391,7 @@ pub(crate) fn freeze_policy(
         toml::Value::try_from(checkpoints.effective())?,
     );
     let mut shutdown = lifecycle.clone();
+    shutdown.host_shell = Some(lifecycle.shell());
     shutdown.empty_grace_seconds = Some(lifecycle.grace());
     shutdown
         .empty_preset

@@ -213,7 +213,10 @@ pub(crate) fn describe(root: &Path, ws: &Path, cfg: &Config, json: bool, git: bo
     value["settings_review"] = review.into();
     value["checkpoints"] = cfg.checkpoints.effective();
     value["lifecycle"] = cfg.shutdown_summary();
-    value["entry_argv"] = json!(cfg.entry.projected_command(&cfg.barrier)?);
+    value["entry_argv"] = json!(cfg.entry.projected_command(cfg)?);
+    if !cfg.barrier.private_kernel() {
+        value["interactive_shell"] = json!(cfg.lifecycle.shell().command());
+    }
     if cfg.entry.kind == "exec" {
         value["entry_when"] = json!(cfg.entry.when.unwrap_or_default());
     }

@@ -16,7 +16,7 @@ pub(crate) fn primary_label(cfg: &Config, status: &Value) -> Result<String> {
         None => &cfg.entry,
     };
     let program = match status["primary_shell"].as_bool() {
-        Some(true) => "Bash",
+        Some(true) => cfg.lifecycle.shell().label(),
         Some(false) if entry.kind == "shell" => "custom shell",
         Some(false) => &entry.kind,
         None => return Err(Error::Refused("Terminal identity unavailable".into())),

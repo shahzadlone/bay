@@ -669,6 +669,84 @@ def exercise(bay, base, runsc):
             if (ws / 'control.sock').exists():
                 run('emergency-stop', ident)
 
+    def interactive_shell():
+        defaults = state / 'defaults.toml'
+        defaults.write_text('[lifecycle]\nhost_shell="sh"\non_empty="keep"\n')
+        ident = run('enroll', 'manual', '--empty', '--network', 'off', '--yes')
+        ws = state / 'workspaces' / ident
+        with (ws / 'bay.toml').open('a') as f:
+            f.write('\n[entries.job]\nkind="exec"\non_exit="shell"\n'
+                    'argv=["/bin/bash","-c","echo once >> log; echo job-ready; read line"]\n')
+        refresh = ['config', 'refresh', '--id', ident]
+        run(*refresh, '--confirm', run(*refresh, '-n').split('Review ID: ')[1].splitlines()[0])
+        plan = json.loads(run('plan', ident))
+        assert plan['entry_argv'] == plan['interactive_shell'] == ['/bin/sh', '-i']
+        clients = []
+
+        def launch(*args):
+            ui = Console(bay, base, env, '--id', ident, *args[1:], command=args[0], size=(120, 32))
+            clients.append(ui)
+            return ui
+
+        def verify(ui):
+            expect(ui, b'Ctrl-]')
+            ui.step(b'echo launched=$0:$PWD\r', b'launched=/bin/sh:/work/repo')
+
+        def finish(ui, key=b'exit\r'):
+            ui.send(key)
+            assert ui.process.wait(6) == 0
+
+        try:
+            primary = launch('open')
+            verify(primary)
+            other = launch('open')
+            other.step(None, b'What would you like to do?', b'Current: sh')
+            other.step(b'\x1b[A', b'>  Open separate shell', b'Enter select')
+            other.send(b'\r')
+            verify(other)
+            finish(other)
+            primary.step(b'state=68; echo saved=$state\r', b'saved=68')
+            finish(primary, b'\x1d')
+            defaults.write_text('[lifecycle]\nhost_shell="bash"\non_empty="keep"\n')
+            resumed = launch('open', '--entry', 'shell')
+            verify(resumed)
+            resumed.step(b'echo warm=$state\r', b'warm=68')
+            finish(resumed)
+            task = launch('open', '--entry', 'job')
+            expect(task, b'job-ready')
+            task.step(b'finish\r', b'sandboxed sh')
+            verify(task)
+            finish(task)
+            manual = launch('shell')
+            verify(manual)
+            finish(manual)
+            run('stop', ident)
+            assert (ws / 'project/log').read_text() == 'once\n'
+        finally:
+            for ui in clients:
+                ui.abort()
+            if (ws / 'control.sock').exists():
+                run('emergency-stop', ident)
+
+        # This image includes Bash but no sh. Do not substitute another shell.
+        defaults.write_text('[lifecycle]\nhost_shell="sh"\n')
+        missing = run('enroll', 'no-sh', '--empty', '--barrier', 'container',
+                      '--oci', digest, '--network', 'off', '--yes')
+        failed = Console(bay, base, env, missing, command='shell')
+        try:
+            expect(failed, b'shell unavailable inside the sandbox')
+            assert failed.process.wait(6) != 0
+            retired = state / 'workspaces' / missing
+            assert not (retired / 'control.sock').exists()
+            assert not (retired / 'scope').exists()
+            assert json.loads(run('plan', missing))['phase'] == 'stopped'
+        finally:
+            failed.abort()
+            if (state / 'workspaces' / missing / 'control.sock').exists():
+                run('emergency-stop', missing)
+        print('Approved sh: primary, separate, warm state, successor, manual, and missing image shell refused')
+
+    interactive_shell()
     recurring()
     override()
     presets()

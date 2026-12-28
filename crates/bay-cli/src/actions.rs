@@ -2190,7 +2190,7 @@ fn change_entry(ws: &Path, cfg: &Config, args: &[String], guard: runtime::Locks)
         "entry-reset"
     };
     let signer = operator::disclosure(ws, cfg, action, None)?;
-    let argv = entry.command()?;
+    let argv = entry.command(cfg.lifecycle.shell())?;
     let cwd = entry.path()?;
     if flags.is_empty() {
         require!(
