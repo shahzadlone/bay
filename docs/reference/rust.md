@@ -995,6 +995,15 @@ If an earlier version left both a settings update and an exchange interrupted, s
 
 **If Apply or Absorb loses its reply**, stop the Draft. Press **e** in `bay -i` or run `bay exchange receipts` for local records, newest generation first. `bay exchange receipts PLAN_ID` looks up an exact record without opening the host tree or authorizing another write. Previews alone are not receipts. A missing record is not permission to retry. Inspection still works with exchange disabled; it never re-enables writes.
 
+Bay attempts matched protection **before** printing a new Apply receipt.
+A broken pipe cannot skip that check. A crash between transfer and
+protection still can. A delivery failure names the exact receipt to
+inspect. Committed replies do not hold the Draft or host lock; another
+Bay may already have changed the destination by the time you read one.
+If the console reports **Already committed**, this confirmation made
+no new write. Check for a later Undo or a newer receipt before assuming
+either tree still matches the old result.
+
 - `pending: true` means the transfer may have written some, all or none of its planned files. A stopped Draft shows the block in `bay status`, `bay plan` (`exchange_block`) and the **p** preview. Review `bay undo PLAN_ID -n` before proceeding. Recovery produces a separate receipt with `recovery: true` and `undo_of` pointing to the interrupted plan. If Undo itself was interrupted, recover that interrupted Undo first: this returns to the state before the reversal, not before the original transfer.
 - `pending: false` records a committed operation. `reversed_by` identifies a later Undo. This is not a comparison with today's files, proof of checkpoint promotion or permission to overwrite a later edit. Inspect `bay checkpoint list` separately.
 - After recovery, looking up the interrupted ID returns the **recovery receipt**, not a successful original write. Check `recovery`, `id` and `undo_of`. Never reverse the recovery itself: doing so could reintroduce only part of the interrupted transfer. Review a fresh operation instead.

@@ -343,7 +343,7 @@ fn transfer(
             "Edits HOST. Stop host writers and watchers first.",
         ),
     };
-    let policy = actions::BeforeWrite { ws, cfg: &cfg };
+    let policy = actions::BeforeWrite::new(ws, &cfg);
     let guard = || {
         let guard = runtime::exchange(ws)?;
         current(root, row)?;
@@ -495,9 +495,6 @@ fn transfer(
         Some(cfg.generation),
         selected,
     )?;
-    if absorb {
-        return Ok(format!(" Absorbed into Draft. Receipt: {id}"));
-    }
     Ok(format!(" {status}"))
 }
 

@@ -291,6 +291,17 @@ pub(crate) fn shared_source_warning(root: &Path, cfg: &Config) -> Option<String>
 pub(crate) struct BeforeWrite<'a> {
     pub(crate) ws: &'a Path,
     pub(crate) cfg: &'a Config,
+    omission: std::cell::Cell<Option<&'static str>>,
+}
+
+impl<'a> BeforeWrite<'a> {
+    pub(crate) fn new(ws: &'a Path, cfg: &'a Config) -> Self {
+        Self {
+            ws,
+            cfg,
+            omission: Default::default(),
+        }
+    }
 }
 impl bay_reconcile::BeforeWrite for BeforeWrite<'_> {
     fn checkpoints(
@@ -344,14 +355,22 @@ impl bay_reconcile::BeforeWrite for BeforeWrite<'_> {
 
     fn capture(&self, direction: &str, plan: &str) -> bay_reconcile::Result<()> {
         if self.cfg.checkpoints.before(direction) {
-            automatic::save(
+            let capture =
+                automatic::prepare(self.ws, self.cfg, automatic::snapshot(self.ws, self.cfg));
+            let (_, budget) = automatic::save_prepared(
                 self.ws,
                 self.cfg,
                 direction,
                 None,
                 Some(&format!("before:{plan}")),
+                &capture,
             )
             .map_err(std::io::Error::other)?;
+            if budget {
+                self.omission.set(Some("budget"));
+            } else if let automatic::Capture::Incomplete(reason) = capture {
+                self.omission.set(Some(reason));
+            }
         }
         Ok(())
     }
@@ -1704,14 +1723,23 @@ fn exchange_error(cfg: &Config, host: &Path, cmd: &str, error: bay_reconcile::Er
     ))
 }
 
-// The receipt is already durable and printed. A separate comparison cannot
-// turn a committed transfer into a failed one, even if reporting also fails.
-fn protect_apply(ws: &Path, cfg: &Config, host: &Path, receipt: &str, console: bool) -> String {
-    use std::io::Write;
+// The receipt is durable. Finish the separate comparison before either
+// output stream can stall or fail, while still excluding workspace writers.
+fn protect_apply(
+    ws: &Path,
+    cfg: &Config,
+    host: &Path,
+    receipt: &str,
+    console: bool,
+    omission: &mut Option<&'static str>,
+) -> String {
     let result = bay_reconcile::HostGuard::acquire(ws, host)
         .map_err(Error::from)
         .and_then(|_host_lock| {
-            let capture = automatic::capture(ws, cfg);
+            let capture = automatic::prepare(ws, cfg, automatic::snapshot(ws, cfg));
+            if let automatic::Capture::Incomplete(reason) = capture {
+                *omission = Some(reason);
+            }
             Ok(bay_history::promote_matched_with_session(
                 ws,
                 host,
@@ -1730,12 +1758,7 @@ fn protect_apply(ws: &Path, cfg: &Config, host: &Path, receipt: &str, console: b
         if console {
             return notice;
         }
-        let _ = writeln!(
-            std::io::stderr().lock(),
-            "{notice} Inspect bay checkpoint list --id {}.",
-            cfg.id
-        );
-        return String::new();
+        return format!("{notice} Inspect bay checkpoint list --id {}.", cfg.id);
     }
     if console {
         return match result {
@@ -1775,23 +1798,19 @@ fn protect_apply(ws: &Path, cfg: &Config, host: &Path, receipt: &str, console: b
             }
         };
     }
-    let mut out = std::io::stderr().lock();
-    let _ = match result {
-        Ok(point) => writeln!(out, "Protected matched Apply: {point}"),
-        Err(Error::History(bay_history::Error::Cleanup(error))) => writeln!(
-            out,
+    match result {
+        Ok(point) => format!("Protected matched Apply: {point}"),
+        Err(Error::History(bay_history::Error::Cleanup(error))) => format!(
             "Apply and matched protection committed · Draft {} ({}) → host {host:?}. Receipt: {receipt}. Cleanup pending: {error}. Do not repeat the confirmation. Check bay exchange receipts --id {} and bay checkpoint list --id {}.",
             cfg.name, cfg.id, cfg.id, cfg.id
         ),
-        Err(error) => writeln!(
-            out,
+        Err(error) => format!(
             "Apply committed · Draft {} ({}) → host {host:?}. Receipt: {receipt}. Protection unchanged: {error}. {}",
             cfg.name,
             cfg.id,
             exchange_guidance(cfg, "apply")
         ),
-    };
-    String::new()
+    }
 }
 
 // Only fixed descriptions may cross the read-only preview boundary. In
@@ -2072,7 +2091,7 @@ pub(crate) fn exchange_at(
     generation: Option<u64>,
     selected: Option<&bay_history::Point>,
 ) -> Result<String> {
-    let _lock = runtime::exchange(ws)?;
+    let lock = runtime::exchange(ws)?;
     let cfg = config::load(root, ws)?;
     require!(
         generation.is_none_or(|g| g == cfg.generation),
@@ -2108,19 +2127,58 @@ pub(crate) fn exchange_at(
     let cmd = args[0].as_str();
     // Reacquire the host lock for the independent full-tree comparison only
     // after reconciliation has committed and released it.
-    let receipt = bay_reconcile::run_guarded(ws, host, args, &BeforeWrite { ws, cfg: &cfg })
-        .map_err(|error| exchange_error(&cfg, host, cmd, error))?;
-    if let Some(id) = receipt {
-        return Ok(protect_apply(ws, &cfg, host, &id, generation.is_some()));
-    }
-    if let [verb, flag, id] = args {
-        if generation.is_some() && verb == "apply" && flag == "--confirm" {
-            return Ok(format!(
-                "Already committed. Protection not rechecked. Receipt: {id}"
-            ));
+    let policy = BeforeWrite::new(ws, &cfg);
+    let outcome = bay_reconcile::run_guarded(ws, host, args, &policy);
+    let console = generation.is_some();
+    let mut omission = policy.omission.get();
+    let mut notice = match &outcome {
+        Ok(Some(done)) if done.fresh_apply() => {
+            protect_apply(ws, &cfg, host, done.id(), console, &mut omission)
         }
+        Ok(Some(done)) if console && done.replay() => format!(
+            "Already committed. No new write. Protection not rechecked. Receipt: {}",
+            done.id()
+        ),
+        Ok(Some(done)) if console && cmd == "absorb" => {
+            format!("Absorbed into Draft. Receipt: {}", done.id())
+        }
+        Ok(Some(done)) if console && cmd == "undo" => {
+            format!("Undo committed. Receipt: {}", done.id())
+        }
+        _ => String::new(),
+    };
+    drop(lock);
+    if let Some(issue) = omission {
+        use std::fmt::Write;
+        write!(
+            notice,
+            "\nWarning: incomplete conversation capture ({issue}); check bay checkpoint list"
+        )
+        .unwrap();
     }
-    Ok(String::new())
+    if !console {
+        use std::io::Write;
+        let delivery = if let Ok(Some(done)) = &outcome {
+            done.deliver().map_err(|_| Error::Refused(format!(
+                "Transfer committed but receipt output failed. Do not repeat. Check bay exchange receipts {} --id {} and bay checkpoint list --id {}.",
+                done.id(), cfg.id, cfg.id
+            )))
+        } else {
+            Ok(())
+        };
+        if !notice.is_empty() {
+            let _ = writeln!(std::io::stderr().lock(), "{}", notice.trim_start());
+        }
+        delivery?;
+    }
+    if let Err(error) = outcome {
+        let reason = exchange_error(&cfg, host, cmd, error);
+        if console && omission.is_some() {
+            return Err(Error::Refused(format!("{}. {reason}", notice.trim_start())));
+        }
+        return Err(reason);
+    }
+    Ok(notice)
 }
 
 pub(crate) fn stopped_at(

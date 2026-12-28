@@ -486,6 +486,52 @@ fn nested_writers_exclude_each_other_but_sibling_roots_can_apply() {
 }
 
 #[test]
+fn lost_absorb_replay_and_undo_refer_to_their_exact_commits() {
+    let lab = Lab::new();
+    let host = lab.source("original");
+    let id = lab.draft("amber", &host);
+    let file = lab.workspace(&id).join("project/note.txt");
+    fs::write(&file, "base").unwrap();
+    fs::write(host.join("note.txt"), "incoming").unwrap();
+    let lose = |op: &str, plan: &str| {
+        let result = Command::new(env!("CARGO_BIN_EXE_bay"))
+            .env_clear()
+            .env("BAY_HOME", lab.0.path().join("state"))
+            .current_dir(lab.0.path())
+            .args([op, "--id", &id, "--confirm", plan])
+            .stdout(fs::File::options().write(true).open("/dev/full").unwrap())
+            .output()
+            .unwrap();
+        let error = String::from_utf8(result.stderr).unwrap();
+        assert!(!result.status.success());
+        assert!(
+            error.contains(&format!("bay exchange receipts {plan} --id {id}")),
+            "{error}"
+        );
+        assert_eq!(lab.receipts(&id)[0]["id"], plan);
+    };
+    let absorb = lab.json(&["absorb", "--id", &id, "--path", "note.txt", "-n", "--json"]);
+    let plan = absorb["plan_id"].as_str().unwrap();
+    lose("absorb", plan);
+    assert_eq!(fs::read(&file).unwrap(), b"incoming");
+    let records = lab.receipts(&id);
+    lose("absorb", plan);
+    assert_eq!(lab.receipts(&id), records);
+    let undo = lab.json(&["undo", plan, "--id", &id, "-n", "--json"]);
+    lose("undo", undo["plan_id"].as_str().unwrap());
+    assert_eq!(fs::read(file).unwrap(), b"base");
+    assert_eq!(fs::read(host.join("note.txt")).unwrap(), b"incoming");
+    assert_eq!(lab.receipts(&id)[0]["undo_of"], plan);
+    assert!(
+        lab.json(&["checkpoint", "list", "--id", &id])
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["id"] == "origin" && p["protected"] == true)
+    );
+}
+
+#[test]
 fn matched_apply_reports_a_committed_protection_decision_when_collection_fails() {
     use std::os::unix::fs::PermissionsExt;
     let lab = Lab::new();

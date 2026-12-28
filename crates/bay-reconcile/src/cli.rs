@@ -309,42 +309,88 @@ impl Preview<'_> {
     }
 }
 
-fn receipt(
-    id: &str,
-    plan: &Plan,
-    already_committed: bool,
+/// A committed outcome with no retained files or locks. The controller
+/// must settle protection before attempting potentially blocking delivery.
+pub struct Completion {
+    id: String,
+    direction: Direction,
+    undo: Option<String>,
+    recovery: bool,
+    replay: bool,
     json: bool,
-    policy: Option<&dyn crate::BeforeWrite>,
-) -> Result<()> {
-    let mut out = io::stdout().lock();
-    if json {
-        serde_json::to_writer(
-            &mut out,
-            &serde_json::json!({"receipt": id, "direction": plan.request.direction,
-            "undo_of": plan.request.undo, "already_committed": already_committed}),
-        )?;
-        writeln!(out)?;
-    } else {
-        let status = if already_committed {
-            "Already committed"
-        } else {
-            "Committed"
-        };
-        writeln!(out, "{status}. Receipt: {id}")?;
-        if plan.recovery {
-            writeln!(
-                out,
-                "Recovery complete. Review a fresh transfer before retrying."
-            )?;
-        } else {
-            write!(out, "Review reversal: bay undo {id}")?;
-            if let Some(draft) = policy.and_then(|p| p.draft_id()) {
-                write!(out, " --id {draft}")?;
-            }
-            writeln!(out, " --dry-run")?;
+    draft: Option<String>,
+}
+
+impl Completion {
+    fn new(
+        id: String,
+        plan: Plan,
+        replay: bool,
+        json: bool,
+        policy: Option<&dyn crate::BeforeWrite>,
+    ) -> Self {
+        Self {
+            id,
+            direction: plan.request.direction,
+            undo: plan.request.undo,
+            recovery: plan.recovery,
+            replay,
+            json,
+            draft: policy.and_then(|p| p.draft_id()),
         }
     }
-    Ok(())
+
+    pub(super) fn into_apply(self) -> Option<String> {
+        self.fresh_apply().then_some(self.id)
+    }
+
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    pub fn replay(&self) -> bool {
+        self.replay
+    }
+
+    pub fn fresh_apply(&self) -> bool {
+        !self.replay && self.direction == Direction::Apply && self.undo.is_none()
+    }
+
+    pub fn deliver(&self) -> Result<()> {
+        let id = &self.id;
+        let already_committed = self.replay;
+        let json = self.json;
+        let mut out = io::stdout().lock();
+        if json {
+            serde_json::to_writer(
+                &mut out,
+                &serde_json::json!({"receipt": id, "direction": self.direction,
+            "undo_of": self.undo, "already_committed": already_committed}),
+            )?;
+            writeln!(out)?;
+        } else {
+            let status = if already_committed {
+                "Already committed"
+            } else {
+                "Committed"
+            };
+            writeln!(out, "{status}. Receipt: {id}")?;
+            if self.recovery {
+                writeln!(
+                    out,
+                    "Recovery complete. Review a fresh transfer before retrying."
+                )?;
+            } else {
+                write!(out, "Review reversal: bay undo {id}")?;
+                if let Some(draft) = &self.draft {
+                    write!(out, " --id {draft}")?;
+                }
+                writeln!(out, " --dry-run")?;
+            }
+        }
+        out.flush()?;
+        Ok(())
+    }
 }
 
 fn confirmation(plan: &Plan) -> &'static str {
@@ -374,7 +420,7 @@ pub(crate) fn run(
     host: &Path,
     args: &[String],
     policy: Option<&dyn crate::BeforeWrite>,
-) -> Result<Option<String>> {
+) -> Result<Option<Completion>> {
     if let [cmd, sub, rest @ ..] = args {
         if cmd == "resolve" && sub == "suggest" {
             crate::merge::suggest(ws, host, rest, policy)?;
@@ -434,8 +480,7 @@ pub(crate) fn run(
             return Err(Error::Unsafe("wrong command for this plan"));
         }
         if state.receipts.contains_key(&id) {
-            receipt(&id, &plan, true, json, policy)?;
-            return Ok(None);
+            return Ok(Some(Completion::new(id, plan, true, json, policy)));
         }
         pair.select(&plan.request, policy)?;
         (id, plan)
@@ -513,6 +558,5 @@ pub(crate) fn run(
         }
     }
     transaction::execute(&pair, &mut state, &store, &id, &plan)?;
-    receipt(&id, &plan, false, json, policy)?;
-    Ok((plan.request.direction == Direction::Apply && plan.request.undo.is_none()).then_some(id))
+    Ok(Some(Completion::new(id, plan, false, json, policy)))
 }

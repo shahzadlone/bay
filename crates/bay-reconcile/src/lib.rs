@@ -4,6 +4,7 @@
 mod batch;
 pub use batch::{BatchApproval, BatchChoice, BatchFile, BatchReview};
 mod cli;
+pub use cli::Completion;
 mod diff;
 pub use diff::content_diff;
 mod merge;
@@ -586,7 +587,11 @@ fn file_review(
 
 /// Returns a receipt only for a newly committed, nonempty outbound Apply.
 pub fn run(ws: &Path, host: &Path, args: &[String]) -> Result<Option<String>> {
-    cli::run(ws, host, args, None)
+    let Some(done) = cli::run(ws, host, args, None)? else {
+        return Ok(None);
+    };
+    done.deliver()?;
+    Ok(done.into_apply())
 }
 
 /// Advisory registry snapshot for display only. Never part of a saved plan.
@@ -671,12 +676,13 @@ pub trait BeforeWrite {
 }
 
 /// Invoke the controller's checkpoint policy after confirmation and full
-/// revalidation, before the first write to either side.
+/// revalidation, before the first write to either side. The caller owns
+/// post-commit protection and receipt delivery, including on replay.
 pub fn run_guarded(
     ws: &Path,
     host: &Path,
     args: &[String],
     policy: &dyn BeforeWrite,
-) -> Result<Option<String>> {
+) -> Result<Option<Completion>> {
     cli::run(ws, host, args, Some(policy))
 }

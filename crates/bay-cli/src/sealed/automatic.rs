@@ -166,14 +166,20 @@ pub(crate) fn capture(ws: &Path, cfg: &Config) -> Capture {
     from_snapshot(ws, cfg, snapshot(ws, cfg))
 }
 
-pub(crate) fn from_snapshot(ws: &Path, cfg: &Config, session: Result<Option<Vec<u8>>>) -> Capture {
-    let result = match session {
+pub(crate) fn prepare(ws: &Path, cfg: &Config, session: Result<Option<Vec<u8>>>) -> Capture {
+    match session {
         Ok(None) => Capture::Files,
         Ok(Some(data)) => seal(ws, cfg, &data).unwrap_or(Capture::Incomplete("key")),
         Err(_) => Capture::Incomplete("unavailable"),
-    };
+    }
+}
+
+pub(crate) fn from_snapshot(ws: &Path, cfg: &Config, session: Result<Option<Vec<u8>>>) -> Capture {
+    let result = prepare(ws, cfg, session);
     if let Capture::Incomplete(issue) = result {
-        eprintln!(
+        use std::io::Write;
+        let _ = writeln!(
+            std::io::stderr().lock(),
             "Warning: checkpoint will omit conversation ({issue}); check bay checkpoint list"
         );
     }
@@ -188,6 +194,19 @@ pub(crate) fn save(
     operation: Option<&str>,
 ) -> Result<String> {
     let capture = capture(ws, cfg);
+    Ok(report_budget(save_prepared(
+        ws, cfg, cause, label, operation, &capture,
+    )?))
+}
+
+pub(crate) fn save_prepared(
+    ws: &Path,
+    cfg: &Config,
+    cause: &str,
+    label: Option<&str>,
+    operation: Option<&str>,
+    capture: &Capture,
+) -> Result<(String, bool)> {
     let append = |session| {
         bay_history::save_with_session(
             ws,
@@ -198,18 +217,32 @@ pub(crate) fn save(
             session,
         )
     };
-    append_optional(&capture, &append)
+    append_prepared(capture, &append)
 }
 
 type Append<'capture, 'callback> =
     dyn Fn(SessionCapture<'capture>) -> bay_history::Result<String> + 'callback;
 
 pub(crate) fn append_optional<'a>(capture: &'a Capture, append: &Append<'a, '_>) -> Result<String> {
+    Ok(report_budget(append_prepared(capture, append)?))
+}
+
+fn report_budget((id, omitted): (String, bool)) -> String {
+    if omitted {
+        use std::io::Write;
+        let _ = writeln!(
+            std::io::stderr().lock(),
+            "Warning: checkpoint budget excludes conversation; saving files only"
+        );
+    }
+    id
+}
+
+fn append_prepared<'a>(capture: &'a Capture, append: &Append<'a, '_>) -> Result<(String, bool)> {
     match append(capture.view()) {
         Err(bay_history::Error::Budget { .. }) if matches!(capture, Capture::Sealed(_)) => {
-            eprintln!("Warning: checkpoint budget excludes conversation; saving files only");
-            Ok(append(SessionCapture::Incomplete("budget"))?)
+            Ok((append(SessionCapture::Incomplete("budget"))?, true))
         }
-        result => Ok(result?),
+        result => Ok((result?, false)),
     }
 }

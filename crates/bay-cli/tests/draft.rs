@@ -11055,6 +11055,47 @@ fn lost_restore_output_identifies_the_committed_tree_and_reversible_receipt() {
 }
 
 #[test]
+fn apply_protects_files_despite_torn_conversation_and_failed_diagnostics() {
+    for before in ["[]", "['apply']"] {
+        let f = Fixture::in_dir(tempfile::tempdir_in("/tmp").unwrap());
+        let defaults = f.root.join("defaults.toml");
+        fs::write(&defaults, format!("[checkpoints]\nbefore_write={before}\n")).unwrap();
+        fs::set_permissions(defaults, fs::Permissions::from_mode(0o600)).unwrap();
+        let (uuid, _, journal, _) = managed_pi(&f);
+        fs::write(journal, "{").unwrap();
+        fs::write(
+            f.root.join("workspaces").join(uuid).join("project/hello"),
+            "approved",
+        )
+        .unwrap();
+        let plan = f.json(&["apply", "--path", "hello", "-n", "--json"]);
+        let id = plan["plan_id"].as_str().unwrap();
+        let result = Command::new(env!("CARGO_BIN_EXE_bay"))
+            .env_clear()
+            .env("BAY_HOME", &f.root)
+            .current_dir(&f.src)
+            .args(["apply", "--confirm", id, "--json"])
+            .stderr(fs::File::options().write(true).open("/dev/full").unwrap())
+            .output()
+            .unwrap();
+        assert!(result.status.success());
+        assert_eq!(
+            serde_json::from_slice::<Value>(&result.stdout).unwrap()["receipt"],
+            id
+        );
+        assert_eq!(read(&f.src.join("hello")), "approved");
+        let points = f.json(&["checkpoint", "list"]);
+        assert_eq!(points[0]["protected"], true);
+        assert_eq!(points[0]["operation"], id);
+        assert_eq!(points[0]["session_issue"], "unavailable");
+        if before != "[]" {
+            assert_eq!(points[1]["operation"], format!("before:{id}"));
+            assert_eq!(points[1]["session_issue"], "unavailable");
+        }
+    }
+}
+
+#[test]
 fn lost_apply_receipt_never_replays_or_promotes_unreviewed_edits() {
     for changed in [false, true] {
         lost_receipt(changed);
@@ -11067,7 +11108,6 @@ fn lost_receipt(changed: bool) {
     let host = f.src.join("hello");
     let draft = ws.join("project/hello");
     fs::write(&draft, "approved").unwrap();
-    let history = f.json(&["checkpoint", "list"]);
     let plan = f.json(&["apply", "--path", "hello", "-n", "--json"]);
     let id = plan["plan_id"].as_str().unwrap();
     let apply = ["apply", "--confirm", id, "--json"];
@@ -11087,7 +11127,16 @@ fn lost_receipt(changed: bool) {
         .unwrap();
     assert!(!failed.status.success());
     assert_eq!(read(&host), "approved");
-    assert_eq!(f.json(&["checkpoint", "list"]), history);
+    let warning = String::from_utf8(failed.stderr).unwrap();
+    assert!(
+        warning.contains(&format!("bay exchange receipts {id} --id ")),
+        "{warning}"
+    );
+    let history = f.json(&["checkpoint", "list"]);
+    assert_eq!(history[0]["protected"], true);
+    assert_eq!(history[0]["operation"], id);
+    assert_eq!(history[1]["id"], "origin");
+    assert_eq!(history[1]["protected"], false);
     // Both sides now agree, but on bytes the original plan never reviewed.
     if changed {
         for path in [&host, &draft] {

@@ -6,6 +6,21 @@
 
 ## Development checks outside the frozen kit
 
+**D5/BAY-19 · Lost transfer replies (Partial).** Linux debug
+`55170a383156…`. `bay-reconcile` transfers, `bay-cli` shared_exchange,
+Draft Apply/Absorb/exchange and managed conversation controls passed.
+`rust-exchange-crash.py` passed 16 interruption and ten stale-review
+controls. `/dev/full` on stdout no longer prevented matched protection;
+failed stderr with a torn Pi fixture preserved files-only coverage with
+and without pre-write capture. Saturated stdout/stderr permitted new
+workspace and original locks and receipt inspection before draining.
+The narrow and marked exchange PTYs passed. While `bay -i` showed
+final confirmation, a second CLI committed Apply or Absorb and undid it,
+or committed Undo. The console reported replay without changing either
+tree or the receipts. A read-only destination after review showed both
+the staging failure and incomplete capture. This does not make the
+transfer and promotion atomic across a power cut.
+
 **D3/D4 · Stalled settings readers (Partial).** Linux debug
 `d4dd18200bfa…`, 17 focused Draft cases. A prefilled 4 KiB pipe
 blocked each reply in `write`/`writev`. An independent process acquired

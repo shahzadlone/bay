@@ -122,7 +122,7 @@ fn undo(root: &Path, row: &Value, ws: &Path, cfg: &Config, record: &Receipt) -> 
             ws,
             host,
             &record.id,
-            Some(&actions::BeforeWrite { ws, cfg }),
+            Some(&actions::BeforeWrite::new(ws, cfg)),
         )?
     };
     require!(
@@ -138,8 +138,7 @@ fn undo(root: &Path, row: &Value, ws: &Path, cfg: &Config, record: &Receipt) -> 
         &["undo".into(), "--confirm".into(), plan.id.clone()],
         Some(cfg.generation),
         None,
-    )?;
-    Ok(format!("Undo committed. Receipt: {}", plan.id))
+    )
 }
 
 // File names have already been escaped. Keep digests intact when wrapping
