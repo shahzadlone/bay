@@ -1641,11 +1641,15 @@ Save and Stop reviews in `bay -i` warn how many encrypted sessions would expire 
 
 To stop adding pins, set `allow_pinning = false` under `[checkpoints]` in the host defaults or workspace preferences, or `[settings.checkpoints]` in a profile. Review and adopt the change. Existing pins remain protected from rolling expiry and can still be released. By default pinning is allowed. Neither a label nor a pin is an independent backup.
 
-**Change how often Bay saves.** With the Bay stopped, choose `manual`,
+**Change how often Bay saves.** With the Bay stopped, press **h → s → F**
+in `bay -i` or use the CLI (required for signed settings). Choose `manual`,
 `minimal`, `balanced` or `frequent`. Review `frequency.trigger_changes`
 and `frequency.effective` before confirming. Explicit triggers and the
 timer still win: `manual` does not turn off an explicit Stop save or
 timer. Check `next_save` for points at risk from the next ordinary save.
+For a microVM or full VM, set and approve `on_handoff = false` under
+`[checkpoints]` before selecting Frequent. Open saves in those guests
+apply to cold starts only, not reattachment.
 
 ```sh
 bay checkpoint frequency frequent -n

@@ -1238,9 +1238,9 @@ def history_reset(bay, base, env, run):
             ui.step(b's', b'History busy', b'retry s')
         finally:
             os.close(lock)
-        ui.step(b's', b'Any key returns except: L budget  Z reset')
+        ui.step(b's', b'L budget  Z reset')
         ui.step(b'z', b'BAY / History', saved)
-        ui.step(b's', b'Any key returns except: L budget  Z reset')
+        ui.step(b's', b'L budget  Z reset')
         ui.step(b'Z', b'Space next page')
         ui.step(b'Y', b'Cancelled')
         review()
@@ -1412,6 +1412,36 @@ def history_estimates(bay, base, env, run):
         ui.abort()
 
 
+def history_frequency(bay, base, env, run):
+    ident = run('enroll', 'preset-review', '--empty', '--yes')
+    def cp(*args):
+        return run('checkpoint', *args, '--id', ident)
+    ui = Console(bay, base, env, '--id', ident, size=(100, 32))
+    try:
+        ui.step(None, QUIT)
+        ui.step(b'h', b'BAY / History')
+        ui.step(b's', b'F frequency')
+        ui.step(b'F', b'Frequency / Now: minimal', b'Explicit overrides win')
+        ui.step(ENTER, b'bay stop --checkpoint', b'Y confirm frequency')
+        ui.step(ESC, b'Cancelled')
+        ui.step(b'F', b'Frequency / Now: minimal')
+        ui.step(b'jjj' + ENTER, b'Y confirm frequency', b'Open or reattach true')
+        cp()
+        ui.step(b'Y', b'Frequency unconfirmed')
+        assert json.loads(run('plan', ident))['checkpoints']['frequency'] == 'minimal'
+        before = cp('list')
+        review = json.loads(cp('frequency', 'balanced', '-n'))
+        ui.step(b'F', b'Frequency / Now: minimal')
+        ui.step(b'jj' + ENTER, b'Y confirm frequency', b'before Apply', b'Open or reattach false',
+                b'Timer: off', review['plan_id'].encode())
+        ui.step(b'Y', b'Frequency saved', BACK)
+        ui.step(ESC, QUIT)
+        assert before == cp('list')
+        assert json.loads(run('plan', ident))['checkpoints'] == review['frequency']['effective']
+    finally:
+        ui.abort()
+
+
 def history_retention(bay, base, env, run):
     ident = run('enroll', 'rolling-limit', '--empty', '--yes')
     def cp(*args):
@@ -1480,7 +1510,7 @@ def history_budget(bay, base, env, run):
             assert preview['plan_id'].encode() in b''.join(frame.split())
             ui.step(b'y', b'Saved: ' + verb.encode(), saved)
             assert json.loads(cp('list'))[0]['pinned'] == (verb == 'pin')
-        ui.step(b's', b'Any key returns except: L budget  Z reset')
+        ui.step(b's', b'L budget  Z reset')
         review()
         hold = Path(env['BAY_HOME']) / 'workspaces' / ident.decode() / 'transfer.hold'
         hold.symlink_to('missing')
@@ -1557,6 +1587,11 @@ def returned_guest(bay, base, env, run):
     ui = Console(bay, base, env, '--id', ident, size=(70, 55))
     try:
         ui.step(None, QUIT)
+        ui.step(b'h', b'BAY / History')
+        ui.step(b'F', b'Frequency / Now: minimal')
+        ui.step(b'jjj', b'Cold Open only. Requires on_handoff=false for guests.')
+        ui.step(ENTER, b'Frequency unconfirmed')
+        ui.step(ESC, QUIT)
         ui.step(b'X', b'New automatic saves at: reattach.', BACK)
         ui.step(ESC, QUIT)
         frame = ui.step(b'p', b'Returned by guest', first.encode(), b'J journal', b'Cold Open only: on', BACK)
@@ -1669,7 +1704,7 @@ def mixed_history(bay, base, env, run):
         panel.step(b'h', b'BAY / History', saved)
         usage = json.loads(run('checkpoint', 'usage', '--id', ident))
         minimum = f"Protected + pinned minimum: {usage['protected_and_pinned_bytes']}".encode()
-        storage = panel.step(b's', minimum, b'Rolling only:', b'Any key returns except: L budget  Z reset')
+        storage = panel.step(b's', minimum, b'Rolling only:', b'L budget  Z reset')
         assert len(storage.splitlines()) <= 12 and all(len(line) < 60 for line in storage.splitlines())
         panel.step(ESC, b'BAY / History', saved)
         settings = project.parent / 'bay.toml'
@@ -3402,6 +3437,7 @@ def exercise(bay, base):
     history_estimates(bay, base, env, run)
     if os.getenv('BAY_TEST_AGE_DIR'):
         history_inputs(bay, base, env, run)
+    history_frequency(bay, base, env, run)
     history_retention(bay, base, env, run)
     history_budget(bay, base, env, run)
     history_reset(bay, base, env, run)

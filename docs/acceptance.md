@@ -6,6 +6,12 @@
 
 ## Development checks outside the frozen kit
 
+**W4 · Frequency picker (Partial).** Linux debug `6f9940a87177…`.
+Seven History PTYs covered cancel, stale confirmation, CLI review-ID
+parity, Balanced adoption without a new point, the 60-column Storage
+menu and Frequent refusal with implicit Handoff in synthetic microVM
+settings. No guest boot. Two settings tests, Clippy and Dylint passed.
+
 **W5 · Checkpoint presets (Partial).** Linux debug `2730f062e7fe…`.
 Five focused tests covered preset overrides, stale history, count changes,
 comments and receipts. The retention PTY and signed checkpoint section

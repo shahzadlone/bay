@@ -59,7 +59,7 @@ pub(crate) struct Review {
     pub signer: Option<String>,
     pub losses: bay_history::CountReview,
     peer_impact: Option<&'static str>,
-    frequency: Option<Value>,
+    pub frequency: Option<Value>,
     intent: Intent,
     lock: String,
 }

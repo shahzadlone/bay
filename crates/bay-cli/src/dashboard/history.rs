@@ -196,7 +196,7 @@ fn storage(ws: &Path, phase: &str) -> Result<Option<KeyCode>> {
     )?;
     let can_raise = matches!(phase, "running" | "detached") && usage.max_storage.is_some();
     let actions = if stopped {
-        "Any key returns except: L budget  Z reset  T retain D data"
+        "L budget  Z reset  T retain  F frequency  D data  Esc back"
     } else if can_raise {
         "L raise budget only. D data. Other keys return."
     } else {
@@ -228,7 +228,7 @@ fn storage(ws: &Path, phase: &str) -> Result<Option<KeyCode>> {
             )?;
             None
         }
-        Some(code @ KeyCode::Char('L' | 'Z' | 'T')) if stopped => Some(code),
+        Some(code @ KeyCode::Char('L' | 'Z' | 'T' | 'F')) if stopped => Some(code),
         Some(code @ KeyCode::Char('L')) if can_raise => Some(code),
         _ => None,
     })
@@ -501,6 +501,12 @@ fn actions(
                 "T",
                 "Retention",
                 "Keep newest N or all. Review next-save expiry.",
+            ),
+            action(
+                "Storage",
+                "F",
+                "Checkpoint frequency",
+                "Review automatic saves. Keep overrides and timer.",
             ),
             action("Inspect", "v", "Verify", "Verify saved contents."),
         ]);
@@ -1546,18 +1552,20 @@ pub(super) fn show(root: &Path, row: &Value) -> Result<()> {
                     Err(_) => " Reset unconfirmed. Reload; check checkpoint reset -n.".into(),
                 };
             }
-            KeyCode::Char('T') if (key.modifiers - KeyModifiers::SHIFT).is_empty() => {
-                match budget::retention(root, row, &ws) {
+            KeyCode::Char(op @ ('T' | 'F')) if (key.modifiers - KeyModifiers::SHIFT).is_empty() => {
+                let frequency = op == 'F';
+                let title = if frequency { "Frequency" } else { "Retention" };
+                match budget::settings(root, row, &ws, frequency) {
                     Ok(true) => {
                         pager(
-                            "Retention saved",
+                            &format!("{title} saved"),
                             "No points removed. Refresh route approvals before use.",
                         )?;
                         return Ok(());
                     }
                     Ok(false) => message = " Cancelled".into(),
                     Err(error) => {
-                        message = format!(" Retention unconfirmed. Check settings. {error}")
+                        message = format!(" {title} unconfirmed. Check settings. {error}")
                     }
                 }
             }

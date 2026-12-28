@@ -74,21 +74,88 @@ fn raise(root: &Path, row: &Value, ws: &Path) -> Result<Option<String>> {
     ))
 }
 
-pub(super) fn retention(root: &Path, row: &Value, ws: &Path) -> Result<bool> {
-    use crate::migration::retention;
-    require!(row["phase"] == "stopped", "Stop before changing retention");
-    let cfg = current(root, row)?;
-    let old = cfg
-        .checkpoints
-        .limit()
-        .map_or_else(|| "all".to_owned(), |n| n.to_string());
-    let Some(amount) = prompt(
-        "Rolling retention",
-        &format!("Now: {old}. Excludes pins and protection."),
-        "Keep newest N or all",
+fn preset(current: &str, guest: bool) -> Result<Option<&'static str>> {
+    let frequent = if guest {
+        "Cold Open only. Requires on_handoff=false for guests."
+    } else {
+        "Also Open, reattach and Handoff."
+    };
+    let stop = "Save before Stop.";
+    let writes = "Save before Apply, Absorb, Restore, Migrate and peer acceptance.";
+    let options = [
+        (
+            "manual",
+            "Manual",
+            [
+                "No preset saves.",
+                "Explicit triggers and timers still apply.",
+                "Use bay stop --checkpoint for a one-off save.",
+            ],
+        ),
+        (
+            "minimal",
+            "Minimal",
+            [
+                stop,
+                "No preset Open or Handoff saves.",
+                "No preset saves before writes.",
+            ],
+        ),
+        (
+            "balanced",
+            "Balanced",
+            [stop, writes, "No preset Open or Handoff saves."],
+        ),
+        ("frequent", "Frequent", [stop, writes, frequent]),
+    ];
+    let title = format!("Frequency / Now: {current}");
+    Ok(super::conversation::choose(
+        &title,
+        &options,
+        "Explicit overrides win. Review actual triggers next.",
     )?
-    else {
-        return Ok(false);
+    .map(|(preset, _)| preset))
+}
+
+pub(super) fn settings(root: &Path, row: &Value, ws: &Path, frequency: bool) -> Result<bool> {
+    use crate::migration::retention::{self, Setting};
+    require!(
+        row["phase"] == "stopped",
+        "Stop before changing checkpoint settings"
+    );
+    let cfg = current(root, row)?;
+    let amount;
+    let (setting, title, subject, change) = if frequency {
+        let old = &cfg.checkpoints.frequency;
+        let Some(next) = preset(old, cfg.barrier.private_kernel())? else {
+            return Ok(false);
+        };
+        (
+            Setting::Frequency(next),
+            "Frequency",
+            "Automatic saves",
+            format!("Preset: {old} -> {next} (workspace override)"),
+        )
+    } else {
+        let old = cfg
+            .checkpoints
+            .limit()
+            .map_or_else(|| "all".to_owned(), |n| n.to_string());
+        let Some(next) = prompt(
+            "Rolling retention",
+            &format!("Now: {old}. Excludes pins and protection."),
+            "Keep newest N or all",
+        )?
+        else {
+            return Ok(false);
+        };
+        amount = next;
+        (
+            Setting::Retain(&amount),
+            "Retention",
+            "Rolling points",
+            format!("Rolling limit: {old} -> {amount} (workspace override)"),
+        )
     };
     let review = {
         let _guard = runtime::transition(ws)?;
@@ -96,17 +163,18 @@ pub(super) fn retention(root: &Path, row: &Value, ws: &Path) -> Result<bool> {
         if active.workspace.exchange {
             bay_reconcile::ensure_ready(ws)?;
         }
-        retention::review(ws, &active, retention::Setting::Retain(&amount))?
+        retention::review(ws, &active, setting)?
     };
     require!(
         review.signer.is_none(),
-        "Signed settings: use bay checkpoint retain in a host terminal"
+        "Signed settings: use bay checkpoint {} in a host terminal",
+        if frequency { "frequency" } else { "retain" }
     );
     let size = terminal::size()?;
     let impact = &review.losses.impact;
     let mut lines = vec![
         format!("Bay: {}", cfg.id),
-        format!("Rolling limit: {old} -> {amount} (workspace override)"),
+        change,
         "No points removed now. Protection and pins stay.".into(),
         "Fresh route approvals required after this change.".into(),
         format!(
@@ -114,6 +182,28 @@ pub(super) fn retention(root: &Path, row: &Value, ws: &Path) -> Result<bool> {
             impact.expiring.len()
         ),
     ];
+    if let Some(policy) = &review.frequency {
+        let effective = &policy["effective"];
+        for line in policy["trigger_changes"].as_array().unwrap() {
+            lines.push(line.as_str().unwrap().into());
+        }
+        let open = if cfg.barrier.private_kernel() {
+            "Cold Open"
+        } else {
+            "Open or reattach"
+        };
+        lines.push(format!(
+            "Effective: Stop {}. {open} {}. Handoff {}.",
+            effective["on_stop"], effective["on_open"], effective["on_handoff"]
+        ));
+        lines.push(format!("Before writes: {}", effective["before_write"]));
+        let timer = effective["interval_minutes"].as_u64().unwrap();
+        lines.push(if timer == 0 {
+            "Timer: off.".into()
+        } else {
+            format!("Timer: every {timer} minutes.")
+        });
+    }
     if let Some(impact) = cfg.peer_impact() {
         lines.push(impact.into());
     }
@@ -129,21 +219,15 @@ pub(super) fn retention(root: &Path, row: &Value, ws: &Path) -> Result<bool> {
     lines.push(format!("Review: {}", review.id));
     if !confirm_pages(
         size,
-        "Retention",
-        "Rolling points",
-        "No reset. Next save applies the limit.",
+        title,
+        subject,
+        "No reset. No checkpoint created now.",
         &lines,
     )? {
         return Ok(false);
     }
     let _guard = runtime::transition(ws)?;
-    retention::commit(
-        ws,
-        &current(root, row)?,
-        retention::Setting::Retain(&amount),
-        &review.id,
-        true,
-    )?;
+    retention::commit(ws, &current(root, row)?, setting, &review.id, true)?;
     Ok(true)
 }
 
