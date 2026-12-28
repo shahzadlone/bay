@@ -652,11 +652,39 @@ pub(crate) fn trial_operation(root: &Path, id: Uuid, operation: Uuid, cancel: bo
     crate::actions::output(&response.meta.receipt)
 }
 
-pub(crate) fn trial_exec(root: &Path, id: Uuid, operation: Uuid, task: Task) -> Result<()> {
+fn trial_input() -> Result<Vec<u8>> {
+    use std::io::{IsTerminal, Read};
+    let source = io::stdin().lock();
+    require!(
+        !source.is_terminal(),
+        "Trial --stdin needs a pipe or redirected file, not a terminal"
+    );
+    let mut bytes = Vec::new();
+    source
+        .take(api::MAX_DATA as u64 + 1)
+        .read_to_end(&mut bytes)?;
+    require!(
+        bytes.len() <= api::MAX_DATA,
+        "Trial input exceeds {} bytes",
+        api::MAX_DATA
+    );
+    Ok(bytes)
+}
+
+pub(crate) fn trial_exec(
+    root: &Path,
+    id: Uuid,
+    operation: Uuid,
+    stdin: bool,
+    task: Task,
+) -> Result<()> {
     let ws = root.join("trials").join(id.to_string());
     store::private(&ws)?;
     let cfg = config::load(root, &ws)?;
     let target = target(&ws, &cfg, Some(&crate::trial::access(&ws, &cfg)?))?;
+    // Do not hold a workspace lock while waiting for a producer. Dispatch
+    // rechecks the target and remaining lease after EOF.
+    let input = if stdin { trial_input()? } else { Vec::new() };
     let mut response = Response::new(Uuid::new_v4());
     dispatch(
         root,
@@ -665,7 +693,7 @@ pub(crate) fn trial_exec(root: &Path, id: Uuid, operation: Uuid, task: Task) -> 
             operation,
             task,
         },
-        &[],
+        &input,
         &mut response,
     ).map_err(|error| crate::Error::Refused(format!(
         "Trial run outcome uncertain: {error}. Do not repeat. Check bay trial receipt {id} {operation} and inspect the Trial's private files."

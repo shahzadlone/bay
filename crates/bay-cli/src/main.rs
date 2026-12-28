@@ -124,7 +124,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay adapter advance --resume ID --sha256 SHA --key KEY --out DEST [--stage-only] [--through-chunk N] [--bytes-per-second BYTES] ARCHIVE
   bay adapter advance --publish-only --resume ID --sha256 SHA --key KEY --out DEST ARCHIVE
   bay trial create | list | inspect | exec | import | promote | discard
-  bay trial exec UUID [--operation RUN_ID] [--timeout-ms MS] [--output-limit BYTES] -- ARGV...
+  bay trial exec UUID [--operation RUN_ID] [--stdin] [--timeout-ms MS] [--output-limit BYTES] -- ARGV...
   bay trial operations UUID [--after RUN_ID] [--limit N]   find run IDs and outcomes
   bay trial receipt UUID RUN_ID           inspect one run without repeating it
   bay trial recover UUID                  settle an abandoned Trial and verify history

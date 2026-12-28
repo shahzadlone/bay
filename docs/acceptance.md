@@ -6,6 +6,13 @@
 
 ## Development checks outside the frozen kit
 
+**W7 · Explicit Trial input (Partial).** Debug `0a84b5d19e73…`:
+`rust-trials.py` verified default EOF, binary round-trip, exact 8 MiB
+digest, over-limit and terminal refusal before registration, replay
+versus changed bytes, and a pipe held open through expiry during a
+separate run. Releasing EOF after expiry created no receipt or file.
+This is bounded input collection, not interactive streaming.
+
 **W4 · Interactive Trial results (Partial).** Debug `87f67c9bdcc6…`:
 `rust-palette.py` Trial review and `rust-trials.py` exercised both PTYs
 with empty, single, four and five-operation inventories. They showed

@@ -84,6 +84,9 @@ enum Command {
         operation: Option<Uuid>,
         #[arg(long, default_value_t = api::MAX_MS, value_parser = clap::value_parser!(u64).range(1..=api::MAX_MS))]
         timeout_ms: u64,
+        /// Read up to 8 MiB of non-terminal stdin through EOF before admission.
+        #[arg(long)]
+        stdin: bool,
         /// Maximum captured bytes per stream, not a limit on file writes.
         #[arg(long, default_value_t = api::MAX_DATA)]
         output_limit: usize,
@@ -1147,6 +1150,7 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
             operation,
             argv,
             timeout_ms,
+            stdin,
             output_limit,
         } => {
             require!(
@@ -1158,6 +1162,7 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
                 root,
                 id,
                 operation.unwrap_or_else(Uuid::new_v4),
+                stdin,
                 api::Task::Exec {
                     argv,
                     timeout_ms,

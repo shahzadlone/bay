@@ -3437,7 +3437,15 @@ Bay generates one. Receipts live with the Trial, not the parent.
 run_id=$(uuidgen)
 bay trial exec "$attempt" --operation "$run_id" --timeout-ms 10000 --output-limit 65536 -- bash -c 'wc -l src/lib.rs'
 bay trial receipt "$attempt" "$run_id"
+printf 'sample input\n' | bay trial exec "$attempt" --stdin -- wc -c
 ```
+
+Commands get immediate EOF by default. `--stdin` explicitly passes up to
+8 MiB of binary data from a pipe or redirected file. This discloses those
+bytes to the command; don't pipe credentials. Bay waits for EOF before
+admission, outside the command timeout, without reserving a run or
+holding the Trial open. A terminal or an oversized input is refused.
+The receipt records input length; the operation digest binds the bytes.
 
 `--timeout-ms` accepts 1–300000, default 300000. The earlier of the run
 deadline and Trial expiry wins. `--output-limit` bounds each captured

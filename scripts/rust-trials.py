@@ -5,6 +5,7 @@ import fcntl
 import hashlib
 import json
 import os
+import pty
 import resource
 import runpy
 import select
@@ -262,6 +263,48 @@ def relay_recovery(bay, base):
     print('Delegated Trial: sibling isolation, controller loss, abandoned listener recovery and withdrawal passed')
 
 
+def trial_input(bay, base, env, run, child):
+    def invoke(operation, data, *argv, enabled=True):
+        args = [bay, 'trial', 'exec', child, '--operation', operation]
+        if enabled:
+            args.append('--stdin')
+        return subprocess.run([*args, '--', *argv], input=data, capture_output=True,
+                              cwd=base, env=env, timeout=15)
+
+    def fresh():
+        return str(uuid.uuid4())
+
+    payload = b'\x00private-stream\xff\n'
+    default = invoke(fresh(), payload, 'cat', enabled=False)
+    assert default.returncode == 0 and default.stdout == b''
+    op = fresh()
+    binary = invoke(op, payload, 'bash', '-ec', 'echo ran >> runs; cat')
+    assert binary.returncode == 0 and binary.stdout == payload
+    for data, reason in ((payload, b'already recorded'), (b'changed', b'Stale')):
+        result = invoke(op, data, 'bash', '-ec', 'echo ran >> runs; cat')
+        assert result.returncode and reason in result.stderr and not result.stdout
+    receipt = run('trial', 'receipt', child, op)
+    assert 'private-stream' not in receipt and json.loads(receipt)['usage']['input_bytes'] == len(payload)
+    assert run('trial', 'exec', child, '--', 'cat', 'runs') == 'ran'
+    maximum = bytes(range(256)) * 32768
+    result = invoke(fresh(), maximum, 'sha256sum')
+    assert result.returncode == 0 and result.stdout.split()[0].decode() == hashlib.sha256(maximum).hexdigest()
+    rejected = fresh()
+    too_large = invoke(rejected, maximum + b'x', 'touch', 'wrong')
+    assert too_large.returncode and b'input exceeds' in too_large.stderr
+    run('trial', 'receipt', child, rejected, ok=False)
+    master, slave = pty.openpty()
+    try:
+        tty = subprocess.run([bay, 'trial', 'exec', child, '--stdin', '--operation', rejected, '--', 'touch', 'wrong'],
+                             stdin=slave, cwd=base, env=env, timeout=5, capture_output=True)
+        assert tty.returncode and b'not a terminal' in tty.stderr
+    finally:
+        os.close(master)
+        os.close(slave)
+    run('trial', 'receipt', child, rejected, ok=False)
+    run('trial', 'exec', child, '--', 'test', '!', '-e', 'wrong')
+
+
 def result_view(bay, base, env, parent, child, sibling, *needles, hidden=()):
     palette = runpy.run_path(str(Path(__file__).with_name('rust-palette.py')))
     for flags in ([], ['--plain']):
@@ -376,6 +419,7 @@ def exercise(bay, base):
     contents = state / 'trials' / selected / 'project/src'
     assert (contents / 'empty').is_dir() and (contents / 'zero').stat().st_size == 0
     assert (contents / 'bin').read_bytes() == b'run' and (contents / 'bin').stat().st_mode & 0o777 == 0o751
+    trial_input(bay, base, env, run, selected)
     approved('discard', selected)
     run('trial', 'create', '--path', '.secret', '-n', ok=False)
     readonly = ws / 'project/readonly'
@@ -744,8 +788,26 @@ def exercise(bay, base):
         for child_id in fleet:
             approved('discard', child_id)
     expiring = approved(*create, '--ttl', '1')
-    execute(expiring, 'sleep 10', ok=False)
-    assert json.loads(run('trial', 'inspect', expiring))['expired']
+    waiting = str(uuid.uuid4())
+    with subprocess.Popen([bay, 'trial', 'exec', expiring, '--stdin', '--operation', waiting,
+                           '--', 'touch', 'expired-write'], cwd=source, env=env, stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE) as pending:
+        try:
+            # More than the pipe capacity proves Bay started reading. Keep
+            # stdin open until a separate operation exhausts the lease.
+            size = fcntl.fcntl(pending.stdin, fcntl.F_GETPIPE_SZ) + 1
+            pending.stdin.write(b'x' * size)
+            pending.stdin.flush()
+            assert json.loads(run('trial', 'inspect', expiring))['state'] == 'stopped'
+            execute(expiring, 'sleep 10', ok=False)
+            assert json.loads(run('trial', 'inspect', expiring))['expired']
+            _, error = pending.communicate(timeout=5)
+            assert pending.returncode and b'PolicyDenied' in error
+        finally:
+            if pending.poll() is None:
+                pending.kill()
+    run('trial', 'receipt', expiring, waiting, ok=False)
+    assert not (state / 'trials' / expiring / 'project/expired-write').exists()
     usage = json.loads(run('trial', 'storage', expiring))
     assert usage['scope'] == 'retained' and usage['size']['apparent_bytes'] > 0
     run('trial', 'compare', expiring, '--path', 'work', ok=False)
