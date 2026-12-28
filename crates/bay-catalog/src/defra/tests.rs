@@ -213,6 +213,32 @@ fn workspace_replay_needs_exact_scope_even_when_every_row_matches() -> Result<()
 }
 
 #[test]
+fn workspace_reviews_bind_present_rows_and_count_zero_without_exposing_samples() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let id = Uuid::new_v4();
+    let other = Uuid::new_v4();
+    observe(root, &id.to_string(), "stopped", Some(7))?;
+    observe(root, &other.to_string(), "running", None)?;
+    observe(root, &id.to_string(), "stopped", Some(0))?;
+    let snapshot = journal::read(root, true, None)?;
+    let partial = json!({"data":{"BayObservation":[snapshot.documents[0],snapshot.documents[1]]}});
+    let server = serve(root, vec![Step::DenyRead, Step::Query(partial)], false)?;
+    let reviews = workspace_previews(root, &snapshot)?;
+    assert_eq!(reviews.len(), 1);
+    let row = &reviews[0];
+    assert_eq!(row.workspace, Some(id));
+    assert_eq!(
+        (row.selected, row.missing, row.missing_unapplied_counts),
+        (2, 1, 1)
+    );
+    let scoped = journal::read(root, true, Some(id))?;
+    assert_eq!(row.plan_id, plan_id(&scoped, &[&scoped.documents[1]])?);
+    assert!(!serde_json::to_string(row)?.contains(&other.to_string()));
+    server.join().unwrap()
+}
+
+#[test]
 fn preview_counts_historical_git_gaps_without_rebuild_access() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let root = dir.path();

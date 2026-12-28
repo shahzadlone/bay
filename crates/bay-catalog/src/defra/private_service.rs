@@ -233,6 +233,27 @@ fn private_defra_scoped_projection() -> Result<()> {
     assert_eq!(plan.missing as u64, snapshot.cursor);
     assert_eq!(plan.missing_policy, PAGE + usize::from(!first));
     assert_eq!(plan.missing_verified_receipts, plan.missing_policy);
+    let reviews = workspace_previews(root, &snapshot)?;
+    assert_eq!(reviews.len(), 2);
+    let dense = reviews
+        .iter()
+        .find(|p| p.workspace == Some(snapshot.documents[0].workspace))
+        .unwrap();
+    assert_eq!(dense.missing_verified_receipts, plan.missing_policy);
+    assert!(dense.missing_unapplied_counts >= PAGE);
+    assert_ne!(dense.plan_id, plan.plan_id);
+    crate::run(
+        root,
+        &[
+            "catalog",
+            "rebuild",
+            "--defra",
+            "-n",
+            "--json",
+            "--by-workspace",
+        ]
+        .map(String::from),
+    )?;
     assert!(matches!(verify(root, &snapshot, None), Err(Error::Stale)));
     if first {
         // An interrupted replay left the last document but not its predecessors.
@@ -376,7 +397,13 @@ fn private_defra_scoped_projection() -> Result<()> {
                 .to_string()
                 .contains(&format!("bay catalog rebuild --defra --id {other} -n"))
         );
-        assert_eq!(rebuild(root, &only, Some(&scoped.plan_id))?, 1);
+        let issued = reviews.iter().find(|p| p.workspace == Some(other)).unwrap();
+        assert_eq!(issued.plan_id, scoped.plan_id);
+        assert_eq!(issued.missing_unapplied_counts, 0);
+        assert_eq!(rebuild(root, &only, Some(&issued.plan_id))?, 1);
+        let remaining_reviews = workspace_previews(root, &snapshot)?;
+        assert_eq!(remaining_reviews.len(), 1);
+        assert_eq!(remaining_reviews[0].plan_id, dense.plan_id);
         verify(root, &only, Some(other))?;
         assert!(matches!(verify(root, &snapshot, None), Err(Error::Stale)));
         let remaining = preview(root, &snapshot)?;
@@ -410,6 +437,7 @@ fn private_defra_scoped_projection() -> Result<()> {
     assert_eq!(rebuild(root, &projected, None)?, 0);
     let current = preview(root, &projected)?;
     assert_eq!((current.missing, current.missing_git), (0, 0));
+    assert!(workspace_previews(root, &projected)?.is_empty());
     let id = projected.documents[0].workspace;
     verify(root, &journal::read(root, true, Some(id))?, Some(id))?;
     crate::query::compare_unapplied(root, id, (PAGE + 2) as u64)?;

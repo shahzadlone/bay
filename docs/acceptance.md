@@ -6,6 +6,13 @@
 
 ## Development checks outside the frozen kit
 
+**X2 · Scoped replay reviews (Partial).** Linux debug
+`9f77cf5a94e529fb56b211f478dfed252fafb0e3a1b52acef7cf8f9ff45c8d5c`.
+Twelve catalog tests and both stages of `private_defra_scoped_projection`
+passed. Two private DefraDB instances exercised 25 and 26 signed records,
+independent scoped approvals, an unchanged sibling plan after replay and
+an empty final gap report. One host, query-only preview, no peer release.
+
 **R1/W1 · Effective operator comparison (Partial).** Linux debug
 `f122ef36de01ca5bba223582bbca3d4ba50e19399dde1e9fdb57e37cf74c5958`.
 `scripts/rust-operator.py` compared a local Start pin to a registry

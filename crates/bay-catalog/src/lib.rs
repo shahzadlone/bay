@@ -185,7 +185,7 @@ pub enum Error {
     )]
     RebuildOutput,
     #[error(
-        "usage: catalog query [--id UUID] [--unapplied | --git-review | --recovery-review | --profile-review] [--at SEQUENCE | --at-ms UNIX_MS | --after SEQUENCE | --since TOKEN] [--max-age-ms MS] [--defra] [--json] | catalog query --timeline --id UUID [--sample git|barrier|recovery|profiles|checkpoint|restore-receipt|policy|staged] [--limit 1..100] [--since TOKEN] [--defra] [--json] | catalog policy GENERATION --id WORKSPACE_UUID [--defra] | catalog checkpoint HISTORY_UUID POINT --id WORKSPACE_UUID [--defra] | catalog receipt UUID --id WORKSPACE_UUID [--defra] | catalog staged EXCHANGE_UUID --id SENDER_UUID [--defra] | catalog anchor [--at SEQUENCE | --check] [--defra] | catalog rebuild --defra [--id UUID] [--dry-run | --confirm PLAN] [--json]"
+        "usage: catalog query [--id UUID] [--unapplied | --git-review | --recovery-review | --profile-review] [--at SEQUENCE | --at-ms UNIX_MS | --after SEQUENCE | --since TOKEN] [--max-age-ms MS] [--defra] [--json] | catalog query --timeline --id UUID [--sample git|barrier|recovery|profiles|checkpoint|restore-receipt|policy|staged] [--limit 1..100] [--since TOKEN] [--defra] [--json] | catalog policy GENERATION --id WORKSPACE_UUID [--defra] | catalog checkpoint HISTORY_UUID POINT --id WORKSPACE_UUID [--defra] | catalog receipt UUID --id WORKSPACE_UUID [--defra] | catalog staged EXCHANGE_UUID --id SENDER_UUID [--defra] | catalog anchor [--at SEQUENCE | --check] [--defra] | catalog rebuild --defra [--id UUID] [--dry-run | --confirm PLAN] [--json] | catalog rebuild --defra -n --json --by-workspace"
     )]
     Usage,
 }
@@ -250,6 +250,9 @@ enum Action {
         /// Replay only this workspace. Requires a preview or its exact confirmation.
         #[arg(long)]
         id: Option<String>,
+        /// Issue separate scoped previews for each workspace with outstanding records.
+        #[arg(long, requires_all=["dry_run","json"],conflicts_with_all=["id","confirm"])]
+        by_workspace: bool,
         /// Count missing records with the query identity. Never submit a mutation.
         #[arg(short = 'n', long)]
         dry_run: bool,
@@ -351,6 +354,7 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
         Action::Rebuild {
             defra: true,
             id,
+            by_workspace,
             json,
             dry_run,
             confirm,
@@ -361,6 +365,18 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
                 return Err(Error::Usage);
             }
             let snapshot = journal::read(root, true, workspace)?;
+            if by_workspace {
+                let reviews = defra::workspace_previews(root, &snapshot)?;
+                #[derive(serde::Serialize)]
+                struct Report {
+                    cursor: u64,
+                    reviews: Vec<defra::Preview>,
+                }
+                return print_record(&Report {
+                    cursor: snapshot.cursor,
+                    reviews,
+                });
+            }
             let scope = workspace
                 .map(|id| format!(" --id {id}"))
                 .unwrap_or_default();
@@ -391,6 +407,11 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
                         preview.missing_verified_receipts,
                         preview.missing_policy,
                         preview.missing_staged
+                    )?;
+                    writeln!(
+                        out,
+                        "{} include unapplied counts (including zero)",
+                        preview.missing_unapplied_counts
                     )?;
                     writeln!(
                         out,

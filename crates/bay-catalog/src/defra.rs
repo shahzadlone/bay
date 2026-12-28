@@ -136,6 +136,7 @@ pub(crate) struct Preview {
     pub selected: usize,
     pub cursor: u64,
     pub missing: usize,
+    pub missing_unapplied_counts: usize,
     pub missing_git: usize,
     pub missing_barrier: usize,
     pub missing_recovery: usize,
@@ -148,10 +149,27 @@ pub(crate) struct Preview {
 }
 
 fn plan_id(snapshot: &Snapshot, pending: &[&Document]) -> Result<String> {
+    review_digest(
+        snapshot,
+        snapshot.workspace,
+        snapshot.documents.iter(),
+        pending,
+    )
+}
+
+fn review_digest<'a, I>(
+    snapshot: &Snapshot,
+    workspace: Option<Uuid>,
+    documents: I,
+    pending: &[&Document],
+) -> Result<String>
+where
+    I: Iterator<Item = &'a Document>,
+{
     // Predecessors bind observations, not the encoded signatures submitted
     // with them. Include the exact projected records and the ordered gaps.
     let mut hash = Sha256::new();
-    if let Some(id) = snapshot.workspace {
+    if let Some(id) = workspace {
         hash.update(b"bay:operator:catalog-rebuild:workspace:v1\0");
         hash.update(id.as_bytes());
     } else {
@@ -160,7 +178,7 @@ fn plan_id(snapshot: &Snapshot, pending: &[&Document]) -> Result<String> {
     hash.update(snapshot.audience.as_deref().ok_or(Error::Empty)?.as_bytes());
     hash.update([0]);
     hash.update(snapshot.cursor.to_be_bytes());
-    for document in &snapshot.documents {
+    for document in documents {
         hash.update(Sha256::digest(document.record.as_bytes()));
     }
     for document in pending {
@@ -170,12 +188,61 @@ fn plan_id(snapshot: &Snapshot, pending: &[&Document]) -> Result<String> {
 }
 
 pub(crate) fn preview(root: &Path, snapshot: &Snapshot) -> Result<Preview> {
+    if snapshot.documents.is_empty() {
+        return Err(Error::NoRecords);
+    }
+    let pending = gaps(root, snapshot, snapshot.workspace)?;
+    summarize(
+        snapshot.cursor,
+        snapshot.workspace,
+        snapshot.documents.len(),
+        plan_id(snapshot, &pending)?,
+        &pending,
+    )
+}
+
+/// One query-only scan, then independent reviews for workspaces with gaps.
+/// Never issue a whole-journal approval alongside scoped options.
+pub(crate) fn workspace_previews(root: &Path, snapshot: &Snapshot) -> Result<Vec<Preview>> {
+    use std::collections::BTreeMap;
+    if snapshot.documents.is_empty() {
+        return Err(Error::NoRecords);
+    }
+    let mut groups = BTreeMap::new();
+    for doc in gaps(root, snapshot, None)? {
+        let (_, pending) = groups
+            .entry(doc.workspace)
+            .or_insert_with(|| (Vec::new(), Vec::new()));
+        pending.push(doc);
+    }
+    for doc in &snapshot.documents {
+        if let Some((selected, _)) = groups.get_mut(&doc.workspace) {
+            selected.push(doc);
+        }
+    }
+    groups
+        .into_iter()
+        .map(|(id, (selected, pending))| {
+            let plan = review_digest(snapshot, Some(id), selected.iter().copied(), &pending)?;
+            summarize(snapshot.cursor, Some(id), selected.len(), plan, &pending)
+        })
+        .collect()
+}
+
+fn summarize(
+    cursor: u64,
+    workspace: Option<Uuid>,
+    selected: usize,
+    plan_id: String,
+    pending: &[&Document],
+) -> Result<Preview> {
     #[derive(Deserialize)]
     struct Saved {
         observation: Sample,
     }
     #[derive(Deserialize)]
     struct Sample {
+        dirty: Option<u64>,
         git: Option<serde::de::IgnoredAny>,
         barrier: Option<serde::de::IgnoredAny>,
         recovery: Option<serde::de::IgnoredAny>,
@@ -190,10 +257,7 @@ pub(crate) fn preview(root: &Path, snapshot: &Snapshot) -> Result<Preview> {
         revision: Option<serde::de::IgnoredAny>,
     }
 
-    if snapshot.documents.is_empty() {
-        return Err(Error::NoRecords);
-    }
-    let pending = gaps(root, snapshot, snapshot.workspace)?;
+    let mut missing_unapplied_counts = 0;
     let mut missing_git = 0;
     let mut missing_barrier = 0;
     let mut missing_recovery = 0;
@@ -203,9 +267,10 @@ pub(crate) fn preview(root: &Path, snapshot: &Snapshot) -> Result<Preview> {
     let mut missing_verified_receipts = 0;
     let mut missing_policy = 0;
     let mut missing_staged = 0;
-    for document in &pending {
+    for document in pending {
         // Count the actual historical records, not just the latest per workspace.
         let record: Saved = serde_json::from_str(&document.record)?;
+        missing_unapplied_counts += usize::from(record.observation.dirty.is_some());
         missing_git += usize::from(record.observation.git.is_some());
         missing_barrier += usize::from(record.observation.barrier.is_some());
         missing_recovery += usize::from(record.observation.recovery.is_some());
@@ -222,11 +287,12 @@ pub(crate) fn preview(root: &Path, snapshot: &Snapshot) -> Result<Preview> {
         );
     }
     Ok(Preview {
-        plan_id: plan_id(snapshot, &pending)?,
-        workspace: snapshot.workspace,
-        selected: snapshot.documents.len(),
-        cursor: snapshot.cursor,
+        plan_id,
+        workspace,
+        selected,
+        cursor,
         missing: pending.len(),
+        missing_unapplied_counts,
         missing_git,
         missing_barrier,
         missing_recovery,

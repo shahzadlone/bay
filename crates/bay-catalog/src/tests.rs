@@ -328,6 +328,20 @@ fn service_use_requires_explicit_opt_in_and_never_falls_back() -> Result<()> {
         run(root, &args("catalog rebuild")),
         Err(Error::Usage)
     ));
+    for flags in [
+        "--json",
+        "-n",
+        "--json --confirm plan",
+        "-n --json --id bad",
+    ] {
+        assert!(matches!(
+            run(
+                root,
+                &args(&format!("catalog rebuild --defra --by-workspace {flags}"))
+            ),
+            Err(Error::Usage)
+        ));
+    }
     assert!(run(root, &args("catalog query --defra")).is_err());
     assert!(run(root, &args("catalog rebuild --defra")).is_err());
     observe(root, &Uuid::new_v4().to_string(), "running", None)?;

@@ -5483,6 +5483,22 @@ replay interrupts the operation; check the approved service and preview
 again. This checks local socket continuity, not the identity of a node
 behind a relay.
 
+**Choose what to replay after a disconnect.** On a trusted host,
+`bay catalog rebuild --defra -n --json --by-workspace` compares the
+whole private projection using only query access. `reviews` lists just
+the workspace UUIDs with gaps, in UUID order. Empty means no gaps at
+that cursor. Every row is an independent scoped preview. Check its
+`selected`, `missing` and disclosure counts, then use only that row's
+`workspace` and `plan_id` in the confirmation below. There is no batch
+confirmation in this output. Submitting one row does not change its
+siblings' reviews unless the journal or their gaps change. The scan
+can reveal other workspace IDs locally; use `--id` for one Bay only.
+
+`missing_unapplied_counts` counts records that disclose an unapplied
+change count, including zero. It is not the number of changed paths.
+Disclosure categories can overlap. Every record includes identity,
+phase, observation time and chain metadata.
+
 **Replay one Draft without submitting its siblings.** Use the exact UUID
 from the signed observations. A scoped replay needs a fresh confirmation:
 
