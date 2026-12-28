@@ -4232,6 +4232,19 @@ and, for account slots, nonsecret template contents. It does not read
 header values, test upstream access, check audit capacity or prove delivery.
 Every use still needs the broker's normal authorization.
 
+For automation, save `run_epoch` from the run you're monitoring, then use:
+
+```sh
+bay policy runtime --id demo --check "$run_epoch"
+```
+
+Success is silent and means the **same run** still meets all approved
+requirements by metadata. A stopped or replaced run fails, even if the
+next run has identical routes. Revoking and reapproving a required grant
+doesn't refresh the old listener. A workspace without required routes
+passes even with networking off. This is not an Internet or model health
+check. Use `bay policy required --check` for a stopped Bay instead.
+
 The broker refuses redirects instead of sending credentials to a new destination. Withdrawal interrupts active streams, but cannot recall bytes already sent or undo an upstream operation. Use trusted endpoints only; filtering a literal credential cannot prevent a service from returning a transformed copy.
 
 A grant preview checks the credential reference's location, permissions and file identity **without reading its value**. Only a current confirmation or direct grant reads and validates the header. An invalid header can therefore pass preview but will never activate. Replacing the reference requires another review.

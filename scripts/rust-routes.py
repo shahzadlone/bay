@@ -394,6 +394,9 @@ def runtime(bay, base, private):
         assert data['workspace_id'] == ident
         return data
 
+    def require_run(ident, epoch, *, refused=False):
+        assert not run('policy','runtime','--check',epoch,'--id',ident,refused=refused)
+
     run('init')
     for network in ('off','balanced'):
         ident = run('enroll','empty-'+network,'--empty','--network',network,'--yes').strip()
@@ -403,9 +406,13 @@ def runtime(bay, base, private):
             reading = check(ident)
             assert reading['enabled'] == (network != 'off') and reading['loaded'] == 0
             assert not reading['eligible'] and not reading['missing_required']
+            require_run(ident, reading['run_epoch'])
+            require_run(ident, 'not-a-run', refused=True)
+            run('policy','runtime','--check','--id',ident,refused=True)
         finally:
             run('stop',ident)
         run('policy','runtime','--id',ident,refused=True)
+        require_run(ident, reading['run_epoch'], refused=True)
 
     (state/'defaults.toml').write_text('[network]\nrequired=["local:model.chat"]\n')
     ident = run('enroll','listener','--empty','--network','balanced','--yes').strip()
@@ -438,6 +445,7 @@ def runtime(bay, base, private):
             assert libc.inotify_add_watch(watch, bytes(header), 1) >= 0  # IN_ACCESS
             first = check(ident)
             assert first['eligible'] == {'model.chat':1} and first['missing_required'] == []
+            require_run(ident, first['run_epoch'])
             show(b'1 of 1 leases eligible',b'model.chat: 1')
             assert not select.select([watch],[],[],0)[0], 'header read during observation'
             header.read_bytes()
@@ -448,8 +456,11 @@ def runtime(bay, base, private):
         header.rename(private/'prior')
         header.write_text('Bearer synthetic-next\n')
         assert check(ident)['missing_required'] == [0]
+        require_run(ident, first['run_epoch'], refused=True)
         run('policy','revoke','local','--id',ident)
+        require_run(ident, first['run_epoch'], refused=True)
         run(*grant)
+        require_run(ident, first['run_epoch'], refused=True)
         reading = check(ident)
         assert not reading['eligible'] and reading['run_epoch'] == first['run_epoch']
         show(b'0 of 1 leases eligible',b'Missing now: local:model.chat',b'eligible for launch check')
@@ -457,8 +468,11 @@ def runtime(bay, base, private):
         run('start',ident)
         current = check(ident)
         assert current['eligible'] == first['eligible'] and current['run_epoch'] != first['run_epoch']
+        require_run(ident, first['run_epoch'], refused=True)
+        require_run(ident, current['run_epoch'])
         policy = ws/'broker.json'
         policy.write_text('hidden-broken-policy')
+        require_run(ident, current['run_epoch'], refused=True)
         show(b'0 of 1 leases eligible',b'Cannot verify saved routes')
         run('stop',ident)
         print('Run routes: offline, empty, stopped, rotated, replaced, reopened and malformed saved grants')

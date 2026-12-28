@@ -202,6 +202,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay policy required [--id ID]         stopped: check required routes without endpoint details
   bay policy required --check [--id ID]  silent success only if all saved requirements pass
   bay policy runtime                       this run's route counts, not saved approvals
+  bay policy runtime --check RUN_UUID      silent required-route check for this exact run
   bay policy inventory --account SLOT        saved grants and separate WIP schedules
   bay policy inventory --route NAME          exact saved route across registered Bays
   bay policy inventory --expires-within SECONDS [--account SLOT | --route NAME] [--desktop]   saved deadlines (0 = expired)
@@ -1022,6 +1023,17 @@ fn selected_action(
         }
         "policy" if rest == ["runtime"] => {
             actions::output(&runtime::routes::Reading::read(&ws, &cfg)?)
+        }
+        "policy" if rest.first().is_some_and(|s| s == "runtime") => {
+            let usage = || Error::Refused("use bay policy runtime [--check RUN_UUID]".into());
+            let [_, flag, epoch] = rest else {
+                return Err(usage());
+            };
+            let expected = Uuid::parse_str(epoch)
+                .ok()
+                .filter(|id| flag == "--check" && bay_execution::resources::valid_epoch(*id))
+                .ok_or_else(usage)?;
+            runtime::routes::Reading::read(&ws, &cfg)?.check(expected)
         }
         "policy" => {
             let command = bay_broker::PolicyCommand::parse(&args)?;

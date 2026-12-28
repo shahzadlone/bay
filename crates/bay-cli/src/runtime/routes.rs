@@ -354,6 +354,18 @@ impl Reading {
         Ok(reading)
     }
 
+    pub(crate) fn check(&self, expected: Uuid) -> Result<()> {
+        require!(
+            self.run_epoch == expected,
+            "Run changed. Inspect bay policy runtime again."
+        );
+        require!(
+            self.missing_required.is_empty(),
+            "Required service unavailable in this run. Review bay policy runtime on the host."
+        );
+        Ok(())
+    }
+
     pub(crate) fn description(&self, cfg: &Config) -> String {
         if !self.enabled {
             return "Current run: network off.\n".into();
