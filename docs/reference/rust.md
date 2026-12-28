@@ -3198,8 +3198,13 @@ the original paths and pin. `repair_preview` authenticates replacement
 chunks without rewriting staging or publishing. `staged_bytes` is a
 length, not verified progress. `repair_bytes` counts staged bytes to
 overwrite, including any mismatched partial tail. Add `remaining_growth_bytes`
-to get `invocation_bytes`. The space estimate covers growth and reserve,
-not extra physical allocations on copy-on-write storage. Rerun without
+to get `invocation_bytes`. For both preview and repair, Bay budgets
+the full write count plus reserve. Damaged ranges may need fresh blocks
+even when the staged file is already full-length (sparse or copy-on-write
+storage). Matching staged bytes are not charged again. This is an
+admission check, not a reservation against other writers or filesystem
+overhead. A repair rescans staged bytes before writing; if further
+damage would exceed that budget, inspect the stage again. Rerun without
 `-n` to repair and finish. A cancelled or completed copy reports its
 existing status instead. A damaged published archive still fails.
 

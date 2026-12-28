@@ -496,6 +496,45 @@ def encrypted_reset_pressure():
     print('Encrypted reset: four reserve cuts, exact rollback, retry and fresh conversation passed', flush=True)
 
 
+def sparse_repair_pressure(key, kit, pin):
+    # Keep the exact archive length but remove all data blocks. Admission
+    # based on logical growth alone would allow a rewrite into the reserve.
+    with tempfile.TemporaryDirectory(dir='/restore') as tmp:
+        root = Path(tmp)
+        volume = os.statvfs(root)
+        reserve = 256 * 1024**2
+        require(volume.f_blocks * volume.f_frsize == reserve + LIMIT and volume.f_frsize == 4096,
+                'expected dedicated restore tmpfs')
+        dest = root / 'copy'
+        transfer = ['transfer', '--key', key, '--sha256', pin, '--out', dest, kit]
+        staged = json.loads(bay(*transfer, '--stage-only'))
+        ident = staged['transfer_id']
+        payload = root / f'.bay-transfer-{ident}/payload'
+        size = kit.stat().st_size
+        require(staged['phase'] == 'staged' and 8192 < size < 1024**2, 'expected one staged chunk')
+        repair = [*transfer, '--resume', ident, '--repair']
+        # For the torn stage either charge alone fits; only their sum fails.
+        for present, allowance in [(size, 4096), (size // 2, ((size + 8191) // 8192) * 4096)]:
+            with payload.open('wb') as file:
+                file.truncate(present)
+            with (root / 'pressure').open('xb') as file:
+                free = os.fstatvfs(file.fileno()).f_bavail * volume.f_frsize
+                os.posix_fallocate(file.fileno(), 0, free - reserve - allowance)
+                preview = json.loads(bay(*repair, '-n'))
+                require(preview['remaining_growth_bytes'] == size - present
+                        and preview['repair_bytes'] == present and preview['invocation_bytes'] == size
+                        and preview['shortfall_bytes'] == size - allowance, 'incorrect repair shortfall')
+                refused = subprocess.run(['/bay', *repair], capture_output=True, timeout=15)
+                require(refused.returncode > 0 and b'256 MiB reserve' in refused.stderr
+                        and not refused.stdout and not dest.exists() and payload.stat().st_blocks == 0
+                        and payload.read_bytes() == bytes(present), 'repair consumed reserved space')
+            (root / 'pressure').unlink()
+        complete = json.loads(bay(*repair))
+        require(complete['phase'] == 'complete' and complete['repaired_bytes'] == size // 2
+                and dest.read_bytes() == kit.read_bytes(), 'repair did not recover the original archive')
+        print('Sparse staging: full and torn rewrites refused before allocation; retry verified', flush=True)
+
+
 def group_pressure():
     root = VOLUME / 'group'
     root.mkdir()
@@ -522,6 +561,7 @@ def group_pressure():
     receipt = json.loads(bay(*approve))
     pin = receipt['backup_sha256']
     require(hashlib.sha256(kit.read_bytes()).hexdigest() == pin, 'group receipt mismatch')
+    sparse_repair_pressure(key, kit, pin)
     shutil.rmtree(root / 'state')
     restored = Path('/restore/team')
     bay('import', '--key', key, '--sha256', pin, '--out', restored, kit)

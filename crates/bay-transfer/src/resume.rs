@@ -311,6 +311,25 @@ impl TransferStep {
     }
 }
 
+enum CopyPass {
+    Preview,
+    // Scan only bytes already present, including any torn final prefix.
+    AdmitRepair,
+    Write { remaining: u64 },
+}
+
+impl CopyPass {
+    fn charge(&mut self, bytes: u64) -> Result<bool> {
+        let Self::Write { remaining } = self else {
+            return Ok(false);
+        };
+        // A second damaged range discovered after admission cannot enlarge
+        // the authorized write set beyond the bytes checked for headroom.
+        *remaining = remaining.checked_sub(bytes).ok_or(Error::Space)?;
+        Ok(true)
+    }
+}
+
 // Range accounting is not a durable progress report. A preview authenticates
 // the proposed replacements but never counts them as verified staging bytes.
 struct Ranges {
@@ -637,9 +656,10 @@ impl Stage {
         partial: usize,
         buf: &mut [u8],
         args: &Args,
+        pass: &mut CopyPass,
     ) -> Result<usize> {
         let keep = self.authenticate(source, offset, partial, buf, args)?;
-        if args.dry_run {
+        if !pass.charge((buf.len() - keep) as u64)? {
             return Ok(keep);
         }
         let digest = self.chunks[(offset / CHUNK) as usize];
@@ -663,8 +683,14 @@ impl Stage {
         Ok(keep)
     }
 
-    fn ranges(&self, plan: &Plan, args: &Args, present: u64) -> Result<Ranges> {
-        let mut buf = vec![0; CHUNK.min(plan.size) as usize];
+    fn ranges(
+        &self,
+        plan: &Plan,
+        args: &Args,
+        present: u64,
+        mut pass: CopyPass,
+        buf: &mut [u8],
+    ) -> Result<Ranges> {
         let mut reused = 0;
         let mut verified = 0;
         let mut repaired = 0;
@@ -679,14 +705,19 @@ impl Stage {
         } else {
             args.max_chunks.map_or(u64::MAX, NonZeroU64::get)
         };
-        while verified < plan.size {
+        let end = if matches!(pass, CopyPass::AdmitRepair) {
+            present
+        } else {
+            plan.size
+        };
+        while verified < end {
             let n = CHUNK.min(plan.size - verified);
             let bytes = &mut buf[..n as usize];
             if verified + n <= present {
                 match self.check(verified, bytes, &self.chunks[(verified / CHUNK) as usize]) {
                     Ok(()) => reused += n,
                     Err(Error::Chunk) if args.repair => {
-                        self.fetch(&plan.source, verified, 0, bytes, args)?;
+                        self.fetch(&plan.source, verified, 0, bytes, args, &mut pass)?;
                         repaired += n;
                         first_damaged_chunk.get_or_insert(verified / CHUNK + 1);
                         if args.dry_run {
@@ -697,7 +728,8 @@ impl Stage {
                 }
             } else if remaining > 0 {
                 let partial = present.saturating_sub(verified) as usize;
-                let kept = self.fetch(&plan.source, verified, partial, bytes, args)? as u64;
+                let kept =
+                    self.fetch(&plan.source, verified, partial, bytes, args, &mut pass)? as u64;
                 if args.dry_run {
                     gaps.record(verified / CHUNK + 1);
                 }
@@ -724,8 +756,19 @@ impl Stage {
 
     fn copy(&mut self, plan: &Plan, args: &Args, present: u64) -> Result<Progress> {
         let growth = plan.size.checked_sub(present).ok_or(Error::Chunk)?;
-        plan.out.check_space(growth)?;
-        let ranges = self.ranges(plan, args, present)?;
+        let mut buf = vec![0; CHUNK.min(plan.size) as usize];
+        // A rewrite can allocate fresh blocks on sparse or shared staging.
+        // Do not assume existing logical length pays for damaged bytes.
+        let remaining = if args.repair && present != 0 {
+            growth
+                + self
+                    .ranges(plan, args, present, CopyPass::AdmitRepair, &mut buf)?
+                    .repaired
+        } else {
+            growth
+        };
+        plan.out.check_space(remaining)?;
+        let ranges = self.ranges(plan, args, present, CopyPass::Write { remaining }, &mut buf)?;
         self.payload.sync_all()?;
         if self.payload.metadata()?.len() != ranges.end {
             return Err(Error::Chunk);
@@ -980,7 +1023,8 @@ fn preview_repair(
     let before = stage.payload.metadata()?;
     let staged_bytes = before.len();
     let remaining_growth_bytes = plan.size.checked_sub(staged_bytes).ok_or(Error::Chunk)?;
-    let ranges = stage.ranges(plan, args, staged_bytes)?;
+    let mut buf = vec![0; CHUNK.min(plan.size) as usize];
+    let ranges = stage.ranges(plan, args, staged_bytes, CopyPass::Preview, &mut buf)?;
     stage.recheck(plan, args, key)?;
     stage.check_name(&before, plan)?;
     plan.out.require_new()?;
@@ -1012,7 +1056,7 @@ fn preview_repair(
         minimum_write_ms: pacing(args, invocation_bytes)?,
         available_bytes,
         reserve_bytes: storage::RESERVE,
-        shortfall_bytes: storage::shortfall(available_bytes, remaining_growth_bytes)?,
+        shortfall_bytes: storage::shortfall(available_bytes, invocation_bytes)?,
     })
 }
 
@@ -1212,6 +1256,21 @@ fn copy(root: &Path, args: &Args, key: &[u8; 32], plan: Plan<'_>) -> Result<Prog
 #[cfg(test)]
 mod tests {
     use super::{CHUNK, required_chunk};
+
+    #[test]
+    fn additional_damage_cannot_exceed_admitted_writes() -> crate::Result<()> {
+        use super::CopyPass;
+        let mut pass = CopyPass::Write {
+            remaining: CHUNK + 17,
+        };
+        assert!(pass.charge(CHUNK)?);
+        assert!(matches!(pass.charge(18), Err(crate::Error::Space)));
+        assert!(pass.charge(17)?);
+        assert!(matches!(pass.charge(1), Err(crate::Error::Space)));
+        assert!(!CopyPass::AdmitRepair.charge(CHUNK)?);
+        assert!(!CopyPass::Preview.charge(CHUNK)?);
+        Ok(())
+    }
 
     #[test]
     fn fragmented_repair_preserves_the_final_visible_boundary() {
