@@ -3284,6 +3284,16 @@ The list names dependencies, **not permissions**. Approve each endpoint separate
 
 `bay group check` reports `required_route_unavailable` when a stopped member lacks eligible saved routes. The group client only sees the reason, not the route or credential. Explicit offline enrollment and offline migrations pin an empty list even if your defaults require a service.
 
+**Before removing a network override**, use `bay config explain network.mode`
+or `bay config explain network.required` in a private terminal. Each
+`network_effects` view compares required names and operations with the
+approved settings. Removing just `required = []` can bring back a dependency.
+Restoring a Restricted default while keeping a required Git push is
+incompatible. An error under `without_override` means fix that combination
+first. `grants_checked: false` means the comparison checks configuration
+only. Dropping a requirement does not revoke a grant; adding one does not
+authorize it.
+
 **Which dependency is blocking launch?** On a stopped Process Bay, run
 `bay policy required --id limited` or press **r** in the console.
 The command reports only required names and operations, not URLs, account

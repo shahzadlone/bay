@@ -6,6 +6,13 @@
 
 ## Development checks outside the frozen kit
 
+**W1/W3 · Network override effects (Partial).** Linux debug
+`2ac705cac96a…`: eight focused configuration and mode tests passed.
+A cleared inherited list, changed operation on the same name, duplicate
+names, Restricted push and Off with dependencies were distinguished
+without changing the lock. These are configuration checks, not tests
+of broker eligibility or provider access.
+
 **W1 · Preset inheritance (Partial).** Linux debug `0d2eeec8f885…`:
 six focused configuration tests passed. Removing just the local frequency
 or empty preset preserved explicit false, empty write lists, the timer,

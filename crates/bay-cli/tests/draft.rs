@@ -6773,6 +6773,71 @@ fn changing_a_budget_invalidates_approval_even_without_expiry() {
 }
 
 #[test]
+fn network_explanation_distinguishes_required_operations_from_grants() {
+    let f = Fixture::new();
+    let defaults = f.root.join("defaults.toml");
+    fs::write(
+        &defaults,
+        "[network]\nmode='balanced'\nrequired=['repo:git.fetch']\n",
+    )
+    .unwrap();
+    fs::set_permissions(&defaults, fs::Permissions::from_mode(0o600)).unwrap();
+    let ws = f.enroll();
+    let policy = ws.join("bay.toml");
+    let base = read(&policy);
+    let approved = read(&ws.join("bay.lock"));
+    let effects = |field| f.json(&["config", "explain", field])["network_effects"].take();
+    assert!(effects("network.mode")["without_override"].is_null());
+    fs::write(
+        &policy,
+        format!("{base}\n[network]\nmode='balanced'\nrequired=[]\n"),
+    )
+    .unwrap();
+    fs::write(
+        &defaults,
+        "[network]\nmode='restricted'\nrequired=['repo:git.push']\n",
+    )
+    .unwrap();
+    let list = effects("network.required");
+    assert_eq!(
+        list["candidate"]["removed_requirements"],
+        serde_json::json!(["repo:git.fetch"])
+    );
+    assert_eq!(
+        list["without_override"]["added_requirements"],
+        serde_json::json!(["repo:git.push"])
+    );
+    assert_eq!(list["without_override"]["grants_checked"], false);
+    assert_eq!(
+        effects("network.mode")["without_override"]["mode"],
+        "restricted"
+    );
+    for mode in ["off", "restricted"] {
+        fs::write(
+            &policy,
+            format!("{base}\n[network]\nmode='{mode}'\nrequired=[]\n"),
+        )
+        .unwrap();
+        assert!(effects("network.required")["without_override"]["error"].is_string());
+    }
+    fs::write(
+        &policy,
+        format!("{base}\n[network]\nmode='balanced'\nrequired=['repo:git.push']\n"),
+    )
+    .unwrap();
+    assert!(effects("network.mode")["without_override"]["error"].is_string());
+    fs::write(
+        &defaults,
+        "[network]\nmode='off'\nrequired=['repo:git.fetch','repo:git.push']\n",
+    )
+    .unwrap();
+    for field in ["network.mode", "network.required"] {
+        assert!(effects(field)["without_override"]["error"].is_string());
+    }
+    assert_eq!(read(&ws.join("bay.lock")), approved);
+}
+
+#[test]
 fn preset_effects_keep_explicit_overrides_and_reject_invalid_fallbacks() {
     let f = Fixture::new();
     let ws = f.enroll();

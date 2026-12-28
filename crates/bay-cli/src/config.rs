@@ -1154,36 +1154,56 @@ fn explain_section(
     Ok(report)
 }
 
-// Simulate removal in the already resolved candidate, preserving explicit
-// event and delay overrides. Never reload a potentially different profile.
-fn preset_effects(
+fn network_effects(active: &Config, candidate: &Config) -> serde_json::Value {
+    let previous = active.network.required.as_deref().unwrap_or_default();
+    let required = candidate.network.required.as_deref().unwrap_or_default();
+    serde_json::json!({
+        "mode":candidate.network.mode,
+        "required":required,
+        "added_requirements":required.iter().filter(|r| !previous.contains(r)).collect::<Vec<_>>(),
+        "removed_requirements":previous.iter().filter(|r| !required.contains(r)).collect::<Vec<_>>(),
+        "grants_checked":false,
+    })
+}
+
+// Simulate removal in the already resolved candidate, preserving other
+// overrides. Never reload a potentially different profile.
+fn override_effects(
     active: &Config,
     mut candidate: Config,
     field: &str,
     inherited: &serde_json::Value,
 ) -> serde_json::Value {
-    let frequency = field == "checkpoints.frequency";
-    let view = |config: &Config| {
-        if frequency {
-            config.checkpoints.effective()
-        } else {
-            config.shutdown_summary()
-        }
+    let view = |config: &Config| match field {
+        "checkpoints.frequency" => config.checkpoints.effective(),
+        "lifecycle.empty_preset" => config.shutdown_summary(),
+        _ => network_effects(active, config),
     };
     let current = view(&candidate);
     let fallback = (!inherited.is_null()).then(|| {
         let value = &inherited["value"];
-        if let Some(preset) = value.as_str() {
-            if frequency {
-                preset.clone_into(&mut candidate.checkpoints.frequency);
-            } else {
-                candidate.lifecycle.empty_preset = Some(preset.into());
+        let invalid =
+            || serde_json::json!({"error":"inherited value incompatible with proposed settings"});
+        match (field, value.as_str()) {
+            ("checkpoints.frequency", Some(preset)) => {
+                preset.clone_into(&mut candidate.checkpoints.frequency)
             }
-            if candidate.validate_fields(true).is_ok() {
-                return view(&candidate);
+            ("lifecycle.empty_preset", Some(preset)) => {
+                candidate.lifecycle.empty_preset = Some(preset.into())
             }
+            ("network.mode", Some(mode)) => mode.clone_into(&mut candidate.network.mode),
+            ("network.required", _) => {
+                let Ok(required) = Vec::<String>::deserialize(value) else {
+                    return invalid();
+                };
+                candidate.network.required = Some(required);
+            }
+            _ => return invalid(),
         }
-        serde_json::json!({"error":"inherited preset incompatible with proposed settings"})
+        if candidate.validate_fields(true).is_err() {
+            return invalid();
+        }
+        view(&candidate)
     });
     serde_json::json!({
         "active":view(active), "candidate":current, "without_override":fallback
@@ -1236,8 +1256,9 @@ pub(crate) fn explain_sources(
                 without_override = previous.clone();
             } else if let Some(value) = implicit_layer(key) {
                 without_override = serde_json::json!({"source":"built-in","value":value});
-            } else if key == "checkpoints.frequency" {
-                without_override = serde_json::json!({"error":"missing inherited frequency"});
+            } else if matches!(key, "checkpoints.frequency" | "network.mode") {
+                without_override =
+                    serde_json::json!({"error":"missing required inherited setting"});
             } else if key == "lifecycle.empty_grace_seconds" {
                 without_override = serde_json::json!({
                     "source":"lifecycle.empty_preset",
@@ -1268,7 +1289,9 @@ pub(crate) fn explain_sources(
             report["migration_required"] = true.into();
         }
         if matches!(key, "checkpoints.frequency" | "lifecycle.empty_preset") {
-            report["preset_effects"] = preset_effects(active, candidate, key, &without_override);
+            report["preset_effects"] = override_effects(active, candidate, key, &without_override);
+        } else if matches!(key, "network.mode" | "network.required") {
+            report["network_effects"] = override_effects(active, candidate, key, &without_override);
         }
         if key == "checkpoints.retain" {
             report["lower_retention_next_save"] = serde_json::json!({
