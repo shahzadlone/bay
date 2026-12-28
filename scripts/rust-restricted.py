@@ -293,7 +293,15 @@ max_ttl_seconds=300
             head, _, section = approved.decode().partition('[barrier]')
             _, boundary, tail = section.partition('\n[')
             prefs.write_text(head + '\n[barrier]\n' + proposal + '\n' + boundary + tail)
-            hint = json.loads(run(bay, 'config', 'explain', 'barrier', '--id', member))['migration']
+            report = json.loads(run(bay, 'config', 'explain', 'barrier', '--id', member))
+            hint = report['migration']
+            comparison = report['comparison']
+            assert comparison['scope'] == 'approved_settings_only' and comparison['local_edits']
+            assert comparison['needs_draft'] == (member == live)
+            target = comparison['targets'][expected[1]]
+            assert target['route'] == 'switch' and target['removed'] == hint['removed']
+            assert target['needs_entry_override'] == hint['needs_entry_override']
+            assert target['image_flag'] == (expected[2] if len(expected) > 2 else None)
             assert hint == dict(target_args=expected, needs_draft=member == live,
                                 removed=['image_toolchain'] if member == container else [],
                                 local_edits=True, needs_entry_override=member == nested)

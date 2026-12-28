@@ -6,6 +6,7 @@ use crate::{
     config::{self, Barrier, Config},
     image, store,
 };
+pub(crate) mod compare;
 pub(crate) mod mode;
 use clap::Parser;
 use serde::{Deserialize, Serialize};

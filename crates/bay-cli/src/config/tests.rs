@@ -238,6 +238,38 @@ fn exit_policy_does_not_change_old_locks_or_leak_into_guest_entries() -> Result<
 }
 
 #[test]
+fn compare_barriers_before_install_or_proposal() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let (root, ws) = registry(&dir)?;
+    let text = preferences_for("shell")
+        + "cwd='project:/src'\n[lifecycle]\nempty_preset='gentrix'\nidle_shutdown_minutes=1\n[checkpoints]\nfrequency='frequent'\ninterval_minutes=5\n";
+    store::put(&ws.join("bay.toml"), text.as_bytes())?;
+    let active = resolve(&root, &text, 1)?;
+    let report = explain_sources(&root, &ws, &active, Some("barrier"))?;
+    assert_eq!(report["migration_required"], false);
+    let comparison = &report["comparison"];
+    assert_eq!(comparison["local_edits"], false);
+    let routes = &comparison["targets"];
+    assert_eq!(routes["process"]["route"], "no_migration");
+    assert_eq!(routes["fullvm"]["needs_entry_override"], true);
+    assert_eq!(routes["microvm"]["needs_entry_override"], false);
+    assert_eq!(
+        routes["microvm"]["incompatible_settings"],
+        serde_json::json!([
+            "lifecycle.idle_shutdown_minutes",
+            "lifecycle.empty_grace_seconds",
+            "checkpoints.interval_minutes",
+            "checkpoints.on_handoff"
+        ])
+    );
+    assert_eq!(
+        routes["gvisor"]["incompatible_settings"],
+        serde_json::json!([])
+    );
+    Ok(())
+}
+
+#[test]
 fn entry_and_barrier_previews_follow_the_proposed_provider_without_loading_images() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let (root, ws) = registry(&dir)?;
@@ -310,6 +342,9 @@ fn entry_and_barrier_previews_follow_the_proposed_provider_without_loading_image
         let back = explain(&provider, "barrier")?;
         assert_eq!(back["migration_required"], true);
         assert_eq!(back["candidate"]["kind"], "process");
+        let routes = &back["comparison"]["targets"];
+        assert_eq!(routes[kind]["route"], "different_image_only");
+        assert_eq!(routes["process"]["removed"], back["migration"]["removed"]);
         assert_eq!(explain(&provider, "entry")?["active"]["command"], shell);
     }
     Ok(())

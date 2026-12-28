@@ -4345,6 +4345,22 @@ To use a stopped Draft without a folder shortcut, preview `bay remap --id demo -
 
 **Inspect `transition.startup_review` in every migration preview.** If non-null, review the indicated files and both private trees. Until approved the entire tree stays behind the old barrier. Known names are hints, not an exhaustive list of executable inputs. `inspect` includes up to eight matching nested project paths in addition to root hints. Nested names use escaped display text, not shell arguments. If `omitted_nested_inputs` is nonzero, inspect the rest of the tree too. Even an unlisted file change invalidates approval. Only after trusting that exact state, add `--approve-startup REVIEW_ID` alongside `--confirm PLAN_ID`. If unsure, leave the original in place. Removing a guest kernel or gVisor requires this additional review even when no hints were found.
 
+**Compare before editing.** Stop the Bay, then run `bay config explain barrier --id demo`.
+`comparison.targets` starts from the **approved** settings, even when
+a different proposal is pending. Compare all five providers by kernel,
+resource model, required image flag, protections removed and whether to
+choose a new entry. `different_image_only` means a rebuild needs a
+different pin. `no_migration` means there's no same-provider switch.
+`incompatible_settings` lists effective timer, detach and handoff
+settings to review before moving to a VM, including inherited values.
+
+The common fields describe actual switches and rebuilds. Resolve local
+edits and disable peer channels before converting Live to Draft.
+Migration turns networking and exchange off and clears required routes.
+This comparison does not check running work, grants, timers for Git uploads,
+available images, host support or free space. It never selects a provider.
+Use `bay migrate ... -n` with an explicit target for the actual review.
+
 **Which protections would I lose?** Check `startup_review.removed`.
 `guest_kernel` means leaving a VM for a host-kernel provider.
 `userspace_kernel` means leaving gVisor for Process or Container.

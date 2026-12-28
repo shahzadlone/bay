@@ -461,11 +461,7 @@ impl Config {
                                 .image
                                 .as_deref()
                                 .is_some_and(bay_core::valid_digest)
-                            && self.lifecycle.on_detach == "keep"
-                            && self.lifecycle.idle_shutdown_minutes == 0
-                            && self.lifecycle.grace() == 0
-                            && self.checkpoints.interval_minutes == 0
-                            && !self.checkpoints.handoff(),
+                            && self.guest_conflicts().next().is_none(),
                     _ => self.network.mode == "off" && self.barrier.host_toolchain(uninstalled),
                 },
             "Live requires an offline process at the original. Container and gVisor need an offline OCI Draft. A microVM Draft needs an offline image, no exchange, timer or handoff policy, and keep on detach."
@@ -1148,8 +1144,12 @@ fn explain_section(
         "candidate":view(&candidate)?,"candidate_sources":section_sources(section,candidate.origins.as_ref().unwrap()),
         "without_override":inherited,
     });
-    if migration_required && section == "barrier" {
-        report["migration"] = crate::migration::guidance(active, &candidate)?;
+    if section == "barrier" {
+        report["comparison"] =
+            crate::migration::compare::comparison(active, active.digest != candidate.digest)?;
+        if migration_required {
+            report["migration"] = crate::migration::guidance(active, &candidate)?;
+        }
     }
     Ok(report)
 }
