@@ -347,7 +347,8 @@ def exercise(bay, root, delegated):
                 keys(b'\x1b[D')
                 view(b'Frozen 1/2', b'Read only')
                 keys(b'w')
-                view(b'Work and recovery', b'Primary: controlled', b'Latest retained:', b'No verified export')
+                view(b'Work and recovery', b'Primary: controlled', b'Latest retained:', b'No verified export',
+                     b'Local conversation key: not recorded', b'Metadata only')
                 keys(b'q')
                 view(b'Frozen 1/2', b'w recovery')
                 keys(b'm')
@@ -645,7 +646,8 @@ def exercise(bay, root, delegated):
                     keys(b'traffic\r')
                     view(observed['run_epoch'].encode(), b'not total network')
                     keys(b'recovery\r')
-                    view(b'Primary: controlled', b'Extra shells:', b'Latest retained:')
+                    view(b'Primary: controlled', b'Extra shells:', b'Latest retained:',
+                         b'Local conversation key: not recorded', b'Metadata only')
                     keys(b'q\r')
                 send(b'\x1d')
             run('stop', relay)

@@ -2128,6 +2128,26 @@ A stopped workspace, network-off run, unsupported VM or unavailable supervisor h
 
 **Work and recovery:** press **w** in Resources, type `recovery` in the plain console or run `bay resources NAME --recovery [--json]`. This is a fresh inspection, not a replay of the frozen chart. It shows primary control, viewers and attached vs total extra shells separately from the latest retained and protected checkpoint IDs. A detached primary can still be working. Checkpoint IDs come from the index, not a verification of every saved byte. Refresh the selection after moving or renaming a workspace.
 
+**Does this machine still have my conversation key?** Check
+`local_conversation_key` in that report. This local snapshot reads
+metadata and identity or first-save records, never key contents. It can change
+during a save. It is not recorded by `observe --recovery`.
+
+| State | What to do |
+| --- | --- |
+| `not_recorded` | No local key or identity found. Normal before first use, but not proof that no encrypted checkpoints exist. |
+| `present` / `rotated` | A key file and identity exist. Test the particular point with `bay checkpoint verify POINT --include-session --id NAME`. Keep previous keys after rotation. |
+| `untracked` | A key file has no identity. Preserve it and authenticate an older point before adopting it. |
+| `missing` | No installed key in recorded custody. Locate the independent backup before making changes. |
+| `initial_pending` | First save unfinished. Check `session_issue` and retry a managed save. |
+| `recovery_pending` | Review `checkpoint key recover` with the same backup. |
+| `rotation_pending` | Keep both original backups and review `checkpoint key rotate` again, even if no local key remains. |
+| `unavailable` | Inconsistent or inaccessible metadata. Preserve the registry and backups. Don't remove staging files. |
+
+These states do not test file contents, read leases, backup copies,
+fork ancestry or keys supplied only with `--key`. The presence of a file
+never authorizes a change or proves a conversation can be decrypted.
+
 To record a full backup of a stopped Process workspace (Draft or Live), use a new output path:
 
 ```sh

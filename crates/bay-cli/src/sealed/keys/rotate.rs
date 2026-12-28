@@ -14,6 +14,16 @@ use zeroize::Zeroizing;
 
 const PENDING: &str = "rotating-v1:";
 
+pub(super) fn pending(id: Uuid, marker: &str) -> bool {
+    let Some((old, next)) = marker
+        .strip_prefix(&format!("{PENDING}{id}:"))
+        .and_then(|s| s.split_once(':'))
+    else {
+        return false;
+    };
+    old != next && bay_core::valid_digest(old) && bay_core::valid_digest(next)
+}
+
 pub(super) fn committed(id: Uuid, digest: &str) -> String {
     format!("rotated-v1:{id}:{digest}")
 }

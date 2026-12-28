@@ -148,6 +148,7 @@ pub(super) struct Recovery {
     schema: u8,
     terminals: Observation,
     checkpoint_index: Option<Index>,
+    local_conversation_key: crate::sealed::keys::status::Observation,
     last_verified_export: Export,
     index_matches_export: Option<bool>,
 }
@@ -182,6 +183,10 @@ impl Recovery {
             schema: 1,
             terminals: runtime::terminals(ws, cfg),
             checkpoint_index,
+            local_conversation_key: crate::sealed::keys::status::observe(
+                ws.parent().unwrap().parent().unwrap(),
+                cfg.id,
+            ),
             last_verified_export,
             index_matches_export,
         };
@@ -220,6 +225,11 @@ impl Recovery {
             }
         }
         rows.push("Terminal counts do not establish idle work.".into());
+        rows.push(format!(
+            "Local conversation key: {}",
+            self.local_conversation_key.label()
+        ));
+        rows.push("Metadata only. Key and conversations not verified.".into());
         if let Some(index) = &self.checkpoint_index {
             rows.push(format!(
                 "Retained: {} · Index only, not verified",

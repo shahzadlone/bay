@@ -678,6 +678,11 @@ quit 1
         assert 'killed' in result.stdout if creating or staged else 'bay:' in result.stderr
 
 
+def key_state(run, wid):
+    report = json.loads(run('resources', wid, '--recovery', '--json'))
+    return report['local_conversation_key']
+
+
 def generation_cuts(bay, base):
     env, run, wid, _, _ = journal_fixture(bay, base)
     root = Path(env['BAY_HOME'])
@@ -688,7 +693,9 @@ def generation_cuts(bay, base):
     # First fail the post-rename fence, then retry with the directory present.
     # Repeat for a visible but not yet durably published identity.
     stage = parent / f'.initial-{wid}'
+    assert key_state(run, wid) == 'not_recorded'
     interrupt_rotation(base, env, [bay, *checkpoint], stage, staged=True)
+    assert key_state(run, wid) == 'initial_pending'
     assert set(parent.iterdir()) == {stage} and not marker.exists()
     original = (stage / 'key').stat().st_ino
     assert (stage / 'key').stat().st_mode & 0o777 == 0o400
@@ -698,6 +705,8 @@ def generation_cuts(bay, base):
         damaged = stage / 'key'
         damaged.write_bytes(payload)
         damaged.chmod(0o400)
+        # A wrong but full-sized key is indistinguishable without reading it.
+        assert key_state(run, wid) == ('initial_pending' if len(payload) == 32 else 'unavailable')
         run(*checkpoint)
         assert json.loads(run('checkpoint', 'list', '--id', wid))[0]['session_issue'] == 'key'
         assert not marker.exists() and not directory.exists() and damaged.read_bytes() == payload
@@ -708,12 +717,14 @@ def generation_cuts(bay, base):
     run(*checkpoint)
     assert json.loads(run('checkpoint', 'list', '--id', wid))[0]['session_issue'] == 'key'
     assert extra.read_bytes() == b'keep' and not marker.exists() and (directory / 'birth').exists()
+    assert key_state(run, wid) == 'unavailable'
     extra.unlink()
     for target in (parent, parent, marker.parent, marker.parent, root):
         interrupt_rotation(base, env, [bay, *checkpoint], target, files_only=True)
         saved = json.loads(run('checkpoint', 'list', '--id', wid))[0]
         assert saved['session_issue'] == 'key' and not saved.get('session')
         assert marker.exists() == (target != parent)
+        assert key_state(run, wid) == 'initial_pending'
         proof = directory / 'birth'
         assert proof.is_file()
         if marker.exists():
@@ -722,6 +733,7 @@ def generation_cuts(bay, base):
         assert (directory / 'key').stat().st_ino == original
     point = run(*checkpoint)
     assert not proof.exists() and (directory / 'key').stat().st_ino == original
+    assert key_state(run, wid) == 'present'
     verified = json.loads(run('checkpoint', 'verify', point, '--include-session', '--id', wid))
     assert verified['verified_sessions'] == 1
 
@@ -864,6 +876,7 @@ def rotation_cut(bay, base, phase):
     if phase == 'custody-sync':
         shutil.rmtree(root / 'session-keys')
         recover = ['checkpoint', 'key', 'recover', '--id', wid, '--from', old]
+        assert key_state(run, wid) == 'missing'
         for _ in range(2):
             token = json.loads(run(*recover, '-n'))['plan_id']
             interrupt_rotation(base, env, [bay, *recover, '--confirm', token], root)
@@ -903,6 +916,8 @@ def rotation_cut(bay, base, phase):
     else:
         interrupt(base, env, command, 'key' if phase == 'installed' else wid,
                   publication=target.get('pending' if displaced else phase), move_backup=displaced)
+    expected = {'cursor': 'present', 'committed': 'rotated'}.get(phase, 'rotation_pending')
+    assert key_state(run, wid) == expected
     if displaced:
         assert not old.exists() and (key_dir / 'key.next').read_bytes() == new.read_bytes()
         (base / 'displaced').rename(old)

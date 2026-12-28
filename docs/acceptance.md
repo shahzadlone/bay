@@ -6,6 +6,8 @@
 
 ## Development checks outside the frozen kit
 
+**W5 · Local conversation key status (Partial).** Linux debug `205ba5650290…`. `scripts/rust-resources.py` checked the running Resources pane and plain recovery report. `scripts/rust-settings-crash.py --recovery` and `--rotation` exercised interrupted first saves, missing custody, installation and rotation, including loss of the key directory. `scripts/rust-vault.py --storage-only` distinguished incomplete encrypted recovery from missing custody. Focused Rust tests including unsafe metadata and malformed proofs, Clippy and Dylint passed. This indicator deliberately cannot distinguish a wrong key of the right size. Verify the specific point.
+
 **W1/W4 · Folder choice (Partial).** Linux debug `147166297a0e…`. `scripts/rust-palette.py` exercised the empty plain console, two bindings, an explicit selection different from the saved default, no filter matches, Draft → Live → Draft and directory replacement. `scripts/rust-console.py`, focused opening and shortcut tests, Clippy and Dylint passed. These checks cover selection, not runtime readiness.
 
 **W4/R3 · Compare barriers (Partial).** Linux debug `f59a2bd99de5…`. `scripts/rust-palette.py`, `scripts/rust-console.py` and `scripts/rust-restricted.py` passed. PTYs exercised the picker, 40/54-column **X** and End, plain comparison with broken local TOML, and an exchange-enabled Container with a different proposed image. The warning covered rebuilds and the display omitted both pins. Fourteen targeted tests, Clippy and Dylint passed. No provider is launched by this comparison.

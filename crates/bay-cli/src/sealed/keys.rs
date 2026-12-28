@@ -3,6 +3,7 @@ mod approval;
 mod initial;
 use initial::generate;
 mod rotate;
+pub(crate) mod status;
 use super::{automatic, exists, export::destination, local_dir, source};
 use crate::{Error, Result, actions, config, fork, runtime, store};
 use clap::Parser;

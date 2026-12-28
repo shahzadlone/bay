@@ -271,6 +271,8 @@ quit 1
                 stage.chmod(0o400)
             plan = json.loads(run(*recover, '-n', home=recovered))
             assert plan['review']['staging'] == 'encrypted-vault'
+            reading = json.loads(run(bay, 'resources', native, '--recovery', '--json', home=recovered))
+            assert reading['local_conversation_key'] == ('missing' if partial is None else 'recovery_pending')
             assert plan['review']['resume'] == (partial is not None)
             assert not custody.exists()
             if partial == b'':
