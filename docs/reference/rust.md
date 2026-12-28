@@ -4245,7 +4245,62 @@ For the [six-control card](../planning/daily-agent.md#d6-daily-use-decision-and-
 
 ### Gents as a private node
 
-Use a separately approved standalone Linux executable. `bay enroll assistant --empty --network off --gents-binary /absolute/path/to/gents --yes` stages it without starting a node, installing services or copying an existing identity. In `bay open --id assistant`, run `gents init` once, then `gents server --p2p-transport none --store-memory desktop`. Keep clients in the same network namespace. Restart the server with that same private home, not another project's node keys. The offline node cannot contact a model outside the sandbox. Gents owns its managed JavaScript engine; no standalone Burn runtime is installed or granted extra authority.
+For a repeatable foreground server, first stage the approved stock Gents
+rc8 executable and initialize the node **once**, then configure a named
+preset. This keeps the default shell available when you do not need the
+server. The fixture below uses no model and no host credentials.
+
+```sh
+bay enroll assistant --empty --network off --gents-binary /absolute/path/to/gents --yes
+bay exec assistant -- /opt/bay/bin/gents init --node-name assistant --model-name offline
+```
+
+Append to the workspace's host-managed `bay.toml`:
+
+```toml
+[entries.node]
+kind = "exec"
+when = "cold-open"
+argv = ["/opt/bay/bin/gents", "server", "--http-addr", "127.0.0.1",
+        "--http-port", "19191", "--p2p-transport", "none",
+        "--store-memory", "desktop", "--bash-mode", "off"]
+```
+
+```sh
+bay config refresh --id assistant -n
+bay config refresh --id assistant --confirm "$review_id"
+bay open assistant --entry node
+# After losing or detaching the terminal:
+bay terminals assistant
+bay open assistant
+```
+
+Check the **node** preset before rejoining. A warm Open attaches to
+the same foreground program. **Ctrl+C interrupts the node**; it is not
+Detach. Even when the terminal client exits successfully, the command
+receipt can show signal 2. `cold-open` allows repetition after a clean
+exit and Stop, not after interruption. After Stop, inspect the receipt
+and node state before deliberately allowing another launch:
+
+```sh
+bay entry list --receipts --id assistant
+bay entry reset --entry node --id assistant -n
+# Only after checking what ran and which aliases share this claim:
+bay entry reset --entry node --id assistant --confirm "$plan_id"
+bay open assistant --entry node
+```
+
+Do not initialize the identity again. This is an executable preset, not a conversation
+adapter. Loopback belongs to the confined process, not the host. Do not
+assume a separate terminal has network access to that listener.
+
+Rehearse with `python3 -I scripts/rust-gents-entry.py --bay target/release/bay
+--gents /absolute/path/to/gents` in a disposable delegated user scope.
+The rehearsal keeps the empty supervisor alive for explicit Stop.
+
+Enrollment stages the executable without starting a node, installing
+services or copying a host identity. Gents owns its managed JavaScript
+engine; no standalone Burn runtime is installed or granted extra authority.
 
 To reproduce the offline node lifecycle and independent grader check, use the approved [Gents v1.0.0-rc8 Linux CLI](https://github.com/gents-ai/gents/releases/tag/v1.0.0-rc8) and [Engineer archive](https://codeload.github.com/gents-ai/engineer/tar.gz/14c54723a2b162c77ccaca9398efc5115c65b340). The archive is pinned; pass it without unpacking.
 
