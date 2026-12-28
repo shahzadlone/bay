@@ -924,12 +924,8 @@ fn extract_component(
     component: Component,
 ) -> Result<()> {
     check_destination(ws, dest)?;
-    let tree = match component {
-        Component::Paired => {
-            let saved = store.verified(id)?;
-            let (Some(workspace), Some(host)) = (saved.tree, saved.host) else {
-                return Err(Error::Invalid("checkpoint requires both saved trees"));
-            };
+    match extraction_trees(store, id, component)? {
+        Extraction::Pair(workspace, host) => {
             check(
                 std::fs::read_dir(dest)?.next().is_none(),
                 "expected empty paired staging directory",
@@ -940,7 +936,27 @@ fn extract_component(
                 tree.extract(&store.objects, &side, true)?;
             }
             std::fs::File::open(dest)?.sync_all()?;
-            return Ok(());
+        }
+        Extraction::One(tree) => {
+            tree.extract(&store.objects, dest, true)?;
+        }
+    }
+    Ok(())
+}
+
+enum Extraction {
+    One(Tree),
+    Pair(Tree, Tree),
+}
+
+fn extraction_trees(store: &Store, id: &str, component: Component) -> Result<Extraction> {
+    let tree = match component {
+        Component::Paired => {
+            let saved = store.verified(id)?;
+            let (Some(workspace), Some(host)) = (saved.tree, saved.host) else {
+                return Err(Error::Invalid("checkpoint requires both saved trees"));
+            };
+            return Ok(Extraction::Pair(workspace, host));
         }
         Component::Workspace => store.verified(id)?.into_workspace()?,
         Component::Host => store
@@ -959,8 +975,52 @@ fn extract_component(
             tree
         }
     };
-    tree.extract(&store.objects, dest, true)?;
-    Ok(())
+    Ok(Extraction::One(tree))
+}
+
+/// Forecast the complete output before creating even a staging directory.
+/// The destination parent is pinned and validated by the host.
+pub fn preview_extraction(
+    ws: &Path,
+    inherited: bool,
+    id: &str,
+    component: Component,
+    parent: &std::fs::File,
+) -> Result<serde_json::Value> {
+    let store = cold_history(ws)?;
+    let trees = extraction_trees(&store, id, component)?;
+    let space = Capacity::for_directory(parent)?;
+    let mut bytes = 0u128;
+    let mut logical = 0u128;
+    let mut inodes = 1u64; // new staging root, renamed on publication
+    let mut add = |tree: &Tree| -> Result<()> {
+        logical += u128::from(tree.bytes()?);
+        bytes += space.extraction_bytes(tree);
+        inodes += tree.copy_inodes();
+        Ok(())
+    };
+    match trees {
+        Extraction::One(tree) => add(&tree)?,
+        Extraction::Pair(workspace, host) => {
+            add(&workspace)?;
+            add(&host)?;
+            inodes += 2;
+        }
+    }
+    let required_bytes = bytes + u128::from(Capacity::WRITE_RESERVE_BYTES);
+    let required_inodes = inodes + Capacity::MIN_WRITE_INODES;
+    check(
+        required_bytes <= u128::from(u64::MAX),
+        "extraction estimate overflow",
+    )?;
+    Ok(serde_json::json!({
+        "id": id, "inherited": inherited, "logical_bytes": logical,
+        "estimated_file_bytes": bytes, "new_inodes": inodes,
+        "required_bytes": required_bytes, "required_inodes": required_inodes,
+        "available_bytes": space.available_bytes, "available_inodes": space.available_inodes,
+        "insufficient_bytes": required_bytes > u128::from(space.available_bytes),
+        "insufficient_inodes": space.available_inodes.map(|n| n < required_inodes),
+    }))
 }
 
 fn check_destination(ws: &Path, dest: &Path) -> Result<()> {

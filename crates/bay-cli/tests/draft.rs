@@ -12230,6 +12230,10 @@ fn fork_recovers_both_paired_components_without_a_host_binding() {
     let mut no_pair = paired;
     no_pair[2] = &host_id;
     f.bad(&no_pair);
+    f.bad(&[&no_pair[..], &["-n"]].concat());
+    let forecast = f.json(&[&paired[..], &["--dry-run"]].concat());
+    assert_eq!(forecast["inherited"], true);
+    assert!(forecast["new_inodes"].as_u64().unwrap() >= 5);
     assert!(!both.exists());
     assert!(f.ok(&browse).contains("hello"));
     assert_eq!(f.ok(&view), "old draft");
@@ -12278,7 +12282,8 @@ fn fork_recovers_both_paired_components_without_a_host_binding() {
         review.to_str().unwrap(),
     ];
     let unavailable = || {
-        for args in [&verify[..], &host, &diff, &paired] {
+        let preview = [&paired[..], &["-n"]].concat();
+        for args in [&verify[..], &host, &diff, &paired, &preview] {
             let out = f.run(args);
             assert!(!out.status.success() && out.stdout.is_empty());
         }
@@ -14626,7 +14631,25 @@ fn paired_capture_keeps_divergent_trees_without_moving_protection() {
     ]);
     assert!(!both.exists());
     let extract = ["checkpoint", "extract", id, "--out", target, "--paired"];
+    let preview = |scope: &[&str]| f.json(&[&extract[..5], scope, &["-n"]].concat());
+    let workspace = preview(&[]);
+    let original = preview(&["--host"]);
+    let pair = preview(&["--paired"]);
+    for field in ["logical_bytes", "estimated_file_bytes", "new_inodes"] {
+        let sum = workspace[field].as_u64().unwrap() + original[field].as_u64().unwrap();
+        assert_eq!(pair[field], sum + u64::from(field == "new_inodes"));
+    }
+    assert_eq!(
+        pair["required_bytes"],
+        pair["estimated_file_bytes"].as_u64().unwrap() + (1 << 20)
+    );
+    assert_eq!(
+        pair["required_inodes"],
+        pair["new_inodes"].as_u64().unwrap() + 4
+    );
+    assert!(fs::read_dir(&review_dir).unwrap().next().is_none());
     f.ok(&extract);
+    f.bad(&[&extract[..], &["-n"]].concat());
     f.bad(&extract);
     assert_eq!(read(&both.join("workspace/hello")), "draft only");
     assert_eq!(read(&both.join("host/hello")), "host only");
@@ -14752,6 +14775,22 @@ fn extraction_publishes_only_new_review_trees_outside_the_source() {
     fs::set_permissions(&review, fs::Permissions::from_mode(0o700)).unwrap();
     let out = review.join("files");
     let target = out.to_str().unwrap();
+    for (marker, flag) in [("restore-stage", "-n"), ("capture", "--dry-run")] {
+        let pending = ws.join("history").join(marker);
+        if marker == "capture" {
+            fs::write(&pending, "pending").unwrap();
+        } else {
+            fs::create_dir(&pending).unwrap();
+        }
+        f.bad(&["checkpoint", "extract", &saved, "--out", target, flag]);
+        assert!(!out.exists());
+        if marker == "capture" {
+            assert_eq!(read(&pending), "pending");
+            fs::remove_file(pending).unwrap();
+        } else {
+            fs::remove_dir(pending).unwrap();
+        }
+    }
     f.bad(&["checkpoint", "extract", &saved, "--out", target, "--host"]);
     assert!(!out.exists());
     f.ok(&["checkpoint", "extract", &saved, "--out", target]);
@@ -14830,6 +14869,19 @@ fn retained_points_extract_independently_after_restore_and_undo() {
     let review = f._dir.path().join("review");
     fs::create_dir(&review).unwrap();
     fs::set_permissions(&review, fs::Permissions::from_mode(0o700)).unwrap();
+    let output = review.join("previous");
+    let receipt_preview = f.json(&[
+        "checkpoint",
+        "extract",
+        receipt,
+        "--out",
+        output.to_str().unwrap(),
+        "--receipt",
+        "--dry-run",
+    ]);
+    assert_eq!(receipt_preview["id"], receipt);
+    assert_eq!(receipt_preview["logical_bytes"], "version 6".len());
+    assert!(!output.exists());
     for index in [0, 1, 4, 5, 6] {
         let (id, expected) = &saved[index];
         let dest = review.join(id);

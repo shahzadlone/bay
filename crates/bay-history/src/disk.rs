@@ -142,8 +142,11 @@ impl Capacity {
 
     pub(crate) fn check_extraction(self, tree: &crate::Tree) -> Result<()> {
         self.check_inodes(tree.copy_inodes() + Self::MIN_WRITE_INODES)?;
-        let bytes = tree.files().map(|file| self.rounded(file.size)).sum();
-        self.check_allocated(bytes)
+        self.check_allocated(self.extraction_bytes(tree))
+    }
+
+    pub(crate) fn extraction_bytes(self, tree: &crate::Tree) -> u128 {
+        tree.files().map(|file| self.rounded(file.size)).sum()
     }
 
     fn check_bytes(self, bytes: u64) -> Result<()> {

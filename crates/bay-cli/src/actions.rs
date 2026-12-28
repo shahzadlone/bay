@@ -651,10 +651,16 @@ pub(crate) fn extraction_parent(ws: &Path, cfg: &Config, dest: &Path) -> Result<
     Ok(std::fs::File::open(parent)?)
 }
 
-fn extract_command(ws: &Path, cfg: &Config, args: &[String], ancestry: bool) -> Result<()> {
+fn extract_command(
+    ws: &Path,
+    cfg: &Config,
+    args: &[String],
+    ancestry: bool,
+    guard: runtime::Locks,
+) -> Result<()> {
     let usage = || {
         Error::Refused(format!(
-            "{} extract ID --out NEW_DIRECTORY [--host | --paired | --receipt]",
+            "{} extract ID --out NEW_DIRECTORY [--host | --paired | --receipt] [--dry-run]",
             if ancestry { "ancestry" } else { "checkpoint" }
         ))
     };
@@ -664,6 +670,10 @@ fn extract_command(ws: &Path, cfg: &Config, args: &[String], ancestry: bool) -> 
     if flag != "--out" {
         return Err(usage());
     }
+    let (options, dry_run) = match options {
+        [options @ .., last] if matches!(last.as_str(), "-n" | "--dry-run") => (options, true),
+        _ => (options, false),
+    };
     let component = match options {
         [] => bay_history::Component::Workspace,
         [flag] if flag == "--host" => bay_history::Component::Host,
@@ -671,6 +681,18 @@ fn extract_command(ws: &Path, cfg: &Config, args: &[String], ancestry: bool) -> 
         [flag] if flag == "--receipt" => bay_history::Component::Receipt,
         _ => return Err(usage()),
     };
+    if dry_run {
+        let parent = extraction_parent(ws, cfg, Path::new(path))?;
+        let source = ancestry.then(|| crate::fork::ancestor(ws)).transpose()?;
+        let report = bay_history::preview_extraction(
+            source.as_deref().unwrap_or(ws),
+            ancestry,
+            id,
+            component,
+            &parent,
+        )?;
+        return snapshot(&report, guard);
+    }
     extract(ws, cfg, id, Path::new(path), component, ancestry, None)
 }
 
@@ -1906,7 +1928,7 @@ fn checkpoint(
             )))
         }
         [cmd,id] if cmd=="diff"=>return snapshot(&bay_history::preview(ws,id)?,guard),
-        [cmd,..] if cmd=="extract"=>return extract_command(ws,cfg,args,false),
+        [cmd,..] if cmd=="extract"=>return extract_command(ws,cfg,args,false,guard),
         [cmd,id,options @ ..] if cmd=="pin"||cmd=="unpin"=>{
             let review=pin_review(ws,cfg,id,cmd=="pin",None)?;
             if preview(options,&review.plan_id)?{return snapshot(&review,guard);}
@@ -2661,6 +2683,8 @@ pub(crate) fn stopped_at(
         matches!(args, [cmd, op, ..] if cmd == "entry" && matches!(op.as_str(),"select"|"reset"));
     let inspecting = !changing_entry && args.first().is_some_and(|cmd| cmd == "entry");
     let saved_only = matches!(args,[cmd,sub,..] if cmd=="checkpoint" && matches!(sub.as_str(),"list"|"receipts"|"extract"));
+    let preview_extract = matches!(args,[cmd,sub,rest @ ..] if cmd=="checkpoint" && sub=="extract"
+        && rest.iter().any(|arg| matches!(arg.as_str(), "-n" | "--dry-run")));
     let rollback = matches!(args, [cmd, op, ..] if cmd == "migrate" && matches!(op.as_str(), "verify" | "identify"));
     let comparing = args[0] == "export"
         && args
@@ -2747,6 +2771,7 @@ pub(crate) fn stopped_at(
     } else if changing_entry || args == ["observe"] {
         runtime::inspect_offline(ws)
     } else if inspecting
+        || preview_extract
         || bounded_history
         || managed
         || explaining
@@ -2782,7 +2807,7 @@ pub(crate) fn stopped_at(
         generation.is_none_or(|g| g == cfg.generation),
         "Workspace changed; review again"
     );
-    if explaining || inventory || rollback || sampling || ancestry || comparing {
+    if explaining || inventory || rollback || sampling || ancestry || comparing || preview_extract {
         runtime::require_custody(ws)?;
     }
     if rollback {
@@ -2823,7 +2848,7 @@ pub(crate) fn stopped_at(
             return output(&report);
         }
         "ancestry" if rest.first().is_some_and(|op| op == "extract") => {
-            return extract_command(ws, &cfg, rest, true);
+            return extract_command(ws, &cfg, rest, true, _guard);
         }
         "ancestry" => return crate::fork::ancestry(ws, rest, _guard),
         "restore" => return restore(ws, &cfg, rest, _guard),

@@ -1447,6 +1447,23 @@ In `bay -i`, press **h**, select a checkpoint, then press **a** and type one exa
 
 For a stopped workspace, `bay checkpoint extract POINT --out NEW_DIRECTORY` writes a separate verified project tree without changing your current work. Append `--host` for a point that captured a host component. Use an absolute new path under a private directory outside the registry and original workspace. Never execute extracted code without review. This is not an export of the private home or conversation history.
 
+**Preview recovery without writing the output.** Append `--dry-run`
+or `-n` after the component option to verify the saved data and check
+the destination without creating any directories. For example:
+
+```sh
+bay checkpoint extract POINT --out "$private/review" --paired -n
+bay checkpoint extract RECEIPT --out "$private/previous" --receipt -n
+bay ancestry extract POINT --out "$private/inherited" --host -n
+```
+
+`required_bytes` and `required_inodes` include the safety margin.
+`new_inodes` includes the output directory and, for a pair, both child
+directories. An `insufficient_*` value of `true` means the estimate
+exceeds available capacity. `null` means the filesystem did not report
+an inode limit. Drop the preview flag to extract. Bay checks again.
+Preview refuses interrupted history rather than finishing recovery.
+
 Before extracting a checkpoint tree, Bay checks free space at the
 destination. Each independent file counts in whole filesystem blocks.
 Hard-link aliases share one allocation; directories and symlinks need
