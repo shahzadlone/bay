@@ -401,6 +401,43 @@ fn change_watch_invalidates_an_already_rechecked_side() -> Result<()> {
     Ok(())
 }
 
+#[test]
+#[ignore = "Linux qualification: fills a private inotify queue at the host's configured limit"]
+fn checkpoint_rejects_a_lone_queue_overflow() -> Result<()> {
+    let limit: usize = fs::read_to_string("/proc/sys/fs/inotify/max_queued_events")?
+        .trim()
+        .parse()
+        .unwrap();
+    assert!(
+        (1..=65536).contains(&limit),
+        "queue outside the bounded rehearsal range"
+    );
+    let temp = tempfile::tempdir_in("/tmp")?;
+    let a = temp.path().join("a");
+    let b = temp.path().join("b");
+    File::create(&a)?;
+    let mut watch = ChangeWatch::new();
+    watch.directory(temp.path());
+    assert_eq!(watch.remaining, 4095);
+    // Every rename generates two distinct named events. No system settings
+    // are changed. Drain only the ordinary records, leaving IN_Q_OVERFLOW.
+    for _ in 0..=limit / 4 {
+        fs::rename(&a, &b)?;
+        fs::rename(&b, &a)?;
+    }
+    let fd = watch.fd.as_ref().unwrap();
+    let header = size_of::<libc::inotify_event>();
+    let mut record = [0_u8; 2 * size_of::<libc::inotify_event>()];
+    for _ in 0..limit {
+        assert_eq!(rustix::io::read(fd, &mut record[..])?, 2 * header);
+    }
+    // A named move cannot fit in one header. Overflow alone must stop
+    // publication even if the filesystem inventory appears unchanged.
+    assert_eq!(rustix::io::ioctl_fionread(fd)?, header as u64);
+    assert!(matches!(watch.check(), Err(Error::Invalid(_))));
+    Ok(())
+}
+
 pub(crate) struct Inventory {
     mount: u64,
     stamps: Vec<Stamp>,

@@ -6,6 +6,17 @@
 
 ## Development checks outside the frozen kit
 
+**W5 · Linux capture queue (Partial).** With the host queue limit
+unchanged at 16,384, paired renames filled one private inotify queue.
+After draining all 16,384 named events, the remaining header-only
+overflow still invalidated capture. Watch-loss and late edits passed
+separately. This checks the publication gate, not a filesystem snapshot.
+Rehearse on Linux with a queue limit of 1–65,536:
+
+```sh
+cargo test --locked --offline -p bay-history --lib -- --include-ignored checkpoint_rejects_a_lone_queue_overflow change_watch_invalidates
+```
+
 **W2/R1 · Tool bundle publication (Partial).** Debug `e034fcaded45…`:
 five GDB interleavings at successful `renameat2` return changed an
 executable, changed the manifest, added a file, substituted an identical
