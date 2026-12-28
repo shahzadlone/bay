@@ -9,6 +9,69 @@ pub const GROUP_INVENTORY: &str = "group_inventory_v1";
 pub const GROUP_CHECK: &str = "group_check_v1";
 pub const GROUP_EXPORTS: &str = "group_exports_v1";
 pub const GROUP_WRITERS: &str = "group_writers_v1";
+pub const GROUP_WRITER_CLOSURE: &str = "group_writer_closure_v1";
+
+const WRITER_UNKNOWNS: &[&str] = &[
+    "external_writers",
+    "mount_aliases",
+    "current_writer_activity",
+    "volume_generations",
+];
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GroupWriterClosure {
+    pub schema: String,
+    pub group: Uuid,
+    pub revision: u64,
+    pub members: Vec<Uuid>,
+    pub writer_ids: Vec<Uuid>,
+    pub selected_writers: usize,
+    pub direct_outside: usize,
+    pub indirect_outside: usize,
+    pub unobserved_roots: usize,
+    pub writer_closure: String,
+    pub move_supported: bool,
+    pub unknown: Vec<String>,
+}
+
+impl GroupWriterClosure {
+    fn matches(&self, expected: &GroupInventory) -> bool {
+        let total = self
+            .selected_writers
+            .checked_add(self.direct_outside)
+            .and_then(|n| n.checked_add(self.indirect_outside));
+        let mut writers = self.writer_ids.iter();
+        for member in &expected.members {
+            let GroupMember::Registered {
+                id, dependencies, ..
+            } = member
+            else {
+                return false;
+            };
+            if dependencies.iter().any(|dep| dep.kind == "original") && writers.next() != Some(id) {
+                return false;
+            }
+        }
+        self.schema == "bay.group.writer-closure.v1"
+            && expected.matches(self.group, self.revision)
+            && self
+                .members
+                .iter()
+                .copied()
+                .eq(expected.members.iter().map(GroupMember::id))
+            && writers.next().is_none()
+            && self.writer_ids.len() == self.selected_writers
+            && total.is_some_and(|n| self.unobserved_roots <= n)
+            && if self.direct_outside == 0 {
+                self.indirect_outside == 0 && self.writer_closure == "unknown"
+            } else {
+                self.selected_writers > 0 && self.writer_closure == "outside_selection"
+            }
+            && !self.move_supported
+            && self.unknown == WRITER_UNKNOWNS
+    }
+}
 
 pub const INVENTORY_UNKNOWNS: &[&str] = &[
     "external_writers",
@@ -65,13 +128,7 @@ impl GroupWriters {
                 .iter()
                 .copied()
                 .ne(expected.members.iter().map(GroupMember::id))
-            || self.unknown
-                != [
-                    "external_writers",
-                    "mount_aliases",
-                    "current_writer_activity",
-                    "volume_generations",
-                ]
+            || self.unknown != WRITER_UNKNOWNS
         {
             return false;
         }
@@ -563,6 +620,27 @@ where
         Ok(report)
     }
 
+    /// Requires a group reader launched explicitly with --closure.
+    pub fn group_writer_closure(
+        &mut self,
+        owner: &str,
+        expected: &GroupInventory,
+    ) -> Result<GroupWriterClosure> {
+        let report: GroupWriterClosure = self.group_report(
+            owner,
+            GROUP_WRITER_CLOSURE,
+            Action::GroupWriterClosure {
+                owner: owner.to_owned(),
+                group: expected.id,
+                revision: expected.revision,
+            },
+        )?;
+        if !report.matches(expected) {
+            return Err(Error::Frame);
+        }
+        Ok(report)
+    }
+
     /// Observe potential overlaps, never permission to move or start a writer.
     pub fn group_writers(
         &mut self,
@@ -803,6 +881,53 @@ mod tests {
         let mut extra = valid;
         extra["members"][0]["blocked"] = json!("busy_or_unavailable");
         assert!(serde_json::from_value::<GroupExports>(extra).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn closure_rejects_substitution_and_impossible_writer_counts() -> Result<()> {
+        let group = Uuid::new_v4();
+        let id = Uuid::new_v4();
+        let inventory: GroupInventory = serde_json::from_value(json!({
+            "schema":"bay.group.inventory.v1","id":group,"name":"pair","revision":1,
+            "writer_closure":"unknown","move_supported":false,"unknown":INVENTORY_UNKNOWNS,
+            "members":[{"id":id,"status":"registered","name":"demo","mode":"original",
+                "config_generation":1,"barrier":"process","entry":"shell","dependencies":[
+                    {"resource_id":format!("{id}:home"),"kind":"home","access":"read_write","ownership":"workspace","evidence":"directory_present"},
+                    {"resource_id":format!("{id}:history"),"kind":"history","access":"host_managed","ownership":"workspace","evidence":"directory_present"},
+                    {"resource_id":"a".repeat(64),"kind":"original","access":"read_write","ownership":"external","evidence":"declared"}
+                ]}]
+        }))?;
+        let valid = json!({
+            "schema":"bay.group.writer-closure.v1","group":group,"revision":1,
+            "members":[id],"writer_ids":[id],"selected_writers":1,
+            "direct_outside":1,"indirect_outside":2,"unobserved_roots":4,
+            "writer_closure":"outside_selection","move_supported":false,"unknown":WRITER_UNKNOWNS
+        });
+        let accepts = |v| {
+            serde_json::from_value::<GroupWriterClosure>(v).is_ok_and(|r| r.matches(&inventory))
+        };
+        assert!(accepts(valid.clone()));
+        for (field, value) in [
+            ("members", json!([group])),
+            ("writer_ids", json!([group])),
+            ("selected_writers", json!(2)),
+            ("move_supported", json!(true)),
+            ("writer_closure", json!("complete")),
+            ("unobserved_roots", json!(5)),
+            ("indirect_outside", json!(usize::MAX)),
+            ("unknown", json!([])),
+            ("outside_ids", json!([id])),
+        ] {
+            let mut invalid = valid.clone();
+            invalid[field] = value;
+            assert!(!accepts(invalid), "{field}");
+        }
+        let mut disconnected = valid;
+        disconnected["direct_outside"] = json!(0);
+        disconnected["writer_closure"] = json!("unknown");
+        disconnected["unobserved_roots"] = json!(0);
+        assert!(!accepts(disconnected));
         Ok(())
     }
 

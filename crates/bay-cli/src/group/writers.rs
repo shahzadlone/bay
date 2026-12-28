@@ -170,8 +170,11 @@ fn reach(group: &Group, mut writers: Vec<Writer>) -> serde_json::Value {
             indirect += 1;
         }
     }
+    let mut writer_ids: Vec<_> = selected.iter().map(|&i| writers[i].id).collect();
+    writer_ids.sort_unstable();
     serde_json::json!({
         "schema":"bay.group.writer-closure.v1", "group":group.id, "revision":group.revision,
+        "members":group.members, "writer_ids":writer_ids,
         "selected_writers":selected.len(), "direct_outside":direct, "indirect_outside":indirect,
         "unobserved_roots":unobserved,
         "writer_closure":if direct > 0 { "outside_selection" } else { "unknown" },

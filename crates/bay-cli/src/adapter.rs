@@ -38,6 +38,7 @@ fn audit_sample(ws: &Path, cfg: &Config, monotonic_ms: u64) -> Option<api::audit
 pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
     let mut meter = None;
     let mut group_reader = None;
+    let mut writer_closure = false;
     let mut repair = None;
     let step;
     let read_only;
@@ -91,7 +92,16 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
             meter = Some((ws, directory, cfg, [feature]));
             (None, None)
         }
-        [cmd, id, flag, revision] if cmd == "group" && flag == "--revision" => {
+        [cmd, id, flag, revision, options @ ..] if cmd == "group" && flag == "--revision" => {
+            writer_closure = match options {
+                [] => false,
+                [opt] if opt == "--closure" => true,
+                _ => {
+                    return Err(crate::Error::Refused(
+                        "unexpected group reader arguments".into(),
+                    ));
+                }
+            };
             group_reader = Some(crate::group::Reader::bind(root, id, revision)?);
             (None, None)
         }
@@ -116,6 +126,12 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
     };
     let features: &[&str] = if let Some((_, _, _, features)) = &meter {
         features
+    } else if writer_closure {
+        &[
+            api::GROUP_READER,
+            api::GROUP_INVENTORY,
+            api::GROUP_WRITER_CLOSURE,
+        ]
     } else if group_reader.is_some() {
         &[
             api::GROUP_READER,
@@ -177,6 +193,11 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
             && (meter.is_none() || hello.required.iter().any(|s| s == features[0]))
             && (repair.is_none() || hello.required.iter().any(|s| s == api::repair::FEATURE))
             && (group_reader.is_none() || hello.required.iter().any(|s| s == api::GROUP_READER))
+            && (!writer_closure
+                || hello
+                    .required
+                    .iter()
+                    .any(|s| s == api::GROUP_WRITER_CLOSURE))
             && hello
                 .required
                 .iter()
@@ -560,6 +581,11 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
                     group,
                     revision,
                 }
+                | Action::GroupWriterClosure {
+                    owner: who,
+                    group,
+                    revision,
+                }
                 | Action::GroupWriters {
                     owner: who,
                     group,
@@ -578,6 +604,9 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
                 } if who == &owner
                     && *group == pin.id
                     && *revision == pin.revision
+                    && (matches!(req.action, Action::GroupInventory { .. })
+                        || matches!(req.action, Action::GroupWriterClosure { .. })
+                            == writer_closure)
                     && bytes.is_empty() =>
                 {
                     let state = match group_request(root, req.action, Some(pin), &mut response.out)
@@ -975,6 +1004,11 @@ fn group_request(
             group,
             revision,
         } => (owner, group, revision, Observation::Writers),
+        Action::GroupWriterClosure {
+            owner,
+            group,
+            revision,
+        } => (owner, group, revision, Observation::WriterClosure),
         Action::GroupCheck {
             owner,
             group,
@@ -1020,6 +1054,7 @@ fn dispatch(root: &Path, action: Action, input: &[u8], response: &mut Response) 
         | Action::Status { .. }
         | Action::TransferInspect { .. }
         | Action::TransferRepairPreview { .. }
+        | Action::GroupWriterClosure { .. }
         | Action::TransferLimits { .. }
         | Action::TransferStage { .. }
         | Action::TransferPublish { .. }

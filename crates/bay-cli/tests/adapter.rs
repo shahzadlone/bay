@@ -1511,7 +1511,16 @@ fn group_writers_report_nested_access_without_disclosing_other_projects() {
     let mut pipe = h.pipe(&[], bay_execution::GROUP_WRITERS);
     let group_id = id.to_string();
     let scoped = &["group", &group_id, "--revision", "1"][..];
+    let closure_args = &["group", &group_id, "--revision", "1", "--closure"][..];
     for (args, required) in [
+        (closure_args, vec![bay_execution::GROUP_READER.into()]),
+        (
+            scoped,
+            vec![
+                bay_execution::GROUP_READER.into(),
+                bay_execution::GROUP_WRITER_CLOSURE.into(),
+            ],
+        ),
         (scoped, vec![bay_execution::GROUP_INVENTORY.into()]),
         (
             scoped,
@@ -1582,6 +1591,47 @@ fn group_writers_report_nested_access_without_disclosing_other_projects() {
     assert_eq!(pinned.call(req, b"not empty").0.state, State::PolicyDenied);
     let original = pinned.client.group_inventory(&owner, id, 1).unwrap();
     assert!(pinned.client.group_check(&owner, &original).unwrap().ok);
+    let mut closure = h.negotiated(
+        closure_args,
+        vec![
+            bay_execution::GROUP_READER.into(),
+            bay_execution::GROUP_WRITER_CLOSURE.into(),
+        ],
+    );
+    let expected = closure.client.group_inventory(&owner, id, 1).unwrap();
+    let report = closure
+        .client
+        .group_writer_closure(&owner, &expected)
+        .unwrap();
+    assert_eq!(report.direct_outside, 1);
+    assert_eq!(report.indirect_outside, 0);
+    assert_eq!(report.writer_ids, [first.parse::<Uuid>().unwrap()]);
+    assert!(!format!("{report:?}").contains(&second));
+    let request = || Action::GroupWriterClosure {
+        owner: owner.clone(),
+        group: id,
+        revision: 1,
+    };
+    assert_eq!(
+        closure.call(request(), b"payload").0.state,
+        State::PolicyDenied
+    );
+    assert_eq!(pinned.call(request(), &[]).0.state, State::PolicyDenied);
+    assert_eq!(pipe.call(request(), &[]).0.state, State::Unsupported);
+    assert_eq!(
+        closure
+            .call(
+                Action::GroupCheck {
+                    owner: owner.clone(),
+                    group: id,
+                    revision: 1
+                },
+                &[]
+            )
+            .0
+            .state,
+        State::PolicyDenied
+    );
     assert_eq!(
         pinned
             .client
@@ -1637,6 +1687,10 @@ fn group_writers_report_nested_access_without_disclosing_other_projects() {
     assert!(report.writers[0].shared_with.is_empty());
     assert!(!format!("{report:?}").contains(&second));
     assert_eq!(select("update", "private-neighbor"), id);
+    assert!(matches!(
+        closure.client.group_writer_closure(&owner, &expected),
+        Err(bay_execution::Error::Group(State::Stale))
+    ));
     assert!(matches!(
         pinned.client.group_inventory(&owner, id, 1),
         Err(bay_execution::Error::Group(State::Stale))

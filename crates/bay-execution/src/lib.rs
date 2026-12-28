@@ -2,9 +2,9 @@
 //! No process inside a workspace receives this transport.
 mod group;
 pub use group::{
-    ExportBlock, ExportState, GROUP_CHECK, GROUP_EXPORTS, GROUP_INVENTORY, GROUP_WRITERS,
-    GroupCheck, GroupExports, GroupInventory, GroupMember, GroupWriters, INVENTORY_UNKNOWNS,
-    MemberCheck, MemberExport, Resource, WriterReview,
+    ExportBlock, ExportState, GROUP_CHECK, GROUP_EXPORTS, GROUP_INVENTORY, GROUP_WRITER_CLOSURE,
+    GROUP_WRITERS, GroupCheck, GroupExports, GroupInventory, GroupMember, GroupWriterClosure,
+    GroupWriters, INVENTORY_UNKNOWNS, MemberCheck, MemberExport, Resource, WriterReview,
 };
 pub mod audit;
 pub mod deadlines;
@@ -254,6 +254,11 @@ pub enum Action {
         revision: u64,
     },
     GroupWriters {
+        owner: String,
+        group: Uuid,
+        revision: u64,
+    },
+    GroupWriterClosure {
         owner: String,
         group: Uuid,
         revision: u64,

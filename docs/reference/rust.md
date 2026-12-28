@@ -5358,6 +5358,16 @@ A failed report (`setup_failed`) does not retire the reader. For example,
 an unreadable outside workspace can block overlap review without blocking
 the selected group's inventory. Never treat a failed report as zero writers.
 
+For **only inventory and transitive writer counts**, start
+`bay adapter group UUID --revision N --closure`. Require both
+`group_reader_v1` and `group_writer_closure_v1`. Call
+`Client::group_inventory`, then `Client::group_writer_closure` with
+that inventory and the trusted owner. The reply lists the selected IDs
+in `members` and the selected potential writers in `writer_ids`. It
+never names writers outside the selection. The client rejects changed
+membership or writer IDs, impossible counts or a claim of exclusivity.
+Neither the ordinary group reader nor the general pipe offers this action.
+
 The Rust client rejects an incomplete v1 inventory rather than inferring
 safe defaults. A registered Live member must declare a writable original;
 a Draft must identify its private project. `missing` is valid evidence

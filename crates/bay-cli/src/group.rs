@@ -383,6 +383,7 @@ pub(crate) enum Observation {
     Inventory,
     Check,
     Writers,
+    WriterClosure,
     Exports(u64),
 }
 
@@ -447,6 +448,7 @@ pub(crate) fn observation(
         Observation::Exports(limit) => serde_json::to_vec(&check::exports(root, selected, limit)?)?,
         Observation::Inventory => serde_json::to_vec(&Inventory::inspect(root, selected)?)?,
         Observation::Writers => serde_json::to_vec(&writers::inspect(root, selected)?)?,
+        Observation::WriterClosure => serde_json::to_vec(&writers::closure(root, selected)?)?,
     };
     Ok(Some(report))
 }
