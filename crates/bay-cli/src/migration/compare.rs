@@ -24,6 +24,21 @@ impl Config {
 }
 
 #[derive(serde::Serialize)]
+pub(super) struct NamedEntries {
+    configured: usize,
+    available_before: bool,
+    available_after: bool,
+}
+
+pub(super) fn named_entries(active: &Config, guest: bool) -> NamedEntries {
+    NamedEntries {
+        configured: active.entries.len(),
+        available_before: !active.barrier.private_kernel(),
+        available_after: !guest,
+    }
+}
+
+#[derive(serde::Serialize)]
 struct Target<'a> {
     route: &'static str,
     kernel: &'static str,
@@ -31,6 +46,7 @@ struct Target<'a> {
     resources: &'static str,
     removed: &'static [super::Loss],
     needs_entry_override: bool,
+    named_entries: NamedEntries,
     incompatible_settings: &'a [&'static str],
 }
 
@@ -57,11 +73,8 @@ fn each_target(active: &Config, visit: &mut Visit<'_>) -> Result<()> {
             (true, Some(_)) => "different_image_only",
             (true, None) => "no_migration",
         };
-        let fields: &[_] = if matches!(to, Microvm | Fullvm) {
-            &conflicts
-        } else {
-            &[]
-        };
+        let guest = matches!(to, Microvm | Fullvm);
+        let fields: &[_] = if guest { &conflicts } else { &[] };
         visit(
             name,
             to,
@@ -72,6 +85,7 @@ fn each_target(active: &Config, visit: &mut Visit<'_>) -> Result<()> {
                 resources,
                 removed: Boundary::new(from, to).removed,
                 needs_entry_override: route != "no_migration" && !keeps_entry(&active.entry, name),
+                named_entries: named_entries(active, guest),
                 incompatible_settings: fields,
             },
         );
@@ -133,6 +147,15 @@ pub(crate) fn summary(active: &Config, plain: bool) -> Result<String> {
         }
         if target.needs_entry_override {
             out.push_str("  Choose --entry shell or --entry none\n");
+        }
+        let entries = target.named_entries;
+        if entries.configured != 0 && entries.available_before != entries.available_after {
+            let effect = if entries.available_after {
+                "available again"
+            } else {
+                "inactive, not deleted"
+            };
+            writeln!(out, "  Named entries: {} · {effect}", entries.configured).unwrap();
         }
         for field in target.incompatible_settings {
             writeln!(out, "  Incompatible: {field}").unwrap();

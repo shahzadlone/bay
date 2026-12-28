@@ -4944,6 +4944,14 @@ different pin. `no_migration` means there's no same-provider switch.
 `incompatible_settings` lists effective timer, detach and handoff
 settings to review before moving to a VM, including inherited values.
 
+**What happens to my named entries?** Moving into a microVM or Full VM
+keeps the definitions but makes them inactive. Moving back makes them
+selectable again; it doesn't launch them. The comparison highlights
+these changes. Each target and the reviewed `transition.named_entries`
+report `configured` (count), `available_before` and `available_after`
+(provider support), not preset names or commands. Check `bay entry list`
+and verify the destination has the required tools before using a preset.
+
 The common fields describe actual switches and rebuilds. Resolve local
 edits and disable peer channels before converting Live to Draft.
 Migration turns networking and exchange off and clears required routes.

@@ -651,6 +651,7 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
         "entry":updated.entry,
         "guest_resume_directory":resume,
         "entry_override":opt.entry,
+        "named_entries":compare::named_entries(cfg, updated.barrier.private_kernel()),
         "previous_entry_kind":cfg.entry.kind,
         "open_command":{"before":if opt.entry.is_some(){None}else{Some(cfg.entry.projected_command(&cfg.barrier)?)},
                         "after":updated.entry.projected_command(&updated.barrier)?},

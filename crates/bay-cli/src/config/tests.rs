@@ -238,6 +238,38 @@ fn exit_policy_does_not_change_old_locks_or_leak_into_guest_entries() -> Result<
 }
 
 #[test]
+fn barrier_comparison_counts_presets_without_showing_their_commands() -> Result<()> {
+    use crate::migration::compare;
+    let dir = tempfile::tempdir()?;
+    let (root, _) = registry(&dir)?;
+    let text = preferences_for("shell")
+        + "[entries.private-name]\nkind='exec'\nargv=['echo','private-argument']\n[entries.pause]\nkind='none'\n";
+    let mut cfg = resolve(&root, &text, 1)?;
+    for from in ["process", "container", "gvisor", "microvm", "fullvm"] {
+        cfg.barrier.kind = from.into();
+        let report = compare::comparison(&cfg, false)?;
+        let summary = compare::summary(&cfg, true)?;
+        assert!(!report.to_string().contains("private-") && !summary.contains("private-"));
+        let host = !matches!(from, "microvm" | "fullvm");
+        let effect = if host {
+            "inactive, not deleted"
+        } else {
+            "available again"
+        };
+        assert_eq!(summary.matches(effect).count(), if host { 2 } else { 3 });
+        for (name, target) in report["targets"].as_object().unwrap() {
+            assert_eq!(
+                target["named_entries"],
+                serde_json::json!({
+                    "configured":2,"available_before":host,"available_after":!matches!(name.as_str(),"microvm"|"fullvm")
+                })
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn compare_barriers_before_install_or_proposal() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let (root, ws) = registry(&dir)?;

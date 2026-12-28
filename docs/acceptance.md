@@ -6,6 +6,13 @@
 
 ## Development checks outside the frozen kit
 
+**R3 · Named entries across barriers (Partial).** Linux debug
+`2510004ee58b…`: ten focused Rust tests, including settings comparisons
+for all provider pairs. `rust-restricted.py` preserved one approved
+preset through a Process → Container move. `bay -i` showed how many
+entries would become inactive, not their names or arguments. No guest
+launch or validation of preset dependencies on a different image.
+
 **W3 · Sealed reply backpressure (Partial).** Linux debug `5afe69c4510c…`:
 12 native lifecycle tests and eight unit tests passed. A synthetic
 `age` fixture blocked stdout after the first JSON line on five previews

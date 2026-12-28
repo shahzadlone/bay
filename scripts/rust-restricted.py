@@ -438,7 +438,12 @@ max_ttl_seconds=300
                   '--yes', '--', '/usr/bin/echo', 'private-arg')
     deferred = [bay, 'migrate', '--id', private, '--barrier', 'container', '--oci', digest,
                 '--key', key, '--out', base / 'defer.bay']
-    project = state / 'workspaces' / private / 'project'
+    prefs = state / 'workspaces' / private / 'bay.toml'
+    with prefs.open('a') as file:
+        file.write('\n[entries.secretpreset]\nkind="exec"\nargv=["echo","preset-argument"]\n')
+    refresh = [bay, 'config', 'refresh', '--id', private]
+    run(*refresh, '--confirm', run(*refresh, '-n').split('Review ID: ')[1].split()[0])
+    project = prefs.parent / 'project'
     (project / 'nested work').mkdir()
     (project / 'linked').symlink_to('nested work')
     cwd = 'project:/nested work'
@@ -453,6 +458,11 @@ max_ttl_seconds=300
     receipt = json.loads(run(*deferred, '--cwd', cwd, '--confirm', intent['plan_id']))
     assert receipt['entry_override'] == 'none' and 'private-arg' not in str(receipt)
     assert receipt['previous_entry_kind'] == 'exec' and receipt['entry']['cwd'] == cwd
+    presets = dict(configured=1, available_before=True, available_after=True)
+    assert receipt['named_entries'] == intent['transition']['named_entries'] == presets
+    assert 'secretpreset' not in str(receipt) and 'preset-argument' not in str(receipt)
+    listed = json.loads(run(bay, 'entry', 'list', '--id', private))
+    assert listed['available'] and listed['entries'][0]['name'] == 'secretpreset'
     assert run(bay, 'exec', private, '--', 'bash', '-c', 'pwd') == '/work/repo/nested work'
     assert receipt['open_command'] == {'before': None, 'after': []}
     active = json.loads(run(bay, 'config', 'explain', 'entry', '--id', private))
