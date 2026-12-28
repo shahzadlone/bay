@@ -348,6 +348,49 @@ def sealed_changes(base, run, interactive, transition, ident, gate, public, age_
     print('Signed sealed inputs: native capture, direct export, kit export, unsigned withdrawal passed')
 
 
+def signed_repair(root, run, interactive, transition, console, bay, base, env, gate, public):
+    src = base / 'editor-rules'
+    src.write_text('approved')
+    review = run('profile', 'diff-file', '--channel', 'editor', '--mode', 'managed',
+                 '--to', 'private-rules', src).split()[-1]
+    run('profile', 'publish', '--channel', 'editor', '--approve-scope', review)
+    uid = run('enroll', 'editor', '--empty', '--profile', 'editor', '--yes')
+    ws = root / 'workspaces' / uid
+    dest = ws / 'home/private-rules'
+    dest.chmod(0o600)
+    dest.write_text('initial edit')
+    args = ['profile', 'repair', 'private-rules', '--id', uid]
+    approved = transition(args)
+    run(*approved, ok=False)
+    interactive(approved, 'wrong')
+    interactive(approved, 'changed', before_sign=lambda: dest.write_text('new edit'))
+    assert dest.read_text() == 'new edit' and not (ws / 'profiles.repair').exists()
+    ui = console(bay, base, env, '--id', uid, size=(122, 35))
+    try:
+        ui.step(None, b'q quit')
+        ui.step(b'M', b'Y confirm inspect')
+        frame = ui.step(b'Y', f'Sign: bay profile repair PATH --id {uid} -n'.encode())
+        assert b'private-rules' not in frame and b'new edit' not in frame
+        gate.unlink()
+        ui.step(b'M', b'Y confirm inspect')
+        ui.step(b'Y', b'Y confirm repair')
+        gate.write_bytes(public)
+        ui.step(b'Y', b'Repair unavailable or changed')
+    finally:
+        ui.abort()
+    assert dest.read_text() == 'new edit' and not (ws / 'profiles.repair').exists()
+    approved = transition(args)
+    gate.unlink()
+    run(*approved, ok=False)
+    gate.write_bytes(public)
+    interactive(approved, 'receipt')
+    assert dest.read_text() == 'approved' and (ws / 'profile-recovery/1').read_text() == 'new edit'
+    dest.unlink()
+    interactive(transition(args), 'ok')
+    assert dest.read_text() == 'approved' and not (ws / 'profile-recovery/2').exists()
+    print('Signed repair: race, gate removal, dashboard handoff, lost output and missing file passed')
+
+
 def entry_changes(root, run, interactive, transition):
     for kind in ('omp', 'pi'):
         uid = run('enroll', 'native-' + kind, '--empty', '--entry', kind,
@@ -852,7 +895,7 @@ def exercise(bay, base, races):
         try:
             if case != 'warm':
                 wait(b'Signature (hex)')
-                settings = args[0] in ('config', 'exchange', 'remap', 'mode', 'migrate', 'policy', 'wip', 'rename', 'operator', 'recipe', 'sealed', 'kit', 'peer', 'entry')
+                settings = args[0] in ('config', 'exchange', 'remap', 'mode', 'migrate', 'policy', 'wip', 'rename', 'operator', 'recipe', 'sealed', 'kit', 'peer', 'entry', 'profile')
                 prefix = b'bay-settings-v1:' if settings else b'bay-start-v1:'
                 text = next(line for line in data.splitlines() if line.startswith(prefix))
                 workspace = args[args.index('--id') + 1] if '--id' in args else ident
@@ -863,7 +906,7 @@ def exercise(bay, base, races):
                             'operator': 'operator-start-current' if '--disable' in args else 'operator-start-replacement',
                             'wip': f'wip-{args[1]}'}.get(args[0], args[0])
                     plan = args[args.index('--confirm') + 1] if '--confirm' in args else args[-1].split('=', 1)[1]
-                    if verb in ('kit', 'sealed', 'peer', 'entry'):
+                    if verb in ('kit', 'sealed', 'peer', 'entry', 'profile'):
                         verb += '-' + args[1]
                     if verb == 'recipe' and '--install' not in args:
                         verb += '-' + next(op for op in ('add', 'replace', 'remove') if '--' + op in args)
@@ -910,8 +953,11 @@ def exercise(bay, base, races):
                 assert b'returned from syscall fsync' in data and b'exited with code 01' in data, data[-800:]
             if case in ('receipt', 'storage', 'flush'):
                 diagnostic = b'committed but output failed' if case == 'receipt' else b'change unconfirmed'
-                recovery = b'bay recipe --id' if args[0] == 'recipe' else b'bay plan --id'
+                recovery = {'recipe': b'bay recipe --id', 'profile': b'bay profile status --files'}.get(args[0], b'bay plan --id')
                 assert diagnostic in data and recovery in data and b'panicked' not in data, data[-500:]
+                if args[0] == 'profile':
+                    for flag in ('files', 'recovery'):
+                        assert f'bay profile status --{flag} --id {workspace}'.encode() in data, data[-500:]
             if args[:2] == ['sealed', 'validate']:
                 assert b'record-canary' not in data and os.fsencode(args[args.index('--record')+1]) not in data
                 if case == 'stale':
@@ -1099,6 +1145,7 @@ def exercise(bay, base, races):
             return command
 
         entry_changes(root, run, interactive, transition)
+        signed_repair(root, run, interactive, transition, console, bay, base, env, gate, public)
 
         # Removing authority must not require the settings key.
         run(*transition(['exchange', 'disable', '--id', ident]))

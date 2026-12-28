@@ -35,7 +35,10 @@ pub(super) fn review(root: &Path, row: &Value) -> Result<String> {
             Err(bay_profiles::Error::Conflict(path)) => path,
             Err(e) => return Err(e.into()),
         };
-        let (repair, plan) = actions::managed_repair(&ws, &cfg, &path)?;
+        let (repair, plan, signer) = actions::managed_repair(&ws, &cfg, &path)?;
+        if signer.is_some() {
+            return Ok(format!("Sign: bay profile repair PATH --id {} -n", cfg.id));
+        }
         let preservation = match repair.preserved() {
             Some(location) => format!(
                 "Save private bytes first: {location} under the host workspace record. Not in backups."
@@ -66,8 +69,8 @@ pub(super) fn review(root: &Path, row: &Value) -> Result<String> {
     if cfg.workspace.exchange {
         bay_reconcile::ensure_ready(&ws)?;
     }
-    let (repair, now) = actions::managed_repair(&ws, &cfg, &path)?;
-    require!(now == plan, "Repair changed");
+    let (repair, now, signer) = actions::managed_repair(&ws, &cfg, &path)?;
+    require!(signer.is_none() && now == plan, "Repair changed");
     repair.commit()?;
     Ok("One managed file repaired. Check for further conflicts with M.".into())
 }

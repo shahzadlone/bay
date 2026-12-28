@@ -180,6 +180,16 @@ follower can already be updated when a later approval fails. Recheck
 the remaining review set. A peer public key adopted through `config
 refresh` is part of the signed settings. Creating the identity is separate.
 
+**Restoring a managed file.** A Settings key also gates
+`bay profile repair`. With a key, **M** in `bay -i` directs you to the
+host instead of accepting a second **Y**. Use `bay profile status --files`
+in a private terminal to identify the target. Preview `bay profile repair
+./PATH --id UUID -n`. Compare `settings_sha256`, destination, installed
+revision and recovery location. Replace `-n` with `--confirm PLAN` and
+sign `profile-repair`. A changed private copy, recovery number or key
+requires a new review. If output is lost, inspect `profile status --files`
+and `profile status --recovery` before doing anything else.
+
 **Changing what reopens.** On stopped host-managed Bays, the Settings
 key gates `entry select` and `entry reset`, including named one-shot
 commands. Without that key, the direct forms still work. To preview
@@ -1716,7 +1726,7 @@ Missed a change while Bay was stopped? The next check compares current revisions
 
 ### Repair a managed file without adopting a newer profile
 
-In **`bay -i`**, select the stopped Bay and press **M** (or search `:managed file`). Use a private host terminal. The first **Y** lets Bay show the first conflicting destination and installed revision, not file contents. The second **Y**, after the last review page, restores just that copy. **Esc** cancels. A changed file or transfer hold invalidates the repair. Press **M** again to check remaining files. This does not adopt the newer profile or start the Bay. To choose a particular destination rather than the first conflict, use the commands below.
+In **`bay -i`**, select the stopped Bay and press **M** (or search `:managed file`). Use a private host terminal. With a Settings key, inspection directs you to the signed host command below. Otherwise the first **Y** lets Bay show the first conflicting destination and installed revision, not file contents. The second **Y**, after the last review page, restores just that copy. **Esc** cancels. A changed file or transfer hold invalidates the repair. Press **M** again to check remaining files. This does not adopt the newer profile or start the Bay. To choose a particular destination rather than the first conflict, use the commands below.
 
 On a stopped, host-managed workspace, use the **destination relative to the private home**, not a host source path. This command is newer than the frozen D6 kit.
 

@@ -133,14 +133,19 @@ pub(crate) fn managed_repair(
     ws: &Path,
     cfg: &Config,
     path: &str,
-) -> Result<(bay_profiles::Repair, String)> {
+) -> Result<(bay_profiles::Repair, String, Option<String>)> {
     require!(
         !cfg.barrier.private_kernel() && !workspace::present(&ws.join("transfer.hold"))?,
         "managed home repair requires a host-managed workspace without a transfer hold"
     );
+    let signer = crate::operator::disclosure(ws, cfg, "profile-repair", None)?;
     let repair = bay_profiles::Repair::review(ws, &cfg.pins, path)?;
-    let plan = review_id(cfg, "managed-file-repair-v1", (&cfg.owner, &repair))?;
-    Ok((repair, plan))
+    let plan = review_id(
+        cfg,
+        "managed-file-repair-v2",
+        (&cfg.owner, &cfg.digest, &repair, &signer),
+    )?;
+    Ok((repair, plan, signer))
 }
 
 fn preview(args: &[String], hash: &str) -> Result<bool> {
@@ -2358,16 +2363,36 @@ pub(crate) fn stopped_at(
             }
             [verb, path, options @ ..] if cmd == "profile" && verb == "repair" => {
                 let path = path.strip_prefix("./").unwrap_or(path);
-                let (repair, plan) = managed_repair(ws, &cfg, path)?;
+                let (repair, plan, signer) = managed_repair(ws, &cfg, path)?;
                 let dry_run = preview(options, &plan)?;
-                if !dry_run {
-                    repair.commit()?;
-                }
-                return output(&serde_json::json!({
+                let report = serde_json::json!({
                     "workspace":cfg.id,"plan_id":plan,"profile":repair.profile(),
                     "target":path,"preserved":repair.preserved(),"repaired":!dry_run,
+                    "settings_sha256":signer,
                     "effect":"Restore the approved 0400 file inside the private home. Keep any previous bytes under the host workspace record, outside the sandbox and backups. No profile update or change to the host source."
-                }));
+                });
+                if dry_run {
+                    return output(&report);
+                }
+                if signer.is_some() {
+                    drop(repair);
+                    require!(
+                        crate::operator::disclosure(ws, &cfg, "profile-repair", Some(&plan))?
+                            == signer,
+                        "Repair authority changed. Review again."
+                    );
+                    if cfg.workspace.exchange {
+                        bay_reconcile::ensure_ready(ws)?;
+                    }
+                    let (current, now, _) = managed_repair(ws, &cfg, path)?;
+                    require!(now == plan, "Repair changed. Review again.");
+                    current.commit()?;
+                } else {
+                    repair.commit()?;
+                }
+                return output(&report).map_err(|_| Error::Refused(format!(
+                    "Repair committed but output failed. Do not repeat. Check bay profile status --files --id {0} and bay profile status --recovery --id {0}.", cfg.id
+                )));
             }
             [verb, options @ ..] if cmd == "config" && verb == "recover" => {
                 return workspace::adoption::recover(root, ws, &cfg, options);
