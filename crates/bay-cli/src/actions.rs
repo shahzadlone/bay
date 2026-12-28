@@ -2575,7 +2575,7 @@ pub(crate) fn stopped_at(
         runtime::require_custody(ws)?;
     }
     if rollback {
-        return crate::migration::verify_rollback(ws, &cfg, &args[1..]);
+        return crate::migration::command(root, ws, &cfg, args, _guard);
     }
     if inventory {
         if let [_, _, _, number] = args {
@@ -2614,8 +2614,9 @@ pub(crate) fn stopped_at(
         }
         "ancestry" => return crate::fork::ancestry(ws, rest),
         "restore" => return restore(ws, &cfg, rest, _guard),
-        "migrate" => return crate::migration::run(root, ws, &cfg, args),
-        "mode" => return crate::migration::mode::run(root, ws, &cfg, args),
+        "migrate" | "mode" | "remap" | "exchange" | "rename" => {
+            return crate::migration::command(root, ws, &cfg, args, _guard);
+        }
         "operator" => return crate::operator::run(root, ws, &cfg, args),
         "manifest" if rest.is_empty() => {
             let report = crate::portable::manifest(ws, &cfg)?;
@@ -2625,8 +2626,6 @@ pub(crate) fn stopped_at(
         "task" => return crate::task::run(root, &cfg, args),
         "recipe" => return crate::recipe::run(ws, &cfg, args, _guard),
         "kit" => return crate::kit::export(root, ws, &cfg, rest),
-        "remap" => return crate::portable::remap(root, ws, &cfg, rest),
-        "exchange" => return crate::migration::exchange(ws, &cfg, rest),
         "entry" if matches!(rest,[op,_] if op=="inspect") => {
             let report = inspect_entry(ws, &cfg, &rest[1])?;
             drop(_guard);
@@ -2707,9 +2706,6 @@ pub(crate) fn stopped_at(
                 ));
             }
         },
-        "rename" if !rest.is_empty() => {
-            return crate::migration::rename(root, ws, &cfg, &rest[0], &rest[1..]);
-        }
         "config" | "profile" => match rest {
             [verb, flag] if cmd == "profile" && verb == "status" && flag == "--files" => {
                 require!(

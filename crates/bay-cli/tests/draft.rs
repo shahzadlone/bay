@@ -7370,6 +7370,7 @@ fn remapping_a_draft_never_redirects_exchange_or_replays_a_review() {
     fs::create_dir(&target).unwrap();
     let before = f.json(&["manifest"]);
     let plan = f.json(&["remap", "shortcut", "-n"]);
+    assert_eq!(plan["requires_fresh_routes"], true);
     let approve = [
         "remap",
         "shortcut",
@@ -7592,6 +7593,7 @@ fn clearing_a_shortcut_preserves_the_draft_and_reviews_remaining_bindings() {
     let id = before["id"].as_str().unwrap();
     let preview = ["remap", "--clear", "--id", id, "-n"];
     let stale = f.json(&preview);
+    assert_eq!(stale["requires_fresh_routes"], true);
     let other = f.ok(&["enroll", "second", "--from", ".", "--quiesced", "--yes"]);
     let approve = |plan: &Value| {
         f.run(&[
@@ -7856,6 +7858,7 @@ fn transition_receipts_refuse_substitution_and_ambiguous_generations() {
     assert!(log.is_symlink());
     fs::remove_file(&log).unwrap();
     let plan = f.json(&["exchange", "disable", "-n"]);
+    assert_eq!(plan["requires_fresh_routes"], true);
     let receipt = f.json(&[
         "exchange",
         "disable",

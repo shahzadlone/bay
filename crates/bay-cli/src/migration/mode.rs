@@ -198,7 +198,13 @@ fn stage(
     Ok((temp, switch))
 }
 
-pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
+pub(super) fn run(
+    root: &Path,
+    ws: &Path,
+    cfg: &Config,
+    args: &[String],
+    omission: &mut Option<&'static str>,
+) -> Result<super::Reply> {
     let opt = Options::try_parse_from(args)?;
     let live = opt.target == "live";
     require!(
@@ -286,7 +292,9 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
     };
     intent.check_capacity(true)?;
     let Some(confirm) = opt.confirm else {
-        return actions::output(&json!({"plan_id":plan,"transition":intent.receipt}));
+        return Ok(super::Reply::Report(
+            json!({"plan_id":plan,"transition":intent.receipt}),
+        ));
     };
     require!(
         plan == confirm && approval == opt.approve_live,
@@ -317,7 +325,10 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
     let bytes = serde_json::to_vec(&intent)?;
     require!(bytes.len() <= 1 << 20, "mode journal exceeds 1 MiB");
     if retention.is_some() {
-        crate::sealed::automatic::save(ws, cfg, "migrate", Some("mode"), Some(&plan))?;
+        let save =
+            crate::sealed::automatic::save_prepared(ws, cfg, "migrate", Some("mode"), Some(&plan));
+        *omission = save.omission;
+        save.result?;
     }
     backup.check_path(&opt.out)?;
     require!(
@@ -328,7 +339,7 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
     temp.disable_cleanup(true);
     store::put(&ws.join("bay.lock"), lock.as_bytes())?;
     super::recover(ws)?;
-    super::report_committed(&intent.receipt)
+    Ok(super::Reply::Committed(intent.receipt))
 }
 
 #[cfg(test)]

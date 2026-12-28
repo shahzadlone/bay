@@ -325,7 +325,12 @@ fn migration_reviews_nested_inputs_without_replacing_root_hints() -> Result<()> 
     Ok(())
 }
 
-pub(crate) fn remap(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
+pub(crate) fn remap(
+    root: &Path,
+    ws: &Path,
+    cfg: &Config,
+    args: &[String],
+) -> Result<crate::migration::Reply> {
     use std::os::unix::fs::MetadataExt;
     let [folder, options @ ..] = args else {
         return Err(crate::Error::Refused(

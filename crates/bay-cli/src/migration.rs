@@ -282,7 +282,7 @@ pub(crate) fn removed(from: &str, to: &str) -> Result<&'static [Loss]> {
 }
 
 #[derive(serde::Serialize)]
-struct Transition {
+pub(crate) struct Transition {
     generation: u64,
     operation: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -312,7 +312,55 @@ struct RollbackInput {
     archive: PathBuf,
 }
 
-pub(super) fn verify_rollback(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
+// A terminal or pipe can stall indefinitely. Finish publication and release
+// provider, registry and workspace custody before writing any reply.
+pub(crate) enum Reply {
+    Silent,
+    Report(serde_json::Value),
+    Index(Vec<Transition>),
+    Committed(serde_json::Value),
+}
+
+impl Reply {
+    fn deliver(self) -> Result<()> {
+        match self {
+            Self::Silent => Ok(()),
+            Self::Report(value) => actions::output(&value),
+            Self::Index(entries) => actions::output(&entries),
+            Self::Committed(receipt) => report_committed(&receipt),
+        }
+    }
+}
+
+pub(crate) fn command(
+    root: &Path,
+    ws: &Path,
+    cfg: &Config,
+    args: &[String],
+    guard: crate::runtime::Locks,
+) -> Result<()> {
+    let mut omission = None;
+    let result = match args[0].as_str() {
+        "mode" => mode::run(root, ws, cfg, args, &mut omission),
+        "migrate" if matches!(args.get(1).map(String::as_str), Some("verify" | "identify")) => {
+            verify_rollback(ws, cfg, &args[1..])
+        }
+        "migrate" => run(root, ws, cfg, args, &mut omission),
+        "rename" if args.len() > 1 => rename(root, ws, cfg, &args[1], &args[2..]),
+        "exchange" => exchange(ws, cfg, &args[1..]),
+        "remap" => crate::portable::remap(root, ws, cfg, &args[1..]),
+        _ => {
+            return Err(Error::Refused(
+                "rename NEW_NAME [-n | --confirm PLAN]".into(),
+            ));
+        }
+    };
+    drop(guard);
+    crate::sealed::automatic::warn_omission(omission);
+    result?.deliver()
+}
+
+fn verify_rollback(ws: &Path, cfg: &Config, args: &[String]) -> Result<Reply> {
     let request = Rollback::try_parse_from(
         std::iter::once("migrate").chain(args.iter().map(String::as_str)),
     )?;
@@ -351,13 +399,13 @@ pub(super) fn verify_rollback(ws: &Path, cfg: &Config, args: &[String]) -> Resul
         }
     };
     let pin = &transition.backup_sha256;
-    actions::output(&serde_json::json!({
+    Ok(Reply::Report(serde_json::json!({
         "workspace":cfg.id,"generation":transition.generation,"operation":transition.operation,
         "backup_sha256":pin,"verified":true
-    }))
+    })))
 }
 
-fn receipts(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
+fn receipts(ws: &Path, cfg: &Config, args: &[String]) -> Result<Reply> {
     let wanted = match args {
         [] => None,
         [value] => Some(
@@ -373,13 +421,11 @@ fn receipts(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
     };
     let (entries, detail) = transition_index(ws, cfg, wanted)?;
     if wanted.is_some() {
-        return actions::output(
-            &detail.ok_or_else(|| {
-                Error::Refused("no transition receipt for this generation".into())
-            })?,
-        );
+        return detail
+            .map(Reply::Report)
+            .ok_or_else(|| Error::Refused("no transition receipt for this generation".into()));
     }
-    actions::output(&entries)
+    Ok(Reply::Index(entries))
 }
 
 // Receipt paths describe a past operation. Never follow one to discover
@@ -560,7 +606,13 @@ fn prepare_entry(updated: &mut Config, prefs: &mut toml::Table, opt: &Options) -
     Ok(())
 }
 
-pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
+fn run(
+    root: &Path,
+    ws: &Path,
+    cfg: &Config,
+    args: &[String],
+    omission: &mut Option<&'static str>,
+) -> Result<Reply> {
     if args.get(1).is_some_and(|verb| verb == "receipts") {
         return receipts(ws, cfg, &args[2..]);
     }
@@ -673,7 +725,9 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
     };
     intent.check_capacity(false)?;
     let Some(confirm) = opt.confirm else {
-        return actions::output(&serde_json::json!({"plan_id":plan,"transition":intent.receipt}));
+        return Ok(Reply::Report(
+            serde_json::json!({"plan_id":plan,"transition":intent.receipt}),
+        ));
     };
     require!(plan == confirm, "migration review expired");
     require!(
@@ -704,19 +758,17 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
     let bytes = serde_json::to_vec(&intent)?;
     require!(bytes.len() <= 1 << 20, "migration journal exceeds 1 MiB");
     if retention.is_some() {
-        crate::sealed::automatic::save(ws, cfg, "migrate", None, Some(&plan))?;
+        let save = crate::sealed::automatic::save_prepared(ws, cfg, "migrate", None, Some(&plan));
+        *omission = save.omission;
+        save.result?;
     }
     backup.check_path(&opt.out)?;
     require!(
         binding == backup_binding(root, cfg, &opt.key, &opt.out)?,
         "backup review expired"
     );
-    commit(ws, &lock, &bytes, &intent.receipt)
-}
-
-fn commit(ws: &Path, lock: &str, intent: &[u8], receipt: &serde_json::Value) -> Result<()> {
-    publish(ws, lock, intent)?;
-    report_committed(receipt)
+    publish(ws, &lock, &bytes)?;
+    Ok(Reply::Committed(intent.receipt))
 }
 
 fn report_committed(receipt: &serde_json::Value) -> Result<()> {
@@ -735,13 +787,7 @@ fn publish(ws: &Path, lock: &str, intent: &[u8]) -> Result<()> {
     recover(ws)
 }
 
-pub(crate) fn rename(
-    root: &Path,
-    ws: &Path,
-    cfg: &Config,
-    name: &str,
-    options: &[String],
-) -> Result<()> {
+fn rename(root: &Path, ws: &Path, cfg: &Config, name: &str, options: &[String]) -> Result<Reply> {
     let mut updated = cfg.clone();
     updated.name = name.into();
     updated.validate()?;
@@ -769,9 +815,9 @@ pub(crate) fn rename(
     crate::workspace::unique(root, name, Some(cfg.id))?;
     match options {
         [flag] if flag == "-n" || flag == "--dry-run" => {
-            return actions::output(&serde_json::json!({
+            return Ok(Reply::Report(serde_json::json!({
                 "plan_id":plan,"transition":receipt,"changed":changed,"requires_fresh_routes":changed
-            }));
+            })));
         }
         [] => (),
         [flag, id] if flag == "--confirm" && id == &plan => (),
@@ -782,7 +828,7 @@ pub(crate) fn rename(
         }
     }
     if !changed {
-        return Ok(());
+        return Ok(Reply::Silent);
     }
     if crate::operator::settings_signer(root, cfg.id)?.is_some() {
         eprintln!(
@@ -811,10 +857,11 @@ pub(crate) fn rename(
         bytes.len() <= 1 << 20 && lock.len() <= 1 << 20,
         "rename exceeds the recoverable transition size"
     );
-    publish(ws, &lock, &bytes)
+    publish(ws, &lock, &bytes)?;
+    Ok(Reply::Silent)
 }
 
-pub(crate) fn exchange(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
+fn exchange(ws: &Path, cfg: &Config, args: &[String]) -> Result<Reply> {
     let Some((verb, options)) = args.split_first() else {
         return Err(Error::Refused(
             "exchange enable|disable [-n | --confirm PLAN]".into(),
@@ -860,7 +907,7 @@ pub(crate) fn change_workspace(
     verb: &str,
     receipt: serde_json::Value,
     options: &[String],
-) -> Result<()> {
+) -> Result<Reply> {
     let prior = store::read(&ws.join("bay.toml"))?;
     require!(
         config::digest_source(&prior) == cfg.digest,
@@ -881,9 +928,10 @@ pub(crate) fn change_workspace(
     let lock = toml::to_string_pretty(&updated)?;
     let plan = actions::review_id(cfg, verb, (&receipt, &old, &lock))?;
     match options {
-        [] => return actions::output(&serde_json::json!({"plan_id":plan,"transition":receipt})),
-        [flag] if flag == "-n" || flag == "--dry-run" => {
-            return actions::output(&serde_json::json!({"plan_id":plan,"transition":receipt}));
+        [] | [_] if options.is_empty() || matches!(options[0].as_str(), "-n" | "--dry-run") => {
+            return Ok(Reply::Report(serde_json::json!({
+                "plan_id":plan,"transition":receipt,"requires_fresh_routes":true
+            })));
         }
         [flag, value] if flag == "--confirm" && value == &plan => (),
         _ => return Err(Error::Refused(format!("invalid or stale {verb} review"))),
@@ -898,7 +946,8 @@ pub(crate) fn change_workspace(
     };
     let bytes = serde_json::to_vec(&intent)?;
     require!(bytes.len() <= 1 << 20, "transition record too large");
-    commit(ws, &lock, &bytes, &intent.receipt)
+    publish(ws, &lock, &bytes)?;
+    Ok(Reply::Committed(intent.receipt))
 }
 
 #[cfg(test)]
@@ -997,7 +1046,7 @@ mod tests {
         // An unavailable receipt store fails after the authoritative rename.
         // It must not roll a committed generation back to the old provider.
         store::put(&log, b"occupied")?;
-        assert!(commit(ws, "second", &bytes, &intent.receipt).is_err());
+        assert!(publish(ws, "second", &bytes).is_err());
         assert_eq!(store::read(&lock)?, "second");
         assert_eq!(store::read(&prefs)?, "process");
         assert_eq!(fs::read(&journal)?, bytes);

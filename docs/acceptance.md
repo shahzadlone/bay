@@ -6,6 +6,16 @@
 
 ## Development checks outside the frozen kit
 
+**R3/W1 · Stalled transition replies (Partial).** Linux debug
+`4beb5d715591…`: with a full output pipe, another reader could acquire
+the registry, workspace and original during Rename preview, Remap,
+exchange toggles, Live/Draft conversion, Process → Container, receipt
+lookup and rollback checks. A separate full diagnostic pipe with a torn
+synthetic Pi journal left the Mode and Migrate receipts readable before
+the omission warning drained. Seventeen focused Rust checks, operator
+and Restricted rehearsals and stale remap PTY passed. This tests report
+delivery, not holding a signer prompt open or migrating a running VM.
+
 **W3/W4 · Grant continuity at adoption (Partial).** Linux debug
 `bb53a46c564e…`: six focused Rust cases, named Settings in both consoles
 and mixed-journal History passed. A retention-only preview left a required

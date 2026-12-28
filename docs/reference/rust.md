@@ -5078,6 +5078,13 @@ A previously selected guest OMP or Pi conversation can still affect a switch to 
 
 Use `bay remap --id demo /new/shortcut -n` then repeat with `--confirm PLAN_ID` to change where bare `bay` finds that Draft. This changes neither its data nor its Apply destination. The target directory must already exist. Live originals cannot be rebound this way.
 
+**Check `requires_fresh_routes` before confirming.** Moving or removing
+a shortcut, toggling exchange or changing the name advances the approved
+generation. Service grants do not follow it. Review required routes
+before reopening. Transition previews and receipts describe a snapshot:
+a stalled output pipe does not prevent another operation from proceeding.
+Use the workspace UUID and generation to look up the exact receipt.
+
 Check both ends before confirming. `transition.opening` shows what remains at the old folder **after** moving, including a new parent shortcut if you move up a level. `transition.destination` shows which ancestor bindings the new shortcut would hide **before** moving. Bindings are ordered outermost first. Changed choices invalidate the review. A destination already bound to another Bay or inside a non-retired legacy VM binding is refused. Folder defaults stay put. If a previous default remains at an otherwise unbound destination, review `bay default --clear -n` there, confirm it separately, then preview the move again.
 
 `fallback_default_valid` is `null` without a nearest default, `true` for a matching registered Draft and folder identity, or `false` when Bay cannot verify that choice. Replacing the parent directory can invalidate a choice without changing the saved UUID. Preview again; you can still remove a shortcut to a missing directory. A valid choice does not override an overlapping legacy VM.
