@@ -9,6 +9,8 @@ enum Error {
     Usage,
     #[error("inventory pin mismatch")]
     Pin,
+    #[error("inventory published but pin output failed; inspect the existing file and verify its SHA-256 on this host before transfer")]
+    Published,
     #[error("{0}")]
     Invalid(&'static str),
     #[error("unsupported shallow, alternate or nonstandard Git storage: {0}")]
@@ -62,9 +64,12 @@ use sha2::{Digest, Sha256};
 use inventory::{Inventory, MAX_BYTES, Profile, State, digest};
 
 fn destination(out: &Path) -> Result<(PathBuf, PathBuf)> {
+    // Path::file_name strips a trailing slash or `/.`, changing the requested target.
+    let leaf = out.file_name().ok_or(Error::Invalid("invalid destination"))?;
+    ensure!(out.as_os_str().as_bytes().rsplit(|&b| b == b'/').next() == Some(leaf.as_bytes()), "destination must end with its new name");
     let parent = out.parent().ok_or(Error::Invalid("missing parent"))?;
     let parent = source::directory(if parent.as_os_str().is_empty() { Path::new(".") } else { parent })?;
-    let dest = parent.join(out.file_name().ok_or(Error::Invalid("invalid destination"))?);
+    let dest = parent.join(leaf);
     ensure!(dest.symlink_metadata().is_err_and(|e| e.kind() == io::ErrorKind::NotFound), "destination must not exist");
     Ok((parent, dest))
 }
@@ -101,8 +106,7 @@ fn run() -> Result<()> {
         return Err(Error::Usage);
     };
     let (parent, dest) = destination(Path::new(out))?;
-    let temp = tempfile::Builder::new().permissions(fs::Permissions::from_mode(0o700)).tempdir_in(&parent)?;
-    let item = temp.path().join("item");
+    let stage = || tempfile::Builder::new().permissions(fs::Permissions::from_mode(0o700)).tempdir_in(&parent);
     if op == "capture" {
         let profile = match first.to_str() {
             Some("repository") => Profile::Repository,
@@ -111,6 +115,8 @@ fn run() -> Result<()> {
         };
         let root = source::directory(Path::new(second))?;
         ensure!(!parent.starts_with(&root), "output must be outside the source");
+        let temp = stage()?;
+        let item = temp.path().join("item");
         let inv = source::capture(profile, &root, &temp.path().join("reader"), options)?;
         inv.verify(&temp.path().join("verify"), None)?;
         let bytes = serde_json::to_vec(&inv)?;
@@ -119,7 +125,8 @@ fn run() -> Result<()> {
         output.write_all(&bytes)?;
         output.sync_all()?;
         renameat_with(CWD, &item, CWD, dest, RenameFlags::NOREPLACE)?;
-        writeln!(io::stdout().lock(), "{}", digest(&bytes))?;
+        let mut stdout = io::stdout().lock();
+        writeln!(stdout, "{}", digest(&bytes)).and_then(|()| stdout.flush()).map_err(|_| Error::Published)?;
     } else {
         let limit = match (op.to_str(), options) {
             (Some("inspect"), []) => None,
@@ -140,6 +147,8 @@ fn run() -> Result<()> {
         let mut canonical = Sha256::new();
         serde_json::to_writer(&mut canonical, &inv)?;
         ensure!(hex::encode(canonical.finalize()) == pin, "noncanonical inventory");
+        let temp = stage()?;
+        let item = temp.path().join("item");
         let verified = inv.verify(&item, limit)?;
         if limit.is_none() {
             report(&inv, &dest, bytes.len(), verified)?;

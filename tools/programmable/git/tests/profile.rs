@@ -218,6 +218,36 @@ fn fixed_inventories_match_independent_reader_and_recover_without_source() {
 }
 
 #[test]
+fn publication_requires_an_exact_leaf_and_preserves_the_inventory_on_lost_output() {
+    let temp = tempfile::tempdir().unwrap();
+    let d = temp.path();
+    fixture(&d.join("src"), "--object-format=sha1");
+    let source = fs::File::open(d.join("src")).unwrap();
+    source.set_modified(std::time::UNIX_EPOCH).unwrap();
+    assert!(!tool(d, &["capture", "workspace", "src", "src/out"]).status.success());
+    assert_eq!(source.metadata().unwrap().modified().unwrap(), std::time::UNIX_EPOCH);
+    let args = ["capture", "workspace", "src", "./saved"];
+    let blocked = fs::OpenOptions::new().write(true).open("/dev/full").unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_bay-git-profile")).current_dir(d)
+        .args(args).stdout(blocked).output().unwrap();
+    assert!(!result.status.success());
+    assert!(String::from_utf8(result.stderr).unwrap().contains("inventory published"));
+    let bytes = fs::read(d.join("saved")).unwrap();
+    let pin = format!("{:x}", Sha256::digest(&bytes));
+    assert!(!tool(d, &args).status.success());
+    assert_eq!(fs::read(d.join("saved")).unwrap(), bytes);
+    for target in ["unused/", "unused/.", "unused/./", "unused/.."] {
+        for command in [["capture", "workspace", "src", target], ["inspect", "saved", &pin, target], ["restore", "saved", &pin, target]] {
+            let refused = tool(d, &command);
+            assert!(!refused.status.success() && refused.stdout.is_empty());
+            assert!(!d.join("unused").exists());
+        }
+    }
+    ok(tool(d, &["restore", "saved", &pin, "./recovered"]));
+    assert_eq!(fs::read(d.join("recovered/note")).unwrap(), b"work\n");
+}
+
+#[test]
 fn fail_closed_before_publication() {
     let temp = tempfile::tempdir().unwrap();
     let d = temp.path();

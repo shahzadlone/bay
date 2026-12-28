@@ -19,6 +19,14 @@ bay-git-profile restore dirty.json "$pin" NEW_DIRTY
 - **Review** the entire inventory before transfer: old blobs, authors and tag metadata travel too. The JSON contains plaintext in hex, **not encryption**. Keep the 64-character lowercase SHA-256 of all file bytes separately; use an independently trusted channel. The pin checks bytes, not origin, authorization or the destination. Inspect and restore take the same pin and an explicit **absent** destination. Both read the inventory once, check the pin before parsing, reconstruct only from those bytes, validate Git identity, closure, paths, modes and index, and run strict Git integrity checks. Inspect uses temporary Git storage and ignore files in the destination parent, not a full checkout. It prints JSON with destination bytes in hex, profile, revision, refs, inventory size, object IDs/types/sizes/digests and index-only flags, selected working states, exclusions and missing Git objects. Missing required objects fail the command. No application dependency assessment.
 - **Restore** stages a private new repository in the destination parent and publishes by no-replace rename. Even an existing empty directory is refused. No source repository is needed. Git runs in fresh repositories with empty templates and isolated config, no hooks, remote protocols or lazy fetch. No source Git configuration, hooks, reflogs, unselected refs, unreachable objects, host credentials or grants are copied as administrative state. Explicit file and history selection is **not redaction**. No concurrent-writer, crash recovery or durability guarantee.
 
+Use a destination ending in its actual new name (`./copy`, not
+`copy/` or `copy/.`). Capture, inspect and restore reject ambiguous
+endings rather than silently using a shortened path. If capture reports
+**inventory published but pin output failed**, preserve the existing
+inventory. Review it on the trusted source host and compute its pin with
+`sha256sum < inventory.json` before sharing. A digest measured after an
+untrusted transfer does not establish the original bytes.
+
 ### Estimating restored size
 
 Compare `inventory_bytes` (transfer file) with `checkout_bytes` (expanded
