@@ -6,6 +6,7 @@ pub use group::{
     GroupCheck, GroupExports, GroupInventory, GroupMember, GroupWriters, INVENTORY_UNKNOWNS,
     MemberCheck, MemberExport, Resource, WriterReview,
 };
+pub mod audit;
 pub mod deadlines;
 pub mod history;
 mod progress;
@@ -58,6 +59,8 @@ pub enum Error {
     Requirements(State),
     #[error("staged tool inspection unavailable: {0:?}")]
     Tools(State),
+    #[error("broker journal observation unavailable: {0:?}")]
+    Audit(State),
     #[error("saved grant deadlines unavailable: {0:?}")]
     Deadlines(State),
 }
@@ -180,6 +183,11 @@ pub enum Action {
         generation: u64,
     },
     Tools {
+        owner: String,
+        workspace: Uuid,
+        generation: u64,
+    },
+    Audit {
         owner: String,
         workspace: Uuid,
         generation: u64,

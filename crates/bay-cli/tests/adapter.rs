@@ -7,6 +7,13 @@ use std::{
     time::{Duration, Instant},
 };
 use uuid::Uuid;
+
+// A parallel test can hold a pre-exec duplicate of the file description.
+// Release custody before testing the next state, even with such a duplicate.
+fn unlock(file: fs::File) {
+    rustix::fs::flock(&file, rustix::fs::FlockOperation::Unlock).unwrap();
+}
+
 struct Host {
     dir: tempfile::TempDir,
     id: Uuid,
@@ -352,6 +359,115 @@ fn status_observers_pin_generation_and_cannot_opt_into_a_git_probe() {
 }
 
 #[test]
+fn audit_reports_uncertain_operations_without_exposing_the_service() {
+    use bay_execution::audit::{Capacity, FEATURE};
+    let host = Host::new();
+    let id = host.cli(&[
+        "enroll",
+        "journal",
+        "--empty",
+        "--network",
+        "balanced",
+        "--yes",
+    ]);
+    let workspace = Uuid::parse_str(&id).unwrap();
+    let owner = host.cli(&["owner"]);
+    let mut pipe = host.pipe(&["audit", &id], FEATURE);
+    let read = |p: &mut Pipe| p.client.audit(&owner, workspace, 1).unwrap();
+    let query = || Action::Audit {
+        owner: owner.clone(),
+        workspace,
+        generation: 1,
+    };
+    let path = host
+        .dir
+        .path()
+        .join("state/workspaces")
+        .join(&id)
+        .join("broker-audit.jsonl");
+    assert_eq!(read(&mut pipe).capacity, Capacity::Absent);
+    assert!(!path.exists());
+    assert_eq!(pipe.call(query(), b"x").0.state, State::PolicyDenied);
+    assert_eq!(
+        host.connect().call(query(), &[]).0.state,
+        State::Unsupported
+    );
+    assert_eq!(
+        pipe.call(
+            Action::Deadlines {
+                owner: owner.clone(),
+                workspace,
+                generation: 1
+            },
+            &[]
+        )
+        .0
+        .state,
+        State::PolicyDenied
+    );
+    for (name, target, generation) in [
+        ("other", workspace, 1),
+        (&*owner, host.id, 1),
+        (&*owner, workspace, 2),
+    ] {
+        assert!(matches!(
+            pipe.client.audit(name, target, generation),
+            Err(bay_execution::Error::Audit(State::Stale))
+        ));
+    }
+    host.cli(&[
+        "policy",
+        "grant-model",
+        "private-route",
+        "--model",
+        "private-model",
+        "--url",
+        "http://127.0.0.1:8000/v1/chat/completions",
+        "--ttl",
+        "5m",
+        "--id",
+        &id,
+    ]);
+    let normal = read(&mut pipe);
+    assert_eq!(normal.capacity, Capacity::Normal);
+    assert_eq!((normal.unknown_approvals, normal.unknown_requests), (0, 0));
+    let log = fs::read_to_string(&path).unwrap();
+    let approval = log.lines().next().unwrap();
+    let mut request: serde_json::Value = serde_json::from_str(approval).unwrap();
+    request["epoch"] = id.clone().into();
+    request["decision"] = "use-intent".into();
+    request["correlation"] = Uuid::new_v4().to_string().into();
+    fs::write(&path, format!("{request}\n")).unwrap();
+    let request_only = read(&mut pipe);
+    assert_eq!(
+        (
+            request_only.unknown_approvals,
+            request_only.unknown_requests
+        ),
+        (0, 1)
+    );
+    let pending = format!("{approval}\n{request}\n");
+    fs::write(&path, &pending).unwrap();
+    let sample = read(&mut pipe);
+    assert_eq!((sample.unknown_approvals, sample.unknown_requests), (1, 1));
+    let (_, out, err) = pipe.call(query(), &[]);
+    assert!(err.is_empty());
+    let raw: serde_json::Value = serde_json::from_slice(&out).unwrap();
+    assert_eq!(
+        raw,
+        serde_json::json!({
+            "workspace": workspace, "generation": 1, "capacity": "normal",
+            "unknown_approvals": 1, "unknown_requests": 1, "monotonic_ms": raw["monotonic_ms"].as_u64().unwrap()
+        })
+    );
+    assert_eq!(fs::read_to_string(&path).unwrap(), pending);
+    fs::write(&path, "torn").unwrap();
+    let (reply, out, err) = pipe.call(query(), &[]);
+    assert_eq!(reply.state, State::SetupFailed);
+    assert!(out.is_empty() && err.is_empty());
+}
+
+#[test]
 fn deadlines_include_optional_saved_routes_but_never_disclose_service_details() {
     let host = Host::new();
     let id = host.cli(&[
@@ -513,7 +629,7 @@ fn staged_tools_observer_rechecks_custody_and_returns_only_counts() {
         read(&mut pipe),
         Err(bay_execution::Error::Tools(State::Capacity))
     ));
-    drop(lock);
+    unlock(lock);
     let object = root.join("tool-store").join(digest);
     fs::rename(&object, host.dir.path().join("saved")).unwrap();
     assert_eq!(read(&mut pipe).unwrap().missing, 1);
@@ -617,7 +733,7 @@ fn requirements_observer_counts_only_required_routes_and_never_discloses_names()
     let lock = fs::File::open(&ws).unwrap();
     rustix::fs::flock(&lock, rustix::fs::FlockOperation::NonBlockingLockExclusive).unwrap();
     assert_eq!(pipe.call(query(), &[]).0.state, State::Capacity);
-    drop(lock);
+    unlock(lock);
     let marker = ws.join("history/capture");
     fs::write(&marker, "pending").unwrap();
     let (reply, out, err) = pipe.call(query(), &[]);
@@ -680,7 +796,7 @@ fn wip_observer_does_not_grant_git_access_or_hide_missing_evidence() {
     let lock = fs::File::open(&dir).unwrap();
     rustix::fs::flock(&lock, rustix::fs::FlockOperation::NonBlockingLockExclusive).unwrap();
     assert_eq!(pipe.call(query(), &[]).0.state, State::Capacity);
-    drop(lock);
+    unlock(lock);
     fs::write(dir.join("publication.json"), "private host data").unwrap();
     assert!(matches!(
         pipe.client.wip(&owner, host.id, 1).unwrap().shelf,
@@ -804,6 +920,7 @@ fn history_storage_reports_stopped_costs_without_authority_or_host_capacity() {
         let lock = fs::File::open(dir).unwrap();
         rustix::fs::flock(&lock, rustix::fs::FlockOperation::NonBlockingLockExclusive).unwrap();
         assert_eq!(pipe.call(request(), &[]).0.state, State::Capacity);
+        unlock(lock);
     }
     let marker = ws.join("history/capture");
     fs::write(&marker, "pending").unwrap();
@@ -894,7 +1011,7 @@ fn retention_observer_counts_only_eligible_saves_without_revealing_selectors() {
     let lock = fs::File::open(&history).unwrap();
     rustix::fs::flock(&lock, rustix::fs::FlockOperation::NonBlockingLockExclusive).unwrap();
     assert_eq!(pipe.call(query(), &[]).0.state, State::Capacity);
-    drop(lock);
+    unlock(lock);
     let marker = history.join("capture");
     fs::write(&marker, "unfinished").unwrap();
     let (reply, out, err) = pipe.call(query(), &[]);
@@ -959,7 +1076,7 @@ fn history_observer_is_bounded_and_never_repairs_or_exposes_labels() {
     let lock = fs::File::open(&history).unwrap();
     rustix::fs::flock(&lock, rustix::fs::FlockOperation::NonBlockingLockExclusive).unwrap();
     assert_eq!(pipe.call(query(), &[]).0.state, State::Capacity);
-    drop(lock);
+    unlock(lock);
     let marker = history.join("capture");
     fs::write(&marker, "1").unwrap();
     let (reply, out, err) = pipe.call(query(), &[]);
@@ -1016,7 +1133,7 @@ fn trial_inventory_follows_only_the_original_parent_without_execution_rights() {
     let (busy, out, err) = pipe.call(query(), &[]);
     assert_eq!(busy.state, State::Capacity);
     assert!(out.is_empty() && err.is_empty());
-    drop(lock);
+    unlock(lock);
     let other = host.cli(&["enroll", "other", "--empty", "--network", "off", "--yes"]);
     let create = |parent: &str| {
         let project = host
@@ -1074,7 +1191,7 @@ fn trial_inventory_follows_only_the_original_parent_without_execution_rights() {
     )
     .unwrap();
     assert_eq!(recovery.call(query(), &[]).0.state, State::Capacity);
-    drop(registry);
+    unlock(registry);
     fs::rename(trial.join("trial.json"), trial.join("held")).unwrap();
     let (failed, out, err) = recovery.call(query(), &[]);
     assert_eq!(failed.state, State::SetupFailed);
@@ -1087,7 +1204,7 @@ fn trial_inventory_follows_only_the_original_parent_without_execution_rights() {
     let busy = fs::File::open(&trial).unwrap();
     rustix::fs::flock(&busy, rustix::fs::FlockOperation::NonBlockingLockExclusive).unwrap();
     assert_eq!(sample(&mut recovery), RecoveryState::Unknown);
-    drop(busy);
+    unlock(busy);
     fs::remove_file(stale).unwrap();
     let history = fs::File::open(trial.join("history")).unwrap();
     rustix::fs::flock(
@@ -1096,7 +1213,7 @@ fn trial_inventory_follows_only_the_original_parent_without_execution_rights() {
     )
     .unwrap();
     assert_eq!(sample(&mut recovery), RecoveryState::Unknown);
-    drop(history);
+    unlock(history);
     let marker = trial.join("history/capture");
     fs::write(&marker, "1").unwrap();
     assert_eq!(sample(&mut recovery), RecoveryState::Pending);
@@ -1456,7 +1573,7 @@ fn group_writers_report_nested_access_without_disclosing_other_projects() {
         pinned.client.group_inventory(&owner, id, 1),
         Err(bay_execution::Error::Group(State::Capacity))
     ));
-    drop(lock);
+    unlock(lock);
     let req = Action::GroupInventory {
         owner: owner.clone(),
         group: id,
@@ -2274,7 +2391,7 @@ fn contended_manual_checkpoint_returns_a_terminal_receipt_without_waiting() {
     let reply = std::thread::scope(|scope| {
         scope.spawn(|| tx.send(pipe.call(action(operation), &[]).0).unwrap());
         let reply = rx.recv_timeout(Duration::from_secs(4));
-        drop(lock);
+        unlock(lock);
         reply.expect("adapter waited on a history reader")
     });
     assert_eq!(reply.state, State::SetupFailed);
@@ -2536,7 +2653,7 @@ fn busy_batch_completion_preserves_work_and_never_replays_the_command() {
         flock(&lock, FlockOperation::NonBlockingLockShared).unwrap();
         fs::write(ws.join("project/release"), "").unwrap();
         let result = rx.recv_timeout(Duration::from_secs(4));
-        drop(lock);
+        unlock(lock);
         result.expect("batch exit waited for history")
     });
     assert_eq!(reply.state, State::Lost);

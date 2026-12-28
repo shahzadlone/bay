@@ -131,6 +131,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay adapter wip UUID                   local Git shelf only; no remote check or upload
   bay adapter requirements UUID          stopped: dependency counts, no service names
   bay adapter tools UUID                 stopped: staged tool counts, no names or hashes
+  bay adapter audit UUID                 broker journal pressure and unresolved counts
   bay adapter deadlines UUID             saved grant counts: expired and next hour
   bay adapter status UUID [--git]        read-only compact status; Git opt-in at launch
   bay adapter transfer --resume ID --key KEY --out DEST ARCHIVE    read-only observation pipe

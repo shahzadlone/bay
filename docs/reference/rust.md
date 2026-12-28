@@ -4650,6 +4650,25 @@ A trusted host display can launch `bay adapter status UUID` and require `workspa
 
 A `status` request takes `owner`, `workspace`, `generation` and `git`, with empty binary input. The output wraps the [compact JSON](#actions-and-resources) in `status` alongside a host boot-clock `monotonic_ms` sampled before inspection. At two seconds the adapter returns `timed_out` without data; the same pipe can serve another request. The Rust client also rejects delayed or future readings. Refresh only while visible. A stale connection must be closed and the binding reviewed again, including after a rename. Do not infer pane ownership or grant control from a label.
 
+### Broker journal warnings
+
+For an explicitly authorized host display, start `bay adapter audit UUID`,
+require `broker_audit_v1` and call `client.audit(&owner, uuid, generation)`.
+The `audit` action accepts those three fields and empty input only. This
+pipe cannot execute tasks, inspect individual decisions or withdraw grants.
+
+`capacity` is `absent`, `normal`, `low` or `exhausted`, as in
+`bay policy audit --capacity`. It is journal headroom, not disk space or
+proof that the next request will fit. `absent` does not prove no prior
+use. Check current grants for `unknown_approvals` and check the provider
+for `unknown_requests` before repeating work. Requests may still be in
+flight. The display learns these counts but not route names, completed
+usage, exact bytes, correlation IDs or credentials.
+
+Read on demand: this verifies the local journal. Discard snapshots after
+two seconds. A `setup_failed` or `timed_out` observation is not an empty
+journal; reconnect after `stale`.
+
 ### Grant deadline warnings
 
 Launch `bay adapter deadlines UUID`, require `grant_deadlines_v1` and call

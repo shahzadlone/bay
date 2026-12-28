@@ -16,6 +16,25 @@ use std::{
 };
 use uuid::Uuid;
 
+fn audit_sample(ws: &Path, cfg: &Config, monotonic_ms: u64) -> Option<api::audit::Observation> {
+    use api::audit::Capacity;
+    let report = bay_broker::audit_capacity(ws, cfg.id).ok()?;
+    Some(api::audit::Observation {
+        workspace: cfg.id,
+        generation: cfg.generation,
+        monotonic_ms,
+        capacity: match report.state {
+            "absent" => Capacity::Absent,
+            "normal" => Capacity::Normal,
+            "low" => Capacity::Low,
+            "exhausted" => Capacity::Exhausted,
+            _ => return None,
+        },
+        unknown_approvals: report.unknown_approvals.try_into().ok()?,
+        unknown_requests: report.unknown_requests.try_into().ok()?,
+    })
+}
+
 pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
     let mut meter = None;
     let mut group_reader = None;
@@ -36,6 +55,7 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
                     | "requirements"
                     | "tools"
                     | "deadlines"
+                    | "audit"
             ) =>
         {
             let feature = match (cmd.as_str(), options) {
@@ -52,6 +72,7 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
                 ("requirements", []) => api::requirements::FEATURE,
                 ("tools", []) => api::tools::FEATURE,
                 ("deadlines", []) => api::deadlines::FEATURE,
+                ("audit", []) => api::audit::FEATURE,
                 ("status", []) => api::status::FEATURE,
                 ("status", [flag]) if flag == "--git" => api::status::GIT_FEATURE,
                 _ => {
@@ -83,7 +104,7 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
         }
         _ => {
             return Err(crate::Error::Refused(
-                "expected adapter, adapter group UUID --revision N, adapter resources UUID, adapter traffic UUID, adapter terminals UUID, adapter trials UUID, adapter history UUID [--retention|--storage|--savings], adapter wip UUID, adapter requirements UUID, adapter tools UUID, adapter deadlines UUID, adapter status UUID [--git], adapter transfer or adapter advance"
+                "expected adapter, adapter group UUID --revision N, adapter resources UUID, adapter traffic UUID, adapter terminals UUID, adapter trials UUID, adapter history UUID [--retention|--storage|--savings], adapter wip UUID, adapter requirements UUID, adapter tools UUID, adapter deadlines UUID, adapter audit UUID, adapter status UUID [--git], adapter transfer or adapter advance"
                     .into(),
             ));
         }
@@ -188,6 +209,14 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
                 (
                     api::traffic::FEATURE,
                     Action::Traffic {
+                        owner,
+                        workspace,
+                        generation,
+                    },
+                )
+                | (
+                    api::audit::FEATURE,
+                    Action::Audit {
                         owner,
                         workspace,
                         generation,
@@ -309,6 +338,7 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
                                     | api::requirements::FEATURE
                                     | api::tools::FEATURE
                                     | api::deadlines::FEATURE
+                                    | api::audit::FEATURE
                             )
                             .then(api::resources::now_ms);
                             let reading = match *feature {
@@ -318,6 +348,13 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
                                             .observation();
                                     // A cached sample can already be nearly a second old.
                                     started = Some(sample.monotonic_ms);
+                                    Some(serde_json::to_vec(&sample)?)
+                                }
+                                api::audit::FEATURE => {
+                                    let Some(sample) = audit_sample(ws, cfg, started.unwrap())
+                                    else {
+                                        break 'sample State::SetupFailed;
+                                    };
                                     Some(serde_json::to_vec(&sample)?)
                                 }
                                 api::deadlines::FEATURE => {
@@ -949,6 +986,7 @@ fn dispatch(root: &Path, action: Action, input: &[u8], response: &mut Response) 
         | Action::Requirements { .. }
         | Action::Tools { .. }
         | Action::Deadlines { .. }
+        | Action::Audit { .. }
         | Action::Status { .. }
         | Action::TransferInspect { .. }
         | Action::TransferLimits { .. }
