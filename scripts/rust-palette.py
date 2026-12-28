@@ -1612,7 +1612,27 @@ def mixed_history(bay, base, env, run):
         existing = ui.step(b'J', b'Restore / Existing journal', b'Recorded stop reason: error',
                            b'Selection unchanged', BACK)
         assert b'private-' not in existing and b'Y confirm' not in existing
+        assert b'M compare' in existing and b'recovered note' in existing
+        matched = ui.step(b'M', b'Restore / Compare import', b'Conversation matches', fresh.encode(), saved, BACK)
+        assert b'private-' not in matched and b'Y confirm' not in matched
         ui.step(ESC, b'Import refused')
+        for change in ('journal', 'busy'):
+            ui.step(b'rjj', b'> Conversation only')
+            ui.step(ENTER, b'Restore / Occupied ID', BACK)
+            ui.step(b'J', b'Restore / Existing journal', b'M compare')
+            lock = os.open(project.parent, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                if change == 'journal':
+                    imported.write_bytes(original.replace(b'private-canary', b'private-edited'))
+                else:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                failed = ui.step(b'M', b'Match not established', fresh.encode(), saved, BACK)
+                assert b'private-' not in failed and b'Conversation matches' not in failed
+            finally:
+                os.close(lock)
+                imported.write_bytes(original)
+            ui.step(ESC, b'Import refused')
+            assert selection == run('entry', 'status', '--id', ident)
         assert len(list(sessions.rglob('*.jsonl'))) == 1
         receipts = run('checkpoint', 'receipts', '--id', ident)
         ui.step(b'rj', b'> Everything')

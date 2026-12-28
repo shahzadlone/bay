@@ -229,7 +229,7 @@ fn verify(root: &Path, row: &Value, ws: &Path, point: &Point) -> Result<()> {
     Ok(point.verify_selected(ws)?)
 }
 
-fn inspect_occupied(root: &Path, row: &Value, ws: &Path, id: &str) -> Result<()> {
+fn inspect_occupied(root: &Path, row: &Value, ws: &Path, point: &Point, id: &str) -> Result<()> {
     let read = || -> Result<Value> {
         let _guard = crate::runtime::inspect_stopped(ws)?;
         let cfg = current(root, row)?;
@@ -238,18 +238,47 @@ fn inspect_occupied(root: &Path, row: &Value, ws: &Path, id: &str) -> Result<()>
         }
         crate::actions::inspect_entry(ws, &cfg, id)
     };
-    let content = match read() {
-        Ok(report) => format!(
-            "Journal: {id}\nRecorded stop reason: {}\nSelection unchanged. Notes and files not checked.\nNot proof of an exact import.\n\n{}",
-            report["recorded_stop_reason"].as_str().unwrap_or("unknown"),
-            serde_json::to_string_pretty(&report["inventory"])?
-        ),
-        Err(_) => {
-            "Journal unavailable. Preserve existing data and check the stopped Bay before retrying."
-                .into()
-        }
+    let title = "Restore / Existing journal";
+    let Ok(report) = read() else {
+        return pager(
+            title,
+            "Journal unavailable. Preserve existing data and check the stopped Bay before retrying.",
+        );
     };
-    pager("Restore / Existing journal", &content)
+    let content = format!(
+        "Journal: {id}\nRecorded stop reason: {}\nSelection unchanged. Notes and files not checked.\nM compares with {}, including any recovered note and attachments. No writes.\n\n{}",
+        report["recorded_stop_reason"].as_str().unwrap_or("unknown"),
+        point.id,
+        serde_json::to_string_pretty(&report["inventory"])?
+    );
+    if !super::details::page(title, &content, Some(('M', "M compare")))? {
+        return Ok(());
+    }
+    let result = current(root, row).and_then(|cfg| {
+        crate::sealed::session::journal(
+            root,
+            ws,
+            &point.id,
+            Some(cfg.generation),
+            Some(point),
+            crate::sealed::session::JournalOptions {
+                compare_import: Some(id),
+                ..Default::default()
+            },
+        )
+    });
+    let outcome = if result.is_ok() {
+        "Conversation matches the save, allowing for its new ID. This does not verify project files or who created the copy."
+    } else {
+        "Match not established. Preserve both copies. Check for edits, missing data, changed settings or unavailable keys."
+    };
+    pager(
+        "Restore / Compare import",
+        &format!(
+            "{outcome}\nCheckpoint: {}\nJournal: {id}\nNo writes or selection changes.",
+            point.id
+        ),
+    )
 }
 
 fn inherited(root: &Path, row: &Value, ws: &Path, verify: bool) -> Result<String> {
@@ -1579,7 +1608,7 @@ pub(super) fn show(root: &Path, row: &Value) -> Result<()> {
                                 &e.to_string(),
                                 inspect,
                             )? {
-                                inspect_occupied(root, row, &ws, id)?;
+                                inspect_occupied(root, row, &ws, point, id)?;
                             }
                             " Import refused: check the existing conversation".into()
                         }

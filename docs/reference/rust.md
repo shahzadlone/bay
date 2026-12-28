@@ -753,6 +753,12 @@ one was saved. Missing data, later edits or a reused source ID refuse the
 match. Preserve both copies. Equality does not prove who wrote the files,
 whether a project restore succeeded or which session will open.
 
+In History, choose **J** on the occupied-ID warning, then **M** on the
+existing journal to compare against the selected save. This second step
+also checks the recovered note if one was saved. **Match not established**
+can mean a busy Bay or unavailable key, not necessarily changed bytes.
+Escape leaves the import refused even when the comparison succeeds.
+
 Neither `entry status` nor `entry verify` finishes an interrupted Restore for you. If recovery is pending, preserve both trees before requesting recovery. Don't delete a restore stage to unblock inspection.
 
 Keep the damaged file. To recover from an earlier session-inclusive checkpoint, run `bay restore POINT --session-only --key KEY -n`, review the inventory, then repeat with `--confirm PLAN_ID` instead of `-n`. This imports a new conversation without rewinding your project. Run `bay entry select NEW_UUID` to use it, or explicitly select another complete conversation. A project-only checkpoint has no conversation to import.

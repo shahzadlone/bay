@@ -6,6 +6,12 @@
 
 ## Development checks outside the frozen kit
 
+**W4 · Occupied import comparison (Partial).** Linux debug `eefe4df06adf…`.
+The 60×12 mixed History PTY opened **J** then **M** on a refused repeat
+import. The comparison matched before edits, withheld a match after an
+equal-length journal edit or writer contention, and displayed both IDs
+without message text. Selection and the refusal remained unchanged.
+
 **D2/W5 · Reconcile a conversation import (Partial).** Linux debug
 `00fd449eab50…`. Snapshot tests covered duplicate UUID text outside the
 header, a changed OMP blob, missing change history and a changed or

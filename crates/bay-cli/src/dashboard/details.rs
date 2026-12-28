@@ -1061,7 +1061,7 @@ impl Find {
     }
 }
 
-fn page(title: &str, content: &str, action: Option<(char, &str)>) -> Result<bool> {
+pub(super) fn page(title: &str, content: &str, action: Option<(char, &str)>) -> Result<bool> {
     let mut offset = 0usize;
     let mut lines = Vec::new();
     let mut wrapped_at = 0;
