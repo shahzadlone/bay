@@ -2445,8 +2445,10 @@ it may now be an unconfined host shell. If `bay status --compact --id "$id"`
 says `detached`, use `bay herdr new` above. Review the new tab and type
 `open` there. Inspect any unfinished input before continuing. Do not
 start a second agent just because the old tab disappeared.
-An unsent OMP prompt can still be editable on a warm reattach. Do not
-count on recovering it after Stop: it is not a saved conversation turn.
+An unsent OMP or Pi prompt can still be editable on a warm reattach.
+Wait for the editor itself: Pi can show a model name before its first-use
+welcome screen. Do not count on recovering unsent text after Stop:
+it is not a saved conversation turn.
 
 Only opt in on a trusted local server with a private socket directory. No ambient session lookup, pane output inspection or command typing. No automatic server startup. Herdr controls the terminal and may persist its layout; a launch request or a focused tab does not prove that the user accepted or started a Bay. The [isolated rehearsal](../../scripts/rust-herdr.py) uses `pyte`, a disposable registry and a private Herdr server.
 

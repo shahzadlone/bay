@@ -6,6 +6,20 @@
 
 ## Development checks outside the frozen kit
 
+**W4 · Returning Pi composer in Herdr (Partial).** Linux debug
+`77c2bb4e0a3d…`, Pi `f399e8d4ac4c…`, private 160×42 Herdr 0.9.5.
+`scripts/rust-herdr.py --bay target/debug/bay --herdr "$HERDR" --pi "$PI"`
+passed alone and with `--omp "$OMP"`; the shell-only control also passed.
+First use showed the model name **before** the Radius overlay and did not
+accept the test text. The returning-user fixture sets Pi's
+[`radiusIntroShown`](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/src/core/settings-manager.ts)
+in a disposable home. After abrupt tab loss the operator could append to
+the unsent line. The selected Pi ID survived both views and Stop; the
+competing journal was byte-identical. Encrypted verification passed and
+a session-only Restore preview identified the exact selected source.
+No inference, first-use onboarding or unsent-text recovery after Stop.
+
+
 **D4 · BAY-11/21 · Native OMP draft text in Herdr (Partial).**
 Linux debug `77c2bb4e0a3d…`, OMP `91383cac9bee…`, Herdr 0.9.5,
 160×42. Repeat the private Herdr drill below with `--omp /absolute/path/to/omp`.

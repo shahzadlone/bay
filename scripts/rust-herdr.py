@@ -45,7 +45,7 @@ def client(argv, base, env):
             rows = '\n'.join(screen.display)
             if all(word in rows for word in expected) and not any(word in rows for word in absent):
                 return rows
-        raise RuntimeError((expected, '\n'.join(s.rstrip() for s in screen.display if s.strip())[:2000]))
+        raise RuntimeError((expected, '\n'.join(s.rstrip() for s in screen.display if s.strip())[-2000:]))
 
     try:
         see('this is a mouse-first terminal.', '↵ continue')
@@ -61,7 +61,7 @@ def client(argv, base, env):
         child.wait(5)
 
 
-def exercise(base, bay, herdr, omp=None):
+def exercise(base, bay, herdr, omp=None, pi=None):
     env = dict(PATH='/usr/bin:/bin', SHELL='/bin/bash', LANG='C.UTF-8', TERM='xterm-256color',
                HOME=str(base), PS1='host-fixture> ', BAY_HOME=str(base / 'registry with spaces'), HERDR_DISABLE_SOUND='1')
     for key in ('CONFIG_HOME', 'CACHE_HOME', 'STATE_HOME', 'DATA_HOME', 'RUNTIME_DIR'):
@@ -135,46 +135,84 @@ def exercise(base, bay, herdr, omp=None):
             frame = ui.step(b'\x1b[6~', b'BAY / Review', wid.encode(), b'Esc to cancel')
         assert b'Confirm herdr-' + verb in frame and b'Socket:' in frame, frame
 
-    def offline_composer(terminal, see, original):
-        ident = run(bay, 'enroll', 'amber', '--empty', '--network', 'off',
-                    '--omp-binary', omp, '--entry', 'omp', '--yes', '--',
-                    'omp', '--auto-approve', '--model', 'fixture/daily', timeout=90)
+    def configure_pi(ws, ident):
+        config = ws / 'home/.pi/agent'
+        sessions = config / 'sessions'
+        sessions.mkdir(parents=True)
+        model = dict(id='qwen', name='qwen', contextWindow=32768, maxTokens=64, input=['text'],
+                     reasoning=False, cost=dict(input=0, output=0, cacheRead=0, cacheWrite=0))
+        provider = dict(api='openai-completions', baseUrl='http://127.0.0.1:48891/local/v1',
+                        apiKey='offline-test-only', models=[model])
+        (config / 'models.json').write_text(json.dumps(dict(providers=dict(bench=provider))))
+        # Pi can display the model before its first-run Radius overlay.
+        # Exercise a returning user, not a keystroke through that overlay.
+        (config / 'settings.json').write_text(json.dumps(dict(radiusIntroShown=True)))
+        chosen = '00000000-0000-4000-8000-000000000001'
+        for sid in (chosen, chosen[:-1] + '2'):
+            header = dict(type='session', version=3, id=sid, cwd='/work/repo',
+                          timestamp='2026-01-01T00:00:00.000Z')
+            path = sessions / f'2026-01-01T00-00-00-000Z_{sid}.jsonl'
+            path.write_text(json.dumps(header) + '\n')
+        run(bay, 'entry', 'select', chosen, '--id', ident)
+        return config, chosen, path, path.read_bytes()
+
+    def offline_composer(terminal, see, original, kind, binary):
+        name, ready_text, argv = (
+            ('amber', 'BayDaily', ['--auto-approve', '--model', 'fixture/daily'])
+            if kind == 'omp' else ('birch', 'qwen', ['--offline', '--model', 'bench/qwen']))
+        label = f'{name} / Draft'
+        ident = run(bay, 'enroll', name, '--empty', '--network', 'off',
+                    f'--{kind}-binary', binary, '--entry', kind, '--yes', '--', kind, *argv, timeout=90)
         ws = Path(env['BAY_HOME']) / 'workspaces' / ident
-        configure = runpy.run_path(str(Path(__file__).with_name('rust-daily.py')))['configure_daily']
-        home, _ = configure(ws)
+        if kind == 'pi':
+            home, chosen, sibling, prior = configure_pi(ws, ident)
+        else:
+            configure = runpy.run_path(str(Path(__file__).with_name('rust-daily.py')))['configure_daily']
+            home, _ = configure(ws)
         args = options.copy()
         args[5] = ident
 
         def enter():
             view = action('new', args)
             assert view['tab'] != original
-            see('amber / Draft', 'Type open', ident, absent=('unsent-93',))
+            see(label, 'Type open', ident, absent=('unsent-93',))
             os.write(terminal, b'open\r')
-            see('amber / Draft', 'BayDaily', timeout=30)
+            see(label, ready_text, timeout=30)
+            if kind == 'pi':
+                assert (ws / 'home/.bay/pi-active').read_text().strip() == chosen
             return view
 
         old = enter()
         os.write(terminal, b'unsent-93')
-        see('amber / Draft', 'unsent-93')
+        see(label, 'unsent-93')
         run(*herd, 'tab', 'close', old['tab'])
-        see('host-fixture>', absent=('unsent-93', 'BayDaily'))
+        see('host-fixture>', absent=('unsent-93', ready_text))
         deadline = time.monotonic() + 5
         while 'detached' not in run(bay, 'status', ident, '--compact'):
             if time.monotonic() >= deadline:
-                raise RuntimeError('offline OMP did not detach')
+                raise RuntimeError(f'offline {kind} did not detach')
             time.sleep(0.05)
         action('focus', args, refused=True)
         assert enter()['pane'] != old['pane']
         # A stale repaint alone cannot pass: edit the existing composer.
         os.write(terminal, b'-continued')
-        rows = see('amber / Draft', 'BayDaily', 'unsent-93-continued')
+        rows = see(label, ready_text, 'unsent-93-continued')
         assert rows.count('unsent-93') == 1
         os.write(terminal, b'\x1d')
-        see('host-fixture>', absent=('unsent-93', 'BayDaily'))
+        see('host-fixture>', absent=('unsent-93', ready_text))
         run(bay, 'stop', ident)
         for journal in (home / 'sessions').rglob('*.jsonl'):
             assert b'unsent-93' not in journal.read_bytes()
-        print('Herdr: native offline OMP composer edited after abrupt tab loss; no submitted marker in journals')
+        if kind == 'pi':
+            assert sibling.read_bytes() == prior
+            assert json.loads(run(bay, 'entry', 'status', '--id', ident))['pi'] == chosen
+            verified = run(bay, 'checkpoint', 'verify', '--all', '--include-session', '--id', ident)
+            assert json.loads(verified)['verified_sessions'] == 1
+            point, = json.loads(run(bay, 'checkpoint', 'list', '--sessions', '--id', ident))
+            assert point['cause'] == 'stop'
+            preview = run(bay, 'restore', point['id'], '--session-only', '--id', ident, '-n')
+            assert json.loads(preview)['conversation'] == chosen
+        print(f'Herdr: native offline {kind} composer edited after abrupt tab loss; no submitted marker in journals')
 
     proc = start()
     try:
@@ -289,8 +327,9 @@ def exercise(base, bay, herdr, omp=None):
             action('focus', refused=True)
             assert 'detached' in run(bay, 'status', wid, '--compact')
             run(bay, 'stop', wid)
-            if omp:
-                offline_composer(terminal, see, original)
+            for kind, binary in [('omp', omp), ('pi', pi)]:
+                if binary:
+                    offline_composer(terminal, see, original, kind, binary)
             stale = action('new')
             see('Type open', wid)
             run(*herd, 'tab', 'focus', original)
@@ -352,11 +391,12 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ('bay', 'herdr'):
         parser.add_argument('--' + name, required=True, type=lambda p: Path(p).resolve(strict=True))
-    parser.add_argument('--omp', type=lambda p: Path(p).resolve(strict=True),
-                        help='also test an offline native OMP composer after forced tab loss')
+    for tool in ('omp', 'pi'):
+        parser.add_argument('--' + tool, type=lambda p: Path(p).resolve(strict=True),
+                            help=f'also test an offline native {tool} composer after forced tab loss')
     args = parser.parse_args()
     if not __debug__ or not os.getuid():
         parser.error('requires an unprivileged user without -O')
     os.umask(0o077)
     with tempfile.TemporaryDirectory(prefix='bay-herdr-', dir='/tmp') as lab:
-        exercise(Path(lab), args.bay, args.herdr, args.omp)
+        exercise(Path(lab), args.bay, args.herdr, args.omp, args.pi)
