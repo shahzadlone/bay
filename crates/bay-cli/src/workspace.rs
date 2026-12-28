@@ -1270,7 +1270,7 @@ pub(crate) fn offer(root: &Path, ws: &Path, cfg: &Config) -> Result<Option<Confi
         !present(&ws.join("updating"))?,
         "configuration update incomplete; keep stopped and review bay config recover -n"
     );
-    let pending = config::pending(root, ws, cfg);
+    let pending = config::pending_candidate(root, ws, cfg);
     if let Err(error @ (crate::Error::MigrationRequired(_) | crate::Error::ProfilesBusy)) = pending
     {
         return Err(error);
@@ -1281,32 +1281,39 @@ pub(crate) fn offer(root: &Path, ws: &Path, cfg: &Config) -> Result<Option<Confi
     for notice in bay_profiles::source_notices(root, &cfg.profiles) {
         eprintln!("{notice}");
     }
-    match pending {
-        Ok(false) => return Ok(None),
+    let candidate = match pending {
+        Ok(None) => return Ok(None),
         Err(_) => {
             eprintln!(
                 "Preferences unavailable · using approved settings. Inspect with bay config refresh -n."
             );
             return Ok(None);
         }
-        Ok(true) => {}
+        Ok(Some(candidate)) => candidate,
+    };
+    for name in config::profile_updates(cfg, &candidate) {
+        eprintln!("One update: profile {name} (or file {name} for a tracked file).");
     }
-    match approval(&format!(
+    drop(candidate);
+    let answer = approval(&format!(
         "{} · Preferences changed. Type review, cancel, or Enter for later: ",
         cfg.name
-    ))?
-    .as_str()
-    {
+    ))?;
+    let scope = match answer.as_str() {
         "" => return Ok(None),
-        "review" => {}
-        _ => return Err(crate::Error::Refused("open cancelled".into())),
-    }
-    let (next, hash) = preview(root, ws, cfg, offer_lock(root, ws, cfg)?, None)?;
+        "review" => None,
+        selection => match selection.split_once(' ') {
+            Some(("profile", name)) => Some(Absorb::Profile(name)),
+            Some(("file", name)) => Some(Absorb::File(name)),
+            _ => return Err(crate::Error::Refused("open cancelled".into())),
+        },
+    };
+    let (next, hash) = preview(root, ws, cfg, offer_lock(root, ws, cfg)?, scope)?;
     match approval("Type adopt to approve these settings, cancel, or Enter for later: ")?.as_str() {
         "" => Ok(None),
         "adopt" => {
             let _guard = offer_lock(root, ws, cfg)?;
-            adopt(root, ws, cfg, &hash, None)?;
+            adopt(root, ws, cfg, &hash, scope)?;
             Ok(Some(next))
         }
         _ => Err(crate::Error::Refused("open cancelled".into())),

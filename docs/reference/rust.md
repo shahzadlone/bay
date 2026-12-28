@@ -2317,6 +2317,18 @@ bay config refresh --id demo --confirm "$adoption_review"
 
 To stop monitoring, run `bay profile untrack --channel editor -n` and repeat with `--confirm REVIEW_ID` instead of `-n`. This works even after the source disappears. It preserves published revisions and private copies. To move the source, untrack first, then review the new binding.
 
+**Choose an update interactively.** In `bay -i`, inspect Settings with
+**i** (`settings` in plain mode). A changed followed revision can show a
+single-profile preview command next to the approved and proposed digests.
+`bay config explain --sources` lists these channel names in
+`profile_updates`. These are review suggestions, not readiness checks.
+In the full-screen
+library press **u** on a stopped Bay. At **Preferences changed**, enter
+`profile editor`, `file editor` or `review` for all settings. Inspect
+the full private review before typing `adopt`. Enter defers. The library
+leaves the Bay stopped. On a cold interactive Process open the same choice
+continues into the Bay; reattaching does not prompt.
+
 **Take one tracked file, not a whole profile.** After publishing the
 change, review the stopped Bay by tracking ID (the local channel name,
 never a filesystem path):

@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**W4 · Selective Settings review (Partial).** Linux debug `da4d4cf54ee7…`.
+`rust-palette.py`’s isolated Settings PTYs showed the single-profile
+command in plain and full-screen modes, withheld it for fixed or invalid
+pins, deferred a profile, then adopted it while stopped. A local edit hid
+the selective prompt. Source drift after file preview left the lock and
+private bytes unchanged. Fresh approval installed the published file.
+Six CLI and eleven configuration tests plus Clippy and Dylint passed.
+The PTYs exercised the library, not a live agent.
+
 **W2 · Tracked file followers (Partial).** Linux debug `706148a3889d…`.
 Two opted-in stopped Drafts adopted `notes.txt`. Individual, pinned and
 diverged recipients stayed unchanged. Source drift, a new transfer hold,

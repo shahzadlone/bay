@@ -2580,11 +2580,13 @@ def profile_settings(bay, base, env, run):
     update = ('profile', 'update', *channel)
     run(*update, '--confirm', run(*update, '-n').split()[-1])
     new = run('profile', 'resolve', '@daily')
+    scoped = b'bay absorb --profile daily --id ' + follower + b' -n'
     for plain in [True, False]:
         frame = inspect(follower, b'Pending changes', b'Approved profiles', b'Proposed profiles',
-                        published, new, plain=plain)
+                        published, new, scoped, plain=plain)
         assert frame.index(published) < frame.index(new)
-        assert new not in inspect(fixed, b'pinned', published, plain=plain)
+        pinned = inspect(fixed, b'pinned', published, plain=plain)
+        assert new not in pinned and b'bay absorb --profile' not in pinned
     run('checkpoint', '--id', fixed)
     for stage in ('unchanged', 'stale', 'renamed'):
         ui = Console(bay, base, dict(env, NO_COLOR='1'), '--id', fixed)
@@ -2611,6 +2613,7 @@ def profile_settings(bay, base, env, run):
             for plain in (True, False):
                 frame = inspect(follower, b'Revision unavailable', plain=plain)
                 assert b'path-canary' not in frame and b'@other' not in frame
+                assert b'bay absorb --profile' not in frame
     finally:
         lock.write_bytes(original)
     assert (Path(env['BAY_HOME']) / 'workspaces' / follower.decode() / 'home' / src.name).read_text() == 'old private rules'
@@ -2706,6 +2709,59 @@ def profile_settings(bay, base, env, run):
         assert private.read_text() == 'old private rules' and not (ws / 'profile-recovery/2').exists()
         assert src.read_text() == 'new private rules' and lock.read_bytes() == original
         assert run('checkpoint', 'list', '--id', follower) == before
+    finally:
+        ui.abort()
+    ui = Console(bay, base, dict(env, NO_COLOR='1'), '--id', follower)
+    try:
+        ui.step(None, QUIT)
+        for answer in (b'\r', b'adopt\r'):
+            ui.step(b'u', b'One update: profile daily', b'Enter for later:')
+            ui.step(b'profile daily\r', b'Absorb profile daily only', new, b'Type adopt')
+            if answer == b'\r':
+                ui.step(answer, b'No preferences adopted')
+                assert lock.read_bytes() == original
+            else:
+                ui.step(answer, b'Preferences adopted', b'still stopped')
+                assert private.read_text() == 'new private rules'
+                assert new in lock.read_bytes()
+        assert run('checkpoint', 'list', '--id', follower) == before
+        assert not (ws / 'control.sock').exists()
+    finally:
+        ui.abort()
+    src = base / 'one-source'
+    src.write_text('before')
+    channel = ('--channel', 'file-review')
+    published = run('profile', 'diff-file', *channel, '--mode', 'managed', '--to', 'rules', src).split()[-1]
+    run('profile', 'publish', *channel, '--approve-scope', published)
+    single = ('profile', 'track', *channel, '--to', 'rules', src)
+    run(*single, '--confirm', run(*single, '-n').split()[-1])
+    ident = run('enroll', 'single-file', '--empty', '--yes', '--profile', 'file-review')
+    ws = Path(env['BAY_HOME']) / 'workspaces' / ident.decode()
+    lock = ws / 'bay.lock'
+    original = lock.read_bytes()
+    src.write_text('published')
+    update = ('profile', 'update', *channel)
+    run(*update, '--confirm', run(*update, '-n').split()[-1])
+    ui = Console(bay, base, dict(env, NO_COLOR='1'), '--id', ident)
+    try:
+        ui.step(None, QUIT)
+        prefs = ws / 'bay.toml'
+        initial = prefs.read_bytes()
+        prefs.write_bytes(initial + b'\n# changed locally\n')
+        assert b'One update:' not in ui.step(b'u', b'Enter for later:')
+        ui.step(b'\r', b'No preferences adopted')
+        prefs.write_bytes(initial)
+        for stale in (True, False):
+            ui.step(b'u', b'file file-review', b'Enter for later:')
+            ui.step(b'file file-review\r', b'Absorb tracked file file-review only', b'Type adopt')
+            if stale:
+                src.write_text('not reviewed')
+                ui.step(b'adopt\r', b'Review failed', b'source changed')
+                assert lock.read_bytes() == original and (ws / 'home/rules').read_text() == 'before'
+                src.write_text('published')
+            else:
+                ui.step(b'adopt\r', b'Preferences adopted')
+                assert (ws / 'home/rules').read_text() == 'published'
     finally:
         ui.abort()
     print('Managed repair: disclosure, cancellation, drift, hold, recovery, link and missing copy passed')

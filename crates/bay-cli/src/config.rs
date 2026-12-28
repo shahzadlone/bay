@@ -1444,6 +1444,11 @@ pub(crate) fn explain_sources(
         review["migration_required"] = true.into();
     }
     review["pending"] = pending.into();
+    review["profile_updates"] = serde_json::Value::Array(
+        profile_updates(active, &candidate)
+            .map(Into::into)
+            .collect(),
+    );
     review["candidate"] = settings(&candidate);
     review["candidate_sources"] = display_sources(Some(winners));
     review["candidate_shutdown"] = candidate.shutdown_summary();
@@ -1542,11 +1547,40 @@ pub(crate) fn approved_settings(active: &Config) -> serde_json::Value {
 
 /// Compare policy inputs without opening a runtime image or installing files.
 pub(crate) fn pending(root: &Path, ws: &Path, active: &Config) -> Result<bool> {
+    Ok(pending_candidate(root, ws, active)?.is_some())
+}
+
+pub(crate) fn profile_updates<'a>(
+    active: &'a Config,
+    next: &'a Config,
+) -> impl Iterator<Item = &'a str> {
+    let unchanged = active.digest == next.digest
+        && active.defaults_sha256 == next.defaults_sha256
+        && active.origins.is_some()
+        && active.profiles == next.profiles
+        && active.profiles.len() == active.pins.len()
+        && active.pins.len() == next.pins.len()
+        && !needs_migration(active, next);
+    active
+        .profiles
+        .iter()
+        .zip(&active.pins)
+        .zip(&next.pins)
+        .filter_map(move |((reference, old), new)| {
+            if !unchanged || old == new {
+                return None;
+            }
+            let (name, _, follows) = bay_profiles::revision(reference, old)?;
+            (follows && bay_profiles::revision(reference, new).is_some()).then_some(name)
+        })
+}
+
+pub(crate) fn pending_candidate(root: &Path, ws: &Path, active: &Config) -> Result<Option<Config>> {
     let mut candidate = candidate_settings(root, ws, active, &mut Sources::default())?;
     if needs_migration(active, &candidate) {
         return Err(Error::MigrationRequired(active.id));
     }
-    Ok(policy_changed(active, &mut candidate))
+    Ok(policy_changed(active, &mut candidate).then_some(candidate))
 }
 
 fn policy_changed(active: &Config, candidate: &mut Config) -> bool {

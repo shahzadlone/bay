@@ -590,6 +590,11 @@ fn settings(root: &Path, row: &Value) -> Result<String> {
         profile_revisions(&mut out, "Approved", &report["active"]);
         if profiles_changed {
             profile_revisions(&mut out, "Proposed", &report["candidate"]);
+            if let Some(names) = report["profile_updates"].as_array() {
+                for name in names.iter().filter_map(Value::as_str) {
+                    writeln!(out, "Preview just @{name} when stopped:\nbay absorb --profile {name} --id {} -n", cfg.id).unwrap();
+                }
+            }
         }
     }
     if !interrupted && !cfg.pins.is_empty() {
