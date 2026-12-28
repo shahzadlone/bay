@@ -991,6 +991,17 @@ fn truncated_close_previews_never_turn_into_immediate_decisions() {
     let peer = Uuid::new_v4();
     let exchange = Uuid::new_v4();
     for verb in ["cancel", "reject"] {
+        let confirm = [
+            "peer".into(),
+            verb.into(),
+            "--confirm".into(),
+            "0".repeat(64),
+            peer.to_string(),
+            exchange.to_string(),
+        ];
+        for end in 0..confirm.len() {
+            assert!(parse(&confirm[..end], io::empty()).is_err());
+        }
         for flag in ["-n", "--dry-run"] {
             let args = [
                 "peer".into(),
@@ -1012,6 +1023,98 @@ fn truncated_close_previews_never_turn_into_immediate_decisions() {
             }
         }
     }
+}
+
+#[test]
+fn close_confirmation_retires_private_and_untouched_staged_offers() -> Result<()> {
+    for staged in [false, true] {
+        let p = Pair::new();
+        let (id, release) = p.prepare();
+        let receipt = if staged {
+            p.act(p.a, Action::Release(id, Some(&release)), 101)?;
+            Some(p.act(p.b, Action::Receive(id, None), 102)?)
+        } else {
+            None
+        };
+        let preview = p.act(p.a, Action::PreviewCancel(id), 103)?;
+        let cancel = || Action::ConfirmCancel(id, preview["close_review"].as_str().unwrap());
+        assert_eq!(p.act(p.a, cancel(), 104)?["state"], "cancelled");
+        assert!(matches!(p.act(p.a, cancel(), 105), Err(Error::Replay)));
+        assert!(matches!(
+            p.act(p.a, Action::Release(id, Some(&release)), 105),
+            Err(Error::Replay)
+        ));
+        if let Some(view) = receipt {
+            let receive = Action::Receive(id, view["plan_id"].as_str());
+            assert!(matches!(p.act(p.b, receive, 106), Err(Error::Replay)));
+            assert_eq!(p.act(p.b, Action::List, 106)?[0]["state"], "cancelled");
+        } else {
+            assert_eq!(p.act(p.b, Action::List, 106)?, serde_json::json!([]));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn close_confirmation_binds_action_phase_exchange_expiry_and_revisions() -> Result<()> {
+    use std::cell::Cell;
+    let p = Pair::new();
+    let (id, release) = p.prepare();
+    let (other, _) = p.prepare();
+    let private = p.act(p.a, Action::PreviewCancel(id), 100)?;
+    let token = private["close_review"].as_str().unwrap();
+    assert!(matches!(
+        p.act(p.a, Action::ConfirmCancel(other, token), 100),
+        Err(Error::Review)
+    ));
+    p.act(p.a, Action::Release(id, Some(&release)), 101)?;
+    assert!(matches!(
+        p.act(p.a, Action::ConfirmCancel(id, token), 102),
+        Err(Error::Review)
+    ));
+    let staged = p.act(p.a, Action::PreviewCancel(id), 102)?;
+    let cancel = staged["close_review"].as_str().unwrap();
+    assert!(matches!(
+        p.act(p.b, Action::ConfirmReject(id, cancel), 102),
+        Err(Error::Review)
+    ));
+    let refusal = p.act(p.b, Action::PreviewReject(id), 103)?;
+    let reject = refusal["close_review"].as_str().unwrap();
+    assert_eq!(
+        p.act(p.b, Action::ConfirmReject(id, reject), 103)?["state"],
+        "rejected"
+    );
+    assert!(p.act(p.b, Action::ConfirmReject(id, reject), 103).is_err());
+    assert_eq!(p.act(p.a, Action::PreviewCancel(id), 103)?, staged);
+    assert_eq!(
+        p.act(p.a, Action::ConfirmCancel(id, cancel), 103)?["state"],
+        "cancelled"
+    );
+    assert!(p.act(p.a, Action::ConfirmCancel(id, cancel), 103).is_err());
+    let pending = p.act(p.a, Action::PreviewCancel(other), 104)?;
+    let review = pending["close_review"].as_str().unwrap();
+    let clock = Cell::new(159);
+    assert!(matches!(
+        Host::lock(p.root.path(), &p.ws(p.a), p.b)?
+            .execute(Action::ConfirmCancel(other, review), || Ok(
+                clock.replace(160)
+            )),
+        Err(Error::Replay)
+    ));
+    let p = Pair::new();
+    let (id, release) = p.prepare();
+    p.act(p.a, Action::Release(id, Some(&release)), 101)?;
+    let staged = p.act(p.a, Action::PreviewCancel(id), 102)?;
+    p.configure(p.b, 2, &policy(p.a, "in", "in", 256, 60));
+    assert!(
+        p.act(
+            p.a,
+            Action::ConfirmCancel(id, staged["close_review"].as_str().unwrap()),
+            103
+        )
+        .is_err()
+    );
+    Ok(())
 }
 
 #[test]

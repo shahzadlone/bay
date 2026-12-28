@@ -33,7 +33,7 @@ use zeroize::Zeroizing;
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error(
-        "peer note TARGET_UUID CHANNEL < TEXT | file|reference TARGET_UUID CHANNEL CHECKPOINT | change TARGET_UUID CHANNEL FROM TO [--diff] | compare SOURCE_UUID EXCHANGE_ID LOCAL_CHECKPOINT | release TARGET_UUID EXCHANGE_ID [-n | --confirm PLAN] | receive|accept-file|accept-change SOURCE_UUID EXCHANGE_ID [-n | --confirm PLAN] | list OTHER_UUID [--pending | --exchange EXCHANGE_ID] | cancel TARGET_UUID EXCHANGE_ID [-n] | reject SOURCE_UUID EXCHANGE_ID [-n]"
+        "peer note TARGET_UUID CHANNEL < TEXT | file|reference TARGET_UUID CHANNEL CHECKPOINT | change TARGET_UUID CHANNEL FROM TO [--diff] | compare SOURCE_UUID EXCHANGE_ID LOCAL_CHECKPOINT | release TARGET_UUID EXCHANGE_ID [-n | --confirm PLAN] | receive|accept-file|accept-change SOURCE_UUID EXCHANGE_ID [-n | --confirm PLAN] | list OTHER_UUID [--pending | --exchange EXCHANGE_ID] | cancel|reject [-n | --confirm CLOSE_REVIEW] OTHER_UUID EXCHANGE_ID"
     )]
     Usage,
     #[error(
@@ -306,6 +306,8 @@ enum Action<'a> {
     Reject(Uuid),
     PreviewCancel(Uuid),
     PreviewReject(Uuid),
+    ConfirmCancel(Uuid, &'a str),
+    ConfirmReject(Uuid, &'a str),
     List,
     Exchange(Uuid),
     Pending,
@@ -334,6 +336,17 @@ where
             Action::PreviewReject(uuid(id)?)
         };
         return Ok((uuid(peer)?, preview));
+    }
+    if matches!(verb.as_str(), "cancel" | "reject") && other == "--confirm" {
+        let [review, peer, id] = rest else {
+            return Err(Error::Usage);
+        };
+        let action = if verb == "cancel" {
+            Action::ConfirmCancel(uuid(id)?, review)
+        } else {
+            Action::ConfirmReject(uuid(id)?, review)
+        };
+        return Ok((uuid(peer)?, action));
     }
     let other = uuid(other)?;
     let action = match (verb.as_str(), rest) {
@@ -513,6 +526,8 @@ impl<'a> Host<'a> {
                 | Action::Exchange(_)
                 | Action::Cancel(_)
                 | Action::Reject(_)
+                | Action::ConfirmCancel(..)
+                | Action::ConfirmReject(..)
                 | Action::Receive(_, Some(_))
                 | Action::AcceptFile(_, Some(_), _)
                 | Action::AcceptChange(_, Some(_), _)
@@ -651,8 +666,10 @@ where
         }
         Action::Release(_, Some(_)) => Some("staged, not proof of receipt"),
         Action::Receive(_, Some(_)) => Some("received"),
-        Action::Reject(_) => Some("rejected"),
-        Action::Cancel(_) => Some("cancellation recorded, not a recall"),
+        Action::Reject(_) | Action::ConfirmReject(..) => Some("rejected"),
+        Action::Cancel(_) | Action::ConfirmCancel(..) => {
+            Some("cancellation recorded, not a recall")
+        }
         _ => None,
     };
     let (actor, result) = decide(root, ws, peer, action, gate)?;

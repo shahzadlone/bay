@@ -282,43 +282,25 @@ impl Record {
     }
 
     fn close(&mut self, actor: Uuid, action: Action<'_>) -> Result<Value> {
-        let (verb, effect) = match action {
-            Action::Cancel(_) | Action::PreviewCancel(_)
+        match action {
+            Action::Cancel(_)
                 if self.envelope.source.id == actor
                     && (self.key.is_some() || self.staged_receipt.is_some()) =>
             {
-                if matches!(action, Action::Cancel(_)) {
-                    if self.key.is_some() {
-                        self.retire(State::Cancelled);
-                    } else {
-                        self.cancellation_requested = true;
-                    }
-                    return Ok(self.view(actor));
+                if self.key.is_some() {
+                    self.retire(State::Cancelled);
+                } else {
+                    self.cancellation_requested = true;
                 }
-                // Never describe whether the receiver has already acted.
-                (
-                    "cancel",
-                    "Close any remaining offer. Cannot recall delivered bytes or undo an import.",
-                )
             }
-            Action::Reject(_) | Action::PreviewReject(_)
+            Action::Reject(_)
                 if self.envelope.target.id == actor && self.state == State::Staged =>
             {
-                if matches!(action, Action::Reject(_)) {
-                    self.retire(State::Rejected);
-                    return Ok(self.view(actor));
-                }
-                (
-                    "reject",
-                    "Discard the staged offer without opening it or notifying the sender.",
-                )
+                self.retire(State::Rejected);
             }
             _ => return Err(Error::Replay),
-        };
-        let mut view = self.view(actor);
-        view["preview"] = verb.into();
-        view["effect"] = effect.into();
-        Ok(view)
+        }
+        Ok(self.view(actor))
     }
 
     fn preview(&self, actor: Uuid, payload: &Payload<'_>, plan: String) -> Value {
@@ -749,6 +731,71 @@ impl Store {
         Ok(record.view(actor))
     }
 
+    fn reviewed_close(
+        &mut self,
+        consent: &Consent<'_>,
+        id: Uuid,
+        cancel: bool,
+        confirm: Option<&str>,
+    ) -> Result<Value> {
+        let (source, target) = if cancel {
+            (consent.actor, consent.peer)
+        } else {
+            (consent.peer, consent.actor)
+        };
+        let record = self.journal.items.get(&id).ok_or(Error::Replay)?;
+        let e = &record.envelope;
+        if e.source != source.revision
+            || e.target != target.revision
+            || self.journal.recorded_at >= e.expires_at
+        {
+            return Err(Error::Replay);
+        }
+        // The sender knows staging, not what the receiver did afterwards.
+        let domain = if !cancel && record.state == State::Staged {
+            "reject-staged-v1"
+        } else if cancel && record.state == State::PendingLocal {
+            "cancel-private-v1"
+        } else if cancel
+            && record.staged_receipt.is_some()
+            && !record.cancellation_requested
+            && record.state != State::Cancelled
+        {
+            "cancel-staged-v1"
+        } else {
+            return Err(Error::Replay);
+        };
+        let review = self.authenticate(domain, e)?;
+        let actor = consent.actor.revision.id;
+        let Some(token) = confirm else {
+            let mut view = record.view(actor);
+            view["close_review"] = review.into();
+            view["preview"] = if cancel { "cancel" } else { "reject" }.into();
+            view["effect"] = if cancel {
+                "Close any remaining offer. Cannot recall delivered bytes or undo an import."
+            } else {
+                "Discard the staged offer without opening it or notifying the sender."
+            }
+            .into();
+            return Ok(view);
+        };
+        if token != review {
+            return Err(Error::Review);
+        }
+        let expires = e.expires_at;
+        consent.recheck(&mut self.journal, expires)?;
+        let action = if cancel {
+            Action::Cancel(id)
+        } else {
+            Action::Reject(id)
+        };
+        self.journal
+            .items
+            .get_mut(&id)
+            .ok_or(Error::Replay)?
+            .close(actor, action)
+    }
+
     pub fn apply(&mut self, consent: &Consent<'_>, action: Action<'_>) -> Result<Value> {
         let actor = consent.actor;
         let peer = consent.peer;
@@ -871,10 +918,13 @@ impl Store {
             Action::AcceptChange(id, plan, policy) => {
                 self.review(consent, id, Review::Import(Kind::Change, policy), plan)
             }
-            Action::Cancel(id)
-            | Action::Reject(id)
-            | Action::PreviewCancel(id)
-            | Action::PreviewReject(id) => self
+            Action::PreviewCancel(id) => self.reviewed_close(consent, id, true, None),
+            Action::PreviewReject(id) => self.reviewed_close(consent, id, false, None),
+            Action::ConfirmCancel(id, token) => self.reviewed_close(consent, id, true, Some(token)),
+            Action::ConfirmReject(id, token) => {
+                self.reviewed_close(consent, id, false, Some(token))
+            }
+            Action::Cancel(id) | Action::Reject(id) => self
                 .journal
                 .items
                 .get_mut(&id)

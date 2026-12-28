@@ -3445,7 +3445,20 @@ ttl_seconds = 300
             second["plan_id"].as_str().unwrap(),
         ]);
         let preview = f.json(&["peer", "--id", &b, "accept-file", a, id, "-n"]);
-        f.ok(&["peer", "--id", &b, "reject", a, id]);
+        let review = f.json(&["peer", "--id", &b, "reject", "-n", a, id]);
+        assert!(review.get("hex").is_none() && review.get("path").is_none());
+        let close = [
+            "peer",
+            "--id",
+            &b,
+            "reject",
+            "--confirm",
+            review["close_review"].as_str().unwrap(),
+            a,
+            id,
+        ];
+        assert_eq!(f.json(&close)["state"], "rejected");
+        f.bad(&close);
         f.bad(&[
             "peer",
             "--id",

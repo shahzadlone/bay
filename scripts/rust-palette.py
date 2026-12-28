@@ -2129,10 +2129,15 @@ def lost_note(bay, base, env, run, a, b, secret):
             assert result.returncode == 1 and not result.stdout
         return preview
 
-    assert close_preview(a, b, 'cancel')['state'] == 'pending-local'
+    first = close_preview(a, b, 'cancel')
+    assert first['state'] == 'pending-local'
     release = json.loads(run('peer', '--id', a, 'release', b, token, '-n'))
     staged = lost(a, b, 'release', token, '--confirm', release['plan_id'])
     before = close_preview(a, b, 'cancel')
+    assert first['close_review'] != before['close_review']
+    stale = subprocess.run([bay, 'peer', '--id', a, 'cancel', '--confirm', first['close_review'], b, token],
+                           cwd=base, env=env, capture_output=True, timeout=5)
+    assert stale.returncode and not stale.stdout and secret not in stale.stderr
     assert close_preview(b, a, 'reject')['state'] == 'staged'
     assert staged['state'] == 'staged'
     incoming = json.loads(run('peer', '--id', b, 'receive', a, token, '-n'))
@@ -2141,7 +2146,14 @@ def lost_note(bay, base, env, run, a, b, secret):
     assert received['state'] == 'received'
     assert json.loads(run('peer', '--id', a, 'list', b, '--exchange', token)) == [staged]
     assert close_preview(a, b, 'cancel') == before
-    assert lost(a, b, 'cancel', token)['state'] == 'cancelled'
+    with open('/dev/full', 'wb') as sink:
+        lost_close = subprocess.run([bay, 'peer', '--id', a, 'cancel', '--confirm', before['close_review'], b, token],
+                                    cwd=base, env=env, stdout=sink, stderr=subprocess.PIPE, timeout=5)
+    assert lost_close.returncode and secret not in lost_close.stderr
+    assert before['close_review'].encode() not in lost_close.stderr
+    lookup = lost_close.stderr.split(b'Check bay ')[1].split()
+    closed, = json.loads(run(*lookup))
+    assert closed['state'] == 'cancelled' and closed['exchange_id'] == token and 'close_review' not in closed
     assert json.loads(run('peer', '--id', b, 'list', a, '--exchange', token)) == [received]
 
 

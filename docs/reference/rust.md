@@ -6627,8 +6627,9 @@ A sender sees `staged` as a historical receipt, not a live inbox status. Check `
 **Review before closing.** Use `cancel` as sender or `reject` as
 recipient with `-n` (`--dry-run`). Check the two UUIDs, exchange, channel,
 deadline and effect. `state` is your current view, **not** the outcome.
-Neither preview opens the payload, approves anything, reveals the
-recipient’s decision to the sender or issues a confirmation token.
+Neither preview opens the payload, approves anything or reveals the
+recipient’s decision to the sender. `close_review` is for that one
+Cancel or Reject only, never Release, Receive or file acceptance.
 Like `list`, it can expire or revoke offers. An expired preview is
 withheld. To act immediately, repeat without the flag. Cancel can also
 close a staged receipt after expiry; it is not proof of recall.
@@ -6678,6 +6679,23 @@ bay peer --id "$receiver" reject -n "$sender" "$exchange"
 The host rechecks the offer and may retire expired or revoked custody.
 Omitting `-n` closes an eligible offer immediately. It cannot recall a
 previous preview or undo an import. Reject does not notify the sender.
+
+To close **only what you reviewed**, use the `close_review` from the
+corresponding `-n` result. Place `--confirm` before the IDs so a truncated
+command cannot become an immediate decision.
+
+```sh
+bay peer --id "$sender" cancel --confirm "$cancel_review" "$receiver" "$exchange"
+bay peer --id "$receiver" reject --confirm "$reject_review" "$sender" "$exchange"
+```
+
+Choose one action. Releasing a private offer invalidates its earlier
+Cancel review. Changing either approval, passing the deadline or closing
+the offer invalidates a reviewed decision. A staged Cancel review does
+not reveal whether the recipient has acted. It cannot recall their copy.
+An interrupted reply is not a reason to repeat: inspect `peer list
+OTHER_UUID --exchange EXCHANGE_ID` from the acting Bay. This listing
+does not include review codes.
 
 ### Pause all peer communication for one Bay
 
