@@ -33,7 +33,7 @@ use zeroize::Zeroizing;
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error(
-        "peer note TARGET_UUID CHANNEL < TEXT | file|reference TARGET_UUID CHANNEL CHECKPOINT | change TARGET_UUID CHANNEL FROM TO [--diff] | compare SOURCE_UUID EXCHANGE_ID LOCAL_CHECKPOINT | release TARGET_UUID EXCHANGE_ID [-n | --confirm PLAN] | receive|accept-file|accept-change SOURCE_UUID EXCHANGE_ID [-n | --confirm PLAN] | list OTHER_UUID [--pending | --exchange EXCHANGE_ID] | cancel TARGET_UUID EXCHANGE_ID | reject SOURCE_UUID EXCHANGE_ID"
+        "peer note TARGET_UUID CHANNEL < TEXT | file|reference TARGET_UUID CHANNEL CHECKPOINT | change TARGET_UUID CHANNEL FROM TO [--diff] | compare SOURCE_UUID EXCHANGE_ID LOCAL_CHECKPOINT | release TARGET_UUID EXCHANGE_ID [-n | --confirm PLAN] | receive|accept-file|accept-change SOURCE_UUID EXCHANGE_ID [-n | --confirm PLAN] | list OTHER_UUID [--pending | --exchange EXCHANGE_ID] | cancel TARGET_UUID EXCHANGE_ID [-n] | reject SOURCE_UUID EXCHANGE_ID [-n]"
     )]
     Usage,
     #[error(
@@ -283,6 +283,8 @@ enum Action<'a> {
     Receive(Uuid, Option<&'a str>),
     Cancel(Uuid),
     Reject(Uuid),
+    PreviewCancel(Uuid),
+    PreviewReject(Uuid),
     List,
     Exchange(Uuid),
     Pending,
@@ -346,6 +348,12 @@ where
         ("compare", [id, checkpoint]) => Action::Compare(uuid(id)?, checkpoint),
         ("cancel", [id]) => Action::Cancel(uuid(id)?),
         ("reject", [id]) => Action::Reject(uuid(id)?),
+        ("cancel", [id, flag]) if flag == "-n" || flag == "--dry-run" => {
+            Action::PreviewCancel(uuid(id)?)
+        }
+        ("reject", [id, flag]) if flag == "-n" || flag == "--dry-run" => {
+            Action::PreviewReject(uuid(id)?)
+        }
         ("list", []) => Action::List,
         ("list", [flag]) if flag == "--pending" => Action::Pending,
         ("list", [flag, id]) if flag == "--exchange" => Action::Exchange(uuid(id)?),

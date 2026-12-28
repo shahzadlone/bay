@@ -4877,10 +4877,24 @@ bay peer --id "$sender" list "$receiver"
 bay peer --id "$sender" list "$receiver" --exchange "$exchange"
 bay peer --id "$receiver" list "$sender"
 bay peer --id "$receiver" list "$sender" --pending
+bay peer --id "$sender" cancel "$receiver" "$exchange" -n
 bay peer --id "$sender" cancel "$receiver" "$exchange"
 ```
 
 A sender sees `staged` as a historical receipt, not a live inbox status. Check `expires_at` separately. Neither expiry nor a policy change reveals whether the receiver acted. Cancel closes any remaining local offer. For a staged exchange, `cancelled` acknowledges the sender's request even if the recipient already acted. It cannot recall bytes, reverse an import or overwrite the recipient's decision.
+
+**Review before closing.** Use `cancel` as sender or `reject` as
+recipient with `-n` (`--dry-run`). Check the two UUIDs, exchange, channel,
+deadline and effect. `state` is your current view, **not** the outcome.
+Neither preview opens the payload, approves anything, reveals the
+recipient’s decision to the sender or issues a confirmation token.
+Like `list`, it can expire or revoke offers. An expired preview is
+withheld. To act immediately, repeat without the flag. Cancel can also
+close a staged receipt after expiry; it is not proof of recall.
+
+```sh
+bay peer --id "$receiver" reject "$sender" "$exchange" --dry-run
+```
 
 **Local offer limits.** Each endpoint allows 32 reservations and 256 KiB
 of encoded offers in total, counting both directions. A staged offer

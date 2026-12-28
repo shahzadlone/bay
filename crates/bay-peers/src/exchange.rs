@@ -267,6 +267,46 @@ impl Record {
         })
     }
 
+    fn close(&mut self, actor: Uuid, action: Action<'_>) -> Result<Value> {
+        let (verb, effect) = match action {
+            Action::Cancel(_) | Action::PreviewCancel(_)
+                if self.envelope.source.id == actor
+                    && (self.key.is_some() || self.staged_receipt.is_some()) =>
+            {
+                if matches!(action, Action::Cancel(_)) {
+                    if self.key.is_some() {
+                        self.retire(State::Cancelled);
+                    } else {
+                        self.cancellation_requested = true;
+                    }
+                    return Ok(self.view(actor));
+                }
+                // Never describe whether the receiver has already acted.
+                (
+                    "cancel",
+                    "Close any remaining offer. Cannot recall delivered bytes or undo an import.",
+                )
+            }
+            Action::Reject(_) | Action::PreviewReject(_)
+                if self.envelope.target.id == actor && self.state == State::Staged =>
+            {
+                if matches!(action, Action::Reject(_)) {
+                    self.retire(State::Rejected);
+                    return Ok(self.view(actor));
+                }
+                (
+                    "reject",
+                    "Discard the staged offer without opening it or notifying the sender.",
+                )
+            }
+            _ => return Err(Error::Replay),
+        };
+        let mut view = self.view(actor);
+        view["preview"] = verb.into();
+        view["effect"] = effect.into();
+        Ok(view)
+    }
+
     fn preview(&self, actor: Uuid, payload: &Payload<'_>, plan: String) -> Value {
         let mut view = self.view(actor);
         match payload {
@@ -813,32 +853,16 @@ impl Store {
             Action::AcceptChange(id, plan, policy) => {
                 self.review(consent, id, Review::Import(Kind::Change, policy), plan)
             }
-            Action::Cancel(id) | Action::Reject(id) => {
-                let record = self.journal.items.get_mut(&id).ok_or(Error::Replay)?;
-                if !record.envelope.pair(a, b) {
-                    return Err(Error::Replay);
-                }
-                match action {
-                    Action::Cancel(_) if record.envelope.source.id == a => {
-                        // Acknowledge closing the sender's offer, not whether
-                        // the recipient could still act on it.
-                        if record.key.is_some() {
-                            record.retire(State::Cancelled);
-                        } else if record.staged_receipt.is_some() {
-                            record.cancellation_requested = true;
-                        } else {
-                            return Err(Error::Replay);
-                        }
-                    }
-                    Action::Reject(_)
-                        if record.envelope.target.id == a && record.state == State::Staged =>
-                    {
-                        record.retire(State::Rejected);
-                    }
-                    _ => return Err(Error::Replay),
-                }
-                Ok(record.view(a))
-            }
+            Action::Cancel(id)
+            | Action::Reject(id)
+            | Action::PreviewCancel(id)
+            | Action::PreviewReject(id) => self
+                .journal
+                .items
+                .get_mut(&id)
+                .filter(|r| r.envelope.pair(a, b))
+                .ok_or(Error::Replay)?
+                .close(a, action),
             Action::Pending => Ok(Value::Array(self.journal.pending(a, |id| id == b))),
             Action::Exchange(id) => Ok(Value::Array(
                 self.journal

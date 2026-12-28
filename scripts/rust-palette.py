@@ -1733,14 +1733,30 @@ def lost_note(bay, base, env, run, a, b, secret):
     token = offer['exchange_id']
     assert offer['state'] == 'pending-local'
     assert json.loads(run('peer', '--id', b, 'list', a, '--exchange', token)) == []
+    def close_preview(actor, peer, verb):
+        command = ['peer', '--id', actor, verb, peer, token]
+        preview = json.loads(run(*command, '-n'))
+        assert preview == json.loads(run(*command, '--dry-run'))
+        assert preview['preview'] == verb and 'plan_id' not in preview
+        assert secret not in str(preview).encode() and 'escaped_text' not in preview
+        for options in (['-n', '--dry-run'], ['--confirm', 'no'], ['--dry-run', '--confirm', 'no']):
+            result = subprocess.run([bay, *command, *options], cwd=base, env=env,
+                                    capture_output=True, timeout=5)
+            assert result.returncode == 1 and not result.stdout
+        return preview
+
+    assert close_preview(a, b, 'cancel')['state'] == 'pending-local'
     release = json.loads(run('peer', '--id', a, 'release', b, token, '-n'))
     staged = lost(a, b, 'release', token, '--confirm', release['plan_id'])
+    before = close_preview(a, b, 'cancel')
+    assert close_preview(b, a, 'reject')['state'] == 'staged'
     assert staged['state'] == 'staged'
     incoming = json.loads(run('peer', '--id', b, 'receive', a, token, '-n'))
     assert incoming['escaped_text'].encode() == secret
     received = lost(b, a, 'receive', token, '--confirm', incoming['plan_id'])
     assert received['state'] == 'received'
     assert json.loads(run('peer', '--id', a, 'list', b, '--exchange', token)) == [staged]
+    assert close_preview(a, b, 'cancel') == before
     assert lost(a, b, 'cancel', token)['state'] == 'cancelled'
     assert json.loads(run('peer', '--id', b, 'list', a, '--exchange', token)) == [received]
 

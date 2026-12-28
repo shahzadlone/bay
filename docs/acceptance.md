@@ -6,6 +6,8 @@
 
 ## Development checks outside the frozen kit
 
+**X1 · Cancel and Reject preview (Partial).** Linux debug `347a70369054…`. Focused `bay-peers` cases checked roles, delivery-time expiry, redaction across private outcomes and immediate cancellation. CLI Draft and Live file cases and the `peer_queue` PTY drill in `scripts/rust-palette.py` covered both preview spellings, conflicting flags, lost output and later receipt. Clippy and Dylint passed. Local offers only; no distributed recall.
+
 **W5 · Local conversation key status (Partial).** Linux debug `205ba5650290…`. `scripts/rust-resources.py` checked the running Resources pane and plain recovery report. `scripts/rust-settings-crash.py --recovery` and `--rotation` exercised interrupted first saves, missing custody, installation and rotation, including loss of the key directory. `scripts/rust-vault.py --storage-only` distinguished incomplete encrypted recovery from missing custody. Focused Rust tests including unsafe metadata and malformed proofs, Clippy and Dylint passed. This indicator deliberately cannot distinguish a wrong key of the right size. Verify the specific point.
 
 **W1/W4 · Folder choice (Partial).** Linux debug `147166297a0e…`. `scripts/rust-palette.py` exercised the empty plain console, two bindings, an explicit selection different from the saved default, no filter matches, Draft → Live → Draft and directory replacement. `scripts/rust-console.py`, focused opening and shortcut tests, Clippy and Dylint passed. These checks cover selection, not runtime readiness.

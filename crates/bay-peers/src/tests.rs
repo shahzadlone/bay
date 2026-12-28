@@ -936,12 +936,35 @@ fn rejection_retires_staged_custody_without_a_reply() {
 }
 
 #[test]
+fn close_previews_check_roles_and_never_consume_an_offer() -> Result<()> {
+    let p = Pair::new();
+    let (id, plan) = p.prepare();
+    let cancel = p.act(p.a, Action::PreviewCancel(id), 100)?;
+    assert_eq!(cancel["state"], "pending-local");
+    assert_eq!(cancel["preview"], "cancel");
+    assert!(p.act(p.b, Action::PreviewReject(id), 100).is_err());
+    assert_eq!(p.act(p.b, Action::List, 100)?, serde_json::json!([]));
+    p.act(p.a, Action::Release(id, Some(&plan)), 101)?;
+    assert!(p.act(p.b, Action::PreviewCancel(id), 102).is_err());
+    assert!(p.act(p.a, Action::PreviewReject(id), 102).is_err());
+    let review = p.act(p.b, Action::PreviewReject(id), 102)?;
+    assert_eq!(review["preview"], "reject");
+    assert_eq!(review["state"], "staged");
+    assert!(review.get("plan_id").is_none());
+    assert!(!review.to_string().contains("synthetic-private-note"));
+    assert_eq!(p.act(p.b, Action::Reject(id), 103)?["state"], "rejected");
+    assert!(p.act(p.b, Action::PreviewReject(id), 104).is_err());
+    Ok(())
+}
+
+#[test]
 fn sender_cannot_distinguish_receiver_decisions_when_closing_an_offer() -> Result<()> {
     for decision in ["received", "rejected", "untouched"] {
         for cutoff in ["cancelled", "expired", "revoked"] {
             let p = Pair::new();
             let (id, release) = p.prepare();
             let staged = p.act(p.a, Action::Release(id, Some(&release)), 101)?;
+            let preview = p.act(p.a, Action::PreviewCancel(id), 101)?;
             match decision {
                 "received" => {
                     let review = p.act(p.b, Action::Receive(id, None), 102)?;
@@ -952,6 +975,7 @@ fn sender_cannot_distinguish_receiver_decisions_when_closing_an_offer() -> Resul
                 }
                 _ => {}
             }
+            assert_eq!(p.act(p.a, Action::PreviewCancel(id), 103)?, preview);
             if cutoff == "revoked" {
                 let path = p.ws(p.b).join("bay.lock");
                 let old = fs::read_to_string(&path)?;
@@ -962,6 +986,12 @@ fn sender_cannot_distinguish_receiver_decisions_when_closing_an_offer() -> Resul
             }
             let now = if cutoff == "expired" { 160 } else { 104 };
             assert_eq!(p.act(p.a, Action::List, now)?[0], staged);
+            if cutoff == "expired" {
+                assert!(matches!(
+                    p.act(p.a, Action::PreviewCancel(id), now),
+                    Err(Error::Replay)
+                ));
+            }
             let mut closed = staged;
             closed["state"] = "cancelled".into();
             assert_eq!(p.act(p.a, Action::Cancel(id), now)?, closed);

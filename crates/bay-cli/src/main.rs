@@ -182,7 +182,8 @@ const HELP: &str = "Bay · Rust Linux preview
   bay peer pause [--id ID]                    block new peer exchanges and retire local offers
   bay peer pause-status [--verify] [--id ID]  inspect the block; verify local retirement
   bay peer unpause [--id ID]                  only with approved direction none and no channels
-  bay peer note|release|receive|cancel|reject
+  bay peer note|release|receive
+  bay peer cancel|reject PEER_UUID EXCHANGE_ID [-n]   preview with -n; otherwise close immediately
   bay peer verdict PEER_UUID CHANNEL TRIAL_UUID OPERATION_UUID   review a Trial exit without logs
   bay peer git-review PEER_UUID CHANNEL [--defra]   offer a historical Git review flag
   bay peer list PEER_UUID [--pending | --exchange EXCHANGE_ID]   inspect visible local decisions

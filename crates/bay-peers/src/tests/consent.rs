@@ -280,6 +280,26 @@ fn expired_reference_withholds_the_comparison_result() -> Result<()> {
 }
 
 #[test]
+fn closure_preview_never_publishes_a_lapsed_offer() -> Result<()> {
+    for staged in [false, true] {
+        let p = Pair::new();
+        let (id, plan) = p.prepare();
+        let (actor, peer, action) = if staged {
+            p.act(p.a, Action::Release(id, Some(&plan)), 101)?;
+            (p.b, p.a, Action::PreviewReject(id))
+        } else {
+            (p.a, p.b, Action::PreviewCancel(id))
+        };
+        let clock = Cell::new(159);
+        let result = Host::lock(p.root.path(), &p.ws(actor), peer)?
+            .execute(action, || Ok(clock.replace(160)));
+        assert!(matches!(result, Err(Error::Replay)));
+        assert_eq!(p.act(actor, Action::List, 160)?[0]["state"], "expired");
+    }
+    Ok(())
+}
+
+#[test]
 fn expiry_at_delivery_or_display_retires_custody_before_returning() -> Result<()> {
     for released in [false, true] {
         let p = Pair::new();
