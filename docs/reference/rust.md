@@ -6712,6 +6712,13 @@ bay peer --id "$sender" cancel -n "$receiver" "$exchange"
 bay peer --id "$receiver" reject -n "$sender" "$exchange"
 ```
 
+To finish inside the console, press **x** in Cancel / Reject previews
+and enter the offer number from that snapshot. Verify the Bay, peer,
+exchange ID, channel and deadline. Press uppercase **Y** separately to
+close only that offer. Esc cancels. A private offer that has since been
+released can't be cancelled through the old queue. Check the exchange on
+the host if the result is uncertain. No message or file is opened.
+
 The host rechecks the offer and may retire expired or revoked custody.
 Omitting `-n` closes an eligible offer immediately. It cannot recall a
 previous preview or undo an import. Reject does not notify the sender.

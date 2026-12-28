@@ -1295,6 +1295,10 @@ pub(super) fn page(title: &str, content: &str, action: Option<(char, &str)>) -> 
     Ok(page_with(title, content, action, (40, 7), &|| Ok(Some(())))?.is_some())
 }
 
+pub(super) fn review_page(title: &str, content: &str, action: (char, &str)) -> Result<bool> {
+    Ok(page_with(title, content, Some(action), (60, 12), &|| Ok(Some(())))?.is_some())
+}
+
 type Activate<'panel, T> = dyn Fn() -> Result<Option<T>> + 'panel;
 
 fn page_with<T>(

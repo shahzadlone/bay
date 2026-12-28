@@ -2260,6 +2260,10 @@ ttl_seconds = 120
                 ui.step(b'k', b'D decline previews', BACK)
                 close = ui.step(b'D', b'Cancel / Reject previews', verb + b' -n', ticket, BACK)
                 assert not any(x in close for x in (secret, b'share/report', b'plan_id', offer['plan_id'].encode()))
+                assert b'x review one' not in close
+                ui.step(b'x', b'Cancel / Reject previews', ticket, BACK)
+                ui.resize(90, 32)
+                ui.step(b'k', b'Cancel / Reject previews', b'x review one', ticket, BACK)
                 command = b'bay peer --id ' + close.split(b'bay peer --id ', 1)[1].split(ticket, 1)[0] + ticket
                 args = command.replace(b'\\\r\n', b'').split()
                 assert args == [b'bay', b'peer', b'--id', actor, verb, b'-n', peer, ticket]
@@ -2308,6 +2312,38 @@ ttl_seconds = 120
     preview_command(b, b'receive', a, token, b'From ' + a)
     assert token not in snapshot(a, b'Visible decisions: 0')
     assert json.loads(run('peer', '--id', b, 'pending'))['pending'][0]['exchange_id'] == offer['exchange_id']
+
+    def decline(actor, ticket, action, key, outcome, race=None):
+        ui = Console(bay, base, dict(env, NO_COLOR='1'), '--id', actor, size=(114, 32))
+        try:
+            ui.step(None, QUIT, actor)
+            confirm(ui)
+            ui.step(b'Y', b'Peer queue', ticket, BACK)
+            ui.step(b'D', b'Offer 1', ticket, b'x review one')
+            ui.step(b'x', b'Offer number')
+            frame = ui.step(b'1\r', b'Y confirm ' + action, ticket, actor, b'build / note.v1')
+            assert secret not in frame and b'close_review' not in frame
+            if race:
+                race()
+            ui.step(key, outcome, QUIT)
+        finally:
+            ui.abort()
+
+    decline(b, token, b'reject offer', b'y', b'Cancelled')
+    decline(b, token, b'reject offer', b'Y', b'Rejected staged offer')
+    assert not json.loads(run('peer', '--id', b, 'pending'))['pending']
+
+    def another():
+        return json.loads(subprocess.run([bay, 'peer', '--id', a, 'note', b, 'build'], input=secret,
+                                         env=env, cwd=base, check=True, capture_output=True, timeout=5).stdout)
+    retiring = another()
+    decline(a, retiring['exchange_id'].encode(), b'cancel offer', b'Y', b'Cancelled private offer')
+    changing = another()
+    ticket = changing['exchange_id'].encode()
+    decline(a, ticket, b'cancel offer', b'Y', b'Closure unconfirmed',
+            lambda: run('peer', '--id', a, 'release', b, ticket, '--confirm', changing['plan_id']))
+    assert json.loads(run('peer', '--id', b, 'pending'))['pending'][0]['exchange_id'] == changing['exchange_id']
+    run('peer', '--id', b, 'reject', a, ticket)
 
     # A status receipt with an independent synthetic device must survive
     # cancellation but not confirmed observation of a revoked local endpoint.

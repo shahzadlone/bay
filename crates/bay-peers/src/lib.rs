@@ -449,6 +449,9 @@ impl<'a> Host<'a> {
     }
 
     fn execute(self, action: Action<'_>, clock: impl device::Clock) -> Result<Value> {
+        // Pause can land during a host review. Don't advance unrelated
+        // deadlines or settle the peer's other offers for a paused actor.
+        pause::admit(self.actor.1)?;
         let owner = store::owner(self.root)?;
         let actor = Endpoint::load(self.actor.1, self.actor.0, &owner);
         let peer = Endpoint::load(&self.peer.1, self.peer.0, &owner);
@@ -587,6 +590,58 @@ impl<'a> Host<'a> {
             )?;
         }
         Ok(view)
+    }
+}
+
+/// A pending-only Cancel or Reject. No payload access and no locks held
+/// across UI review. A private offer that has since been staged is stale.
+pub struct PendingClose<'a> {
+    root: &'a Path,
+    workspace: &'a Path,
+    peer: Uuid,
+    exchange: Uuid,
+    outgoing: bool,
+    review: String,
+}
+
+impl<'a> PendingClose<'a> {
+    pub fn preview(
+        root: &'a Path,
+        workspace: &'a Path,
+        peer: Uuid,
+        exchange: Uuid,
+        outgoing: bool,
+    ) -> Result<Self> {
+        let (action, state) = if outgoing {
+            (Action::PreviewCancel(exchange), "pending-local")
+        } else {
+            (Action::PreviewReject(exchange), "staged")
+        };
+        let mut result = Host::lock(root, workspace, peer)?.execute(action, now)?;
+        if result["state"] != state {
+            return Err(Error::Replay);
+        }
+        let Value::String(review) = result["close_review"].take() else {
+            return Err(Error::Review);
+        };
+        Ok(Self {
+            root,
+            workspace,
+            peer,
+            exchange,
+            outgoing,
+            review,
+        })
+    }
+
+    pub fn confirm(self) -> Result<()> {
+        let action = if self.outgoing {
+            Action::ConfirmCancel(self.exchange, &self.review)
+        } else {
+            Action::ConfirmReject(self.exchange, &self.review)
+        };
+        Host::lock(self.root, self.workspace, self.peer)?.execute(action, now)?;
+        Ok(())
     }
 }
 

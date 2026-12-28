@@ -1,5 +1,5 @@
 //! Opening a local queue can retire offers. Never call it as a passive observation.
-use super::{current, history, pager};
+use super::{current, history};
 use crate::{Error, Result};
 use serde::Deserialize;
 use serde_json::Value;
@@ -41,13 +41,14 @@ impl Queue {
         )
         .unwrap();
         if closing {
-            body.push_str(
-                "Previews only. Keep -n. Without it, the host closes the offer immediately.\n",
-            );
+            body.push_str("Keep -n for CLI previews. Enlarge to 60x12 for in-console review.\n");
         } else {
             body.push_str("Review separately on the host. No offers accepted or sent.\n");
         }
-        for offer in &self.pending {
+        for (index, offer) in self.pending.iter().enumerate() {
+            if closing {
+                writeln!(body, "\nOffer {}", index + 1).unwrap();
+            }
             let (direction, peer, action) = if offer.source == self.workspace {
                 ("To", offer.target, "release")
             } else if offer.kind == "files.v1" {
@@ -108,6 +109,90 @@ impl Queue {
     }
 }
 
+fn close(root: &Path, row: &Value, cfg: &crate::config::Config, queue: &Queue) -> Result<String> {
+    let size = crossterm::terminal::size()?;
+    require!(
+        size.0 >= 60 && size.1 >= 12,
+        "Enlarge terminal for decline review"
+    );
+    let Some(input) = history::input(
+        size,
+        &format!(
+            "BAY / Decline / Offer number (1-{})\nCheck again for expiry and revocation. Esc cancels.",
+            queue.pending.len()
+        ),
+    )?
+    else {
+        return Ok("Cancelled".into());
+    };
+    let offer = input
+        .parse::<usize>()
+        .ok()
+        .and_then(|n| n.checked_sub(1))
+        .and_then(|i| queue.pending.get(i))
+        .ok_or_else(|| Error::Refused("Invalid offer number. Check the queue again.".into()))?;
+    let outgoing = offer.source == cfg.id;
+    let (peer, action, effect) = if outgoing {
+        (
+            offer.target,
+            "Cancel offer",
+            "Withdraw this private offer. No recall of delivered data.",
+        )
+    } else {
+        (
+            offer.source,
+            "Reject offer",
+            "Discard without opening or notifying the sender.",
+        )
+    };
+    let selected = || {
+        require!(
+            current(root, row).is_ok_and(|now| now == *cfg),
+            "Workspace changed. Refresh the queue."
+        );
+        Ok::<_, Error>(())
+    };
+    selected()?;
+    let ws = root.join("workspaces").join(cfg.id.to_string());
+    let decision = bay_peers::PendingClose::preview(root, &ws, peer, offer.exchange_id, outgoing)
+        .map_err(|_| {
+        Error::Refused("Offer unavailable or changed. Check the queue again.".into())
+    })?;
+    if !history::confirm_pages(
+        size,
+        action,
+        "One exchange",
+        effect,
+        &[
+            format!("Bay: {}", cfg.id),
+            format!("Peer: {peer}"),
+            format!("Exchange: {}", offer.exchange_id),
+            format!(
+                "Channel: {} / {}",
+                offer.channel.escape_default(),
+                offer.kind.escape_default()
+            ),
+            format!("Expires: {} Unix seconds", offer.expires_at),
+            "This cannot be undone. Expiry and revocation still apply.".into(),
+        ],
+    )? {
+        return Ok("Cancelled".into());
+    }
+    selected()?;
+    decision.confirm().map_err(|_| {
+        Error::Refused(format!(
+            "Closure unconfirmed. Check bay peer --id {} list {peer} --exchange {}",
+            cfg.id, offer.exchange_id
+        ))
+    })?;
+    let result = if outgoing {
+        "Cancelled private offer"
+    } else {
+        "Rejected staged offer"
+    };
+    Ok(format!("{result}: {}", offer.exchange_id))
+}
+
 pub(super) fn review(root: &Path, row: &Value) -> Result<String> {
     if row["phase"] != "stopped" {
         return Ok("Stop the selected Bay before checking peer offers.".into());
@@ -145,8 +230,12 @@ pub(super) fn review(root: &Path, row: &Value) -> Result<String> {
         "Peer queue",
         &queue.display(live, false),
         (!queue.pending.is_empty()).then_some(('D', "D decline previews")),
+    )? && super::details::review_page(
+        "Cancel / Reject previews",
+        &queue.display(live, true),
+        ('x', "x review one"),
     )? {
-        pager("Cancel / Reject previews", &queue.display(live, true))?;
+        return close(root, row, &cfg, &queue);
     }
     Ok(String::new())
 }

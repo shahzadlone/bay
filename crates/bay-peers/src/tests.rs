@@ -1026,6 +1026,24 @@ fn truncated_close_previews_never_turn_into_immediate_decisions() {
 }
 
 #[test]
+fn close_after_actor_pause_does_not_advance_unrelated_deadlines() -> Result<()> {
+    let p = Pair::new();
+    let (id, _) = p.prepare();
+    let ws = p.ws(p.a);
+    let root = p.root.path();
+    let prior = p.act(p.a, Action::PreviewCancel(id), 101)?;
+    pause::control(root, &ws, "pause")?;
+    for action in [
+        Action::PreviewCancel(id),
+        Action::ConfirmCancel(id, prior["close_review"].as_str().unwrap()),
+    ] {
+        let result = Host::lock(root, &ws, p.b)?.execute(action, || panic!("clock must stay idle"));
+        assert!(matches!(result, Err(Error::Paused)));
+    }
+    Ok(())
+}
+
+#[test]
 fn close_confirmation_retires_private_and_untouched_staged_offers() -> Result<()> {
     for staged in [false, true] {
         let p = Pair::new();
