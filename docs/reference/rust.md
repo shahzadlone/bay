@@ -1446,6 +1446,18 @@ Repeat flags to include more files. Only named files are reviewed. `--use-source
 
 Review every path, especially automation and deletions. Stop external writers first. A change to even a skipped input before confirmation invalidates the review. One successful transfer gives one receipt; Undo reverses only its writes. Files can become visible individually. After interruption check `bay exchange receipts` rather than repeating the transfer.
 
+**Automation requires a named review.** A broad Apply or Absorb preview
+doesn't authorize replacing a recognized automation file. For example,
+run `bay apply --path tools/justfile -n --diff` or select that file in
+the console. Review its effect on the next build, install or editor
+launch before approving. This also covers executable bits on either side,
+dot paths, common build entry points, package manifests and lockfiles,
+shell scripts and editor workspaces such as `dev.code-workspace`.
+Conventional names match regardless of ASCII case. Bay doesn't parse
+your build system: an unmarked file can still run code. Undo and
+interruption recovery retain older warnings and add newly recognized
+ones. If an update changes a warning, review again before confirming.
+
 **Possible renames.** Review the old and new paths together. Bay links
 an addition and a deletion with identical contents and permissions when
 there is one match in your selection. The hints do not establish intent.

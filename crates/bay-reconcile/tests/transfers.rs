@@ -18,6 +18,10 @@ struct Project {
 
 impl Project {
     fn new() -> Result<Self> {
+        Self::with_file("src/a")
+    }
+
+    fn with_file(path: &str) -> Result<Self> {
         let tmp = tempfile::tempdir()?;
         let base = tmp.path().canonicalize()?;
         let ws = base.join("ws");
@@ -25,7 +29,7 @@ impl Project {
         let host = base.join("host");
         for root in [&host, &draft] {
             fs::create_dir_all(root.join("src"))?;
-            fs::write(root.join("src/a"), b"initial")?;
+            fs::write(root.join(path), b"initial")?;
             fs::write(root.join("src/b"), b"original")?;
         }
         seed(&ws, &host)?;
@@ -96,6 +100,46 @@ fn picker_finds_exact_paths_in_git_without_exposing_protected_files_or_links() -
     }
     assert!(p.plans()?.is_empty());
     assert!(p.command(&["apply", "--diff", "-n"]).is_err());
+    Ok(())
+}
+
+#[test]
+fn automation_replacements_require_exact_selection_in_both_directions() -> Result<()> {
+    for path in [
+        "src/justfile",
+        "src/GNUmakefile",
+        "src/Makefile.local",
+        "src/go.mod",
+        "src/pyproject.toml",
+        "src/package-lock.json",
+        "src/dev.code-workspace",
+        "src/Dockerfile.dev",
+        "src/build.gradle.kts",
+        "src/run.PS1",
+        "src/cargo.TOML",
+    ] {
+        for (verb, source) in [("apply", Source::Draft), ("absorb", Source::Host)] {
+            let p = Project::with_file(path)?;
+            let (from, to) = if verb == "apply" {
+                (&p.draft, &p.host)
+            } else {
+                (&p.host, &p.draft)
+            };
+            fs::write(from.join(path), "replacement")?;
+            p.command(&[verb, "-n"])?;
+            assert!(p.plans()?.is_empty(), "{verb} {path}");
+            let review = review_file(&p.ws, &p.host, source, path.into(), &p)?;
+            assert!(review.sensitive, "{verb} {path}");
+            assert_eq!(fs::read(to.join(path))?, b"initial");
+            p.command(&[verb, "--confirm", &review.plan_id.unwrap()])?;
+            assert_eq!(fs::read(to.join(path))?, b"replacement");
+        }
+    }
+    let p = Project::with_file("src/MakefileGuide.md")?;
+    fs::write(p.draft.join("src/MakefileGuide.md"), "notes")?;
+    let id = p.preview(&["apply", "-n"])?;
+    p.command(&["apply", "--confirm", &id])?;
+    assert_eq!(fs::read(p.host.join("src/MakefileGuide.md"))?, b"notes");
     Ok(())
 }
 

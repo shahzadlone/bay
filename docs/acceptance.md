@@ -6,6 +6,16 @@
 
 ## Development checks outside the frozen kit
 
+**D5 · Automation review (Partial).** Linux debug `74a5c7317363`.
+`bay-reconcile` exercised 11 non-executable automation names in both
+directions. Broad previews issued no approval; exact reviews warned and
+transferred only after confirmation. `MakefileGuide.md` remained ordinary.
+A stored pre-warning `justfile` fixture exercised both committed Undo
+and pending recovery: old confirmations refused, fresh reviews warned.
+This is not a binary upgrade drill or complete recognition of custom
+automation. Draft exchange tests, real casefold, merged and marked
+terminal reviews, Clippy and Dylint passed.
+
 **D5 · Interrupted spelling recovery (Partial).** Linux x86-64 debug
 `5a0f865f6d26`. Run `python3 -IB scripts/rust-exchange-crash.py --syscall`
 normally, with `--name-cuts sensitive`, then with `--name-cuts casefold`

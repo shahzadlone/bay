@@ -6,6 +6,68 @@ use crate::tree::open_root;
 use crate::{Error, Pair, Result, ensure_ready, seed, transaction};
 
 #[test]
+fn older_automation_receipts_require_fresh_undo_and_recovery_approval() -> Result<()> {
+    for interrupted in [false, true] {
+        let tmp = tempfile::tempdir()?;
+        let root = tmp.path().canonicalize()?;
+        let ws = root.join("ws");
+        let host = root.join("host");
+        let draft = ws.join("project");
+        for path in [&host, &draft] {
+            fs::create_dir_all(path)?;
+            fs::write(path.join("justfile"), b"before")?;
+        }
+        seed(&ws, &host)?;
+        fs::write(draft.join("justfile"), b"after")?;
+        let pair = Pair::open(&ws, &host)?;
+        let (store, mut state) = Store::load(&ws)?;
+        let request = Request {
+            direction: Direction::Apply,
+            from: None,
+            paths: vec!["justfile".into()],
+            decisions: Default::default(),
+            checkpoints: None,
+            choice: None,
+            save_as: None,
+            merge_dir: None,
+            undo: None,
+        };
+        let now = crate::cli::now()?;
+        let mut old = Plan::build(&pair, &state, &store, request.clone(), now)?;
+        old.entries[0].automation_or_executable = false;
+        let id = store.remember(&old)?;
+        if interrupted {
+            let stage = tempfile::tempdir_in(&host)?;
+            let dir = open_root(stage.path())?;
+            transaction::prepare(&store, &old, &pair, &dir)?;
+            state.pending = Some(id.clone());
+            store.save(&state)?;
+            transaction::install(&dir, "0", &pair.host, &old.entries[0])?;
+        } else {
+            transaction::execute(&pair, &mut state, &store, &id, &old)?;
+        }
+        let undo = Request {
+            undo: Some(id.clone()),
+            ..request
+        };
+        let mut previous = Plan::build(&pair, &state, &store, undo, now)?;
+        previous.entries[0].automation_or_executable = false;
+        let stale = store.remember(&previous)?;
+        drop(pair);
+        assert!(matches!(
+            crate::run(&ws, &host, &["undo".into(), "--confirm".into(), stale]),
+            Err(Error::Stale)
+        ));
+        assert_eq!(fs::read(host.join("justfile"))?, b"after");
+        let review = crate::review_undo(&ws, &host, &id, None)?;
+        assert_eq!(review.recovery, interrupted);
+        assert!(review.changes[0].contains("automation"));
+        assert_eq!(store.plan(&id)?, old);
+    }
+    Ok(())
+}
+
+#[test]
 fn interrupted_deletion_waits_for_an_unambiguous_recovery_name() -> Result<()> {
     let tmp = tempfile::tempdir()?;
     let root = tmp.path().canonicalize()?;

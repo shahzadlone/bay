@@ -132,16 +132,87 @@ fn sensitive(path: &str, source: &Option<Image>, dest: &Option<Image>) -> bool {
     source.iter().chain(dest).any(|f| f.mode & 0o111 != 0)
         || path.starts_with('.')
         || path.contains("/.")
-        || matches!(
-            split(path).1,
-            "build.rs"
-                | "Makefile"
-                | "CMakeLists.txt"
-                | "package.json"
-                | "Cargo.toml"
-                | "Dockerfile"
-        )
-        || path.ends_with(".sh")
+        || automation(split(path).1)
+}
+
+// Match conventional entry points even when they have no execute bit.
+// This is a review aid, not a claim that other source files are safe.
+fn automation(name: &str) -> bool {
+    const NAMES: &[&str] = &[
+        "build.rs",
+        "Cargo.toml",
+        "Cargo.lock",
+        "go.mod",
+        "go.work",
+        "Makefile",
+        "GNUmakefile",
+        "BSDmakefile",
+        "CMakeLists.txt",
+        "meson.build",
+        "justfile",
+        "Taskfile.yml",
+        "Taskfile.yaml",
+        "build.ninja",
+        "configure",
+        "Dockerfile",
+        "Containerfile",
+        "compose.yml",
+        "compose.yaml",
+        "docker-compose.yml",
+        "docker-compose.yaml",
+        "Jenkinsfile",
+        "package.json",
+        "package-lock.json",
+        "npm-shrinkwrap.json",
+        "yarn.lock",
+        "pnpm-lock.yaml",
+        "pnpm-workspace.yaml",
+        "bun.lock",
+        "bun.lockb",
+        "pyproject.toml",
+        "setup.py",
+        "setup.cfg",
+        "tox.ini",
+        "conftest.py",
+        "Gemfile",
+        "Rakefile",
+        "pom.xml",
+        "gradlew",
+        "mvnw",
+        "flake.nix",
+    ];
+    const EXTENSIONS: &[&str] = &[
+        "sh",
+        "bash",
+        "zsh",
+        "fish",
+        "ps1",
+        "cmd",
+        "bat",
+        "mk",
+        "cmake",
+        "gradle",
+        "code-workspace",
+        "sublime-project",
+        "dockerfile",
+        "containerfile",
+    ];
+    if NAMES.iter().any(|n| name.eq_ignore_ascii_case(n)) {
+        return true;
+    }
+    let Some((stem, ext)) = name.rsplit_once('.') else {
+        return false;
+    };
+    let first = stem.split_once('.').map_or(stem, |(first, _)| first);
+    EXTENSIONS.iter().any(|e| ext.eq_ignore_ascii_case(e))
+        || (ext.eq_ignore_ascii_case("kts")
+            && stem
+                .rsplit('.')
+                .next()
+                .is_some_and(|part| part.eq_ignore_ascii_case("gradle")))
+        || ["Dockerfile", "Containerfile", "Makefile"]
+            .iter()
+            .any(|prefix| first.eq_ignore_ascii_case(prefix))
 }
 
 pub(crate) fn operation(source: &Option<Image>, before: &Option<Image>) -> Action {
@@ -433,6 +504,10 @@ impl Plan {
             if actual != entry.source {
                 return Err(Error::LaterEdit(entry.path));
             }
+            // An older receipt may predate a warning. Keep its bytes and
+            // identity intact, but review reversal under today's rules.
+            let risky =
+                entry.automation_or_executable || sensitive(&entry.path, &entry.before, &actual);
             self.entries.push(Entry {
                 base: state.base.get(&entry.path).cloned(),
                 action: operation(&entry.before, &actual),
@@ -440,7 +515,7 @@ impl Plan {
                 source: entry.before,
                 before: actual,
                 parent: entry.parent,
-                automation_or_executable: entry.automation_or_executable,
+                automation_or_executable: risky,
             });
         }
         Ok(())
