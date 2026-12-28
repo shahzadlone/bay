@@ -3817,9 +3817,38 @@ With delegated cgroups and Python-enabled GDB, run `python3 -IB scripts/rust-set
 
 ### D6 · Quiet-host handoff · evaluation only
 
-**No personal pilot.** Only `2673bf59` is a candidate for further independent evaluation. `15b65315` accepted the same fork confirmation twice after the first recovery was renamed. A disposable archive produced two distinct private workspaces. This did not overwrite the original or give the forks host access, but it duplicated recovered data without fresh review. The occupied-name refusal in the rollback drill did not detect it. Do not run the six controls on `15b65315` or `5836fd84`.
+**Hold the independent run. No personal pilot.** `2673bf59` is historical
+only. Its results do not apply to a successor. Do not spend an independent
+host window until a fresh extraction passes the local safety and recovery
+checks. Do not retry model controls on the original host.
 
-#### Current candidate · `2673bf59` · offline qualification only
+#### Why the pilot needs a successor
+
+Frozen source `9b2c3342e61f1fb0ec247ecd5e2177c1279f9054` is for a clean,
+offline build and local regression checks **only**. It is not authorized
+for model runs, independent evaluation or a pilot. Verify the following
+D0–D5 cases on one extraction. They are separate from the six controls:
+
+| Gate | Post-freeze changes to verify |
+|---|---|
+| D0/D1 · approval and teardown | Reject queued approvals. Finish emergency shutdown and withdrawal even if the report cannot be delivered. |
+| D2 · recovery | Recover interrupted first-key publication, verify backup destination identity and preserve project permissions. A note left by an interrupted import must reserve its UUID even for a save with no note. Test both preview and confirmation, then compare imported bytes independently. |
+| D3 · service use | Refuse stale access and distinguish committed withdrawal from lost output. Verify broker cleanup after supervisor loss. |
+| D4 · attachment | Isolate pasted detach keys, stale prompts and stalled clients. Recheck cold entry, selected branches and encrypted recovery. |
+| D5 · host edits | Reject stale Apply and Reset approvals, verify paired protection and Undo, and distinguish a committed change from a lost reply. |
+
+The older import path checked journal identity but skipped recovered
+notes when importing a note-free package. A leftover note could appear
+to belong to the new conversation. This is a D2 blocker even without
+network access. In contrast, `bay transfer` Begin exclusions and paged
+repair are optional R1 work, not required for a direct copy of an
+independent backup. The desktop inspectors, catalog history and placement
+lab are also outside this pilot. No result here qualifies those paths.
+
+#### Historical candidate · `2673bf59` · offline evaluation only
+
+Earlier retirement: `15b65315` accepted the same fork confirmation twice after the first recovery was renamed. A disposable archive produced two distinct private workspaces. This did not overwrite the original or give the forks host access, but it duplicated recovered data without fresh review. The occupied-name refusal in the rollback drill did not detect it. Do not run the six controls on `15b65315` or `5836fd84`.
+
 
 Linux x86-64, clean source `7464a8d7b4f5f75bd2dd9853f182b44e4fa184b0`, empty build targets, Rust 1.85.1. `CARGO_NET_OFFLINE=true CARGO_BUILD_JOBS=5 make rust-package` passed; the [kit verifier](reference/rust.md#build-a-private-preview-kit) checked the three pins and extracted into a new private directory. This build is **unsigned**. The earlier same-host reproduction and synthetic signature exercise do not authenticate it.
 
@@ -3837,7 +3866,7 @@ Linux x86-64, clean source `7464a8d7b4f5f75bd2dd9853f182b44e4fa184b0`, empty bui
 - **D0–D5:** repeated `rust-review.py`, `rust-storage.py`, resources, routes, grace, adapter, palette and syscall exchange checks using the offline procedures below at the new revision. Private review cleanup completed. All 16 exchange interruptions and ten stale refusals passed. The workload memory controller was still unavailable.
 - **D2/D4:** repeated the [cold recovery matrix](#d2d4--15b65315--cold-recovery-and-reentry--partial) and private terminal checks below with the successor. Synced state survived; the unsynced byte reverted. Both reentries preserved the expected retained trees. Diskless OMP recovery, paired ancestry, offline Pi, reattachment and both scripted three-tab cases passed. These are not model turns or a second physical machine.
 
-**Outstanding gates:** follow the [operator sequence](#d6--same-host-reproduction-and-remaining-operator-steps) using only the current candidate. Independent rebuild, trusted distribution, independent restore, all six guarded controls, workload costs and operator approval remain open. No model retry on the original host.
+**Unmet at retirement:** do not run the [operator sequence](#d6--same-host-reproduction-and-remaining-operator-steps) with this build. Independent rebuild, trusted distribution, independent restore, all six guarded controls, workload costs and operator approval remain open. No model retry on the original host.
 
 #### Why prior qualification was retired
 
@@ -3881,7 +3910,7 @@ Build inputs: Rust/Cargo 1.85.1 (LLVM 19.1.7), GCC 16.2.1, GNU ld 2.47, GNU tar 
 
 A disposable test signer verified the rebuilt archive. The verifier refused the wrong namespace, principal, each mismatched digest, writable trust policy and occupied output, with no overwrite. This is **not** a project signature. Both copies passed the [rollback drill](reference/rust.md#rehearse-an-upgrade-and-rollback) at `dc4afce9dd` against the previous host, including a distinct pinned tree, four separate registry owners and the expected refusal messages. A duplicate fork name does not prove single-use approval. Supplying the archive digest instead of the host digest failed before a receipt was created.
 
-**Operator sequence for the [current candidate](#current-candidate--2673bf59--offline-qualification-only) only — stop at the first failed gate:**
+**Operator sequence for a future approved successor only — stop at the first failed gate:**
 
 1. Obtain the pinned source and toolchain independently. In an isolated, trusted build environment, build from empty targets. `make rust-package` runs its own newly built host for smoke tests using **locally derived** pins. This is not independent verification. On the receiving machine, run the [read-only verifier](reference/rust.md#build-a-private-preview-kit) without `--out`, using all three independently obtained candidate hashes. Do not execute a received artifact that differs. Treat any mismatch as a separate build. Before distribution provision a trusted release principal and [verify its signature](reference/rust.md#check-an-operator-signature).
 2. Use a dedicated unprivileged account with no personal registry, credentials or existing Herdr server. Restore a synthetic encrypted backup on that destination from a separate copy, with keys delivered separately. Compare the original inventories, history, private notes and conversation; verify no inherited grants or host binding. Rehearse rollback with separate registries and retain both archives.
@@ -3890,7 +3919,7 @@ A disposable test signer verified the rebuilt archive. The verifier refused the 
 
 #### D2/D4 · `15b65315` · cold recovery and reentry · Partial
 
-These observations were originally recorded on `15b65315` with [recovery harness](../scripts/rust-recovery.py) `14a2aac1b1`. **For new runs use only `2673bf59` and the frozen `7464a8d7b4` checkout**, including the private terminal checks below. Unprivileged QEMU/KVM, paired `kernel` SHA-256 `95b0546edc55fc4da22f482a2caae2be2a7b6afe3a213b274d6fdf762431e2b3`, `initrd` `00b5e0f97436d5a72bf55b53475bade8dd00d4e19aad67bd2aa4d675e33132d4`. Run `python3 -IB scripts/rust-recovery.py --bay "$KIT/bay" --boot "$BAY_QEMU_BOOT"` once for each row. It creates a bounded scope and private disks when needed. All guests stopped.
+These observations were originally recorded on `15b65315` with [recovery harness](../scripts/rust-recovery.py) `14a2aac1b1`. The historical rerun used `2673bf59` and the frozen `7464a8d7b4` checkout, including the private terminal checks below. Unprivileged QEMU/KVM, paired `kernel` SHA-256 `95b0546edc55fc4da22f482a2caae2be2a7b6afe3a213b274d6fdf762431e2b3`, `initrd` `00b5e0f97436d5a72bf55b53475bade8dd00d4e19aad67bd2aa4d675e33132d4`. Run `python3 -IB scripts/rust-recovery.py --bay "$KIT/bay" --boot "$BAY_QEMU_BOOT"` once for each row. It creates a bounded scope and private disks when needed. All guests stopped.
 
 | Additional options | Observed |
 |---|---|
@@ -3971,6 +4000,10 @@ A paired Beginning usually names the same immutable file objects twice. Bay stil
 
 ### Fresh six-control run
 
+**On hold.** No build is approved for this run. See the [handoff
+decision](#d6--quiet-host-handoff--evaluation-only) before preparing a
+machine. The procedures below describe the evidence format only.
+
 **New collection: bind every control before launch.** Use the separately reviewed [attempt coordinator](../scripts/rust-daily-attempt.py) next to the frozen runner. It does not change the runner inputs. The six controls must come from one fresh attempt. Do not pass a directory of loose `bay-daily-2` receipts as evidence of a single attempt, even if their pins match. Old receipts remain historical observations only. This does not authorize a pilot or another model run on the original machine.
 
 **D6 · Independently reviewed inputs · Partial.** Copy the [offline checker](../scripts/rust-daily-evidence.py) and `scripts/rust-daily-attempt.py` beside the frozen scripts. Verify the checker (`5ebf298f75f13e3dccd2e12355acb48f51b9f68e44ebad1c74f2cb5c40e3f2dd`), coordinator and runner independently before using them. Neither checker command launches a control. Set `archive` to the independently verified archive and `pins` to a new file in a private directory. Use the same host, tools, interpreter, CPU affinity and resource settings as the trial:
@@ -3999,11 +4032,13 @@ Local Linux rehearsal: `python3 -IB tests/e2e/test_daily_card.py` passed 19 test
 **Rehearsal only:** `python3 -IB tests/e2e/test_daily_card.py` (16 tests) includes swapped events between attempts with identical inner bytes, duplicate and reordered controls, failed launcher, interrupted header and admission refusal. `run --scripted-only` instead of `--qwen3 "$MODEL"` on `2673bf59` passed withdrawal and journal-cut, returned 1 with all four model controls missing, and refused reuse without changing ledger bytes. This attempt cannot be extended into a complete set.
 
 <details>
-<summary>Independent operator only · 2673bf59 · after provenance and recovery checks</summary>
+<summary>Historical protocol · 2673bf59 · do not run</summary>
+
+These pins are retained to interpret historical evidence, not for reuse.
 
 Use a dedicated unprivileged test account. Verify the archive, host and image first using the [independent-pin procedure](reference/rust.md#build-a-private-preview-kit). Set `KIT` to that extraction, `OMP` to the verified native executable, `MODEL` to the pinned Qwen3 1.7B Q8_0 GGUF and `BAY_E2E_FIXTURES` to an absolute trusted fixture directory with `bin/herdr`, `llama/llama-server` and its libraries. Require the same first-party test sources throughout. Validate tool provenance separately. Never use an existing Herdr server or a logged-in home. Use [the isolation and recovery checklist](planning/daily-agent.md#qualification-boundary) first.
 
-Prepare the [Process pilot tools](reference/rust.md#reproduce-the-private-omp-pilot), including `cc`, `make` and `prlimit`. Use only the [current inputs](#current-candidate--2673bf59--offline-qualification-only) and frozen sources from `7464a8d7b4`. After the independent checks, run once in Bash at that checkout root. Each step has its own scope. Any nonzero exit stops the sequence. An incorrect model answer can exit zero; inspect `model_correct` separately. Preserve the directory, never combine attempts and do not retry on pressure.
+Prepare the [Process pilot tools](reference/rust.md#reproduce-the-private-omp-pilot), including `cc`, `make` and `prlimit`. The [historical inputs](#historical-candidate--2673bf59--offline-evaluation-only) and frozen sources from `7464a8d7b4` were specific to the retired evaluation. Each step has its own scope. Any nonzero exit stops the sequence. An incorrect model answer can exit zero; inspect `model_correct` separately. Preserve the directory, never combine attempts and do not retry on pressure.
 
 ```sh
 (
@@ -4118,7 +4153,7 @@ After verifying the three Stop points the runner replayed each forwarded JSON pa
 
 **Rust Process Draft + OMP: evaluation only.** No complete same-candidate daily-use pass is recorded here. Keep personal homes, registry data, subscriptions and valuable work outside these drills. This verdict applies to the combined workflow, not every individual capability. A reference guest result, a separate tool pilot or a later integration result cannot close it.
 
-**Sole nominee: [4ff72ba4a](#ordered-proof-card).** [Independent reproduction](#independent-reproduction) matched the package and passed three of four real-model scenarios. The default model scenario failed before its nested and coding turns. No supervised personal pilot. `758f2d205` is superseded, not rejected. No earlier or later binary inherits this nomination.
+**Historical nomination: [4ff72ba4a](#ordered-proof-card).** [Independent reproduction](#independent-reproduction) matched the package and passed three of four real-model scenarios. The default model scenario failed before its nested and coding turns. No supervised personal pilot. `758f2d205` is superseded, not rejected. No earlier or later binary inherits this nomination.
 
 **Process Live: offline evaluation only.** The packaged Live drill writes directly to the original, checks a sibling canary and restores files. It does not qualify brokered OMP in Live. Do not transfer the Draft verdict to Live.
 
@@ -4540,7 +4575,9 @@ The full scenario keeps its original prompts, tool flags and arithmetic requirem
 
 ### Ordered proof card
 
-**Scope:** one supervised Linux x86-64 Process Draft, standalone OMP, private Herdr, synthetic projects and a brokered local Qwen3 model only. [Frozen source and runners](https://github.com/sourcenetwork/bay/tree/4ff72ba4a11c3cab8b298ff55bd4c7c38f29c585) · [run results, interruptions and costs](#storage-and-settings-candidate) · [full acceptance criteria](planning/daily-agent.md#ordered-proof-for-the-same-candidate). This card is the review queue, not a pass list.
+**Historical only.** Do not launch this card. The [D6 hold](#d6--quiet-host-handoff--evaluation-only) supersedes these instructions.
+
+**Scope:** one supervised Linux x86-64 Process Draft, standalone OMP, private Herdr, synthetic projects and a brokered local Qwen3 model only. [Frozen source and runners](https://github.com/sourcenetwork/bay/tree/4ff72ba4a11c3cab8b298ff55bd4c7c38f29c585) · [run results, interruptions and costs](#storage-and-settings-candidate) · [full acceptance criteria](planning/daily-agent.md#ordered-proof-for-the-same-candidate). This card records the former review queue, not a pass list.
 
 **Before D0:** independently establish provenance for `4ff72ba4a11c3cab8b298ff55bd4c7c38f29c585`. Compare all three SHA-256 values below with trusted records. An unsigned archive and checksums from the same source do not establish authenticity. Stop on mismatch; do not substitute `main`. Test host: `7.3.8-1-cachyos`, Bubblewrap `0.13.1`, delegated cgroup v2. Use the [isolated fixture requirements](planning/daily-agent.md#qualification-boundary), never a personal home, account, project or running session.
 
