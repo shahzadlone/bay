@@ -541,9 +541,10 @@ fn bundle(
         }
     }
     let text = toml::to_string_pretty(recipe)?;
+    let expected = manifest_pin(&text);
     let review = serde_json::json!({
         "workspace": cfg.id, "out": out, "recipe": recipe, "artifact_bytes": bytes,
-        "manifest_sha256": manifest_pin(&text),
+        "manifest_sha256": expected,
         "effect": "Copy unencrypted standalone executables and tools.toml. No project, private home, credentials, image or grants."
     });
     let plan = actions::review_id(
@@ -574,7 +575,9 @@ fn bundle(
     manifest.set_permissions(fs::Permissions::from_mode(0o600))?;
     manifest.write_all(text.as_bytes())?;
     manifest.sync_all()?;
-    File::open(stage.path())?.sync_all()?;
+    let staged = File::open(stage.path())?;
+    staged.sync_all()?;
+    let original = staged.metadata()?;
     let now = crate::sealed::export_parent(root, &registry, out)?.metadata()?;
     require!(
         (now.dev(), now.ino()) == (meta.dev(), meta.ino()),
@@ -591,6 +594,41 @@ fn bundle(
     parent.sync_all().map_err(|_|crate::Error::Refused(
         "Tool bundle published but storage sync failed. Check storage and bay tool verify --bundle before use.".into()
     ))?;
+    // A successful rename and fsync on held descriptors do not establish
+    // that the reviewed destination still names the published executable set.
+    let verify = || -> Result<()> {
+        let base = out.parent().unwrap();
+        store::private(base)?;
+        let parent_now = base.symlink_metadata()?;
+        let published = out.symlink_metadata()?;
+        require!(
+            (parent_now.dev(), parent_now.ino()) == (meta.dev(), meta.ino())
+                && (published.dev(), published.ino()) == (original.dev(), original.ino()),
+            "bundle publication changed"
+        );
+        check_bundle(out, &expected)?;
+        require!(
+            stamp(base)?
+                == (
+                    parent_now.dev(),
+                    parent_now.ino(),
+                    parent_now.ctime(),
+                    parent_now.ctime_nsec()
+                )
+                && stamp(out)?
+                    == (
+                        published.dev(),
+                        published.ino(),
+                        published.ctime(),
+                        published.ctime_nsec()
+                    ),
+            "bundle destination changed during verification"
+        );
+        Ok(())
+    };
+    verify().map_err(|_| crate::Error::Refused(format!(
+        "Tool bundle published but final verification failed. Preserve both copies. Check the destination and bay tool verify --bundle with --sha256 {expected}; do not repeat confirmation."
+    )))?;
     drop(_profiles);
     drop(registry);
     actions::committed(

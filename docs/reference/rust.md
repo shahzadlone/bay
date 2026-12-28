@@ -4526,6 +4526,11 @@ New OMP, Pi and Gents installations share one executable per SHA-256 in `$BAY_HO
 
 **Check rollback copies too.** `bay tool verify --all` also verifies unpinned objects still in the shared store. An empty `pins` array means no registered workspace, quarantined Bay or retained Trial currently pins those bytes. Compare the returned digests with your saved recipes: Bay cannot detect an absent object that nobody pins. Unexpected filenames make the command fail without printing those names. No executable is launched, repaired or deleted.
 
+Bay verifies the published tool directory, manifest and artifact bytes
+again after syncing its parent. If final verification fails, keep the
+source and investigate the destination. Bay won't remove a replacement
+or report the export as successful. Verify again on the receiving host.
+
 **Lost a receipt?** Do not replay confirmation. For a published bundle,
 use `bay tool verify --bundle DIR --sha256 MANIFEST_PIN` with the pin
 saved at preview. After Restore, find the digest in `bay tool verify`;

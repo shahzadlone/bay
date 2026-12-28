@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**W2/R1 · Tool bundle publication (Partial).** Debug `e034fcaded45…`:
+five GDB interleavings at successful `renameat2` return changed an
+executable, changed the manifest, added a file, substituted an identical
+directory or replaced its parent. All withheld the receipt, preserved
+the destination and returned the approved manifest pin. Ten focused
+tool and recipe tests passed. Keep the parent quiet: a simultaneous
+sibling change can also invalidate the final directory check.
+
 **W2 · Tool publication diagnostics (Partial).** Debug `7bddac232842…`:
 after a Pi slot removal in a disposable registry, returning EIO from
 the directory sync under GDB reported visible but unconfirmed storage
