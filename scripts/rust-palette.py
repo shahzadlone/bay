@@ -2835,6 +2835,16 @@ def metadata_search(bay, base, env, run):
                 ui.step(b'/' + query + b'\r', b'No matching' if plain else b'No matches', end)
             ui.step(b'/backend-1\r', b'Tag: [Backend-1]', ident, end)
             ui.step(b'r\r' if plain else b'R', b'Tag: [Backend-1]', ident, end)
+            if not plain:
+                frame = ui.step(b'\t', b'Entry', b'approved', b'Preferences: pending',
+                                b'Presets (2): CheckBuild audit', b'Tags (3):', b'Backend-1', ident, end)
+                assert b'proposed-only' not in frame and b'hidden-argument' not in frame
+                ui.step(b'R', b'Presets (2)', ident, end)
+                ui.step(b']', b'Checkpoints', b'rolling count: 3', b'Stop: on', b'Timer: off', ident, end)
+                ui.step(b'\x1b[Z', b'Tags (3)', b'Backend-1', ident, end)
+                ui.step(b'[', b'Repository:', ident, end)
+                ui.step(b'[', b'Checkpoints', ident, end)
+                ui.step(b'\t', b'Repository:', ident, end)
             ui.step(b'settings\r' if plain else b'i', b'Tags:', b'Backend-1', b'Proposed tags:',
                     b'proposed-only', end if plain else BACK)
         finally:
@@ -2862,7 +2872,16 @@ def metadata_search(bay, base, env, run):
             assert frame.index(labels[0]) < frame.index(labels[1]) < frame.index(labels[2])
             assert frame.count(b'mid-tier') == 1
             if not plain:
-                ui.step(b'k', b'Preset: [backend]', preset, end)
+                ui.step(b'\t', b'Tags (3):', b'Backend-1', ident, end)
+                moved = ui.step(b'k', b'Preset: [backend]', preset, b'Tags (1): backend', end)
+                assert b'Backend-1' not in moved and b'CheckBuild' not in moved
+                ui.resize(59, 11)
+                small = ui.step(b'R', b'Read only', preset, b'Draft Mode', end)
+                assert b'Tags (' not in small and b'Presets (' not in small
+                ui.resize(132, 28)
+                ui.step(b'R', b'Tags (1): backend', preset, end)
+                ui.step(b'k', b'Presets (0)', b'Tags (0)', named, end)
+                ui.step(b'j', b'Tags (1): backend', preset, end)
             frame = ui.step(b'/' + named + ENTER, b'z-backend', named, end)
             assert b'mid-tier' not in frame and b'catalogued' not in frame
         finally:

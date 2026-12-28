@@ -36,6 +36,7 @@ P   Choose an approved preset on a stopped Process, Container or gVisor Bay. Rev
 r   Review model, Git and package routes, status and expiry. No changes.
 A   Check broker audit space and unknown outcomes. No route names.
 K   Check sealed inputs for missing captures. Counts only.
+Tab / Shift-Tab or ] / [   Cycle overview, approved entry and checkpoint policy.
 d   Check which Bay opens here, independent of the highlighted row.
 X   Compare barriers from approved settings. No image or runtime checks.
 T   Inspect transition receipts on a stopped workspace. No private paths.

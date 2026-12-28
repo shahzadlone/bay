@@ -17,6 +17,24 @@ pub(super) const AMBER: &str = "\x1b[38;5;214m";
 pub(super) const SELECTED: &str = "\x1b[1;38;2;175;255;223;48;2;24;71;83m";
 const KEY: &str = "\x1b[1;30;48;5;39m";
 
+#[derive(Clone, Copy, Default)]
+pub(super) enum Detail {
+    #[default]
+    Overview,
+    Entry,
+    Saves,
+}
+
+impl Detail {
+    pub(super) fn next(self) -> Self {
+        match self {
+            Self::Overview => Self::Entry,
+            Self::Entry => Self::Saves,
+            Self::Saves => Self::Overview,
+        }
+    }
+}
+
 pub(super) struct View {
     pub size: (u16, u16),
     color: bool,
@@ -244,7 +262,7 @@ impl View {
                     rule.span(BLUE, format_args!("{}", "─".repeat(rule.left)));
                 }
                 if let Some(p) = pos {
-                    self.details(inventory, filtered[p].index, y, bottom);
+                    self.details(inventory, filtered[p].index, y, bottom, selection.detail);
                 } else {
                     self.at(y).span(
                         AMBER,
@@ -270,7 +288,14 @@ impl View {
             } else if pos.is_some_and(|p| inventory.items[filtered[p].index]["version"] != 2) {
                 &["Enter open", "j/k move", "/ find", "n new"]
             } else {
-                &["Enter open", "j/k move", "/ find", "n new", "h history"]
+                &[
+                    "Enter open",
+                    "j/k move",
+                    "/ find",
+                    "Tab details",
+                    "n new",
+                    "h history",
+                ]
             };
             self.keys(footer, hints, searching);
         }
@@ -397,8 +422,16 @@ impl View {
         }
     }
 
-    fn details(&mut self, inventory: &Inventory, index: usize, mut y: usize, bottom: usize) {
+    fn details(
+        &mut self,
+        inventory: &Inventory,
+        index: usize,
+        mut y: usize,
+        bottom: usize,
+        detail: Detail,
+    ) {
         let row = &inventory.items[index];
+        let compact = self.compact();
         let mut id = self.at(y);
         id.span(BLUE, format_args!(" ID: {}", text(row, "id")));
         if row["unavailable"] == true {
@@ -409,6 +442,10 @@ impl View {
             return;
         }
         let native = row["version"] == 2;
+        if native && !compact && !matches!(detail, Detail::Overview) {
+            self.policy(row, detail, y + 1, bottom);
+            return;
+        }
         let live = row["mode"] == "original";
         let mode = if !native {
             "Legacy microVM"
@@ -501,6 +538,84 @@ impl View {
                 AMBER,
                 format_args!(" Trial status unavailable · bay trial list"),
             );
+        }
+    }
+
+    fn policy(&mut self, row: &serde_json::Value, detail: Detail, y: usize, bottom: usize) {
+        let review = text(row, "settings_review");
+        let mut title = self.at(y);
+        title.span(
+            CYAN,
+            format_args!(
+                " {} · approved",
+                match detail {
+                    Detail::Entry => "Entry",
+                    Detail::Saves => "Checkpoints",
+                    Detail::Overview => unreachable!(),
+                }
+            ),
+        );
+        title.span(
+            if review == "current" { PLAIN } else { AMBER },
+            format_args!(" · Preferences: {review}"),
+        );
+        if y + 1 >= bottom {
+            return;
+        }
+        if matches!(detail, Detail::Entry) {
+            self.at(y + 1).span(
+                PLAIN,
+                format_args!(
+                    " Default: {} · i settings · p next open",
+                    text(row, "entry_kind")
+                ),
+            );
+            for (offset, field) in [(2, super::Field::Preset), (3, super::Field::Tag)] {
+                if y + offset >= bottom {
+                    break;
+                }
+                let mut line = self.at(y + offset);
+                let names = field.values(row);
+                line.span(BLUE, format_args!(" {}s ({}):", field.label(), names.len()));
+                for name in names {
+                    if line.left == 0 {
+                        break;
+                    }
+                    line.span(PLAIN, format_args!(" {}", name.as_str().unwrap_or("?")));
+                }
+            }
+        } else {
+            let enabled = |key: &str| if row[key] == true { "on" } else { "off" };
+            let mut preset = self.at(y + 1);
+            preset.span(
+                PLAIN,
+                format_args!(" Preset: {} · rolling count: ", text(row, "save_preset")),
+            );
+            if let Some(limit) = row["save_limit"].as_u64() {
+                preset.span(PLAIN, format_args!("{limit}"));
+            } else {
+                preset.span(PLAIN, format_args!("all"));
+            }
+            if y + 2 < bottom {
+                self.at(y + 2).span(
+                    PLAIN,
+                    format_args!(
+                        " Stop: {} · Open: {} · Handoff: {}",
+                        enabled("save_stop"),
+                        enabled("save_open"),
+                        enabled("save_handoff")
+                    ),
+                );
+            }
+            if y + 3 < bottom {
+                let mut timer = self.at(y + 3);
+                if row["save_interval"] == 0 {
+                    timer.span(PLAIN, format_args!(" Timer: off"));
+                } else {
+                    timer.span(PLAIN, format_args!(" Timer: {} min", row["save_interval"]));
+                }
+                timer.span(BLUE, format_args!(" · p triggers · h history"));
+            }
         }
     }
 

@@ -629,6 +629,12 @@ fn rows(
             if !cfg.tags.is_empty() {
                 value["tags"] = Value::Array(cfg.tags.into_iter().map(Value::String).collect());
             }
+            value["save_stop"] = cfg.checkpoints.stop().into();
+            value["save_open"] = cfg.checkpoints.open().into();
+            value["save_handoff"] = cfg.checkpoints.handoff().into();
+            value["save_interval"] = cfg.checkpoints.interval_minutes.into();
+            value["save_limit"] = cfg.checkpoints.limit().into();
+            value["save_preset"] = cfg.checkpoints.frequency.into();
             value["exchange"] = cfg.workspace.exchange.into();
             value["owner"] = cfg.owner.into();
         }
@@ -979,6 +985,7 @@ impl std::fmt::Display for Filters {
 #[derive(Default)]
 struct Selection {
     index: Option<usize>,
+    detail: view::Detail,
     filters: Filters,
     query: String,
     save_review: Option<String>,
@@ -1919,6 +1926,14 @@ fn choose(
             }
             _ if inventory.warning().is_some() || pos.is_none() => (),
             _ if selected.is_some_and(|row| row["unavailable"] == true) => (),
+            KeyCode::Tab | KeyCode::Char(']') if rust && !compact && key.modifiers.is_empty() => {
+                selection.detail = selection.detail.next();
+            }
+            KeyCode::BackTab | KeyCode::Char('[')
+                if rust && !compact && (key.modifiers - event::KeyModifiers::SHIFT).is_empty() =>
+            {
+                selection.detail = selection.detail.next().next();
+            }
             KeyCode::Char('p') => return Ok("plan"),
             KeyCode::Char('z') if rust && key.modifiers.is_empty() => return Ok("resources"),
             KeyCode::Char('r') if key.modifiers.is_empty() => return Ok("routes"),
