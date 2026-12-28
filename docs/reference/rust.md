@@ -4332,8 +4332,11 @@ A policy edit or another deadline crossing requires a new review.
 **This interrupts all live routes in that Bay**, even ones whose grants
 remain valid. Restart to use the remaining grants. This does not revoke
 a provider account, recall requests or cancel scheduled Git work.
-If the result is uncertain, inspect the saved policy and audit before
-retrying. Plain mode only shows the CLI preview command.
+If the result display fails after approval, Bay exits nonzero and
+tries to print the outcome and Bay UUID on standard error. **Do not
+repeat the withdrawal based on the exit code.** Inspect `bay policy list
+--id UUID` and `bay policy audit --id UUID` first, especially if both
+output streams were lost. Plain mode only shows the CLI preview command.
 
 **Why is a saved route withheld?** `bay policy list` reports the first
 failed check as `withheld_reason`. The **Service routes** panel and plain

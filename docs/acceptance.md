@@ -6,6 +6,16 @@
 
 ## Development checks outside the frozen kit
 
+**W3 · Interrupted withdrawal display (Partial).** Linux debug
+`dc718a246b1a…`. `python3 -IB scripts/rust-routes.py --bay target/debug/bay`
+removed one expired grant normally. In a second review at 100×45, closing
+the display after approval and requesting redraw returned exit 1, restored
+the input terminal and reported two removals, the UUID and both inspection
+commands on separate stderr without private fields. The five unexpired
+grants matched the original list. Five access tests, the Draft withdrawal
+test, Clippy and Dylint passed. Not evidence of recovery when every output
+stream is lost; inspect policy and audit independently.
+
 **D0 · BAY-03 · Nested help (Partial).** Linux debug `14b286de7c39…`.
 `cargo test --locked -p bay-cli --test draft operator_guidance`
 checked command aliases, key rotation, typos, positional enrollment

@@ -373,12 +373,11 @@ pub(super) fn cleanup(root: &Path, row: &Value) -> Result<String> {
         Ok::<_, Error>((plan, grant))
     };
     let (plan, preview) = inspect()?;
+    let count = preview.saved.len();
+    let noun = if count == 1 { "grant" } else { "grants" };
     let mut lines = vec![
         format!("Bay: {id} / generation {}", cfg.generation),
-        format!(
-            "Remove {} expired grants. Keep unexpired grants.",
-            preview.saved.len()
-        ),
+        format!("Remove {count} expired {noun}. Keep unexpired grants."),
         "Interrupt ALL current routes here, including active grants.".into(),
         "No provider revocation. Earlier requests and WIP schedules are not cancelled.".into(),
     ];
@@ -400,9 +399,8 @@ pub(super) fn cleanup(root: &Path, row: &Value) -> Result<String> {
         fresh == plan,
         "Grant selection changed. No withdrawal. Review again."
     );
-    let count = grant.saved.len();
     let result = match grant.withdraw() {
-        Ok(()) => format!("Removed {count} expired grants. Restart to use remaining routes."),
+        Ok(()) => format!("Removed {count} expired {noun}. Restart to use remaining routes."),
         Err(bay_broker::Error::Draining) => "Removed expired grants. Audit and drain unconfirmed. Stop affected runs and check earlier provider requests.".into(),
         Err(bay_broker::Error::WithdrawalAudit) => "Removed expired grants. Audit unconfirmed.".into(),
         Err(_) => "Withdrawal uncertain. Inspect saved routes and audit before retrying.".into(),

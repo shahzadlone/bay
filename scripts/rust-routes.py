@@ -346,7 +346,7 @@ max_ttl_seconds = 3600
         frame(None, 'q quit', fd=reader)
         frame(b'r', 'x review expired', fd=reader)
         frame(b'x', 'Y confirm withdraw', 'expired at', fd=reader)
-        frame(b'Y', 'Removed 1 expired', 'bay policy audit', fd=reader)
+        frame(b'Y', 'Removed 1 expired grant.', 'bay policy audit', fd=reader)
         frame(b'q', 'q quit', fd=reader)
         clean = frame(b'r', '0 expired', 'Esc back', fd=reader)
         assert b'x review expired' not in clean
@@ -357,6 +357,47 @@ max_ttl_seconds = 3600
         client.wait()
         os.close(reader)
         os.close(terminal)
+    # Lose just the result display. Keep input and stderr independent so
+    # failure must propagate past the library, not just close the PTY.
+    retained = json.loads(run('policy', 'list', '--id', ident))
+    short = ('brief-one', 'brief-two')
+    for name in short:
+        temporary[2] = name
+        run(*temporary, '--confirm', json.loads(run(*temporary, '-n'))['plan_id'])
+    expiry = max(r['expires'] for r in json.loads(run('policy', 'list', '--id', ident))
+                 if r['name'] in short)
+    time.sleep(max(0, expiry - time.time() + .05))
+    keyboard, input_tty = pty.openpty()
+    display, output_tty = pty.openpty()
+    for fd in (input_tty, output_tty):
+        fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack('HHHH', 45, 100, 0, 0))
+    saved_attrs = termios.tcgetattr(input_tty)
+    client = subprocess.Popen([bay, '-i', '--id', ident], stdin=input_tty, stdout=output_tty,
+                              stderr=subprocess.PIPE, env=env, cwd=base)
+    try:
+        frame(None, 'q quit', fd=display)
+        for key, token in [(b'r', 'x review expired'), (b'x', 'Y confirm withdraw'),
+                           (b'Y', 'Removed 2 expired grants.')]:
+            os.write(keyboard, key)
+            frame(None, token, fd=display)
+        os.close(display)
+        display = None
+        os.write(keyboard, b'j')
+        _, diagnostic = client.communicate(timeout=5)
+        assert client.returncode == 1 and termios.tcgetattr(input_tty) == saved_attrs
+        assert all(token in diagnostic for token in
+                   (b'Do not replay', b'Removed 2 expired grants.', ident.encode(),
+                    b'bay policy list', b'bay policy audit'))
+        assert not any(token in diagnostic for token in
+                       (b'private.example', b'hidden-', b'brief-', b'synthetic-value', bytes(private)))
+        assert json.loads(run('policy', 'list', '--id', ident)) == retained
+    finally:
+        if client.poll() is None:
+            client.kill()
+            client.wait()
+        for fd in (keyboard, input_tty, display, output_tty):
+            if fd is not None:
+                os.close(fd)
     # The cooked enrollment prompt must also discard answers sent while
     # the operator was requesting an inventory, even without a newline.
     folder = base / 'queued'
