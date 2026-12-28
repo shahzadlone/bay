@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**X2 · Historical checkpoint verification (Partial).** Linux debug
+`e2709b1876bc…`: focused catalog and Draft tests, Clippy, Dylint and
+the opt-in `private_defra_scoped_projection` passed. `catalog checkpoint
+--at` returned the earlier pin and protection state, distinguished
+Beginnings by history and refused contradictions after the cutoff.
+A missing later document blocked the historical private query; replay
+restored local/native parity. No cross-device replication claim.
+
 **R1 · Recover a lost Combine receipt (Partial).** Linux debug
 `2b6ff7741b2c…`: `scripts/rust-cold-git.py` passed Draft and Live,
 full and incremental, after synthetic source removal. A reconstructed

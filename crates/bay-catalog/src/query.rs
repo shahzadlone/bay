@@ -409,6 +409,7 @@ pub(crate) struct ReceiptReport {
 pub(crate) struct PointReport {
     workspace: Uuid,
     cursor: u64,
+    through: u64,
     sequence: u64,
     observed_at_ms: u64,
     verified_point: journal::VerifiedPoint,
@@ -428,7 +429,7 @@ fn lookup(
         Some(journal::Selection {
             lookup: Some(target),
             at: match target {
-                journal::Lookup::Profile(_, at) => at,
+                journal::Lookup::Profile(_, at) | journal::Lookup::Point(_, _, at) => at,
                 _ => None,
             },
             ..Default::default()
@@ -579,6 +580,7 @@ pub(crate) fn checkpoint(
     workspace: &str,
     history: &str,
     point: &str,
+    at: Option<u64>,
     project: bool,
 ) -> Result<PointReport> {
     journal::parse_id(history)?;
@@ -588,12 +590,13 @@ pub(crate) fn checkpoint(
     let (cursor, row) = lookup(
         root,
         workspace,
-        journal::Lookup::Point(history, point),
+        journal::Lookup::Point(history, point, at),
         project,
     )?;
     Ok(PointReport {
         workspace: row.id,
         cursor,
+        through: at.unwrap_or(cursor),
         sequence: row.sequence,
         observed_at_ms: row.observed_at_ms,
         verified_point: row.verified_point.ok_or(Error::Integrity)?,
@@ -1236,16 +1239,27 @@ mod tests {
         sample(&history, 1, true)?;
         sample(&history, 1, false)?;
         sample(&other, 2, true)?;
-        let report = checkpoint(root, &id, &history, "origin", false)?;
-        assert_eq!((report.sequence, report.cursor), (2, 3));
+        let lookup = |at| checkpoint(root, &id, &history, "origin", at, false);
+        let report = lookup(None)?;
+        assert_eq!((report.sequence, report.through, report.cursor), (2, 3, 3));
+        let before = lookup(Some(1))?;
+        assert_eq!((before.sequence, before.through, before.cursor), (1, 1, 3));
+        assert!(before.verified_point.protected);
+        assert!(matches!(lookup(Some(4)), Err(Error::Position)));
+        assert!(matches!(
+            checkpoint(root, &id, &other, "origin", Some(2), false),
+            Err(Error::PointMissing)
+        ));
         assert!(!report.verified_point.protected);
         assert!(!serde_json::to_string(&report)?.contains("barrier"));
         sample(&history, 3, true)?;
-        assert!(matches!(
-            checkpoint(root, &id, &history, "origin", false),
-            Err(Error::PointConflict)
-        ));
-        assert_eq!(checkpoint(root, &id, &other, "origin", false)?.sequence, 3);
+        for at in [None, Some(1), Some(3)] {
+            assert!(matches!(lookup(at), Err(Error::PointConflict)));
+        }
+        assert_eq!(
+            checkpoint(root, &id, &other, "origin", None, false)?.sequence,
+            3
+        );
         Ok(())
     }
 

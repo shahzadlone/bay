@@ -6597,6 +6597,15 @@ fn observation_of_one_verified_checkpoint_tracks_pin_changes_without_labels() {
     let verified = f.json(&find);
     assert_eq!(verified["sequence"], 3);
     assert_eq!(verified["verified_point"]["pinned"], true);
+    let through = |at| [&find[..], &["--at", at]].concat();
+    let earlier = f.json(&through("2"));
+    assert_eq!(earlier["verified_point"], manual);
+    assert_eq!(earlier["through"], 2);
+    assert_eq!(earlier["cursor"], 3);
+    assert_eq!(f.json(&through("3")), verified);
+    for invalid in ["0", "1", "4"] {
+        f.bad(&through(invalid));
+    }
     assert_eq!(
         f.json(&["catalog", "checkpoint", history, "origin", "--id", id])["sequence"],
         1

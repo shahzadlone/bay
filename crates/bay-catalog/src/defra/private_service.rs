@@ -397,10 +397,20 @@ fn private_defra_scoped_projection() -> Result<()> {
         assert!(matches!(historical(true), Err(Error::Stale)));
         let selected = &changed.latest[&id].verified_receipt.as_ref().unwrap().id;
         let point = changed.latest[&id].verified_point.as_ref().unwrap();
-        let lookup = |project| {
-            crate::query::checkpoint(root, &id.to_string(), &point.history_id, &point.id, project)
+        let lookup = |point: &crate::VerifiedPoint, at, project| {
+            crate::query::checkpoint(
+                root,
+                &id.to_string(),
+                &point.history_id,
+                &point.id,
+                at,
+                project,
+            )
         };
-        assert!(matches!(lookup(true), Err(Error::Stale)));
+        let earlier = snapshot.latest[&id].verified_point.as_ref().unwrap();
+        let cutoff = Some(snapshot.latest[&id].sequence);
+        assert!(matches!(lookup(point, None, true), Err(Error::Stale)));
+        assert!(matches!(lookup(earlier, cutoff, true), Err(Error::Stale)));
         assert!(matches!(
             crate::query::projected_page(root, id, None),
             Err(Error::Stale)
@@ -430,7 +440,15 @@ fn private_defra_scoped_projection() -> Result<()> {
                 remaining: 0
             }
         );
-        assert_eq!(lookup(false)?, lookup(true)?);
+        assert_eq!(lookup(point, None, false)?, lookup(point, None, true)?);
+        assert_eq!(
+            lookup(earlier, cutoff, false)?,
+            lookup(earlier, cutoff, true)?
+        );
+        assert!(matches!(
+            lookup(point, cutoff, true),
+            Err(Error::PointMissing)
+        ));
         assert_eq!(historical(false)?, historical(true)?);
         for kind in kinds {
             let verified = signal(kind, true)?;

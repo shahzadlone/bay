@@ -202,7 +202,7 @@ pub enum Error {
         | catalog profile APPROVED_SHA256 --id UUID [--at SEQUENCE] [--defra] \
         | catalog identity GENERATION --id WORKSPACE_UUID [--defra] \
         | catalog policy GENERATION --id WORKSPACE_UUID [--defra] \
-        | catalog checkpoint HISTORY_UUID POINT --id WORKSPACE_UUID [--defra] \
+        | catalog checkpoint HISTORY_UUID POINT --id WORKSPACE_UUID [--at SEQUENCE] [--defra] \
         | catalog receipt UUID --id WORKSPACE_UUID [--defra] \
         | catalog staged EXCHANGE_UUID --id SENDER_UUID [--defra] \
         | catalog anchor [--at SEQUENCE | --check] [--defra] \
@@ -256,6 +256,8 @@ enum Action {
         id: String,
         history: String,
         point: String,
+        #[arg(long,value_parser=clap::value_parser!(u64).range(1..))]
+        at: Option<u64>,
         #[arg(long)]
         defra: bool,
     },
@@ -413,8 +415,9 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
             id,
             history,
             point,
+            at,
             defra,
-        } => print_record(&query::checkpoint(root, &id, &history, &point, defra)?),
+        } => print_record(&query::checkpoint(root, &id, &history, &point, at, defra)?),
         Action::Anchor { at, check, defra } => anchor::run(root, defra, at, check),
         Action::Rebuild {
             defra: true,

@@ -6482,8 +6482,7 @@ and stored objects before recording `verified_point`: history and point
 IDs, creation time, cause, workspace/host/paired coverage, pin and
 protection at observation. No file names, labels, content hashes or
 conversation details are included. This does not decrypt a conversation
-or prove the point is still retained. Inspect earlier pin states with
-`catalog query --at`. This flag does not imply `--recovery`.
+or prove the point is still retained. This flag does not imply `--recovery`.
 Review `missing_verified_points` before private replay.
 
 **Find that verification later.** This works even if a later observation
@@ -6491,14 +6490,18 @@ recorded something else. Copy all three IDs from the original observation:
 
 ```sh
 bay catalog checkpoint "$history_id" "$point" --id "$workspace_uuid"
+bay catalog checkpoint "$history_id" "$point" --id "$workspace_uuid" --at 27
 bay catalog checkpoint "$history_id" origin --id "$workspace_uuid" --defra
 ```
 
-`sequence` identifies the last matching verification, `cursor` the end
-of the verified journal. Pin and protection reflect that sample, not
-current policy. A new Beginning after Reset has a different history UUID.
-Inconsistent creation times, causes or coverage for the same point fail
-the lookup. `--defra` also compares the entire workspace projection.
+`--at 27` asks whether that exact point was pinned or protected at its
+last verification through journal entry 27. Intervening observations
+about other points do not hide it. `sequence` identifies that verification,
+`through` the inclusive cutoff and `cursor` the verified journal end.
+A missing earlier sample is not proof the point was unpinned. A new
+Beginning after Reset has a different history UUID. Even after the cutoff,
+a contradictory creation time, cause or coverage for the selected point
+invalidates the match. `--defra` also checks the entire workspace projection.
 This is historical evidence, not a substitute for `bay checkpoint verify`.
 
 **What did Restore record?** Select an ID from `bay checkpoint receipts`

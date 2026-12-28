@@ -702,7 +702,7 @@ pub(crate) enum Lookup<'a> {
     Policy(u64),
     ReviewSignal(u64),
     Receipt(&'a str),
-    Point(&'a str, &'a str),
+    Point(&'a str, &'a str, Option<u64>),
     Staged(&'a str),
 }
 
@@ -917,7 +917,7 @@ pub(crate) fn replay(
                 continue;
             }
         }
-        if let Some(Lookup::Point(history, point)) = lookup {
+        if let Some(Lookup::Point(history, point, _)) = lookup {
             let Some(found) = record
                 .observation
                 .verified_point
