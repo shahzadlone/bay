@@ -549,10 +549,16 @@ fn busy_exec(ws: &Path, cfg: &Config) -> Error {
     let id = cfg.id;
     let next = match terminals(ws, cfg).occupancy {
         Occupancy::Observed {
-            primary: Primary::Controlled | Primary::Detached,
+            primary: Primary::Controlled,
             ..
         } => format!(
-            "Use bay open --id {id} to join, or review bay stop --id {id} -n before ending the run."
+            "Primary controlled. View only with bay watch --id {id}, or review bay stop --id {id} -n."
+        ),
+        Occupancy::Observed {
+            primary: Primary::Detached,
+            ..
+        } => format!(
+            "Primary detached. Copy primary_launch from bay terminals --id {id} for bay attach --primary LAUNCH_UUID --id {id}, or review bay stop --id {id} -n."
         ),
         Occupancy::Observed {
             primary: Primary::Absent,

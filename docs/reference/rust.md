@@ -916,8 +916,10 @@ The plain console stays read-only. Inside Next open, **J** is a journal
 inspection shortcut, not a terminal attachment.
 
 In `bay -i`, press **p** (or type `plan` in the line console). For a
-running host-managed Bay, Next open shows how many extra shells are
-attached and gives a host `bay attach` command for each detached one.
+running host-managed Bay, Next open shows `bay attach --primary` with
+the exact launch UUID when the primary is detached. It also shows how
+many extra shells are attached and a `bay attach` command for each
+detached one. These commands refuse to start a replacement.
 Use a private terminal. The shell shares the Bay's writable files and
 routes. Viewing this list does not request control or open a new shell.
 If the run or shell list changes, recheck `bay terminals --id UUID`.
@@ -2996,8 +2998,10 @@ or is still making progress. A null value means no batch was confirmed,
 **not** that the workspace is idle. The report omits command arguments.
 
 **Why did `bay exec` refuse to start?** `[workspace_busy]` means this
-invocation did not launch. If a primary terminal was observed, use
-`bay open --id UUID` to return to it. If no primary exists, inspect
+invocation did not launch. For a controlled primary use `bay watch --id UUID`
+for output only. For a detached primary use **p** in `bay -i` to find
+the exact rejoin command. Unlike Open it cannot start a replacement
+if the run ends while you decide. If no primary exists, inspect
 `bay terminals --id UUID` for other shells. Review `bay stop --id UUID -n`
 before ending a supervised run. For a competing batch, wait for its
 result and inspect `bay resources UUID --recovery` instead. Don't replay

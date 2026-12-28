@@ -6,6 +6,16 @@
 
 ## Development checks outside the frozen kit
 
+**D4/D2 · BAY-06 · Rejoin guidance (Partial).** Linux debug
+`dcc2c8f6eac1…`. Repeat the exact-primary and resource drills below
+(`rust-console.py --stop-review` and `rust-resources.py --require-memory`).
+At 128×38 Next open distinguished the detached primary from a separate
+shell and gave neither control. The 80×21 plain plan identified the
+detached launch; its command accepted input and detached again. No launch
+ID in the busy Exec error. This supersedes the earlier Open suggestion:
+Watch a controlled primary or rejoin the exact detached one. CLI tests,
+Clippy and Dylint passed. No external multiplexer in this control.
+
 **D3 · BAY-13 · Run-local access (Partial).** Linux debug
 `14b0c7662a80…`. In a delegated scope run `scripts/rust-routes.py
 --runtime --bay target/debug/bay`. With a staged Pi slot but no harness

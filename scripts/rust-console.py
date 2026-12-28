@@ -803,6 +803,11 @@ def live_stop(bay, base, env, ident, run):
             stack.callback(library.abort)
             library.step(None, b'Workspaces', ident.encode())
             library.step(b'/active\r', b'Workspaces', b'active')
+            library.resize(128, 38)
+            library.step(b'p', f'bay attach --primary {launch} --id {ident}'.encode(),
+                         b'bay attach ' + shell_id, b'no replacement or follow-up shell')
+            library.step(b'q', b'Workspaces', ident.encode())
+            assert not census()['writer'] and not census()['shells'][0]['attached']
             library.palette(b':rejoin extra', b'Rejoin extra shell')
             library.step(b'\r', b'Extra shells', b'>  Cancel')
             library.step(b'k\r', shell_id, b'Enter select')
@@ -909,7 +914,7 @@ def live_stop(bay, base, env, ident, run):
             try:
                 plain.step(None, b'| q > ')
                 frame = plain.step(b'plan\r', command, b'| q > ')
-                assert lease not in frame
+                assert lease not in frame and b'attach --primary' not in frame
                 assert census()['writer'] and not census()['shells'][0]['attached']
                 shell, _ = attach(b'attach ' + shell_id)
                 frame = plain.step(b'plan\r', b'1 attached', b'| q > ')

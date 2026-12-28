@@ -60,18 +60,18 @@ b   Review Absorb from the host into the private Draft.
 Rust workspace history and transfer actions do not apply to legacy VMs.
 q   Leave the library. Quitting does not stop a workspace.";
 
-// Use the private terminal census only when an extra shell is detached.
-// The regular occupancy adapter deliberately omits all shell IDs.
-fn shell_census(ws: &Path) -> Result<String> {
-    let mut socket = runtime::connect(ws)?;
-    socket.set_read_timeout(Some(std::time::Duration::from_millis(500)))?;
-    runtime::request(&mut socket, "terminals")
+// Only Next open requests private launch and shell IDs. Ordinary
+// occupancy reports deliberately omit both.
+fn shell_census(ws: &Path, cfg: &crate::config::Config) -> Result<String> {
+    let pin = crate::config::digest(cfg)?;
+    runtime::request(&mut runtime::observe(ws)?, &format!("shell-status {pin}"))
 }
 
 fn shell_guidance(
     summary: &mut String,
     id: uuid::Uuid,
     epoch: uuid::Uuid,
+    primary: bay_execution::terminals::Primary,
     count: usize,
     attached: usize,
     reply: Result<String>,
@@ -80,6 +80,9 @@ fn shell_guidance(
     #[derive(serde::Deserialize)]
     struct Census {
         shutdown: Shutdown,
+        primary: bool,
+        writer: bool,
+        primary_launch: Option<uuid::Uuid>,
         shells: Vec<Shell>,
     }
     #[derive(serde::Deserialize)]
@@ -91,24 +94,43 @@ fn shell_guidance(
         id: uuid::Uuid,
         attached: bool,
     }
+    use bay_execution::terminals::Primary;
     let census = reply
         .ok()
         .and_then(|s| serde_json::from_str::<Census>(&s).ok());
     let Some(census) = census.filter(|census| {
         census.shutdown.epoch == epoch
+            && census.primary == (primary != Primary::Absent)
+            && census.writer == (primary == Primary::Controlled)
             && census.shells.len() == count
             && census.shells.iter().filter(|sh| sh.attached).count() == attached
             && census.shells.iter().enumerate().all(|(i, sh)| {
-                !sh.id.is_nil() && !census.shells[..i].iter().any(|other| other.id == sh.id)
+                !sh.id.is_nil()
+                    && Some(sh.id) != census.primary_launch
+                    && !census.shells[..i].iter().any(|other| other.id == sh.id)
             })
     }) else {
         write!(
             summary,
-            "\nRecheck detached shells: bay terminals --id {id}"
+            "\nRecheck detached terminals: bay terminals --id {id}"
         )
         .unwrap();
         return;
     };
+    if primary == Primary::Detached {
+        if let Some(launch) = census.primary_launch.filter(|id| !id.is_nil()) {
+            write!(summary, "\nRejoin only this primary. Writable; no replacement or follow-up shell:\nbay attach --primary {launch} --id {id}").unwrap();
+        } else {
+            write!(
+                summary,
+                "\nExact rejoin unavailable. Check bay terminals --id {id}"
+            )
+            .unwrap();
+        }
+    }
+    if attached == count {
+        return;
+    }
     summary.push_str("\nRejoin a detached shell from the host. Same writable files and routes:");
     for sh in census.shells.iter().filter(|sh| !sh.attached) {
         write!(summary, "\nbay attach {} --id {id}", sh.id).unwrap();
@@ -125,9 +147,18 @@ fn stale_shell_inventory_never_advertises_a_rejoin_command() {
         (epoch, vec![&row], 2),
         (epoch, vec![&row, &row], 2),
     ] {
-        let reply = serde_json::json!({"shutdown":{"epoch":run},"shells":shells});
+        let reply = serde_json::json!({"shutdown":{"epoch":run},"primary":true,"writer":false,
+            "primary_launch":Uuid::new_v4(),"shells":shells});
         let mut text = String::new();
-        shell_guidance(&mut text, id, epoch, count, 0, Ok(reply.to_string()));
+        shell_guidance(
+            &mut text,
+            id,
+            epoch,
+            bay_execution::terminals::Primary::Detached,
+            count,
+            0,
+            Ok(reply.to_string()),
+        );
         assert!(text.contains(&format!("bay terminals --id {id}")));
         assert!(!text.contains("bay attach") && !text.contains(&shell.to_string()));
     }
@@ -150,12 +181,12 @@ fn occupancy(ws: &Path, cfg: &crate::config::Config, phase: &str) -> String {
     else {
         return "Terminal: unknown".into();
     };
-    let primary = match primary {
+    let label = match primary {
         Primary::Controlled => "controlled",
         Primary::Detached => "detached",
         Primary::Absent => "no primary",
     };
-    let mut summary = format!("Terminal: {primary} · Viewers: {viewers} · Extra shells: {shells}");
+    let mut summary = format!("Terminal: {label} · Viewers: {viewers} · Extra shells: {shells}");
     if shells > 0 {
         use std::fmt::Write;
         write!(summary, " · {attached} attached").unwrap();
@@ -166,14 +197,15 @@ fn occupancy(ws: &Path, cfg: &crate::config::Config, phase: &str) -> String {
     if needs_attention {
         summary.push_str("\nSupervisor needs attention · inspect bay terminals");
     }
-    if attached < shells {
+    if primary == Primary::Detached || attached < shells {
         shell_guidance(
             &mut summary,
             cfg.id,
             run_epoch,
+            primary,
             shells,
             attached,
-            shell_census(ws),
+            shell_census(ws, cfg),
         );
     }
     summary

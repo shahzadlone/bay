@@ -285,7 +285,7 @@ def exercise(bay, root, delegated):
             live_status = status()
             assert live_status['phase'] == 'running' and live_status['generation'] == default['generation']
             assert recovery()['batch_run_epoch'] is None
-            busy_exec('bay open --id', 'bay stop --id', '-n')
+            assert 'bay open' not in busy_exec('bay watch --id', 'bay stop --id', '-n')
             scope = Path((ws / 'scope').read_text())
             with api['connect'](bay, env, ['resources_v1'], ['resources', ident]) as client:
                 reply, data, err = api['call'](client, binding)
@@ -471,7 +471,20 @@ def exercise(bay, root, delegated):
         assert run('status', '--compact', ident) == 'meter / Draft | process | detached'
         assert status()['phase'] == 'detached'
         occupancy('detached')
-        busy_exec('bay open --id', 'bay stop --id', '-n')
+        message = busy_exec('bay terminals --id', 'bay attach --primary', 'bay stop --id', '-n')
+        launch = json.loads(run('terminals', ident))['primary_launch']
+        assert launch not in message and 'bay open' not in message
+        with pane('-i', '--plain', '--id', ident) as (send, expect, _, _):
+            expect(b'| q > ')
+            send(b'plan\r')
+            expect(f'bay attach --primary {launch} --id {ident}'.encode(), b'| q > ')
+            send(b'q\r')
+        with pane('attach', '--primary', launch, '--id', ident) as (send, expect, _, _):
+            expect(b'Ctrl-]')
+            send(b'echo exact=$((2*27))\r')
+            expect(b'exact=54')
+            send(b'\x1d')
+        occupancy('detached')
         run('stop', 'meter')
         stopped()
         occupancy()
