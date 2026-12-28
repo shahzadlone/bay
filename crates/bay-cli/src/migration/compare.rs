@@ -39,11 +39,31 @@ pub(super) fn named_entries(active: &Config, guest: bool) -> NamedEntries {
 }
 
 #[derive(serde::Serialize)]
+struct GuestBudget {
+    cpus: u32,
+    memory_mib: u32,
+    volume_bytes: u64,
+    host_disk_reserve_bytes: u64,
+    required_host_memory_mib: u64,
+    required_cgroup_headroom_mib: u64,
+}
+
+const GUEST: GuestBudget = GuestBudget {
+    cpus: bay_msb::DRAFT_CPUS,
+    memory_mib: bay_msb::DRAFT_MEMORY_MIB,
+    volume_bytes: bay_msb::DRAFT_DISK_BYTES,
+    host_disk_reserve_bytes: bay_msb::DISK_RESERVE_BYTES,
+    required_host_memory_mib: bay_msb::DRAFT_MEMORY_MIB as u64 + bay_msb::HOST_MEMORY_RESERVE_MIB,
+    required_cgroup_headroom_mib: bay_msb::DRAFT_MEMORY_MIB as u64 + bay_msb::CGROUP_HEADROOM_MIB,
+};
+
+#[derive(serde::Serialize)]
 struct Target<'a> {
     route: &'static str,
     kernel: &'static str,
     image_flag: Option<&'static str>,
     resources: &'static str,
+    guest_budget: Option<GuestBudget>,
     removed: &'static [super::Loss],
     needs_entry_override: bool,
     named_entries: NamedEntries,
@@ -84,6 +104,7 @@ fn each_target(active: &Config, visit: &mut Visit<'_>) -> Result<()> {
                 kernel,
                 image_flag: image,
                 resources,
+                guest_budget: guest.then_some(GUEST),
                 removed: Boundary::new(from, to).removed,
                 needs_entry_override: route != "no_migration" && !keeps_entry(&active.entry, name),
                 named_entries: named_entries(active, guest),
@@ -128,6 +149,27 @@ pub(crate) fn summary(active: &Config, plain: bool) -> Result<String> {
         out.push_str("Disable peer channels before switching.\n");
     }
     out.push_str("Switches and rebuilds turn off network and exchange.\n");
+    writeln!(
+        out,
+        "Both VMs: {} vCPU, {} MiB RAM, {} GiB volume.",
+        GUEST.cpus,
+        GUEST.memory_mib,
+        GUEST.volume_bytes >> 30
+    )
+    .unwrap();
+    writeln!(
+        out,
+        "Start checks: {} MiB free disk including {} MiB reserve.",
+        (GUEST.volume_bytes + GUEST.host_disk_reserve_bytes) >> 20,
+        GUEST.host_disk_reserve_bytes >> 20
+    )
+    .unwrap();
+    writeln!(
+        out,
+        "Memory: {} MiB available on host; {} MiB headroom in a limited cgroup. Not additive.",
+        GUEST.required_host_memory_mib, GUEST.required_cgroup_headroom_mib
+    )
+    .unwrap();
     let count = active.network.required.as_ref().map_or(0, Vec::len);
     if count != 0 {
         writeln!(out, "Required routes cleared: {count}").unwrap();

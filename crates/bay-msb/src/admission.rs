@@ -169,8 +169,8 @@ fn measure<'a>(
     let max_cpus = cpus.min(16);
     let ram = u64::from(project.memory_mib);
     let need_disk = u64::from(project.disk_size_gib()) * (1 << 30) + crate::DISK_RESERVE_BYTES;
-    let need_host = (ram + 1024) * MIB;
-    let need_cgroup = (ram + 128) * MIB;
+    let need_host = (ram + crate::HOST_MEMORY_RESERVE_MIB) * MIB;
+    let need_cgroup = (ram + crate::CGROUP_HEADROOM_MIB) * MIB;
     let host = mem_available(proc);
     let group = cgroup_headroom(proc, cgroups);
     let psi = pressure(proc);

@@ -1628,6 +1628,8 @@ def returned_guest(bay, base, env, run):
     try:
         ui.step(None, b'| q > ')
         line = b'bay entry verify --expect-id ' + first.encode() + b' --id ' + ident
+        ui.step(b'barriers\r', b'1 vCPU, 768 MiB RAM', b'2304 MiB free disk',
+                b'1792 MiB available', b'896 MiB headroom', b'| q > ')
         frame = ui.step(b'plan\r', line, b'Cold Open only: on', b'| q > ')
         assert b'private-canary' not in frame and b'Open or reattach' not in frame
         assert json.loads(run(*line.split()[1:]))['id'] == first
@@ -1641,7 +1643,8 @@ def returned_guest(bay, base, env, run):
         ui.step(b'jjj', b'Cold Open only. Requires on_handoff=false for guests.')
         ui.step(ENTER, b'Frequency unconfirmed')
         ui.step(ESC, QUIT)
-        ui.step(b'X', b'New automatic saves at: reattach.', BACK)
+        ui.step(b'X', b'New automatic saves at: reattach.', b'1 vCPU, 768 MiB RAM',
+                b'2304 MiB free disk including 256 MiB reserve', b'Not additive.', BACK)
         ui.step(ESC, QUIT)
         frame = ui.step(b'p', b'Returned by guest', first.encode(), b'J journal', b'Cold Open only: on', BACK)
         command = b'bay entry verify --expect-id \\\n ' + first.encode() + b'\\\n   --id \\\n ' + ident

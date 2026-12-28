@@ -28,7 +28,18 @@ use std::{
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
-/// Both private-kernel Draft providers use the same volume size and admission gate.
+// QEMU takes decimal arguments; the microVM and admission check use numbers.
+macro_rules! draft_allocation {
+    ($cpus:literal, $memory_mib:literal) => {
+        pub const DRAFT_CPUS: u32 = $cpus;
+        pub const DRAFT_MEMORY_MIB: u32 = $memory_mib;
+        pub const DRAFT_CPU_ARG: &str = stringify!($cpus);
+        pub const DRAFT_MEMORY_ARG: &str = stringify!($memory_mib);
+    };
+}
+draft_allocation!(1, 768);
+pub const HOST_MEMORY_RESERVE_MIB: u64 = 1024;
+pub const CGROUP_HEADROOM_MIB: u64 = 128;
 pub const DRAFT_DISK_GIB: u32 = 2;
 pub const DRAFT_DISK_BYTES: u64 = (DRAFT_DISK_GIB as u64) << 30;
 pub const DISK_RESERVE_BYTES: u64 = 256 << 20;

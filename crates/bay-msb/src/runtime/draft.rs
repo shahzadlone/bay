@@ -21,8 +21,8 @@ pub(crate) fn registration(root: &Path, vm: Uuid, image: &str) -> Result<Project
         generation: 1,
         network: "off".into(),
         phase: "creating".into(),
-        cpus: 1,
-        memory_mib: 768,
+        cpus: crate::DRAFT_CPUS,
+        memory_mib: crate::DRAFT_MEMORY_MIB,
         disk_gib: crate::DRAFT_DISK_GIB,
         entry_kind: "shell".into(),
         ..Project::default()

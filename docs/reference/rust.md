@@ -6155,6 +6155,16 @@ different pin. `no_migration` means there's no same-provider switch.
 `incompatible_settings` lists effective timer, detach and handoff
 settings to review before moving to a VM, including inherited values.
 
+**What would a VM need?** Both private-kernel Draft targets show
+`guest_budget`. The guest gets one vCPU, 768 MiB RAM and a 2 GiB volume.
+The start check asks for 2,304 MiB free disk including a separate
+256 MiB host reserve. Backup and temporary capture space are extra.
+The host needs 1,792 MiB available memory; a limited cgroup needs
+896 MiB headroom. These are overlapping checks, **not** amounts to add.
+KVM and pressure checks still apply. Comparing barriers does not measure
+current capacity. Process, Container and gVisor have no guest allocation
+(`guest_budget: null`); host and cgroup limits still apply.
+
 **What happens to my named entries?** Moving into a microVM or Full VM
 keeps the definitions but makes them inactive. Moving back makes them
 selectable again; it doesn't launch them. The comparison highlights
