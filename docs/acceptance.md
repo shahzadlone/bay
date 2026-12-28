@@ -6,6 +6,13 @@
 
 ## Development checks outside the frozen kit
 
+**W2 · Group tool inspection (Partial).** Linux debug `4b1ed8e0250b…`.
+Two selected Bays reported a shared executable, then its absence. A bad
+unselected descriptor did not block them. A missing member, a held
+workspace lock and synthetic full VM settings produced incomplete
+reports rather than clean bills of health. Four focused tests, separate
+CLI checks, Clippy and Dylint passed. No guest image or publisher check.
+
 **W4 · Frequency picker (Partial).** Linux debug `6f9940a87177…`.
 Seven History PTYs covered cancel, stale confirmation, CLI review-ID
 parity, Balanced adoption without a new point, the 60-column Storage

@@ -62,6 +62,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay group check GROUP                  verify stopped Draft files, history and image pins
   bay group git GROUP                    local dirty and tracking counts for members only
   bay group git UUID --revision N        require the reviewed group membership
+  bay group tools GROUP [--revision N]   check staged tools; use UUID for pinned selection
   bay group exports GROUP --max-age-seconds N   compare historical export receipts, not archives
   bay group observations GROUP --max-age-ms MS [--defra]
   bay group writers GROUP                check overlaps with other approved host writers

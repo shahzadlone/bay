@@ -799,6 +799,79 @@ fn group_check_requires_writable_omp_state_before_the_first_turn() {
 }
 
 #[test]
+fn group_tools_reports_each_consumer_without_touching_unselected_bays() {
+    let h = Host::new();
+    let enroll = |name| {
+        h.ok(&[
+            "enroll",
+            name,
+            "--empty",
+            "--entry",
+            "pi",
+            "--pi-binary",
+            "/usr/bin/true",
+            "--yes",
+        ])
+    };
+    let a = enroll("primary");
+    let b = enroll("sibling");
+    let outside = enroll("unrelated");
+    let paths = h.root.join("workspaces");
+    let invalid = h.dir.path().join("invalid");
+    fs::write(&invalid, b"private-invalid").unwrap();
+    fs::rename(&invalid, paths.join(&outside).join("tools/pi")).unwrap();
+    let plan = h.group(&["create", "space", &a, &b, "-n"]);
+    h.group(&[
+        "create",
+        "space",
+        &a,
+        &b,
+        "--confirm",
+        plan["plan_id"].as_str().unwrap(),
+    ]);
+    let first = h.group(&["tools", "space"]);
+    assert_eq!(first["complete"], true);
+    assert!(!first.to_string().contains(&outside));
+    let group = first["group"].as_str().unwrap();
+    let tools = ["group", "tools", group, "--revision", "1"];
+    assert_eq!(h.group(&tools[1..]), first);
+    h.reject(&["group", "tools", "space", "--revision", "1"]);
+    h.reject(&["group", "tools", group, "--revision", "2"]);
+    let rows = first["members"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    let pin = &rows[0]["staged"]["pi"]["sha256"];
+    for row in rows {
+        assert_eq!(row["staged"]["pi"]["sha256"], *pin);
+        assert_eq!(row["staged"]["pi"]["state"], "verified");
+    }
+    let partial = || {
+        let result = h.run(&tools);
+        assert!(!result.status.success());
+        let report: Value = serde_json::from_slice(&result.stdout).unwrap();
+        assert_eq!(report["complete"], false);
+        assert!(!report.to_string().contains("private-"));
+        report
+    };
+    let object = h.root.join("tool-store").join(pin.as_str().unwrap());
+    fs::rename(&object, h.dir.path().join("saved")).unwrap();
+    for row in partial()["members"].as_array().unwrap() {
+        assert_eq!(row["staged"]["pi"]["state"], "missing");
+    }
+    fs::rename(paths.join(&a), h.dir.path().join("private-unavailable")).unwrap();
+    let report = partial();
+    let rows = report["members"].as_array().unwrap();
+    assert_eq!(
+        rows.iter().find(|r| r["id"] == a).unwrap()["state"],
+        "unavailable"
+    );
+    assert_eq!(
+        rows.iter().find(|r| r["id"] == b).unwrap()["staged"]["pi"]["state"],
+        "missing"
+    );
+    assert!(!object.exists());
+}
+
+#[test]
 fn group_check_requires_resolvable_tools_without_starting_or_repairing_them() {
     let h = Host::new();
     let id = h.ok(&[

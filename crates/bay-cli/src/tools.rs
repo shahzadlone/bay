@@ -269,7 +269,11 @@ impl Slot {
 
 // The caller holds the selected workspace stopped. Don't walk sibling Bays or
 // use a partial diagnostic report as a recipe for installing or starting tools.
-fn staged(root: &Path, ws: &Path) -> Result<BTreeMap<&'static str, Slot>> {
+fn staged(
+    root: &Path,
+    ws: &Path,
+    checked: &mut BTreeMap<String, &'static str>,
+) -> Result<BTreeMap<&'static str, Slot>> {
     use bay_sandbox::tools;
     let dir = ws.join("tools");
     let mut slots = BTreeMap::new();
@@ -297,16 +301,56 @@ fn staged(root: &Path, ws: &Path) -> Result<BTreeMap<&'static str, Slot>> {
     }
     let objects = root.join("tool-store");
     let mut store = None;
-    let mut checked = BTreeMap::new();
     for slot in slots.values_mut() {
         if let Slot::Shared { sha256, state } = slot {
-            let status = store.get_or_insert_with(|| present(&objects));
-            *state = checked
-                .entry(sha256.as_str())
-                .or_insert_with(|| object_state(&objects, status, sha256));
+            if let Some(observed) = checked.get(sha256) {
+                *state = observed;
+            } else {
+                let status = store.get_or_insert_with(|| present(&objects));
+                *state = object_state(&objects, status, sha256);
+                checked.insert(sha256.clone(), *state);
+            }
         }
     }
     Ok(slots)
+}
+
+/// One observation per shared object, not a simultaneous snapshot or
+/// admission decision. Release each Bay before inspecting the next.
+pub(crate) fn group_staged(
+    root: &Path,
+    owner: &str,
+    members: &[uuid::Uuid],
+) -> Vec<serde_json::Value> {
+    let mut checked = BTreeMap::new();
+    let base = root.join("workspaces");
+    let mut inspect = |id: &uuid::Uuid| -> Result<serde_json::Value> {
+        store::private(&base)?;
+        let ws = base.join(id.to_string());
+        store::private(&ws)?;
+        let _guard = crate::runtime::inspect_stopped(&ws)?;
+        crate::runtime::require_custody(&ws)?;
+        let cfg = config::load(root, &ws)?;
+        require!(cfg.id == *id && cfg.owner == owner, "Workspace changed");
+        if cfg.barrier.private_kernel() {
+            return Ok(
+                json!({"id":id,"generation":cfg.generation,"state":"guest_image","staged":null,"complete":false}),
+            );
+        }
+        let slots = staged(root, &ws, &mut checked)?;
+        Ok(
+            json!({"id":id,"generation":cfg.generation,"state":"observed","staged":slots,
+            "complete":slots.values().all(Slot::inspected)}),
+        )
+    };
+    members
+        .iter()
+        .map(|id| {
+            inspect(id).unwrap_or_else(
+                |_| json!({"id":id,"state":"unavailable","staged":null,"complete":false}),
+            )
+        })
+        .collect()
 }
 
 fn verify_selected(root: &Path, owner: &str, id: &str) -> Result<()> {
@@ -322,7 +366,7 @@ fn verify_selected(root: &Path, owner: &str, id: &str) -> Result<()> {
         !cfg.barrier.private_kernel(),
         "guest tools belong to the image; not inspected"
     );
-    let slots = staged(root, &ws)?;
+    let slots = staged(root, &ws, &mut BTreeMap::new())?;
     let complete = slots.values().all(Slot::inspected);
     drop(guard);
     actions::output(&json!({
@@ -337,7 +381,7 @@ fn verify_selected(root: &Path, owner: &str, id: &str) -> Result<()> {
 
 pub(super) fn staged_summary(root: &Path, ws: &Path, summary: &mut String) -> Result<()> {
     use std::fmt::Write;
-    let slots = staged(root, ws)?;
+    let slots = staged(root, ws, &mut BTreeMap::new())?;
     if slots.is_empty() {
         summary.push_str("\nNo staged executables. System tools not inspected.");
         return Ok(());

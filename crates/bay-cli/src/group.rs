@@ -37,6 +37,12 @@ enum Command {
         #[arg(long)]
         revision: Option<u64>,
     },
+    /// Inspect staged executables in selected stopped Bays without running them.
+    Tools {
+        group: String,
+        #[arg(long)]
+        revision: Option<u64>,
+    },
     /// Show last-observed coverage, not current runtime or Git state.
     Observations {
         group: String,
@@ -150,6 +156,7 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
             | Command::Observations { .. }
             | Command::Exports { .. }
             | Command::Git { .. }
+            | Command::Tools { .. }
     ) {
         store::DirectoryLock::Shared.acquire(root)?
     } else {
@@ -186,9 +193,15 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
             &check::inspect(root, &registry.groups[registry.find(&group)?])?,
             guard,
         ),
-        Command::Git { ref group, .. } | Command::Observations { ref group, .. } => {
+        Command::Git { ref group, .. }
+        | Command::Tools { ref group, .. }
+        | Command::Observations { ref group, .. } => {
             let selected = &registry.groups[registry.find(group)?];
             if let Command::Git {
+                revision: Some(revision),
+                ..
+            }
+            | Command::Tools {
                 revision: Some(revision),
                 ..
             } = command
@@ -213,6 +226,10 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
                     max_age_ms,
                     defra,
                 )?)?;
+            } else if matches!(command, Command::Tools { .. }) {
+                let members = crate::tools::group_staged(root, &registry.owner, &selected.members);
+                response["complete"] = members.iter().all(|row| row["complete"] == true).into();
+                response["members"] = members.into();
             } else {
                 let rows: Vec<_> = selected.members.iter().map(|&id| {
                     crate::dashboard::group_git(root, &registry.owner, id).unwrap_or_else(|_| {
@@ -236,7 +253,12 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
                     && now.members == selected.members,
                 "group changed during observation; retry"
             );
-            report(&response, guard)
+            report(&response, guard)?;
+            require!(
+                response["complete"] != false,
+                "group tool inspection incomplete; check unavailable members and staged objects"
+            );
+            Ok(())
         }
         Command::Compare {
             group,

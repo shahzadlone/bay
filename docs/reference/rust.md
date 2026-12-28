@@ -5017,6 +5017,16 @@ itself does not probe other members. Copy the command to check the
 reviewed selection. With `--revision`, Bay requires the UUID, not a
 reusable group name, and refuses a stale revision before probing.
 
+**Are this group’s staged tools intact?** Run `bay group tools backend`
+or `bay group tools UUID --revision N` for the exact membership. Bay
+inspects stopped members individually and checks each shared digest
+once. A `standalone` hash is a measurement, not a trusted pin. An empty
+`staged` map covers no system tools. Busy or missing members report
+`unavailable`; `guest_image` means tools in the guest were not checked.
+Incomplete checks print the other results and exit nonzero. A changed
+selection invalidates the report. No tools run, no repairs, and no
+simultaneous snapshot. Use registry-wide verification before cleanup.
+
 **Which Drafts need another export?** `group exports` compares each stopped
 Draft's latest local `export --verify` receipt with its current generation
 and checkpoint index. `recent_matching` counts only rows where all three
