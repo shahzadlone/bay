@@ -6,6 +6,13 @@
 
 ## Development checks outside the frozen kit
 
+**R1 · Paged repair inventory (Partial).** Linux debug `f01be6ee986b…`.
+29 transfer tests and three adapter tests passed, plus Clippy and
+Dylint. Continued past 32 gaps, clipped a partial range and checked
+whole-copy totals through an empty page. Begin rejected Resume-only
+modes before creating a journal or destination. No remote transport
+or independent disk test.
+
 **X4 · Control deadlines (Partial).** Linux placement lab
 `e83a62d04050…`. Withhold each of five retirement replies or seven
 revocation replies in turn. Each exchange timed out without advancing

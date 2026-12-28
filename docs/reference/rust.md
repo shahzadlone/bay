@@ -3135,6 +3135,10 @@ and verify the destination before relying on it.
 
 If a launcher might lose the **first** response, generate and persist a fresh UUID before starting and pass `--begin UUID`. Retry with the same UUID, key, archive and output. Once the journal exists, repeating Begin only inspects it, even if the first call paused. IDs are scoped to the destination directory, not a global registry. Use `--resume UUID` to continue copying.
 
+Begin can create and publish a new copy. It refuses `--inspect`,
+`--repair`, `--cancel` and `--publish-only`; use `--resume ID` for
+those operations on an existing transfer.
+
 When you have a separately retained backup receipt, include `--sha256` **from the first call**. Repeat the same pin on Begin, Resume, Inspect, Repair, Cancel and the adapter launcher. A missing or different pin cannot resume a pinned journal. A journal started without one cannot be upgraded in place.
 
 ```sh
@@ -3182,6 +3186,21 @@ one-based `[first, last]` pairs. For example, `[[1,1],[3,5]]` means
 chunk 2 is intact between gaps. A matching but incomplete prefix still
 puts its entire chunk in the list. If `omitted_ranges` is nonzero,
 more gaps follow; totals and the repair itself include them all.
+
+To see the next page, pass the **last chunk number** in the final
+displayed pair, not the number of gaps. For example, after `[63,65]`:
+
+```sh
+bay transfer --key "$key" --out "$dest" --resume "$transfer_id" \
+  --sha256 "$pin" --repair -n --after-chunk 65 "$archive"
+```
+
+`--after-chunk` requires a positive number and `--repair -n`. It limits
+only the list and its `omitted_ranges` count. A range crossing the
+cursor starts at the following chunk; a cursor past the end returns
+an empty list. Each page rechecks the entire transfer. Keep staging
+unchanged between calls or start over from the first page. A page
+with no entries does not mean all chunks are intact.
 
 `--inspect` requires an existing transfer ID and no copy limits. Use it between invocations, not while another process holds the transfer lock. It authenticates the manifest and rechecks completed chunks without appending, repairing or publishing. `paused` excludes any incomplete tail from verified bytes. `staged` means all bytes verified but the destination has not been published; resume without `--inspect` to finish. `complete` means the published file verified, not that ownership moved.
 

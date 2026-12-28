@@ -684,6 +684,25 @@ fn absolute_ceiling_rechecks_prefix_and_rejects_incompatible_options() -> Result
 }
 
 #[test]
+fn begin_refuses_resume_only_modes_before_creating_a_journal() -> Result<()> {
+    let f = Fixture::new(13)?;
+    let id = uuid::Uuid::new_v4().to_string();
+    for mode in ["--inspect", "--repair", "--cancel", "--publish-only"] {
+        assert!(matches!(
+            f.options(&["--begin", &id, mode]),
+            Err(Error::Usage(_))
+        ));
+    }
+    assert!(matches!(
+        f.options(&["--begin", &id, "--repair", "--after-chunk", "1"]),
+        Err(Error::Usage(_))
+    ));
+    assert!(!f.stage(&id).exists());
+    assert!(!f.out.exists());
+    Ok(())
+}
+
+#[test]
 fn repeated_begin_observes_without_progress_and_refuses_another_target() -> Result<()> {
     let mut f = Fixture::new(MIB)?;
     let id = uuid::Uuid::new_v4().to_string();
@@ -755,6 +774,52 @@ fn explicit_repair_refetches_bad_staging_ranges_but_not_published_bytes() -> Res
     assert_eq!(preview["missing_chunks"], wire.len().div_ceil(MIB) - 1);
     assert_eq!(preview["missing_bytes"], wire.len() - MIB);
     assert_eq!(preview["minimum_write_ms"], wire.len() - MIB);
+    assert!(preview.get("after_chunk").is_none());
+    for bad in [
+        &repair[..],
+        &["--resume", id, "-n"],
+        &["--begin", id, "--repair"],
+        &["--resume", id, "--inspect"],
+        &["--resume", id, "-n", "--cancel"],
+        &["--resume", id, "-n", "--max-chunks", "1"],
+        &["--resume", id, "-n", "--through-chunk", "1"],
+        &["--resume", id, "-n", "--publish-only"],
+    ] {
+        assert!(matches!(
+            f.options(&[bad, &["--after-chunk", "1"]].concat()),
+            Err(Error::Usage(_))
+        ));
+    }
+    let page = |n: &str| f.options(&[&dry[..], &["--after-chunk", n]].concat());
+    assert!(matches!(page("0"), Err(Error::Usage(_))));
+    let last = wire.len().div_ceil(MIB);
+    assert!(last > 3);
+    for (cursor, start) in [(1, 3), (2, 3), (3, 4)] {
+        let result = page(&cursor.to_string())?;
+        assert_eq!(result["after_chunk"], cursor);
+        assert_eq!(
+            result["missing_chunk_ranges"],
+            serde_json::json!([[start, last]])
+        );
+        for key in [
+            "missing_chunks",
+            "missing_bytes",
+            "first_damaged_chunk",
+            "repair_bytes",
+            "omitted_ranges",
+            "invocation_bytes",
+        ] {
+            assert_eq!(result[key], preview[key]);
+        }
+    }
+    assert_eq!(
+        page(&last.to_string())?["missing_chunk_ranges"],
+        serde_json::json!([])
+    );
+    assert_eq!(
+        page(&u64::MAX.to_string())?["missing_bytes"],
+        preview["missing_bytes"]
+    );
     assert_eq!(fs::read(&payload)?, damaged);
     assert_eq!(file.metadata()?.ino(), payload.metadata()?.ino());
     assert!(!f.out.exists());

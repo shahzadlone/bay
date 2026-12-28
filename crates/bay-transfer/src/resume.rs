@@ -38,11 +38,15 @@ pub(super) struct Args {
     #[arg(long, requires = "resume", conflicts_with_all = ["inspect","repair","max_chunks","bytes_per_second"])]
     cancel: bool,
     /// Pick a UUID before the first call. Repeating Begin only inspects.
-    #[arg(long, value_name = "ID", conflicts_with = "resume")]
+    // Clap can waive a required --resume when --begin conflicts with it.
+    #[arg(long, value_name = "ID", conflicts_with_all = ["resume","inspect","cancel","repair","publish_only","after_chunk"])]
     begin: Option<Uuid>,
     /// Refetch damaged staging chunks; never patch a published destination.
     #[arg(long, requires = "resume", conflicts_with_all = ["inspect","max_chunks"])]
     repair: bool,
+    /// List missing ranges strictly after this chunk in a repair preview.
+    #[arg(long, value_name = "N", requires_all = ["resume","repair","dry_run"], conflicts_with_all = ["inspect","cancel","max_chunks","through_chunk","publish_only"])]
+    after_chunk: Option<NonZeroU64>,
     /// Continue or reverify a completed copy with the same source and destination.
     #[arg(long, value_name = "ID")]
     resume: Option<Uuid>,
@@ -156,6 +160,7 @@ impl TransferObserver {
             cancel: false,
             begin: None,
             repair: false,
+            after_chunk: None,
             inspect: true,
             stage_only: false,
             publish_only: false,
@@ -321,6 +326,7 @@ struct Ranges {
 // display limit so a long missing suffix counts as a single omitted range.
 #[derive(Default)]
 struct Gaps {
+    after: u64,
     ranges: Vec<[u64; 2]>,
     last: Option<u64>,
     omitted: u64,
@@ -329,6 +335,9 @@ struct Gaps {
 impl Gaps {
     fn record(&mut self, chunk: u64) {
         const LIMIT: usize = 32;
+        if chunk <= self.after {
+            return;
+        }
         if self.last == Some(chunk - 1) {
             if self.omitted == 0 {
                 if let Some(range) = self.ranges.last_mut() {
@@ -661,7 +670,10 @@ impl Stage {
         let mut repaired = 0;
         let mut tail = 0;
         let mut first_damaged_chunk = None;
-        let mut gaps = Gaps::default();
+        let mut gaps = Gaps {
+            after: args.after_chunk.map_or(0, NonZeroU64::get),
+            ..Gaps::default()
+        };
         let mut remaining = if let Some(limit) = args.through_chunk {
             limit.get().saturating_sub(present / CHUNK)
         } else {
@@ -905,6 +917,8 @@ pub(super) enum Outcome {
         intact_bytes: u64,
         damaged_chunks: u64,
         first_damaged_chunk: Option<u64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        after_chunk: Option<NonZeroU64>,
         missing_chunk_ranges: Vec<[u64; 2]>,
         omitted_ranges: u64,
         missing_chunks: u64,
@@ -986,6 +1000,7 @@ fn preview_repair(
         intact_bytes: ranges.reused,
         damaged_chunks: ranges.repaired.div_ceil(CHUNK),
         first_damaged_chunk: ranges.first_damaged_chunk,
+        after_chunk: args.after_chunk,
         missing_chunk_ranges: ranges.gaps.ranges,
         omitted_ranges: ranges.gaps.omitted,
         missing_chunks: plan.size.div_ceil(CHUNK) - intact_chunks,
@@ -1210,6 +1225,15 @@ mod tests {
         assert_eq!(gaps.ranges.len(), 32);
         assert_eq!(gaps.ranges[31], [63, 65]);
         assert_eq!(gaps.omitted, 2);
+        let mut next = super::Gaps {
+            after: gaps.ranges.last().unwrap()[1],
+            ..Default::default()
+        };
+        for chunk in (1..=63).step_by(2).chain([64, 65, 67, 68, 69, 72]) {
+            next.record(chunk);
+        }
+        assert_eq!(next.ranges, [[67, 69], [72, 72]]);
+        assert_eq!(next.omitted, 0);
     }
 
     #[test]
