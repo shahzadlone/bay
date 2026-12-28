@@ -148,6 +148,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay trial operations UUID [--after RUN_ID] [--limit N]   find run IDs and outcomes
   bay trial receipt UUID RUN_ID           inspect one run without repeating it
   bay trial recover UUID                  settle an abandoned Trial and verify history
+  bay trial ancestry WORKSPACE_UUID       read a promotion receipt after Trial discard
   bay trial cancel UUID RUN_ID            request cancellation; check the receipt
   bay trial compare UUID [--sibling UUID] --path FILE [--path FILE ...] [--text]   compare up to eight files
   bay trial import UUID --path FILE [--as FILENAME] {-n | --confirm PLAN [--receipt]}

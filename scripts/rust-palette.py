@@ -2810,6 +2810,23 @@ def trial_review(bay, base, env, run):
     assert run('trial', 'inspect', child) == before
     for _, attempt in children:
         approve('discard', attempt)
+    run('rename', 'kept-alternative', '--id', promoted)
+    source = json.loads(before)['trial']
+    receipt = run('trial', 'ancestry', promoted)
+    record = json.loads(receipt)
+    assert record['parent'] == parent.decode() and record['trial'] == child.decode()
+    assert record['manifest_sha256'] == source['digest'] and record['policy_sha256'] == source['source_policy']
+    assert private.encode() not in receipt and b'trial-secret-data' not in receipt
+    for flags in ([], ['--plain']):
+        ui = Console(bay, base, dict(env, NO_COLOR='1'), *flags, '--id', promoted, size=(112, 26))
+        try:
+            end = b'| q > ' if flags else QUIT
+            ui.step(None, end, promoted)
+            command, tail = (b'trials' + ENTER, end) if flags else (b't', BACK)
+            frame = ui.step(command, tail, b'Promoted from Trial:', child, parent, b'Source point: origin')
+            assert private.encode() not in frame and b'trial-secret-data' not in frame
+        finally:
+            ui.abort()
 
 
 def related_views(ui, ident):

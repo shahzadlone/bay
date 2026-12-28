@@ -15091,6 +15091,21 @@ fn trial_marker_failure_recovers_only_the_original_promotion() {
     assert_eq!(f.ok(&reviewed), trial);
     assert_eq!(f.ok(&reviewed), trial);
     assert_eq!(read(&dest.join("project/hello")), "new work");
+    let ancestry = ["trial", "ancestry", id];
+    assert_eq!(f.json(&ancestry)["trial"], trial);
+    let record = dest.join("trial-ancestry.json");
+    let saved = dest.join("held");
+    fs::rename(&record, &saved).unwrap();
+    f.bad(&ancestry);
+    let mut foreign: Value = serde_json::from_slice(&fs::read(&saved).unwrap()).unwrap();
+    foreign["promotion"] = serde_json::json!(trial);
+    fs::write(&record, serde_json::to_vec(&foreign).unwrap()).unwrap();
+    fs::set_permissions(&record, fs::Permissions::from_mode(0o600)).unwrap();
+    f.bad(&ancestry);
+    fs::write(&record, "not-json-private-value").unwrap();
+    let result = f.run(&ancestry);
+    assert!(!result.status.success() && result.stdout.is_empty());
+    assert!(!String::from_utf8_lossy(&result.stderr).contains("not-json-private-value"));
 }
 
 #[test]

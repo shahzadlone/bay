@@ -82,6 +82,10 @@ enum Command {
     Inspect {
         id: Uuid,
     },
+    /// Read the recorded Trial source of a promoted workspace, even after discard.
+    Ancestry {
+        workspace: Uuid,
+    },
     /// Settle an abandoned Trial and verify saved history without rerunning a task.
     Recover {
         id: Uuid,
@@ -968,6 +972,49 @@ fn result_lines(root: &Path, ws: &Path, out: &mut String) -> Result<()> {
     Ok(())
 }
 
+// A promotion receipt is a local record, not proof that the parent or
+// source point still exists. Never return input names, tools or model routes.
+fn ancestry(root: &Path, id: Uuid) -> Result<Option<Trial>> {
+    let ws = root.join("workspaces").join(id.to_string());
+    store::private(&ws)?;
+    let record = ws.join("trial-ancestry.json");
+    let proof = ws.join("trial-source");
+    if !workspace::present(&record)? && !workspace::present(&proof)? {
+        return Ok(None);
+    }
+    let invalid = || Error::Refused("Trial ancestry is incomplete or invalid".into());
+    let cfg = config::load(root, &ws).map_err(|_| invalid())?;
+    let data = store::read(&record).map_err(|_| invalid())?;
+    let trial: Trial = serde_json::from_str(&data).map_err(|_| invalid())?;
+    if trial.promotion != id
+        || trial.owner != cfg.owner
+        || trial.parent == id
+        || trial.id == id
+        || trial.parent == trial.id
+        || !(trial.point == "origin"
+            || Uuid::parse_str(&trial.point).is_ok_and(|v| v.to_string() == trial.point))
+        || !bay_core::valid_digest(&trial.digest)
+        || !bay_core::valid_digest(&trial.source_policy)
+        || !bay_core::valid_digest(&store::read(&proof).map_err(|_| invalid())?)
+    {
+        return Err(invalid());
+    }
+    Ok(Some(trial))
+}
+
+fn report_ancestry(root: &Path, id: Uuid) -> Result<()> {
+    let registry = store::DirectoryLock::Shared.acquire(root)?;
+    let source =
+        ancestry(root, id)?.ok_or_else(|| Error::Refused("No recorded Trial ancestry".into()))?;
+    drop(registry);
+    actions::output(&json!({
+        "workspace":id, "trial":source.id, "parent":source.parent, "point":source.point,
+        "manifest_sha256":source.digest, "policy_sha256":source.source_policy,
+        "input_roots":source.inputs.len(), "tool_pins":source.tools.len(),
+        "model_requested":source.model.is_some(), "evidence":"local_receipt_only"
+    }))
+}
+
 pub(crate) fn overview(root: &Path, parent: Uuid) -> Result<String> {
     use std::fmt::Write;
     let _guard = store::DirectoryLock::Shared.acquire(root)?;
@@ -975,6 +1022,18 @@ pub(crate) fn overview(root: &Path, parent: Uuid) -> Result<String> {
     let mut out = format!(
         "Parent {parent}\nProcess Trials · snapshot only. Expiry stops work, not storage.\n"
     );
+    match ancestry(root, parent) {
+        Ok(Some(source)) => {
+            writeln!(
+                out,
+                "Promoted from Trial: {}\nSource Bay: {}\nSource point: {} · local record only",
+                source.id, source.parent, source.point
+            )
+            .unwrap();
+        }
+        Ok(None) => (),
+        Err(_) => out.push_str("Trial ancestry unavailable. Check local promotion records.\n"),
+    }
     let mut found = false;
     let restriction = |id| match crate::operator::start_policy(root, id) {
         crate::operator::StartPolicy::Off => None,
@@ -1364,6 +1423,7 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
             review,
         } => return cleanup(root, id, &review),
         Command::Inspect { id } => return actions::output(&status(root, id)?),
+        Command::Ancestry { workspace } => return report_ancestry(root, workspace),
         Command::Recover { id } => {
             let ws = root.join("trials").join(id.to_string());
             store::private(&ws)?;

@@ -4658,6 +4658,16 @@ currently protected checkpoint before restoring a missing receipt. A busy
 or damaged checkpoint blocks the retry. This does not compare or overwrite
 later edits in the promoted project, or verify every other retained save.
 
+**Where did this Draft come from?** Run `bay trial ancestry WORKSPACE_UUID`
+with the promoted workspace's UUID, not the temporary Trial's. The local
+receipt survives renaming and Trial discard. It reports the Trial and
+source Bay UUIDs, original checkpoint ID, manifest and policy digests,
+input and tool counts and whether model access was requested. No input
+names, commands or route details are printed. From the promoted row press
+**t** (`trials` in plain mode) for the source IDs. These are local records,
+not proof of current contents, access or a backup. Neither source needs
+to be running or even retained.
+
 **Discard after promotion.** Preview again on the host. The original
 discard approval and an adapter's `dispose` no longer authorize removal.
 Stop the promoted Bay first. The new review identifies the verified
