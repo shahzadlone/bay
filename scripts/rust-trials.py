@@ -193,7 +193,10 @@ def relay_recovery(bay, base):
             with socket.socket(socket.AF_UNIX) as listener:
                 listener.bind(str(endpoint))
             check_status('unknown', pending=True)
-            assert endpoint.is_socket()
+            blocked = str(uuid.uuid4())
+            run('trial', 'exec', left, '--operation', blocked, '--', 'touch', 'wrong', ok=False)
+            assert not (trial / 'operations' / blocked).exists()
+            assert not (trial / 'project/wrong').exists() and endpoint.is_socket()
             run('trial', 'recover', left)
             assert not os.path.lexists(endpoint)
             check_status('stopped')

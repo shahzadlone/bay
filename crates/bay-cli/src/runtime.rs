@@ -339,6 +339,17 @@ const PROCESS_ENDPOINTS: [&str; 4] = [
     "batch-metrics.sock",
 ];
 
+/// Called under the workspace lease. An adapter may report abandoned
+/// endpoints, but only a host recovery transition may remove them.
+pub(crate) fn endpoints_present(ws: &Path) -> Result<bool> {
+    for name in PROCESS_ENDPOINTS {
+        if crate::workspace::present(&ws.join(name))? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// A Trial has no attachable terminal. Only classify abandoned state after
 /// excluding a running writer. Never reconcile on behalf of an observer.
 pub(crate) fn trial_pending(ws: &Path) -> Result<bool> {
@@ -355,12 +366,9 @@ pub(crate) fn trial_pending(ws: &Path) -> Result<bool> {
             "unexpected Trial transition"
         );
     }
-    for name in PROCESS_ENDPOINTS.into_iter().chain(["scope"]) {
-        if crate::workspace::present(&ws.join(name))? {
-            return Ok(true);
-        }
-    }
-    Ok(bay_history::index_summary(ws)?.interrupted)
+    Ok(crate::workspace::present(&ws.join("scope"))?
+        || endpoints_present(ws)?
+        || bay_history::index_summary(ws)?.interrupted)
 }
 
 // The workspace lock excludes a successor and Scope reconciliation has

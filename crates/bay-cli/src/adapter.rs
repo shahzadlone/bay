@@ -856,6 +856,7 @@ fn dispatch(root: &Path, action: Action, input: &[u8], response: &mut Response) 
         return Ok(());
     }
     if runtime::require_custody(&ws).is_err()
+        || runtime::endpoints_present(&ws)?
         || crate::workspace::present(&ws.join("original.json"))?
         || (current.workspace.exchange && bay_reconcile::ensure_ready(&ws).is_err())
     {

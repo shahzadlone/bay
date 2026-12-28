@@ -3526,7 +3526,9 @@ Promotion preserves the whole current project in a new offline Draft, not the Tr
 **Interrupted Trial execution?** Read `bay trial receipt UUID RUN_ID`
 for the interrupted operation, not a later blocked submission.
 `trial inspect` and `trial list` show a `recovery` command for abandoned
-runtime files or interrupted history. They don't perform recovery. An
+runtime files or interrupted history. They don't perform recovery.
+An abandoned socket alone blocks adapter inspection, download and new
+work before operation registration. Prior receipts remain readable. An
 `unknown` state without a command can mean the child is busy or Bay
 couldn't inspect its history. Don't treat that as permission to retry.
 A `lost` receipt doesn't mean the command did nothing. If a new operation

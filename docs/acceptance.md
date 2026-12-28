@@ -6,6 +6,12 @@
 
 ## Development checks outside the frozen kit
 
+**W3 · Adapter admission (Partial).** Debug `709aa0f2b974…`: all 26
+adapter tests passed, including refusal of regular files and dangling
+links at each runtime endpoint. `rust-trials.py --relay` left four
+individual stale sockets in place on refusal, without a new operation
+record or project write. Explicit host recovery restored admission.
+
 **W3 · Trial recovery visibility (Partial).** Debug `c6cb6b5347dd…`,
 `rust-trials.py --relay`: Inspect and List both suggested child-specific
 recovery after controller and checkpoint cuts and independently for each
