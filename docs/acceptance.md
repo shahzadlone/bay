@@ -6,6 +6,16 @@
 
 ## Development checks outside the frozen kit
 
+**R3 · Same-disk Stop expiry (Partial).** Linux debug `ef8865a15bec…`:
+the offline machine test read legacy microVM and Full VM records, rotated
+admission twice and rejected reuse of both review IDs without changing
+disk ID or verified history. Cold install and two Draft regressions passed.
+The new `scripts/rust-vm.py` same-disk assertions for emergency shutdown,
+warm execution and repair **still need live qualification**: the host
+guard refused admission before any new guest at 5.62% full-memory PSI
+avg10 (required below 1%). The preceding disk-only run is not evidence
+for this change.
+
 **D2/W5 · Reviewed CLI Stop (Partial).** Linux debug `854e01b35b0a…`.
 `scripts/rust-grace.py`, `scripts/rust-console.py --stop-review` and
 a separate bound-folder test covered changed expiry after Pin, Manual

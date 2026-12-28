@@ -527,14 +527,32 @@ def rolling(lab, key, image, guest, *, cuts=False):
         require((ws / 'machine.json').is_file(), 'guest did not take disk custody')
         if n == 4:
             guest_attention(lab, ident, False)
+            def approval():
+                return json.loads(lab.bay('stop', ident, '-n').stdout)['plan_id']
+
+            def reject(plan):
+                response = lab.bay('stop', ident, '--confirm', plan, expect=False)
+                require(response.returncode and 'Stop review changed' in response.stderr,
+                        'stale same-disk Stop accepted')
+
+            original_disk = json.loads((ws / 'machine.json').read_bytes())['machine']
+            reviewed = approval()
+            require(approval() == reviewed, 'preview invalidated itself')
             lab.bay('emergency-stop', ident)
+            reject(reviewed)
+            off = approval()
             require((ws / 'machine.json').is_file(), 'disk authority lost after emergency stop')
             require(lab.bay('checkpoint', 'list', '--id', ident, expect=False).returncode,
                     'stale history during disk custody')
             lab.admit()
             require(lab.guest(ident, 'sh', '-ec', 'cat tracked ~/private-note') == '4note-4',
                     'newer guest edits lost after restart')
+            reject(off)
+            warm = approval()
             check_boot()
+            reject(warm)
+            require(json.loads((ws / 'machine.json').read_bytes())['machine'] == original_disk,
+                    'admission changed disk identity')
         committed = interrupt_guest_stop(lab, ws) if cuts and n == 4 else None
         lab.admit()
         lab.stop(ident)
@@ -570,6 +588,7 @@ def rolling(lab, key, image, guest, *, cuts=False):
         stale_guest_stop(lab, ws)
         lab.admit()
         lab.guest(ident, 'mkfifo', 'transient')
+        before_repair = json.loads(lab.bay('stop', ident, '--checkpoint', '-n').stdout)
         refusal = lab.bay('stop', ident, '--checkpoint', expect=False)
         require(refusal.returncode and 'After reopening for repair' in refusal.stderr,
                 'missing repair warning')
@@ -580,6 +599,9 @@ def rolling(lab, key, image, guest, *, cuts=False):
         lab.guest(ident, 'unlink', 'transient')
         lab.admit()
         stop = ['stop', ident, '--checkpoint']
+        stale = lab.bay(*stop, '--confirm', before_repair['plan_id'], expect=False)
+        require(stale.returncode and 'Stop review changed' in stale.stderr,
+                'accepted confirmation from before reopening for repair')
         reviewed = json.loads(lab.bay(*stop, '--dry-run').stdout)
         lab.bay(*stop, '--confirm', reviewed['plan_id'])
         repaired = points()

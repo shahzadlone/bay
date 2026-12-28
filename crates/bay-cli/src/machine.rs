@@ -36,6 +36,10 @@ enum Phase {
 struct Record {
     workspace: Uuid,
     machine: Uuid,
+    // Old active disks have no admission token until the first reentry.
+    // Keep the disk ID stable: capture paths and Stop receipts depend on it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    admission: Option<Uuid>,
     #[serde(default)]
     full: bool,
     #[serde(default)]
@@ -161,6 +165,7 @@ fn create<'root>(
     let mut record = Record {
         workspace: cfg.id,
         machine: Uuid::new_v4(),
+        admission: Some(Uuid::new_v4()),
         full: target.kind == "fullvm",
         explicit_stop: false,
         image: target
@@ -312,8 +317,15 @@ fn missing_disk(ws: &Path) -> Result<Error> {
     }
 }
 
-// Both sides hold the workspace lock. History alone does not identify a
-// run: Manual Stop followed by a cold boot can leave it byte-for-byte equal.
+// Rotate before a provider can start new work. A failed admission can
+// cost a preview, never restore the authority of an earlier approval.
+fn invalidate_review(ws: &Path, record: &mut Record) -> Result<()> {
+    record.admission = Some(Uuid::new_v4());
+    update(ws, record, Phase::Active)
+}
+
+// Both sides hold the workspace lock. History alone cannot distinguish
+// two admissions of the same private disk.
 pub(crate) fn stop_review(
     ws: &Path,
     cfg: &Config,
@@ -333,7 +345,7 @@ pub(crate) fn stop_review(
     );
     let (history, impact) = crate::actions::save_review(ws, cfg, op)?;
     Ok((
-        crate::actions::review_id(cfg, op, (record.machine, history))?,
+        crate::actions::review_id(cfg, op, (record.machine, record.admission, history))?,
         impact,
     ))
 }
@@ -400,18 +412,28 @@ pub(crate) fn handle(
             return finish(ws, &cfg, &mut record, &vm);
         }
         if command == "emergency-stop" {
-            return vm.stop();
+            // Fence before the provider call, but even a full registry
+            // must not prevent emergency shutdown or reset recovery phases.
+            let invalidation = if record.phase == Phase::Active {
+                invalidate_review(ws, &mut record)
+            } else {
+                Ok(())
+            };
+            vm.stop()?;
+            return invalidation.map_err(|error| Error::Refused(format!(
+                "Guest stopped, but Stop review invalidation is unconfirmed: {error}. Discard earlier approvals."
+            )));
         }
         if record.phase == Phase::Capturing {
             // No host exchange is allowed before Install. An unsupported guest
             // file can still be repaired by reopening the authoritative disk.
             record.explicit_stop = false;
-            update(ws, &mut record, Phase::Active)?;
         }
         require!(
-            record.phase == Phase::Active,
+            matches!(record.phase, Phase::Active | Phase::Capturing),
             "finish interrupted VM stop before reentry"
         );
+        invalidate_review(ws, &mut record)?;
         vm
     } else {
         require!(cfg.barrier.private_kernel(), "workspace changed; reopen it");
@@ -485,6 +507,46 @@ pub(crate) fn handle(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reentry_fences_old_disk_reviews_without_changing_history() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let root = tmp.path().join("bay");
+        store::init(&root)?;
+        let id = Uuid::new_v4();
+        let ws = root.join("workspaces").join(id.to_string());
+        store::dir(&ws)?;
+        store::dir(&ws.join("project"))?;
+        bay_history::save(&ws, "origin", None, None)?;
+        let text = format!(
+            "id='{id}'\nname='demo'\n[workspace]\nmode='copy'\nseed='empty'\n[network]\nmode='off'\n"
+        );
+        let mut cfg = config::resolve(&root, &text, 1)?;
+        let disk = Uuid::new_v4();
+        let history = bay_history::verified_index(&ws)?;
+        for kind in ["microvm", "fullvm"] {
+            cfg.barrier.kind = kind.into();
+            cfg.barrier.image = Some("a".repeat(64));
+            let legacy = serde_json::json!({
+                "workspace":id, "machine":disk, "image":cfg.barrier.image,
+                "full":kind=="fullvm", "generation":1, "phase":"active"
+            });
+            store::put(&ws.join("machine.json"), &serde_json::to_vec(&legacy)?)?;
+            let review = || Ok::<_, Error>(stop_review(&ws, &cfg, "checkpoint-stop")?.0);
+            let first = review()?;
+            let mut record = read(&ws, &cfg)?;
+            assert!(record.admission.is_none());
+            invalidate_review(&ws, &mut record)?;
+            let next = review()?;
+            assert_ne!(first, next);
+            assert_eq!(next, review()?);
+            invalidate_review(&ws, &mut record)?;
+            assert_ne!(next, review()?);
+            assert_eq!(read(&ws, &cfg)?.machine, disk);
+            assert_eq!(bay_history::verified_index(&ws)?, history);
+        }
+        Ok(())
+    }
 
     #[test]
     fn cold_install_replays_each_directory_without_swapping_back() -> Result<()> {
