@@ -185,7 +185,7 @@ fn audit_intent_is_required_before_input_access_and_never_implies_success() {
         rustix::io::read(&watcher, &mut [0; 128][..]),
         Err(rustix::io::Errno::AGAIN)
     );
-    fs::remove_file(audit).unwrap();
+    fs::remove_file(&audit).unwrap();
     lab.refuse(&lab.input, Some(&review));
     let events = lab.audit();
     assert_eq!(events.len(), 1);
@@ -196,6 +196,53 @@ fn audit_intent_is_required_before_input_access_and_never_implies_success() {
     assert_eq!(report["unknown_absent"][0], events[0]["revision"]);
     assert_eq!(report["unknown_attempts"], 1);
     assert_eq!(report["completed_missing"], serde_json::json!([]));
+    let correlation = events[0]["correlation"].as_str().unwrap();
+    let exact = [
+        "sealed",
+        "audit",
+        "--id",
+        &lab.id,
+        "--correlation",
+        correlation,
+    ];
+    assert_eq!(
+        serde_json::from_str::<Value>(&lab.ok(&exact)).unwrap(),
+        events[0]
+    );
+    let sibling = lab.ok(&["enroll", "other", "--empty", "--yes"]);
+    for args in [
+        vec![
+            "sealed",
+            "audit",
+            "--id",
+            &sibling,
+            "--correlation",
+            correlation,
+        ],
+        vec!["sealed", "audit", "--id", &lab.id, "--correlation", NAME],
+        vec!["sealed", "audit", "--id", &lab.id, "--correlation", &lab.id],
+        [&exact[..], &["--unknown"]].concat(),
+    ] {
+        let out = lab.run(&args);
+        assert!(!out.status.success() && out.stdout.is_empty());
+    }
+    assert!(!audit.join(&sibling).exists());
+    let dir = audit.join(&lab.id);
+    let path = dir.join(correlation);
+    let wrong = dir.join(&sibling);
+    fs::write(&wrong, b"damaged unrelated event").unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&lab.ok(&exact)).unwrap(),
+        events[0]
+    );
+    let mut row = events[0].clone();
+    for field in ["workspace", "correlation"] {
+        row[field] = sibling.clone().into();
+        fs::write(&path, serde_json::to_vec(&row).unwrap()).unwrap();
+        let out = lab.run(&exact);
+        assert!(!out.status.success() && out.stdout.is_empty());
+        row = events[0].clone();
+    }
 }
 
 #[test]
@@ -711,6 +758,16 @@ fn native_age_validation_returns_one_boolean_per_approved_record() {
     assert!(!result.status.success() && diagnostic.contains("attempt was consumed"));
     assert!(!diagnostic.contains("true") && !diagnostic.contains("false"));
     assert_eq!(budget()["remaining"], 6);
+    let command = diagnostic
+        .split_once("Inspect this attempt: bay ")
+        .unwrap()
+        .1;
+    let exact = lab.ok(&command.split_whitespace().collect::<Vec<_>>());
+    let decision: Value = serde_json::from_str(&exact).unwrap();
+    assert_eq!(decision["operation"], "validate");
+    assert_eq!(decision["outcome"], "completed");
+    assert!(!exact.contains("true") && !exact.contains("false"));
+    assert_eq!(budget()["remaining"], 6);
     assert!(!call(valid, &["--confirm", &lost]).status.success());
     assert_eq!(budget()["remaining"], 6);
     for (data, answer) in [
@@ -1172,6 +1229,19 @@ fn native_age_lost_receipts_do_not_reveal_results_or_repeat_disclosures() {
             !result.status.success() && diagnostic.contains(message),
             "{diagnostic}"
         );
+        let command = diagnostic
+            .split_once("Inspect this attempt: bay ")
+            .unwrap()
+            .1;
+        let lookup: Vec<_> = command.split_whitespace().collect();
+        assert_eq!(lookup.len(), 6);
+        assert_eq!(&lookup[..3], &["sealed", "audit", "--correlation"]);
+        assert_eq!(&lookup[4..], &["--id", lab.id.as_str()]);
+        let event: Value = serde_json::from_str(&lab.ok(&lookup)).unwrap();
+        assert_eq!(event["correlation"], lookup[3]);
+        assert_eq!(event["operation"], args[1]);
+        assert_eq!(event["outcome"], "completed");
+        assert!(!event.to_string().contains("verified"));
         for private in [
             NAME,
             "panicked",

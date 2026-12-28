@@ -352,10 +352,10 @@ pub(super) fn run(root: &Path, ws: &Path, args: &[String]) -> Result<Reply<serde
     } else {
         json!({"revision":opts.revision,"verified":true})
     };
-    intent.complete()?;
     Ok(Reply::Committed(
         result,
         "Sealed operation completed but output failed. The attempt was consumed. Check bay sealed audit before a new review.",
+        Some(intent.complete()?),
     ))
 }
 

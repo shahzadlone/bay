@@ -302,6 +302,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay sealed export REVISION --out NEW_FILE -n    ciphertext only; separate approval
   bay sealed withdraw REVISION -n         block future local exports, not existing copies
   bay sealed audit [--unknown | --inventory | --budget REVISION]   inspect custody and attempts
+  bay sealed audit --correlation UUID     one host decision, no validation answer or replay
   bay observe [--git] [--barrier] [--recovery] [--profiles]   opt into journal v2 / v3 / v4 / v5 respectively
   bay observe --profile-revision SHA256   v6 counts plus one approved profile and its published head
   bay observe --checkpoint HISTORY_UUID POINT   verify and record one retained checkpoint (v7)

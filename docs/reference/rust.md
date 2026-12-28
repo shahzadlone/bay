@@ -5119,6 +5119,13 @@ bay sealed list --id api
 capture, key change or disclosure. Inspect `bay sealed list` and
 `bay sealed audit --inventory` and check the destination before retrying.
 A completed validation with no visible answer still consumed an attempt.
+For a newly completed capture, export, withdrawal, verification or
+validation whose output fails, stderr gives an exact host lookup:
+`bay sealed audit --correlation UUID --id WORKSPACE_UUID`. Run it to
+read that one decision, not the most recent attempt. It does not repeat
+the action, recover the validation answer, open a key or certify the
+rest of the journal. A repeated, already-recorded withdrawal creates
+no new attempt. Missing or unreadable evidence does not prove failure.
 A published kit can exist with an incomplete disclosure audit; use
 `bay kit verify` with the saved inventory digest. Keep both generations
 of checkpoint keys after a rotation even if the command failed to print

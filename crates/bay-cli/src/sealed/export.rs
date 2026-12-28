@@ -86,7 +86,7 @@ pub(super) fn withdraw(
         return Err(Error::Refused("withdrawal review expired".into()));
     }
     let parent = File::open(root.join("sealed").join(cfg.id.to_string()))?;
-    if revision.export_withdrawn_unix.is_none() {
+    let lookup = if revision.export_withdrawn_unix.is_none() {
         let active = revision.name(&cfg.owner)?;
         let at = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -103,13 +103,15 @@ pub(super) fn withdraw(
             rustix::fs::RenameFlags::NOREPLACE,
         )?;
         sync_withdrawal(&parent)?;
-        intent.complete()?;
+        Some(intent.complete()?)
     } else {
         sync_withdrawal(&parent)?;
-    }
+        None
+    };
     Ok(Reply::Committed(
         revision,
         "Sealed export withdrawal committed but output failed. Check bay sealed list.",
+        lookup,
     ))
 }
 
@@ -207,9 +209,9 @@ pub(super) fn run(
     temp.persist_noclobber(parent.join(opts.out.file_name().unwrap()))
         .map_err(|e| e.error)?;
     dir.sync_all().map_err(|_| Error::Refused("Sealed export published; durability uncertain. Check the destination and bay sealed audit before retrying.".into()))?;
-    intent.complete()?;
     Ok(Reply::Committed(
         review,
         "Sealed export published but output failed. Check the destination and bay sealed audit before retrying.",
+        Some(intent.complete()?),
     ))
 }

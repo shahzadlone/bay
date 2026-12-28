@@ -395,7 +395,7 @@ fn publish(base: &Path, owner: &str, row: &Receipt, mut encrypted: File) -> Resu
 // record, or workspace/registry lock may survive a slow consumer on stdout.
 enum Reply<T> {
     Preview(serde_json::Value),
-    Committed(T, &'static str),
+    Committed(T, &'static str, Option<audit::Lookup>),
 }
 
 impl<T> Reply<T>
@@ -405,7 +405,10 @@ where
     fn send(self) -> Result<()> {
         match self {
             Self::Preview(value) => actions::output(&value),
-            Self::Committed(value, guidance) => actions::committed(&value, guidance),
+            Self::Committed(value, guidance, Some(lookup)) => {
+                actions::output(&value).map_err(|_| lookup.diagnostic(guidance))
+            }
+            Self::Committed(value, guidance, None) => actions::committed(&value, guidance),
         }
     }
 }
@@ -471,10 +474,10 @@ fn capture(root: &Path, ws: &Path, cfg: &config::Config, opts: Capture) -> Resul
         portable: opts.portable,
     };
     publish(&base, &cfg.owner, &row, encrypted)?;
-    intent.complete()?;
     Ok(Reply::Committed(
         row,
         "Sealed capture committed but output failed. Check bay sealed list and bay sealed audit --inventory before retrying.",
+        Some(intent.complete()?),
     ))
 }
 

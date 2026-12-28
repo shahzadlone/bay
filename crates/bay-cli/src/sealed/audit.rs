@@ -63,6 +63,22 @@ fn directory(root: &Path, id: Uuid, create: bool) -> Result<PathBuf> {
     Ok(dir)
 }
 
+fn decision(path: &Path, id: Uuid) -> Result<Decision> {
+    let invalid = || Error::Refused("sealed audit decision missing or invalid".into());
+    let raw = store::read(path).map_err(|_| invalid())?;
+    let event: Decision = serde_json::from_str(&raw).map_err(|_| invalid())?;
+    require!(
+        event.version == 1
+            && event.workspace == id
+            && event.generation > 0
+            && bay_core::valid_digest(&event.policy)
+            && !event.correlation.is_nil()
+            && path.file_name() == Some(std::ffi::OsStr::new(&event.correlation.to_string())),
+        "misplaced sealed audit event"
+    );
+    Ok(event)
+}
+
 pub(super) fn list(root: &Path, id: Uuid) -> Result<Vec<Decision>> {
     let dir = directory(root, id, false)?;
     let mut events = Vec::new();
@@ -75,17 +91,7 @@ pub(super) fn list(root: &Path, id: Uuid) -> Result<Vec<Decision>> {
         if entry.file_name().as_encoded_bytes().starts_with(b".tmp") {
             continue;
         }
-        let event: Decision = serde_json::from_str(&store::read(&entry.path())?)
-            .map_err(|_| Error::Refused("invalid sealed audit event".into()))?;
-        require!(
-            event.version == 1
-                && event.workspace == id
-                && event.generation > 0
-                && bay_core::valid_digest(&event.policy)
-                && entry.file_name() == event.correlation.to_string().as_str(),
-            "misplaced sealed audit event"
-        );
-        events.push(event);
+        events.push(decision(&entry.path(), id)?);
     }
     events.sort_unstable_by_key(|e| (e.time, e.correlation));
     Ok(events)
@@ -227,6 +233,7 @@ fn validation_budget(revision: Uuid, events: &[Decision]) -> Budget {
 #[serde(untagged)]
 pub(super) enum View {
     Events(Vec<Decision>),
+    Exact(Decision),
     Inventory(Inventory),
     Budget(Budget),
 }
@@ -239,6 +246,17 @@ pub(super) fn inspect(root: &Path, id: Uuid, args: &[String]) -> Result<View> {
             let mut events = list(root, id)?;
             events.retain(|event| event.outcome == Outcome::Unknown);
             Ok(View::Events(events))
+        }
+        [flag, value] if flag == "--correlation" => {
+            let correlation = Uuid::try_parse(value)
+                .map_err(|_| Error::Refused("expected sealed audit correlation UUID".into()))?;
+            require!(!correlation.is_nil(), "expected non-nil correlation UUID");
+            let dir = directory(root, id, false)?;
+            require!(exists(&dir)?, "sealed audit decision not found");
+            Ok(View::Exact(decision(
+                &dir.join(correlation.to_string()),
+                id,
+            )?))
         }
         [flag, value] if flag == "--budget" => {
             let revision = Uuid::try_parse(value)
@@ -253,7 +271,8 @@ pub(super) fn inspect(root: &Path, id: Uuid, args: &[String]) -> Result<View> {
             Ok(View::Budget(validation_budget(revision, &events)))
         }
         _ => Err(Error::Refused(
-            "sealed audit [--unknown | --inventory | --budget REVISION]".into(),
+            "sealed audit [--unknown | --inventory | --budget REVISION | --correlation UUID]"
+                .into(),
         )),
     }
 }
@@ -271,6 +290,20 @@ pub(super) fn operation_cursor(
         "validation budget exhausted for this sealed revision"
     );
     Ok((config::digest(&events)?, budget))
+}
+
+pub(super) struct Lookup {
+    workspace: Uuid,
+    correlation: Uuid,
+}
+
+impl Lookup {
+    pub(super) fn diagnostic(&self, message: &str) -> Error {
+        Error::Refused(format!(
+            "{message} Inspect this attempt: bay sealed audit --correlation {} --id {}",
+            self.correlation, self.workspace
+        ))
+    }
 }
 
 pub(super) struct Intent {
@@ -315,13 +348,16 @@ impl Intent {
         Self::record(root, cfg, revision, op, Outcome::Denied).map(|_| ())
     }
 
-    pub(super) fn complete(mut self) -> Result<()> {
+    pub(super) fn complete(mut self) -> Result<Lookup> {
+        let lookup = Lookup {
+            workspace: self.event.workspace,
+            correlation: self.event.correlation,
+        };
         self.event.outcome = Outcome::Completed;
         store::put(&self.path, &serde_json::to_vec(&self.event)?).map_err(|_| {
-            Error::Refused(
-                "sealed action may have completed; inspect audit and destination before retrying"
-                    .into(),
-            )
-        })
+            lookup
+                .diagnostic("Sealed action may have completed; check destination before retrying.")
+        })?;
+        Ok(lookup)
     }
 }
