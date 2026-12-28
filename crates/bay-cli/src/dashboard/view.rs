@@ -256,7 +256,7 @@ impl View {
             let unavailable =
                 pos.is_some_and(|p| inventory.items[filtered[p].index]["unavailable"] == true);
             let hints: &[&str] = if searching {
-                &["Enter keep", "Esc cancel", "Find by name, ID or entry"]
+                &["Enter keep", "Esc cancel", "Name, ID, entry, preset or tag"]
             } else if self.compact() {
                 &["Read only", "enlarge for actions"]
             } else if warning.is_some() || unavailable {

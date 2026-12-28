@@ -2768,6 +2768,64 @@ def trial_review(bay, base, env, run):
         approve('discard', attempt)
 
 
+def metadata_search(bay, base, env, run):
+    ident = run('enroll', 'catalogued', '--empty', '--yes')
+    ws = Path(env['BAY_HOME']) / 'workspaces' / ident.decode()
+    prefs = ws / 'bay.toml'
+    prefs.write_bytes(b'tags=["team", "Backend-1", "backend-alt"]\n' + prefs.read_bytes() +
+                      b'\n[entries.audit]\nkind="shell"\n[entries.CheckBuild]\n'
+                      b'kind="exec"\nargv=["/bin/echo","hidden-argument"]\n')
+    args = ('config', 'refresh', '--id', ident)
+    plan = run(*args, '-n').split(b'Review ID: ')[1].split()[0]
+    run(*args, '--confirm', plan)
+    prefs.write_bytes(prefs.read_bytes().replace(b'Backend-1', b'proposed-only'))
+    for plain in (True, False):
+        ui = Console(bay, base, dict(env, NO_COLOR='1'), *(['--plain'] if plain else []),
+                     '--id', ident, size=(126, 27))
+        try:
+            end = b'| q > ' if plain else QUIT
+            ui.step(None, end, ident)
+            frame = ui.step(b'/BACKEND\r', b'Tag: [Backend]', ident, end)
+            assert frame.count(b'Tag: [Backend]') == 1
+            ui.step(b'/checkbuild\r', b'Preset: [CheckBuild]', ident, end)
+            for query in (b'hidden-argument', b'proposed-only', b'teamBackend'):
+                ui.step(b'/' + query + b'\r', b'No matching' if plain else b'No matches', end)
+            ui.step(b'/backend-1\r', b'Tag: [Backend-1]', ident, end)
+            ui.step(b'r\r' if plain else b'R', b'Tag: [Backend-1]', ident, end)
+            ui.step(b'settings\r' if plain else b'i', b'Tags:', b'Backend-1', b'Proposed tags:',
+                    b'proposed-only', end if plain else BACK)
+        finally:
+            ui.abort()
+    assert json.loads(run('plan', ident))['phase'] == 'stopped'
+
+    named = run('enroll', 'z-backend', '--empty', '--yes')
+    preset = run('enroll', 'mid-tier', '--empty', '--yes')
+    path = Path(env['BAY_HOME']) / 'workspaces' / preset.decode() / 'bay.toml'
+    path.write_bytes(b'tags=["backend"]\n' + path.read_bytes() +
+                     b'\n[entries.backend]\nkind="none"\n[entries.dup-' + named + b']\nkind="none"\n')
+    args = ('config', 'refresh', '--id', preset)
+    plan = run(*args, '-n').split(b'Review ID: ')[1].split()[0]
+    run(*args, '--confirm', plan)
+    total = str(len(json.loads(run('list', '--json')))).encode()
+    for plain in (False, True):
+        ui = Console(bay, base, dict(env, NO_COLOR='1'), *(['--plain'] if plain else []),
+                     '--id', ident, size=(132, 28))
+        try:
+            end = b'| q > ' if plain else QUIT
+            ui.step(None, end, ident)
+            labels = [b'z-backend', b'mid-tier', b'catalogued']
+            count = [b'Name: [backend]', b'Preset: [backend]'] if plain else [b'3/' + total]
+            frame = ui.step(b'/backend\r', *labels, *count, b'Tag: [Backend]', end)
+            assert frame.index(labels[0]) < frame.index(labels[1]) < frame.index(labels[2])
+            assert frame.count(b'mid-tier') == 1
+            if not plain:
+                ui.step(b'k', b'Preset: [backend]', preset, end)
+            frame = ui.step(b'/' + named + ENTER, b'z-backend', named, end)
+            assert b'mid-tier' not in frame and b'catalogued' not in frame
+        finally:
+            ui.abort()
+
+
 def named_settings(bay, base, env, run):
     ident = run('enroll', 'named-review', '--empty', '--yes')
     ws = Path(env['BAY_HOME']) / 'workspaces' / ident.decode()
@@ -3479,6 +3537,9 @@ def exercise(bay, base):
     profile_settings(bay, base, env, run)
     peer_queue(bay, base, env, run)
     named_settings(bay, base, env, run)
+    env['BAY_HOME'] = str(base / 'search-registry')
+    run('init')
+    metadata_search(bay, base, env, run)
     print('Palette: keyboard, pointer, cancellation, resize, compact, stale row and read-only mixed History passed')
 
 

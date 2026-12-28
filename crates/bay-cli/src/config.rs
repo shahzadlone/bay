@@ -456,6 +456,8 @@ pub(crate) struct Config {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub defaults_sha256: Option<String>,
     pub profiles: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub updates: Option<Updates>,
     pub pins: Vec<String>,
@@ -660,6 +662,20 @@ impl Config {
             (self.entry.on_exit.is_none() && self.entry.when.is_none())
                 || !self.barrier.private_kernel(),
             "entry.on_exit and entry.when are available only on Process, Container and gVisor"
+        );
+        require!(
+            self.tags.len() <= 16
+                && self.tags.iter().enumerate().all(|(i, tag)| {
+                    tag.len() <= 32
+                        && tag.starts_with(|c: char| c.is_ascii_alphanumeric())
+                        && tag
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+                        && !self.tags[..i]
+                            .iter()
+                            .any(|prior| prior.eq_ignore_ascii_case(tag))
+                }),
+            "use up to 16 unique workspace tags, each 1-32 letters, digits, dots, underscores or hyphens starting with a letter or digit"
         );
         require!(
             self.entries.len() <= MAX_PRESETS,
@@ -1128,7 +1144,7 @@ fn settings(config: &Config) -> serde_json::Value {
         "network": config.network, "checkpoints": config.checkpoints.effective(),
         "lifecycle": config.lifecycle,
         "updates": {"approval": config.updates.as_ref().map_or(&Approval::Individual, |u| &u.approval)},
-        "profiles": config.profiles, "pins": config.pins,
+        "profiles": config.profiles, "pins": config.pins, "tags": config.tags,
         "defaults_sha256":config.defaults_sha256,
     })
 }
@@ -1627,6 +1643,9 @@ pub(crate) fn approved_preferences(cfg: &Config) -> Result<String> {
     prefs.insert("id".into(), cfg.id.to_string().into());
     prefs.insert("name".into(), cfg.name.clone().into());
     prefs.insert("profiles".into(), toml::Value::try_from(&cfg.pins)?);
+    if !cfg.tags.is_empty() {
+        prefs.insert("tags".into(), toml::Value::try_from(&cfg.tags)?);
+    }
     prefs.insert("workspace".into(), toml::Value::try_from(&cfg.workspace)?);
     prefs.insert("entry".into(), toml::Value::try_from(&cfg.entry)?);
     if !cfg.entries.is_empty() {

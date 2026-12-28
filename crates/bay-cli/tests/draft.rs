@@ -8443,6 +8443,48 @@ fn settings_explanations_leave_interrupted_work_and_stale_socket_intact() {
 }
 
 #[test]
+fn workspace_tags_require_local_review_and_round_trip_in_approved_preferences() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let prefs = ws.join("bay.toml");
+    let original = read(&prefs);
+    let tags = |values: Vec<String>| format!("tags = {}\n", serde_json::json!(values));
+    let valid = tags((0..16).map(|n| format!("t{n:031}")).collect());
+    let refresh = ["config", "refresh", "-n"];
+    let defaults = f.root.join("defaults.toml");
+    fs::write(&defaults, &valid).unwrap();
+    fs::set_permissions(&defaults, fs::Permissions::from_mode(0o600)).unwrap();
+    f.bad(&refresh);
+    fs::remove_file(defaults).unwrap();
+    for invalid in [
+        vec!["a".into(), "A".into()],
+        vec!["private/path".into()],
+        vec![String::new()],
+        vec![".invalid".into()],
+        vec!["a".repeat(33)],
+        (0..17).map(|n| n.to_string()).collect(),
+    ] {
+        fs::write(&prefs, tags(invalid) + &original).unwrap();
+        f.bad(&refresh);
+    }
+    fs::write(&prefs, valid + &original).unwrap();
+    let review = f.ok(&refresh);
+    let plan = review.split("Review ID: ").last().unwrap().trim();
+    let explain = ["config", "explain", "--sources"];
+    let before = f.json(&explain);
+    assert_eq!(before["active"]["tags"], serde_json::json!([]));
+    f.ok(&["config", "refresh", "--confirm", plan]);
+    f.ok(&["rename", "retagged"]);
+    let approved: toml::Table =
+        toml::from_str(&f.ok(&["config", "explain", "--preferences"])).unwrap();
+    assert_eq!(
+        serde_json::to_value(&approved["tags"]).unwrap(),
+        before["candidate"]["tags"]
+    );
+    assert!(!f.ok(&["list", "--json"]).contains("t00000"));
+}
+
+#[test]
 fn rebuilt_preferences_keep_approved_defaults_without_reusing_a_broken_candidate() {
     let f = Fixture::new();
     let ws = f.enroll();

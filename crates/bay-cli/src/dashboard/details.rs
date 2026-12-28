@@ -18,7 +18,7 @@ const HELP: &str = "j/k or arrows   Select a workspace. Home/End jump to the fir
 :   Search actions. Move to read the effect; Enter chooses, Esc cancels.
 H / F   Open or focus the registered pane. Choose one trusted target with --herdr-socket and --herdr-workspace, --tmux-socket and --tmux-session, or --zellij-socket. New views ask again before starting.
 z   Show Resources. Space freezes only this view, not the workload.
-/   Search names, IDs and entry types. Enter keeps the filter. Esc cancels editing.
+/   Search names, IDs, entry types, presets and tags. Enter keeps the filter. Esc cancels editing.
 f   Cycle running, detached, stopped, attention, retired and all.
 D   Next Git review in filtered rows. Uses last local checks; includes unknown. R rechecks all.
 Z   List quarantined Bays and pending purge cleanup. Read only.
@@ -630,6 +630,16 @@ fn settings(root: &Path, row: &Value) -> Result<String> {
         out.push_str("Approved -> proposed · source in brackets. No changes made.\n");
     } else {
         out.push_str("Approved only. Check host preferences and profiles. No changes made.\n");
+    }
+    if !cfg.tags.is_empty()
+        || report["candidate"]["tags"]
+            .as_array()
+            .is_some_and(|tags| !tags.is_empty())
+    {
+        writeln!(out, "Tags: {}", report["active"]["tags"]).unwrap();
+        if pending == Some(true) && report["candidate"]["tags"] != report["active"]["tags"] {
+            writeln!(out, "Proposed tags: {}", report["candidate"]["tags"]).unwrap();
+        }
     }
     if pending == Some(true)
         && (cfg.network.mode != "off" || report["candidate"]["network"]["mode"] != "off")

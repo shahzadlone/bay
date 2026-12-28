@@ -623,6 +623,11 @@ fn rows(
             }
             if !cfg.entries.is_empty() {
                 value["settings_pin"] = config::digest(&cfg)?.into();
+                value["presets"] =
+                    Value::Array(cfg.entries.into_keys().map(Value::String).collect());
+            }
+            if !cfg.tags.is_empty() {
+                value["tags"] = Value::Array(cfg.tags.into_iter().map(Value::String).collect());
             }
             value["exchange"] = cfg.workspace.exchange.into();
             value["owner"] = cfg.owner.into();
@@ -987,6 +992,8 @@ enum Field {
     Name,
     Id,
     Entry,
+    Preset,
+    Tag,
 }
 
 impl Field {
@@ -995,22 +1002,26 @@ impl Field {
             Self::Name => "Name",
             Self::Id => "ID",
             Self::Entry => "Entry",
+            Self::Preset => "Preset",
+            Self::Tag => "Tag",
         }
     }
 
-    fn value(self, row: &Value) -> Option<&str> {
-        row[match self {
-            Self::Name => "name",
-            Self::Id => "id",
-            Self::Entry => "entry_kind",
-        }]
-        .as_str()
+    fn values(self, row: &Value) -> &[Value] {
+        match self {
+            Self::Name => std::slice::from_ref(&row["name"]),
+            Self::Id => std::slice::from_ref(&row["id"]),
+            Self::Entry => std::slice::from_ref(&row["entry_kind"]),
+            Self::Preset => row["presets"].as_array().map_or(&[], Vec::as_slice),
+            Self::Tag => row["tags"].as_array().map_or(&[], Vec::as_slice),
+        }
     }
 }
 
 struct Hit {
     field: Field,
     index: usize,
+    slot: usize,
     start: usize,
 }
 
@@ -1019,33 +1030,43 @@ impl Hit {
         if len == 0 {
             return "";
         }
-        let field = self.field.value(&items[self.index]).unwrap();
+        let field = self.field.values(&items[self.index])[self.slot]
+            .as_str()
+            .unwrap();
         &field[self.start..self.start + len]
     }
 }
 
 impl Selection {
-    fn find(&self, row: &Value, exact_id: bool) -> Option<(Field, usize)> {
+    fn find(&self, row: &Value, exact_id: bool) -> Option<(Field, usize, usize)> {
         if !self.filters.matches(row) {
             return None;
         }
         if self.query.is_empty() {
-            return Some((Field::Name, 0));
+            return Some((Field::Name, 0, 0));
         }
         // Never select a name containing the requested UUID, even if missing.
         if exact_id {
-            return (text(row, "id") == self.query).then_some((Field::Id, 0));
+            return (text(row, "id") == self.query).then_some((Field::Id, 0, 0));
         }
-        [Field::Name, Field::Id, Field::Entry]
-            .into_iter()
-            .find_map(|field| {
-                let start = field
-                    .value(row)?
-                    .as_bytes()
-                    .windows(self.query.len())
-                    .position(|part| part.eq_ignore_ascii_case(self.query.as_bytes()))?;
-                Some((field, start))
-            })
+        for field in [
+            Field::Name,
+            Field::Id,
+            Field::Entry,
+            Field::Preset,
+            Field::Tag,
+        ] {
+            for (slot, value) in field.values(row).iter().enumerate() {
+                if let Some(start) = value.as_str().and_then(|text| {
+                    text.as_bytes()
+                        .windows(self.query.len())
+                        .position(|part| part.eq_ignore_ascii_case(self.query.as_bytes()))
+                }) {
+                    return Some((field, slot, start));
+                }
+            }
+        }
+        None
     }
 
     fn matches(&self, row: &Value) -> bool {
@@ -1056,10 +1077,11 @@ impl Selection {
     fn hits<'rows>(&'rows self, items: &'rows [Value]) -> impl Iterator<Item = Hit> + 'rows {
         let exact_id = uuid::Uuid::try_parse(&self.query).is_ok();
         items.iter().enumerate().filter_map(move |(index, row)| {
-            let (field, start) = self.find(row, exact_id)?;
+            let (field, slot, start) = self.find(row, exact_id)?;
             Some(Hit {
                 field,
                 index,
+                slot,
                 start,
             })
         })

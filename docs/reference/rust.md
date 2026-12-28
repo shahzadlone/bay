@@ -690,11 +690,27 @@ takes you straight to review. In **Options**, choose with arrows and Enter
 
 **Plain text:** `BAY_PLAIN=1 bay` uses line prompts, as do dumb or very small terminals. Type `.` for the suggested name, `copy` for the private Draft, `files` to inspect paths and `create` to approve. Blank cancels. `NO_COLOR=1` keeps keyboard navigation without color. For scripts use `bay enroll` with explicit flags, not piped answers.
 
-**Read-only library:** `bay -i --plain` (automatic for `TERM=dumb`) prints a snapshot and waits for a line. Add `--id ID` to select a particular Bay. Type `/text` to filter by name, ID or entry. Cycle `f` (state), `m` (mode) and `v` (barrier) to narrow the results. `/` clears **all** filters. Use `list` to repeat the snapshot and `r` to refresh without following a replacement name. `>` marks the selection. Inspect it with `plan`, `settings`, `routes`, `resources`, `storage` or `git`.
+**Read-only library:** `bay -i --plain` (automatic for `TERM=dumb`) prints a snapshot and waits for a line. Add `--id ID` to select a particular Bay. Type `/text` to filter by name, ID, entry type, preset name or tag. Cycle `f` (state), `m` (mode) and `v` (barrier) to narrow the results. `/` clears **all** filters. Use `list` to repeat the snapshot and `r` to refresh without following a replacement name. `>` marks the selection. Inspect it with `plan`, `settings`, `routes`, `resources`, `storage` or `git`.
+
+**Tag a workspace.** Put this at the top of its host-owned `bay.toml`,
+before any `[section]`, not in defaults, a profile or the checkout:
+
+```toml
+tags = ["Backend", "release-2", "team.db"]
+```
+
+Use up to 16 distinct tags (case-insensitive), each 1–32 ASCII letters,
+digits, dots, underscores or hyphens, beginning with a letter or digit.
+Don't put secrets in labels. Review and adopt with `bay config refresh`
+while stopped. As with any settings adoption, check grant changes first.
+Press **R** or use plain `r` to refresh. Search `/backend` for
+`Tag: [Backend]`. Inspect **i** or `settings` to compare pending tags.
+Only approved names are searchable; commands, arguments, paths and
+unapproved changes aren't indexed. A preset match doesn't select or run it.
 
 Use `history` for saved checkpoint IDs, events, coverage, labels and protection. Add one filter, for example `history protected`, `history beginning`, `history manual`, `history automatic` or `history pinned`. `history sessions` lists encrypted conversations; `history issues` lists failed conversation captures. These views inspect the index, not message contents or recovery integrity. No background refresh, cursor movement, launch or restore commands. Use `q` or Ctrl-D to leave. For scripts, use `bay list --json --git` instead. Nonempty `NO_COLOR` keeps the full-screen interface but disables styling.
 
-**Find one Bay by ID.** In either console, type `/` followed by the full workspace UUID **with its hyphens** and press Enter. A complete UUID matches only the displayed ID, even if another workspace has it in its name. A missing ID has no match. Shorter fragments still search names, IDs and entry types; check the selected ID before acting.
+**Find one Bay by ID.** In either console, type `/` followed by the full workspace UUID **with its hyphens** and press Enter. A complete UUID matches only the displayed ID, even if another workspace has it in its name. A missing ID has no match. Shorter non-UUID fragments search all fields; check the selected ID before acting.
 
 **Short panes:** At 60 columns by 12 rows or larger, use **N** to rename a stopped Bay or **l** to label a new checkpoint. Enter opens review, not approval. Check the workspace UUID on every page; use Page Down to reach the confirmation. Escape, resizing or losing focus cancels text entry. Below that size the library stays read-only.
 
@@ -733,7 +749,7 @@ Combine **f** (run state), **m** (Draft or Live) and **v** (barrier) with search
 
 Start on a particular row with `bay -i --id ID` or a unique name. An unknown or ambiguous selection fails. Otherwise the console selects the nearest unique folder binding or, outside a binding, the first name alphabetically. Rows sort by name ignoring ASCII case, with stable identity as the tie-breaker. Renaming a Bay moves its row, not your selection. Tied bindings require an explicit selection even when a default exists for bare `bay`. Below 60 columns or 12 rows the list is read-only. Resizing or losing focus cancels a pending list confirmation.
 
-Search results group name matches first, then IDs, then entry types, keeping alphabetical order inside each group. A Bay appears once. If you search `/shell`, `Name: [shell]` distinguishes a project called `my-shell` from an `Entry: [shell]` match. Look in the title for the selected match when space allows, or next to each result in `--plain`. A still-matching selection stays put even if another result sorts above it. Press **Home** to select the first result.
+Search results group name matches first, then IDs, entry types, preset names and tags, keeping alphabetical order inside each group. A Bay appears once. If you search `/shell`, `Name: [shell]` distinguishes a project called `my-shell` from an `Entry: [shell]` match. Look in the title for the selected match when space allows, or next to each result in `--plain`. A still-matching selection stays put even if another result sorts above it. Press **Home** to select the first result.
 
 If an individual `bay.lock` is unreadable, the console shows **Unavailable** and its workspace UUID, without inspecting Git or guessing the barrier. No automatic selection or startup by name: choose a healthy row explicitly or use its full UUID. Restore the damaged lock from trusted storage, press **R**, then reselect. A missing registered directory or invalid registry still blocks the entire inventory. `bay list` never reports a partial inventory as complete.
 

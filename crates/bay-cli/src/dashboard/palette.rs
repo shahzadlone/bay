@@ -289,7 +289,7 @@ const ACTIONS: &[Action] = &[
         "Library",
         "/",
         "Search",
-        "Find workspaces by name, ID or entry.",
+        "Find workspaces by name, ID, entry, preset or tag.",
     ),
     action(
         "Library",

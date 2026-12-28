@@ -88,7 +88,9 @@ pub(in crate::dashboard) fn browse(
     mut inventory: Inventory,
     mut selection: Selection,
 ) -> Result<()> {
-    println!("Bay / Read-only library. /text filters by name, ID or entry. / clears. r refreshes.");
+    println!(
+        "Bay / Read-only library. /text filters by name, ID, entry, preset or tag. / clears. r refreshes."
+    );
     println!(
         "Cycle filters: f state, m mode, v barrier. Inspect history [protected | beginning | manual | automatic | pinned | sessions | issues | sealed | receipts]."
     );
