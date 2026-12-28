@@ -733,6 +733,49 @@ def live_stop(bay, base, env, ident, run):
             spare, shell_id = attach(b'separate ' + lease)
             assert response(connect(b'leaving ' + shell_id)) == b'detach\n'
             spare.close()
+            Console = runpy.run_path(str(Path(__file__).with_name('rust-palette.py')))['Console']
+
+            def standalone():
+                ui = Console(bay, base, env, '--id', ident, command='attach', size=(120, 24))
+                stack.callback(ui.abort)
+                screen = ui.step(None, b'Extra shells', b'>  Cancel')
+                assert b'Request control' not in screen and b'Watch' not in screen
+                ui.step(b'k', b'>  Rejoin detached shell', shell_id, b'Draft Mode', b'Enter select')
+                return ui
+
+            rejected = response(connect(b'shell-status ' + b'0' * 64))
+            assert b'settings changed' in rejected and shell_id not in rejected
+            changed = standalone()
+            assert response(connect(b'leaving ' + lease)) == b'detach\n'
+            writer.close()
+            changed.step(b'\r', b'Terminal changed; review detached shells again')
+            assert changed.process.wait(timeout=5) != 0
+            cancelled = standalone()
+            cancelled.send(b'q')
+            assert cancelled.process.wait(timeout=5) == 0
+            assert not census()['writer'] and not census()['shells'][0]['attached']
+            direct = standalone()
+            direct.step(b'\r', b'Ctrl-]')
+            assert not census()['writer'] and census()['shells'][0]['attached']
+            direct.step(b'echo detached=$((8*8))\r', b'detached=64')
+            empty = Console(bay, base, env, '--id', ident, command='attach')
+            stack.callback(empty.abort)
+            empty.step(None, b'No verified detached extra shell')
+            assert empty.process.wait(timeout=5) != 0
+            direct.send(b'\x1d')
+            assert direct.process.wait(timeout=5) == 0
+            exiting = Console(bay, base, env, ident, command='open', size=(120, 24))
+            stack.callback(exiting.abort)
+            exiting.step(None, b'Ctrl-]')
+            exiting.send(b'exit\r')
+            assert exiting.process.wait(timeout=5) == 0 and not census()['primary']
+            only = standalone()
+            only.step(b'\r', b'Ctrl-]')
+            only.step(b'echo remaining=$((5*13))\r', b'remaining=65')
+            assert not census()['primary'] and census()['shells'][0]['attached']
+            only.send(b'\x1d')
+            assert only.process.wait(timeout=5) == 0
+            writer, lease = attach(b'open')
             for marker in ('transfer.hold', 'updating'):
                 pending = connect(b'request ' + lease)
                 assert census()['request_pending']
@@ -790,7 +833,6 @@ def live_stop(bay, base, env, ident, run):
             command = b'bay attach ' + shell_id + b' --id ' + ident.encode()
             step(b'p', b'Next open', b'0 attached', command, b'Same writable files and routes')
             step(b'q', b'Workspaces')
-            Console = runpy.run_path(str(Path(__file__).with_name('rust-palette.py')))['Console']
             plain = Console(bay, base, env, '--plain', '--id', ident)
             try:
                 plain.step(None, b'| q > ')

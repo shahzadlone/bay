@@ -86,18 +86,41 @@ fn disabled(status: &Value) -> [Option<&'static str>; 4] {
     ]
 }
 
-pub(crate) fn choose(cfg: &Config, terminal_id: &str, status: &Value) -> Result<Option<Choice>> {
+pub(crate) fn choose(
+    cfg: &Config,
+    writer: Option<uuid::Uuid>,
+    status: &Value,
+) -> Result<Option<Choice>> {
     let name = &cfg.name;
     let (review, shells) = detached(status).unwrap_or_default();
     let mut shell = 0;
-    let mut blocked = disabled(status).to_vec();
-    let mut choices = CHOICES.to_vec();
+    let (heading, target, mut choices, mut blocked, rejoin) = if let Some(token) = writer {
+        (
+            format!("In use · {:.8}", token.to_string()),
+            crate::runtime::primary_label(cfg, status)?,
+            CHOICES.to_vec(),
+            disabled(status).to_vec(),
+            2,
+        )
+    } else {
+        require!(
+            !shells.is_empty(),
+            "No verified detached extra shell. Check bay terminals."
+        );
+        (
+            "Extra shells".to_owned(),
+            format!("Bay {}", cfg.id),
+            vec![CHOICES[3]],
+            vec![None],
+            0,
+        )
+    };
     if !shells.is_empty() {
-        choices.insert(2, ("Rejoin detached shell", "Return to this existing terminal, not a new prompt. A program may still be running. Ctrl-] detaches. The primary writer stays connected."));
-        blocked.insert(2, None);
+        choices.insert(rejoin, ("Rejoin detached shell", "Return to this existing terminal, not a new prompt. A program may still be running. Ctrl-] detaches. This does not take control of the primary terminal."));
+        blocked.insert(rejoin, None);
     }
+    let is_shell = |i| i == rejoin && !shells.is_empty();
     let cancel = choices.len() - 1;
-    let target = crate::runtime::primary_label(cfg, status)?;
     let effect = match cfg.workspace.original() {
         Some(path) => {
             // Keep paging in terminal cells even with wide or bidi filenames.
@@ -141,13 +164,13 @@ pub(crate) fn choose(cfg: &Config, terminal_id: &str, status: &Value) -> Result<
         } else {
             format!("{target}. {}", choices[choice].1)
         };
-        if choice == 2 && !shells.is_empty() {
+        if is_shell(choice) {
             help = format!("Shell {}. {help}", shells[shell]);
             if shells.len() > 1 {
                 help.push_str(" Use Left/Right to choose another shell.");
             }
         }
-        if choice != 0 && choice != cancel {
+        if choice != cancel && (choice != 0 || is_shell(choice)) {
             help.push(' ');
             help.push_str(&effect);
         }
@@ -168,8 +191,7 @@ pub(crate) fn choose(cfg: &Config, terminal_id: &str, status: &Value) -> Result<
         } else {
             writeln!(
                 out,
-                " {name:.18} · In use · {}\r\n What would you like to do?\r\n {}\r",
-                &terminal_id[..8],
+                " {name:.18} · {heading}\r\n What would you like to do?\r\n {}\r",
                 if fits_header { &target } else { "" }
             )?;
             for (i, (title, _)) in choices.iter().enumerate() {
@@ -178,7 +200,7 @@ pub(crate) fn choose(cfg: &Config, terminal_id: &str, status: &Value) -> Result<
                     " {}{} {title}{}\r",
                     if i == focus { ">" } else { " " },
                     if hover == Some(i) { "*" } else { " " },
-                    if i == 2 && !shells.is_empty() {
+                    if is_shell(i) {
                         format!(" {}/{}", shell + 1, shells.len())
                     } else if blocked[i].is_some() {
                         " (unavailable)".into()
@@ -246,9 +268,7 @@ pub(crate) fn choose(cfg: &Config, terminal_id: &str, status: &Value) -> Result<
                     KeyCode::Down | KeyCode::Tab | KeyCode::Char('j') => {
                         focus = (focus + 1) % choices.len()
                     }
-                    KeyCode::Left | KeyCode::Right
-                        if focus == 2 && !shells.is_empty() && !mismatch =>
-                    {
+                    KeyCode::Left | KeyCode::Right if is_shell(focus) && !mismatch => {
                         let step = if k.code == KeyCode::Right {
                             1
                         } else {
@@ -265,12 +285,12 @@ pub(crate) fn choose(cfg: &Config, terminal_id: &str, status: &Value) -> Result<
                             && terminal::size()? == (width, height) =>
                     {
                         return Ok(match focus {
-                            0 => Some(Choice::Primary("watch")),
-                            1 => Some(Choice::Primary("request")),
-                            2 if !shells.is_empty() => {
+                            i if i == cancel => None,
+                            i if is_shell(i) => {
                                 Some(Choice::Rejoin(shells[shell], review.to_owned()))
                             }
-                            i if i == cancel => None,
+                            0 => Some(Choice::Primary("watch")),
+                            1 => Some(Choice::Primary("request")),
                             _ => Some(Choice::Primary("separate")),
                         });
                     }

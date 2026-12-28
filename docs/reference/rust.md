@@ -863,7 +863,7 @@ the supervisor reports a detached extra shell. Read the full UUID and
 workspace warning before pressing Enter. If someone joins or leaves
 during review, reopen the menu. Rejoin never starts a replacement.
 A detached shell can still be running a program; inspect the screen
-before typing. Older supervisors may require `bay attach` instead.
+before typing. Older supervisors may require `bay attach SHELL_UUID` instead.
 
 In a folder bound to one Bay, `bay terminals` inspects that running Bay.
 An opening default does not resolve multiple bindings here. From
@@ -871,6 +871,15 @@ anywhere, `bay terminals demo` or `bay terminals --id UUID` targets one
 workspace without opening it. To resume a detached extra shell, use
 `bay attach SHELL_UUID --id demo`. The shell UUID comes from `shells`
 in the terminal report; it is **not** the workspace UUID.
+
+**Don't know the shell UUID?** Run `bay attach --id demo`, or `bay attach`
+in an unambiguous bound folder. Cancel is selected first. Press Up to
+review a detached extra shell, Left/Right to switch between shells,
+and Enter after reading the workspace warning. Esc cancels. The picker
+works even when nobody controls the primary terminal. It never starts
+a Bay, replaces an exited shell or takes over the primary. If all shells
+are attached or someone connects or leaves during review, check
+`bay terminals` and try again. This requires a host-managed terminal.
 
 In `bay -i`, press **p** (or type `plan` in the line console). For a
 running host-managed Bay, Next open shows how many extra shells are

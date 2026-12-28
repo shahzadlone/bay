@@ -106,7 +106,7 @@ impl Run<'_> {
         }
         if choice == "rejoin" {
             require!(
-                self.writer.is_some() && answer == self.shell_review()?,
+                answer == self.shell_review()?,
                 "Terminal changed; review detached shells again"
             );
         }

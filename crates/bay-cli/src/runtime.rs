@@ -1635,7 +1635,17 @@ impl Run<'_> {
             }
             "stop-census" => writeln!(s, "{}", serde_json::to_string(&self.census()?)?)?,
             query if query.starts_with("terminal-preview ") => self.preview(s, query)?,
-            query if query == "terminals" || query.starts_with("occupied-status ") => {
+            query
+                if query == "terminals"
+                    || query.starts_with("shell-status ")
+                    || query.starts_with("occupied-status ") =>
+            {
+                if let Some(pin) = query.strip_prefix("shell-status ") {
+                    require!(
+                        pin == config::digest(&self.cfg)?,
+                        "Workspace settings changed; review again"
+                    );
+                }
                 let mut status = serde_json::json!({"primary":self.job.is_some(),"writer":self.writer.is_some(),"viewers":self.watchers.len(),"request_pending":self.pending.is_some(),"error":self.problems.message(),
                     "primary_preset":self.job.as_ref().and(self.primary_name.as_deref()),
                     "primary_shell":self.job.as_ref().map(|_|self.primary_shell),
@@ -1646,6 +1656,8 @@ impl Run<'_> {
                         self.writer.is_some() && lease == self.lease.to_string(),
                         "Writer changed; rejoin again"
                     );
+                }
+                if query != "terminals" {
                     status["shell_review"] = self.shell_review()?.into();
                 }
                 writeln!(s, "{status}")?;

@@ -129,24 +129,38 @@ pub(crate) fn tab_label(cfg: &Config) -> String {
     format!("{} / {mode}", cfg.name.escape_default())
 }
 
+fn rejoin(ws: &Path, cfg: &Config, id: Uuid, review: &str) -> Result<()> {
+    let mut stream = connect(ws)?;
+    stream.set_read_timeout(None)?;
+    let reply = request(&mut stream, &format!("rejoin {id} {review}"))?;
+    notify(&mut stream, false, ws, cfg, &reply)
+}
+
+pub(crate) fn pick_shell(ws: &Path, cfg: &Config) -> Result<()> {
+    let pin = crate::config::digest(cfg)?;
+    let status = request(&mut connect(ws)?, &format!("shell-status {pin}"))?;
+    match crate::join::choose(cfg, None, &serde_json::from_str(&status)?)? {
+        Some(crate::join::Choice::Rejoin(id, review)) => rejoin(ws, cfg, id, &review),
+        None => Ok(()),
+        Some(crate::join::Choice::Primary(_)) => {
+            Err(Error::Refused("Expected a detached shell".into()))
+        }
+    }
+}
+
 pub(crate) fn occupied(ws: &Path, cfg: &Config, lease: &str) -> Result<()> {
     let token =
         Uuid::parse_str(lease).map_err(|_| Error::Refused("invalid session owner".into()))?;
     let status = request(&mut connect(ws)?, &format!("occupied-status {token}"))?;
-    let Some(action) =
-        crate::join::choose(cfg, &token.to_string(), &serde_json::from_str(&status)?)?
+    let Some(action) = crate::join::choose(cfg, Some(token), &serde_json::from_str(&status)?)?
     else {
         return Ok(());
     };
-    let mut stream = connect(ws)?;
     let action = match action {
         crate::join::Choice::Primary(action) => action,
-        crate::join::Choice::Rejoin(id, review) => {
-            stream.set_read_timeout(None)?;
-            let reply = request(&mut stream, &format!("rejoin {id} {review}"))?;
-            return notify(&mut stream, false, ws, cfg, &reply);
-        }
+        crate::join::Choice::Rejoin(id, review) => return rejoin(ws, cfg, id, &review),
     };
+    let mut stream = connect(ws)?;
     stream.set_read_timeout(Some(Duration::from_secs(35)))?;
     if action == "request" {
         eprintln!(
