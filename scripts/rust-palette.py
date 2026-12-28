@@ -2334,7 +2334,7 @@ ttl_seconds = 120
     assert not json.loads(run('peer', '--id', b, 'pending'))['pending']
 
     def another():
-        return json.loads(subprocess.run([bay, 'peer', '--id', a, 'note', b, 'build'], input=secret,
+        return json.loads(subprocess.run([bay, 'peer', '--id', a, 'note', b, 'build'], input=secret + b'\n\x1b[2J',
                                          env=env, cwd=base, check=True, capture_output=True, timeout=5).stdout)
     retiring = another()
     decline(a, retiring['exchange_id'].encode(), b'cancel offer', b'Y', b'Cancelled private offer')
@@ -2343,7 +2343,30 @@ ttl_seconds = 120
     decline(a, ticket, b'cancel offer', b'Y', b'Closure unconfirmed',
             lambda: run('peer', '--id', a, 'release', b, ticket, '--confirm', changing['plan_id']))
     assert json.loads(run('peer', '--id', b, 'pending'))['pending'][0]['exchange_id'] == changing['exchange_id']
-    run('peer', '--id', b, 'reject', a, ticket)
+    sender_before = run('peer', '--id', a, 'list', b, '--exchange', ticket)
+    ui = Console(bay, base, dict(env, NO_COLOR='1'), '--id', b, size=(106, 24))
+    try:
+        ui.step(None, QUIT, b)
+        for approve, receive in ((False, False), (True, False), (True, True)):
+            confirm(ui)
+            frame = ui.step(b'Y', b'Peer queue', ticket, b'r read', BACK)
+            assert secret not in frame
+            ui.step(b'r', b'Read / Offer number')
+            frame = ui.step(b'1\r', b'Y confirm read offer', b'Private data', ticket, a, b)
+            assert secret not in frame
+            if not approve:
+                ui.step(ESC, b'Cancelled', QUIT)
+                continue
+            frame = ui.step(b'Y', b'Y confirm receive', b'| ' + secret + br'\n\u{1b}[2J')
+            assert changing['plan_id'].encode() not in frame and b'\x1b[2J' not in frame
+            if not receive:
+                ui.step(ESC, b'Not received', QUIT)
+            else:
+                ui.step(b'Y', b'Received local offer', ticket, QUIT)
+    finally:
+        ui.abort()
+    assert run('peer', '--id', a, 'list', b, '--exchange', ticket) == sender_before
+    assert not json.loads(run('peer', '--id', b, 'pending'))['pending']
 
     # A status receipt with an independent synthetic device must survive
     # cancellation but not confirmed observation of a revoked local endpoint.

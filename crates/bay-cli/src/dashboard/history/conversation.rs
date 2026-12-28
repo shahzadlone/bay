@@ -339,6 +339,9 @@ pub(super) fn confirm_with_key(
     let total = pages.len();
     let mut out = io::stdout().lock();
     for (index, page) in pages.enumerate() {
+        if crossterm::terminal::size()? != size {
+            return Ok(false);
+        }
         execute!(out, cursor::MoveTo(0, 0), Clear(ClearType::All))?;
         writeln!(out, " BAY / {action} / {title}  {}/{total}\r", index + 1)?;
         writeln!(out, " {destination}\r")?;

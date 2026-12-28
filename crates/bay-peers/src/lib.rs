@@ -302,6 +302,7 @@ enum Action<'a> {
     },
     Release(Uuid, Option<&'a str>),
     Receive(Uuid, Option<&'a str>),
+    LocalInbox(Uuid, &'a str, Option<&'a str>),
     Cancel(Uuid),
     Reject(Uuid),
     PreviewCancel(Uuid),
@@ -532,6 +533,7 @@ impl<'a> Host<'a> {
                 | Action::ConfirmCancel(..)
                 | Action::ConfirmReject(..)
                 | Action::Receive(_, Some(_))
+                | Action::LocalInbox(_, _, Some(_))
                 | Action::AcceptFile(_, Some(_), _)
                 | Action::AcceptChange(_, Some(_), _)
         );
@@ -590,6 +592,70 @@ impl<'a> Host<'a> {
             )?;
         }
         Ok(view)
+    }
+}
+
+/// A private preview of one staged local message, not a file import or
+/// bridge operation. Confirming consumes the offer, not the sender's receipt.
+pub struct InboxReview<'a> {
+    root: &'a Path,
+    workspace: &'a Path,
+    peer: Uuid,
+    exchange: Uuid,
+    channel: &'a str,
+    plan: String,
+    display: Zeroizing<String>,
+}
+
+impl<'a> InboxReview<'a> {
+    pub fn open(
+        root: &'a Path,
+        workspace: &'a Path,
+        peer: Uuid,
+        exchange: Uuid,
+        channel: &'a str,
+    ) -> Result<Self> {
+        let mut view = Host::lock(root, workspace, peer)?
+            .execute(Action::LocalInbox(exchange, channel, None), now)?;
+        let Value::String(plan) = view["plan_id"].take() else {
+            return Err(Error::Review);
+        };
+        let display = match view["type"].as_str() {
+            Some("note.v1") => {
+                let Value::String(text) = view["escaped_text"].take() else {
+                    return Err(Error::Review);
+                };
+                text
+            }
+            Some("trial-verdict.v1") => format!(
+                "Trial verdict: {}",
+                view["outcome"].as_str().ok_or(Error::Review)?
+            ),
+            Some("git-review.v1" | "profile-review.v1" | "recovery-review.v1") => format!(
+                "Needs review: {}",
+                view["needs_review"].as_bool().ok_or(Error::Review)?
+            ),
+            _ => return Err(Error::Denied),
+        };
+        Ok(Self {
+            root,
+            workspace,
+            peer,
+            exchange,
+            channel,
+            plan,
+            display: Zeroizing::new(display),
+        })
+    }
+
+    pub fn display(&self) -> &str {
+        &self.display
+    }
+
+    pub fn receive(self) -> Result<()> {
+        let action = Action::LocalInbox(self.exchange, self.channel, Some(&self.plan));
+        Host::lock(self.root, self.workspace, self.peer)?.execute(action, now)?;
+        Ok(())
     }
 }
 

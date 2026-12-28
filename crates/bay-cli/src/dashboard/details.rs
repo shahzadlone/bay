@@ -1074,7 +1074,7 @@ fn policies(root: &Path, row: &Value, mut action: &str) -> Result<()> {
             "routes" => ("Service routes", super::access::review(root, row, false)?),
             _ => unreachable!(),
         };
-        let Some(next) = page_with(title, &body, Some((':', ": views")), (60, 12), &|| {
+        let Some(next) = page_with(title, &body, None, Some((':', ": views")), &|_| {
             super::palette::policies(row)
         })?
         else {
@@ -1292,20 +1292,30 @@ fn narrow_command_search_preserves_long_names_and_exact_arguments() {
 }
 
 pub(super) fn page(title: &str, content: &str, action: Option<(char, &str)>) -> Result<bool> {
-    Ok(page_with(title, content, action, (40, 7), &|| Ok(Some(())))?.is_some())
+    Ok(page_with(title, content, action, None, &|_| Ok(Some(())))?.is_some())
 }
 
 pub(super) fn review_page(title: &str, content: &str, action: (char, &str)) -> Result<bool> {
-    Ok(page_with(title, content, Some(action), (60, 12), &|| Ok(Some(())))?.is_some())
+    Ok(page_with(title, content, None, Some(action), &|_| Ok(Some(())))?.is_some())
 }
 
-type Activate<'panel, T> = dyn Fn() -> Result<Option<T>> + 'panel;
+pub(super) fn queue_page(content: &str, pending: bool, incoming: bool) -> Result<Option<char>> {
+    page_with(
+        "Peer queue",
+        content,
+        pending.then_some(('D', "D decline previews")),
+        incoming.then_some(('r', "r read")),
+        &|key| Ok(Some(key)),
+    )
+}
+
+type Activate<'panel, T> = dyn Fn(char) -> Result<Option<T>> + 'panel;
 
 fn page_with<T>(
     title: &str,
     content: &str,
     shortcut: Option<(char, &str)>,
-    minimum: (u16, u16),
+    review: Option<(char, &str)>,
     activate: &Activate<'_, T>,
 ) -> Result<Option<T>> {
     let mut offset = 0usize;
@@ -1316,7 +1326,7 @@ fn page_with<T>(
     loop {
         let (cols, rows) = terminal::size()?;
         let visible = cols >= 40 && rows >= 7;
-        let action = shortcut.filter(|_| cols >= minimum.0 && rows >= minimum.1);
+        let review = review.filter(|_| cols >= 60 && rows >= 12);
         let width = usize::from(cols.saturating_sub(3)).max(1);
         let page = usize::from(rows.saturating_sub(4)).max(1);
         if visible && width != wrapped_at {
@@ -1359,8 +1369,13 @@ fn page_with<T>(
             for (row, line) in lines.iter().enumerate().skip(offset).take(page) {
                 paint_row(&mut out, content, line, search.hit == Some(row))?;
             }
-            let hint = action.map_or("j/k scroll", |(_, hint)| hint);
-            write!(out, " {hint} · Esc back · {}/{}", offset + 1, end + 1)?;
+            if let (Some((_, first)), Some((_, second))) = (shortcut, review) {
+                write!(out, " {first} · {second}")?;
+            } else {
+                let hint = shortcut.or(review).map_or("j/k scroll", |(_, hint)| hint);
+                write!(out, " {hint}")?;
+            }
+            write!(out, " · Esc back · {}/{}", offset + 1, end + 1)?;
         }
         out.flush()?;
         drop(out);
@@ -1399,11 +1414,14 @@ fn page_with<T>(
             }
             _ if !visible || terminal::size()? != (cols, rows) => continue,
             KeyCode::Char(ch)
-                if action.is_some_and(|(code, _)| code == ch)
+                if [shortcut, review]
+                    .into_iter()
+                    .flatten()
+                    .any(|(code, _)| code == ch)
                     && (key.modifiers - KeyModifiers::SHIFT).is_empty() =>
             {
                 pointer = None;
-                if let Some(result) = activate()? {
+                if let Some(result) = activate(ch)? {
                     return Ok(Some(result));
                 }
                 continue;

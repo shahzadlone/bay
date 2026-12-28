@@ -649,6 +649,10 @@ fn private_pair_requires_real_vera_and_pinc() -> Result<()> {
     let staged = pair.act(pair.a, release, now)?;
     assert_eq!(staged["state"], "staged");
     fs::rename(dir.join("bay-vera"), dir.join("held"))?;
+    assert!(matches!(
+        pair.act(pair.b, Action::LocalInbox(id, "review", None), now),
+        Err(Error::Denied)
+    ));
     for verb in [Action::AcceptChange, Action::AcceptFile] {
         let policy = Acceptance {
             generation: 2,
@@ -1023,6 +1027,26 @@ fn truncated_close_previews_never_turn_into_immediate_decisions() {
             }
         }
     }
+}
+
+#[test]
+fn local_inbox_requires_the_exact_recipient_channel_and_live_review() -> Result<()> {
+    let p = Pair::new();
+    let (id, release) = p.prepare();
+    let preview = || Action::LocalInbox(id, "review", None);
+    assert!(p.act(p.b, preview(), 101).is_err());
+    p.act(p.a, Action::Release(id, Some(&release)), 102)?;
+    assert!(p.act(p.a, preview(), 103).is_err());
+    assert!(
+        p.act(p.b, Action::LocalInbox(id, "different", None), 104)
+            .is_err()
+    );
+    let approved = p.act(p.b, preview(), 105)?;
+    assert_eq!(approved["escaped_text"], NOTE.escape_default().to_string());
+    p.act(p.a, Action::Cancel(id), 106)?;
+    let accept = Action::LocalInbox(id, "review", approved["plan_id"].as_str());
+    assert!(matches!(p.act(p.b, accept, 107), Err(Error::Replay)));
+    Ok(())
 }
 
 #[test]

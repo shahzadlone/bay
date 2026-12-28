@@ -6700,6 +6700,18 @@ In `bay -i`, **o** inspects policies only. For a stopped Bay, use **O** or **:pe
 
 Each offer shows a **Private preview** command with the selected Bay's `--id`, the other Bay and the exchange ID. For incoming files, the queue distinguishes a private Draft from a Live host write. For Live changes it warns about possible replacement or deletion based on the channel, **not** by opening the payload. Run the preview separately in a private host terminal under the same registry to see the exact operation. The final `-n` asks for review without approval; unlike the queue, this can display sensitive content. Checking the queue never releases or accepts an offer. The plain console remains read-only: use the explicit CLI command for this check.
 
+**Read a local message.** In a full-size queue press **r** and enter
+the incoming offer number. Check the sender, exchange and channel before
+pressing **Y** to show the content. Notes are escaped and every data line
+starts with `|`. Treat it as untrusted text. Esc leaves the message
+unconsumed; a separate **Y** on the final page records receipt and
+removes it from the queue. The sender still sees only staging. Terminal
+recordings may retain a preview. No file is written into a workspace.
+
+This works for local notes, Trial verdicts and Git, backup or profile
+review signals. Use the displayed host command for bridged notes, file
+changes and checkpoint references. Reading never starts a bridge.
+
 **Want to decline without seeing the contents?** From a nonempty peer
 queue press **D**. This switches the same snapshot to Cancel previews
 for your private offers and Reject previews for incoming staged offers.

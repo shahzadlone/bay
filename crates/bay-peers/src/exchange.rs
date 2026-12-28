@@ -467,6 +467,7 @@ impl Journal {
 enum Review<'a> {
     Release,
     Receive,
+    LocalInbox(&'a str),
     Import(Kind, crate::Acceptance<'a>),
     Compare(&'a str),
 }
@@ -650,6 +651,14 @@ impl Store {
         }
         let expires = e.expires_at;
         let bridge = source.bridge(target, &e.channel)?;
+        if let Review::LocalInbox(channel) = review {
+            if channel != e.channel
+                || bridge.is_some()
+                || !target.peers.local_message(source.revision.id, channel)
+            {
+                return Err(Error::Denied);
+            }
+        }
         if !release {
             if let Some(adapter) = bridge {
                 adapter.authorize(consent.root, target, &e.payload_sha256)?;
@@ -911,6 +920,9 @@ impl Store {
             }
             Action::Release(id, plan) => self.review(consent, id, Review::Release, plan),
             Action::Receive(id, plan) => self.review(consent, id, Review::Receive, plan),
+            Action::LocalInbox(id, channel, plan) => {
+                self.review(consent, id, Review::LocalInbox(channel), plan)
+            }
             Action::Compare(id, point) => self.review(consent, id, Review::Compare(point), None),
             Action::AcceptFile(id, plan, policy) => {
                 self.review(consent, id, Review::Import(Kind::Files, policy), plan)

@@ -46,9 +46,7 @@ impl Queue {
             body.push_str("Review separately on the host. No offers accepted or sent.\n");
         }
         for (index, offer) in self.pending.iter().enumerate() {
-            if closing {
-                writeln!(body, "\nOffer {}", index + 1).unwrap();
-            }
+            writeln!(body, "\nOffer {}", index + 1).unwrap();
             let (direction, peer, action) = if offer.source == self.workspace {
                 ("To", offer.target, "release")
             } else if offer.kind == "files.v1" {
@@ -64,7 +62,7 @@ impl Queue {
                 .unwrap_or_else(|| "unknown".into());
             writeln!(
                 body,
-                "\n{direction} {peer}\n{} / {} / Expires: {expiry}",
+                "{direction} {peer}\n{} / {} / Expires: {expiry}",
                 offer.channel.escape_default(),
                 offer.kind.escape_default()
             )
@@ -109,21 +107,20 @@ impl Queue {
     }
 }
 
-fn close(root: &Path, row: &Value, cfg: &crate::config::Config, queue: &Queue) -> Result<String> {
-    let size = crossterm::terminal::size()?;
+fn select<'a>(queue: &'a Queue, size: (u16, u16), action: &str) -> Result<Option<&'a Offer>> {
     require!(
         size.0 >= 60 && size.1 >= 12,
-        "Enlarge terminal for decline review"
+        "Enlarge terminal for offer review"
     );
     let Some(input) = history::input(
         size,
         &format!(
-            "BAY / Decline / Offer number (1-{})\nCheck again for expiry and revocation. Esc cancels.",
+            "BAY / {action} / Offer number (1-{})\nCheck again for expiry and revocation. Esc cancels.",
             queue.pending.len()
         ),
     )?
     else {
-        return Ok("Cancelled".into());
+        return Ok(None);
     };
     let offer = input
         .parse::<usize>()
@@ -131,6 +128,91 @@ fn close(root: &Path, row: &Value, cfg: &crate::config::Config, queue: &Queue) -
         .and_then(|n| n.checked_sub(1))
         .and_then(|i| queue.pending.get(i))
         .ok_or_else(|| Error::Refused("Invalid offer number. Check the queue again.".into()))?;
+    Ok(Some(offer))
+}
+
+fn selected(root: &Path, row: &Value, cfg: &crate::config::Config) -> Result<()> {
+    require!(
+        current(root, row).is_ok_and(|now| now == *cfg),
+        "Workspace changed. Refresh the queue."
+    );
+    Ok(())
+}
+
+fn incoming(offer: &Offer, cfg: &crate::config::Config) -> bool {
+    offer.target == cfg.id && cfg.peers.local_message(offer.source, &offer.channel)
+}
+
+fn read(root: &Path, row: &Value, cfg: &crate::config::Config, queue: &Queue) -> Result<String> {
+    let size = crossterm::terminal::size()?;
+    let Some(offer) = select(queue, size, "Read")? else {
+        return Ok("Cancelled".into());
+    };
+    require!(
+        incoming(offer, cfg),
+        "Select an incoming local note, verdict or review signal."
+    );
+    let id = offer.exchange_id;
+    let peer = offer.source;
+    let mut lines = vec![
+        format!("Bay: {}", cfg.id),
+        format!("From: {peer}"),
+        format!("Exchange: {id}"),
+        format!(
+            "Channel: {} / {}",
+            offer.channel.escape_default(),
+            offer.kind.escape_default()
+        ),
+        format!("Expires: {} Unix seconds", offer.expires_at),
+        "Preview only. Text may remain in your terminal recording.".into(),
+    ];
+    if !history::confirm_pages(
+        size,
+        "Read offer",
+        "Private data",
+        "Show untrusted content on this host terminal?",
+        &lines,
+    )? {
+        return Ok("Cancelled".into());
+    }
+    selected(root, row, cfg)?;
+    let ws = root.join("workspaces").join(cfg.id.to_string());
+    let review =
+        bay_peers::InboxReview::open(root, &ws, peer, id, &offer.channel).map_err(|_| {
+            Error::Refused("Offer unavailable or changed. Check the queue again.".into())
+        })?;
+    selected(root, row, cfg)?;
+    lines.pop();
+    lines.push("Receive consumes the offer. No file change or command.".into());
+    // Escape before wrapping and mark every data row. No sender-controlled
+    // line can masquerade as a footer, even when the terminal is narrow.
+    let mut chunks = Vec::new();
+    super::details::wrap(&mut chunks, review.display(), usize::from(size.0 - 4));
+    lines.extend(chunks.iter().map(|chunk| format!("| {chunk}")));
+    if !history::confirm_pages(
+        size,
+        "Receive",
+        "Local offer",
+        "Untrusted data follows. Esc leaves it pending.",
+        &lines,
+    )? {
+        return Ok("Not received. Check the queue for current status.".into());
+    }
+    selected(root, row, cfg)?;
+    review.receive().map_err(|_| {
+        Error::Refused(format!(
+            "Receipt unconfirmed. Check bay peer --id {} list {peer} --exchange {id}",
+            cfg.id
+        ))
+    })?;
+    Ok(format!("Received local offer: {id}"))
+}
+
+fn close(root: &Path, row: &Value, cfg: &crate::config::Config, queue: &Queue) -> Result<String> {
+    let size = crossterm::terminal::size()?;
+    let Some(offer) = select(queue, size, "Decline")? else {
+        return Ok("Cancelled".into());
+    };
     let outgoing = offer.source == cfg.id;
     let (peer, action, effect) = if outgoing {
         (
@@ -145,14 +227,7 @@ fn close(root: &Path, row: &Value, cfg: &crate::config::Config, queue: &Queue) -
             "Discard without opening or notifying the sender.",
         )
     };
-    let selected = || {
-        require!(
-            current(root, row).is_ok_and(|now| now == *cfg),
-            "Workspace changed. Refresh the queue."
-        );
-        Ok::<_, Error>(())
-    };
-    selected()?;
+    selected(root, row, cfg)?;
     let ws = root.join("workspaces").join(cfg.id.to_string());
     let decision = bay_peers::PendingClose::preview(root, &ws, peer, offer.exchange_id, outgoing)
         .map_err(|_| {
@@ -178,7 +253,7 @@ fn close(root: &Path, row: &Value, cfg: &crate::config::Config, queue: &Queue) -
     )? {
         return Ok("Cancelled".into());
     }
-    selected()?;
+    selected(root, row, cfg)?;
     decision.confirm().map_err(|_| {
         Error::Refused(format!(
             "Closure unconfirmed. Check bay peer --id {} list {peer} --exchange {}",
@@ -226,15 +301,21 @@ pub(super) fn review(root: &Path, row: &Value) -> Result<String> {
     };
     let queue: Queue = serde_json::from_value(snapshot)?;
     let live = cfg.workspace.original().is_some();
-    if super::details::page(
-        "Peer queue",
+    let action = super::details::queue_page(
         &queue.display(live, false),
-        (!queue.pending.is_empty()).then_some(('D', "D decline previews")),
-    )? && super::details::review_page(
-        "Cancel / Reject previews",
-        &queue.display(live, true),
-        ('x', "x review one"),
-    )? {
+        !queue.pending.is_empty(),
+        queue.pending.iter().any(|offer| incoming(offer, &cfg)),
+    )?;
+    if action == Some('r') {
+        return read(root, row, &cfg, &queue);
+    }
+    if action == Some('D')
+        && super::details::review_page(
+            "Cancel / Reject previews",
+            &queue.display(live, true),
+            ('x', "x review one"),
+        )?
+    {
         return close(root, row, &cfg, &queue);
     }
     Ok(String::new())
