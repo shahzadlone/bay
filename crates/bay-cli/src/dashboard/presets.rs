@@ -16,6 +16,7 @@ use std::{
 pub(super) struct Choice {
     name: String,
     pin: String,
+    receipt: Option<bay_entry::OneShot>,
 }
 
 impl Choice {
@@ -24,6 +25,9 @@ impl Choice {
             config::digest(cfg)? == self.pin && !cfg.barrier.private_kernel(),
             "Entry settings changed; review again"
         );
+        if let Some(receipt) = &self.receipt {
+            return runtime::launch_preset(ws, cfg, &self.name, receipt);
+        }
         let command = if cfg.named(&self.name)?.kind == "none" {
             String::from("fresh start")
         } else {
@@ -31,6 +35,21 @@ impl Choice {
         };
         runtime::client(ws, cfg, &command)
     }
+}
+
+fn command_receipt(ws: &Path, entry: &config::Entry) -> Result<Option<bay_entry::OneShot>> {
+    if entry.kind != "exec" {
+        return Ok(None);
+    }
+    let _guard = runtime::inspect_stopped(ws)?;
+    runtime::require_custody(ws)?;
+    let receipt = bay_entry::one_shot(ws, &entry.argv, &entry.path()?).map_err(|_| {
+        crate::Error::Refused("Cannot verify claim; inspect bay entry status --entry NAME".into())
+    })?;
+    receipt.require_available(entry.cold_exec()).map_err(|_| {
+        crate::Error::Refused("Already claimed; inspect bay entry status --entry NAME".into())
+    })?;
+    Ok(Some(receipt))
 }
 
 fn description(entry: &config::Entry) -> &'static str {
@@ -71,6 +90,7 @@ pub(super) fn choose(
         row["settings_pin"] == config::digest(&cfg)?,
         "Entry settings changed; refresh before review"
     );
+    let ws = root.join("workspaces").join(cfg.id.to_string());
     let entries: Vec<_> = cfg.entries.iter().collect();
     let size @ (width, height) = terminal::size()?;
     require!(
@@ -125,7 +145,7 @@ pub(super) fn choose(
                     match mouse.kind {
                         MouseEventKind::Moved if index != at => at = index,
                         MouseEventKind::Down(MouseButton::Left) if index == at => {
-                            return review(&cfg, name, detail);
+                            return review(&ws, &cfg, name, detail);
                         }
                         MouseEventKind::Down(MouseButton::Left) => at = index,
                         _ => continue,
@@ -139,7 +159,7 @@ pub(super) fn choose(
                         KeyCode::End => at = last,
                         KeyCode::PageUp => at = at.saturating_sub(room),
                         KeyCode::PageDown => at = (at + room).min(last),
-                        KeyCode::Enter => return review(&cfg, name, detail),
+                        KeyCode::Enter => return review(&ws, &cfg, name, detail),
                         _ => return Ok(None),
                     }
                 }
@@ -150,14 +170,26 @@ pub(super) fn choose(
     }
 }
 
-fn review(cfg: &config::Config, name: &str, detail: &str) -> Result<Option<(Choice, String)>> {
+fn review(
+    ws: &Path,
+    cfg: &config::Config,
+    name: &str,
+    detail: &str,
+) -> Result<Option<(Choice, String)>> {
+    let receipt = command_receipt(ws, cfg.named(name)?)?;
+    let prior = match receipt {
+        None => "",
+        Some(bay_entry::OneShot::Unclaimed) => "\nNo prior claim for this command and directory.",
+        Some(_) => "\nPrevious exit 0. This starts the command again.",
+    };
     Ok(Some((
         Choice {
             name: name.to_owned(),
             pin: config::digest(cfg)?,
+            receipt,
         },
         format!(
-            "Preset: {name}\n{detail}\nArguments and paths hidden. Inspect privately before confirming:\nbay config explain entries.{name} --id {}",
+            "Preset: {name}\n{detail}{prior}\nArguments and paths hidden. Inspect privately before confirming:\nbay config explain entries.{name} --id {}",
             cfg.id
         ),
     )))

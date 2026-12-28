@@ -27,10 +27,13 @@ def preset_picker(bay, base, env, run):
     ident = run('enroll', 'picker', '--empty', '--network', 'off', '--yes')
     ws = Path(env['BAY_HOME']) / 'workspaces' / ident
     with (ws / 'bay.toml').open('a') as f:
+        f.write('\n[lifecycle]\non_empty="keep"\n')
         f.write('\n[entries.build]\nkind="exec"\nargv=["/bin/bash","-c","echo once >> log; echo job-ready; read hidden"]\n'
                 '[entries.custom]\nkind="shell"\nargv=["/bin/sh","-i"]\n[entries.idle]\nkind="none"\n')
-        for i in range(29):
+        for i in range(28):
             f.write(f'[entries.work{i:02}]\nkind="shell"\n')
+        f.write('[entries.work28]\nkind="exec"\nwhen="cold-open"\n'
+                'argv=["/bin/bash","-c","echo once >> log; echo job-ready; read hidden"]\n')
     refresh = ['config', 'refresh', '--id', ident]
     run(*refresh, '--confirm', run(*refresh, '-n').split('Review ID: ')[1].splitlines()[0])
     lock = ws / 'bay.lock'
@@ -40,8 +43,8 @@ def preset_picker(bay, base, env, run):
     log = ws / 'project/log'
     clients = []
 
-    def client():
-        ui = Console(bay, base, dict(env, NO_COLOR='1'), '--id', ident, size=(108, 25))
+    def client(size=(108, 25)):
+        ui = Console(bay, base, dict(env, NO_COLOR='1'), '--id', ident, size=size)
         clients.append(ui)
         ui.step(None, b'Workspaces')
         return ui
@@ -53,7 +56,7 @@ def preset_picker(bay, base, env, run):
 
     def review():
         ui = choose()
-        frame = ui.step(b'\r', b'Preset: build', b'Confirm preset?', ident.encode())
+        frame = ui.step(b'\r', b'Preset: build', b'No prior claim', b'Confirm preset?', ident.encode())
         assert b'read hidden' not in frame and b'/bin/bash' not in frame
         return ui
 
@@ -92,10 +95,44 @@ def preset_picker(bay, base, env, run):
         assert json.loads(run('terminals', '--id', ident))['primary_preset'] == 'build'
         ui.step(b'done\r', b'Workspaces')
         run('stop', ident)
+        ui = choose()
+        frame = ui.step(b'\r', b'Already claimed', b'Workspaces')
+        assert b'Confirm preset?' not in frame and not (ws / 'control.sock').exists()
+        receipt, = ws.glob('entry-exec-*')
+        prior = receipt.read_bytes()
+        try:
+            for raw, reason in [(b'{', b'Cannot verify claim'), (b'', b'Already claimed'),
+                                (b'{"state":"exited","code":2}', b'Already claimed'),
+                                (b'{"state":"signaled","signal":9}', b'Already claimed')]:
+                receipt.write_bytes(raw)
+                ui = choose()
+                ui.step(b'\x1b[F', b'> work28')
+                frame = ui.step(b'\r', reason, b'Workspaces')
+                assert b'Confirm preset?' not in frame and not (ws / 'control.sock').exists()
+        finally:
+            receipt.write_bytes(prior)
+        ui = client((60, 12))
+        ui.step(b'P', b'Approved presets', b'Esc cancels')
+        ui.step(b'\x1b[F', b'> work28', b'Esc cancels')
+        frame = ui.step(b'\r', b'Page Down', ident.encode())
+        assert b'Confirm preset?' not in frame
+        frame = ui.step(b'\x1b[6~', b'Previous exit 0', b'Confirm preset?', ident.encode())
+        assert b'read hidden' not in frame
+        ui.send(b'y')
+        expect(ui, b'job-ready')
+        ui.step(b'done\r', b'Workspaces')
+        run('stop', ident)
+        assert log.read_text() == 'once\nonce\n'
+        ui = choose()
+        ui.step(b'\x1b[F', b'> work28')
+        ui.step(b'\r', b'Previous exit 0', b'Confirm preset?')
+        run('entry', 'reset', '--entry', 'build', '--id', ident)
+        ui.step(b'y', b'Command receipt changed')
+        assert not (ws / 'control.sock').exists()
         ui = review()
-        ui.step(b'y', b'Action failed')
-        assert log.read_text() == 'once\n' and lock.read_text() == approved
-        print('Preset picker: cold command, custom shell, headless, pointer, cancellation, stale locks and competing Start')
+        ui.step(b'\x1b', b'Workspaces')
+        assert log.read_text() == 'once\nonce\n' and lock.read_text() == approved
+        print('Preset picker: one-shot, cold replay, damaged and stale claims, custom shell, headless, pointer, cancellation, stale locks and competing Start')
     finally:
         for ui in clients:
             ui.abort()

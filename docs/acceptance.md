@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**W4 · Named command receipts (Partial).** Linux Process debug
+`8b8a2f51d671…`: six focused Rust tests, Clippy, Dylint and the
+`preset_picker` PTY in `scripts/rust-entry-exit.py` passed. A consumed
+one-shot and a damaged, incomplete, nonzero or signaled command did not
+reach confirmation. A cold-open alias disclosed exit 0 at 60×12, ran
+once after approval and refused a later reset during confirmation.
+Confirmed the log contained exactly two entries including the original
+run. No claim about effects of commands that exit successfully.
+
 **R1 · Cold handoff with a tool bundle (Partial).** Linux debug
 `e0260c2db6dc…`: ran [Prepare and Receive](reference/rust.md#rehearse-a-handoff-to-a-second-operator)
 with and without `--with-tools`. Copied the archive, inventory, toolkit

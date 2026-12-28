@@ -569,7 +569,13 @@ pub(crate) fn execute(ws: &Path, cfg: &Config, argv: &[String]) -> Result<()> {
     Ok(())
 }
 
-fn launch(ws: &Path, cfg: &Config, pin: &str, fresh: bool) -> Result<UnixStream> {
+fn launch(
+    ws: &Path,
+    cfg: &Config,
+    pin: &str,
+    fresh: bool,
+    preset: Option<(&str, &bay_entry::OneShot)>,
+) -> Result<UnixStream> {
     if let Ok(s) = connect(ws) {
         require!(!fresh, "Workspace started elsewhere; review again");
         return Ok(s);
@@ -585,6 +591,9 @@ fn launch(ws: &Path, cfg: &Config, pin: &str, fresh: bool) -> Result<UnixStream>
         .stdin(Stdio::null())
         .stdout(Stdio::from(fd))
         .stderr(Stdio::null());
+    if let Some(review) = preset {
+        cmd.env("BAY_PRESET_REVIEW", serde_json::to_string(&review)?);
+    }
     if cfg.barrier.kind == "gvisor" {
         if let Some(path) = env::var_os("BAY_RUNSC") {
             cmd.env("BAY_RUNSC", path);
@@ -1025,6 +1034,16 @@ pub(crate) fn warn_coverage(ws: &Path, reply: &str) {
     }
 }
 
+pub(crate) fn launch_preset(
+    ws: &Path,
+    cfg: &Config,
+    name: &str,
+    receipt: &bay_entry::OneShot,
+) -> Result<()> {
+    let stream = launch(ws, cfg, &config::digest(cfg)?, true, Some((name, receipt)))?;
+    client_with_stream(ws, cfg, &format!("fresh named {name}"), Some(stream))
+}
+
 pub(crate) fn client(ws: &Path, cfg: &Config, op: &str) -> Result<()> {
     client_with_stream(ws, cfg, op, None)
 }
@@ -1059,7 +1078,7 @@ fn client_with_stream(ws: &Path, cfg: &Config, op: &str, stream: Option<UnixStre
         let mut s = if let Some(stream) = stream {
             stream
         } else if let Some(pin) = pin.as_deref().filter(|_| op != "watch") {
-            launch(ws, cfg, pin, op.starts_with("fresh "))?
+            launch(ws, cfg, pin, op.starts_with("fresh "), None)?
         } else {
             connect(ws)?
         };
@@ -1868,6 +1887,19 @@ pub(crate) fn serve(root: &Path, ws: &Path) -> Result<()> {
         env::var("BAY_LAUNCH_PIN").ok().as_ref() == Some(&launch_pin),
         "workspace settings changed; review again"
     );
+    // The picker drops custody while waiting for confirmation. Check the
+    // exact outcome here, before admission, under the run's writer lock.
+    if let Some(review) = env::var_os("BAY_PRESET_REVIEW") {
+        let (name, expected): (String, bay_entry::OneShot) =
+            serde_json::from_slice(review.as_encoded_bytes())?;
+        let entry = cfg.named(&name)?;
+        require!(
+            entry.kind == "exec"
+                && bay_entry::one_shot(ws, &entry.argv, &entry.path()?)? == expected,
+            "Command receipt changed; review again"
+        );
+        expected.require_available(entry.cold_exec())?;
+    }
     let (scope, broker) = prepare(ws, &cfg, crate::operator::Start::Supervisor)?;
     stop::announce(ws, scope.epoch)?;
     let sock = endpoint(&lock.workspace);

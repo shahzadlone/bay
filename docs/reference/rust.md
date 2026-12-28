@@ -944,6 +944,16 @@ Only approved settings apply. The picker does not adopt changes, reset
 execution receipts or join an existing terminal. If another client
 starts first, refresh and review Open instead.
 
+Before offering approval for an `exec` preset, Bay checks its saved
+receipt. **No prior claim** means this command and directory have no
+current claim, not that the command never ran. **Previous exit 0**
+means a `cold-open` command will run again. A consumed one-shot, an
+unknown exit, a failed command or a damaged receipt blocks approval.
+Use `bay entry status --entry NAME --id UUID` privately to inspect
+the command. Different names with identical arguments and directory
+share the same receipt. If a reset changes the result during review,
+choose the preset again. The supervisor checks eligibility at launch.
+
 `bay entry list` also works while attached or detached. Its `when`
 is null for shells and headless presets. `bay terminals` reports
 `primary_preset` while a named terminal is live, otherwise null.
