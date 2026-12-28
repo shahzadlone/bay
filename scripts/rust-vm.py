@@ -23,6 +23,7 @@ import signal
 import stat
 import sys
 import tempfile
+import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / '.build'
@@ -123,9 +124,77 @@ def manual_entry(lab, ws):
     lab.note('manual-entry', project=ident)
 
 
+def verdict_roundtrip(lab, process, vm):
+    make = ['trial', 'create', '--id', process, '--from', 'latest', '--path', 'check']
+    plan = json.loads(lab.bay(*make, '-n').stdout)
+    trial = lab.bay(*make, '--confirm', plan['plan_id']).stdout.strip()
+    send = ['peer', '--id', process]
+    recv = ['peer', '--id', vm]
+    offer = [*send, 'verdict', vm, 'result', trial]
+    require(lab.bay(*send, 'note', vm, 'result', data='passed', expect=False).returncode,
+            'free text entered the verdict channel')
+    for stream in ('1', '2'):
+        op = str(uuid.uuid4())
+        lab.admit()
+        truncated = lab.bay('trial', 'exec', trial, '--operation', op, '--output-limit', '0',
+                            '--', 'bash', '-c', f'printf x >&{stream}', expect=False)
+        require('truncated' in truncated.stderr and lab.bay(*offer, op, expect=False).returncode,
+                'truncated result became a verdict')
+    for code, outcome in [(None, None), (0, 'passed'), (7, 'failed'), (None, 'cancelled')]:
+        op = str(uuid.uuid4())
+        lab.admit()
+        cmd = ['trial', 'exec', trial, '--operation', op, '--timeout-ms', '1500']
+        if outcome == 'cancelled':
+            cmd[-1] = '10000'
+            marker = lab.stores['s'] / 'trials' / trial / 'project' / 'started'
+            with subprocess.Popen([lab.bin, *cmd, '--', 'bash', '-c', 'touch started; sleep 15'],
+                                  cwd=lab.root, env=dict(lab.env, BAY_HOME=str(lab.stores['s'])),
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True) as proc:
+                until = time.monotonic() + 5
+                while not marker.exists():
+                    require(proc.poll() is None and time.monotonic() < until, 'Trial not ready')
+                    time.sleep(0.02)
+                require(lab.bay(*offer, op, expect=False).returncode, 'running verdict')
+                lab.bay('trial', 'cancel', trial, op)
+                require('Cancelled' in proc.communicate(timeout=6)[1], 'Trial not cancelled')
+        else:
+            script = 'sleep 5' if code is None else f'cat check; exit {code}'
+            result = lab.bay(*cmd, '--', 'bash', '-ec', script, expect=False)
+            if outcome is None:
+                require('TimedOut' in result.stderr and lab.bay(*offer, op, expect=False).returncode,
+                        'timeout became a verdict')
+                continue
+            require(result.returncode == code and 'private-trial-output' in result.stdout,
+                    'wrong Trial result')
+        require(lab.bay(*recv, 'verdict', process, 'result', trial, op, expect=False).returncode,
+                'unrelated parent disclosed the Trial')
+        require(lab.bay(*offer, op, outcome, expect=False).returncode, 'accepted outcome input')
+        verdict = json.loads(lab.bay(*offer, op).stdout)
+        exchange = verdict['exchange_id']
+        require(verdict['outcome'] == outcome, 'incorrect local verdict')
+        if outcome == 'cancelled':
+            discard = ['trial', 'discard', trial]
+            plan = json.loads(lab.bay(*discard, '-n').stdout)
+            lab.bay(*discard, '--confirm', plan['plan_id'])
+            require(lab.bay(*offer, op, expect=False).returncode, 'new report after discard')
+        require(lab.bay(*recv, 'receive', process, exchange, '-n', expect=False).returncode,
+                'unreleased verdict visible')
+        lab.bay(*send, 'release', vm, exchange, '--confirm', verdict['plan_id'])
+        review = json.loads(lab.bay(*recv, 'receive', process, exchange, '-n').stdout)
+        require(review['outcome'] == outcome and review['type'] == 'trial-verdict.v1'
+                and not any(s in json.dumps(review) for s in
+                            (trial, op, 'private-trial-output', 'escaped_text', 'path', 'code')),
+                'wrong or unredacted verdict')
+        accept = [*recv, 'receive', process, exchange, '--confirm', review['plan_id']]
+        lab.bay(*accept)
+        require(lab.bay(*accept, expect=False).returncode, 'verdict replayed')
+    lab.note('cross-barrier-verdict', sender=process, receiver=vm)
+
+
 def cross_barrier_note(lab, vm, ws):
     src = lab.root / 'reviewer-seed'
     src.mkdir(mode=0o700)
+    (src / 'check').write_text('private-trial-output')
     peer = lab.bay('enroll', lab.prefix + '-reviewer', '--from', src, '--quiesced',
                    '--network', 'off', '--yes').stdout.strip()
     configs = {}
@@ -147,7 +216,15 @@ def cross_barrier_note(lab, vm, ws):
         configs[actor] = (ws.parent / actor / 'bay.toml').read_text()
         refresh(actor, configs[actor] + f'''
 [peers]
-direction="{direction}"
+direction="both"
+[[peers.channels]]
+peer="{other}"
+direction="{'in' if actor == vm else 'out'}"
+channel="result"
+type="trial-verdict.v1"
+max_bytes=128
+ttl_seconds=300
+review="each"
 [[peers.channels]]
 peer="{other}"
 direction="{direction}"
@@ -169,6 +246,7 @@ review="each"
     require(lab.bay(*accept, expect=False).returncode, 'replayed receipt')
     require(lab.bay(*recv, 'note', vm, 'build', data='reply', expect=False).returncode,
             'one-way note enabled reverse channel')
+    verdict_roundtrip(lab, peer, vm)
     for actor, original in configs.items():
         refresh(actor, original)
     lab.note('cross-barrier-note', bridge=bool(bridge), sender=vm, receiver=peer)
@@ -820,6 +898,15 @@ def exercise(lab, scenario, legacy):
             migration(lab, key, pinned, 'fullvm')
         return
     lab.bay('image', 'add', '--sha256', image, lab.image)
+    if scenario == 'verdict':
+        ident = lab.bay('enroll', lab.prefix + '-draft', '--empty', '--network', 'off', '--yes').stdout.strip()
+        cmd = ['migrate', '--id', ident, '--barrier', 'microvm', '--image', image,
+               '--key', key, '--out', archive]
+        plan = json.loads(lab.bay(*cmd, '-n').stdout)
+        lab.admit()
+        lab.bay(*cmd, '--confirm', plan['plan_id'])
+        cross_barrier_note(lab, ident, src / 'workspaces' / ident)
+        return
     if scenario in ('draft-omp', 'draft-pi'):
         draft_entry(lab, key, image, scenario.removeprefix('draft-'))
         return
@@ -976,6 +1063,12 @@ def cleanup(lab):
                     lab.stop(project, dest=dest)
                 stopped(lab, dest, project)
             lab.note('shutdown-census', registry=dest, project=project, runtime='stopped')
+        trials = root / 'trials'
+        if trials.exists():
+            lab.bay('emergency-stop', '--all', dest=dest)
+            require(not any((child / 'scope').exists() for child in trials.iterdir()),
+                    'Trial scope still present at shutdown')
+            lab.note('trial-shutdown', registry=dest, runtime='stopped')
         token = hashlib.sha256(f'{os.geteuid()}:{root}'.encode()).hexdigest()[:16]
         alias = Path('/tmp') / ('b' + token)
         if alias.exists():
@@ -990,7 +1083,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bay', type=Path, default=ROOT / 'target/debug/bay')
     parser.add_argument('--case', choices=['all', 'backup', 'migration', 'manual-migration', 'upgrade', 'historical',
-                                           'omp', 'pi', 'draft-omp', 'draft-pi', 'qemu', 'routes', 'group'],
+                                           'omp', 'pi', 'draft-omp', 'draft-pi', 'qemu', 'routes', 'group', 'verdict'],
                         default='all')
     parser.add_argument('--legacy', type=Path, help='also round-trip a library through this Go CLI')
     parser.add_argument('--msb', type=Path, default=os.environ.get('BAY_MSB', BUILD / 'runtime/msb'))
@@ -1004,6 +1097,7 @@ def main():
     if not args.in_scope:
         os.execv('/usr/bin/systemd-run', ['systemd-run', '--user', '--scope', '--quiet',
                  '-p', 'MemoryMax=6G', '-p', 'MemorySwapMax=0', '-p', 'TasksMax=512',
+                 '-p', 'Delegate=yes',
                  sys.executable, '-I', __file__, '--in-scope', *sys.argv[1:]])
     os.umask(0o077)
     BUILD.mkdir(exist_ok=True)

@@ -678,6 +678,59 @@ fn private_pair_requires_real_vera_and_pinc() -> Result<()> {
 }
 
 #[test]
+fn verdict_requires_matched_typed_consent_and_exact_encoded_budget() -> Result<()> {
+    let pair = Pair::new();
+    let send = |generation, outcome| {
+        pair.act(
+            pair.a,
+            Action::Verdict {
+                channel: "review",
+                generation,
+                trial_deadline: 110,
+                outcome,
+            },
+            100,
+        )
+    };
+    assert!(send(1, Verdict::Passed).is_err());
+    let row =
+        |peer, dir, size| policy(peer, dir, dir, size, 60).replace("note.v1", "trial-verdict.v1");
+    let limit = exchange::capacity(policy::Kind::Verdict, 128).minimum_encoded_bytes;
+    pair.configure(pair.a, 2, &row(pair.b, "out", 128));
+    assert!(send(2, Verdict::Passed).is_err());
+    pair.configure(pair.b, 2, &row(pair.a, "in", limit));
+    let tick = std::cell::Cell::new(99);
+    let expired = Host::lock(pair.root.path(), &pair.ws(pair.a), pair.b)?.execute(
+        Action::Verdict {
+            channel: "review",
+            generation: 2,
+            trial_deadline: 100,
+            outcome: Verdict::Passed,
+        },
+        || Ok(tick.replace(100)),
+    );
+    assert!(matches!(expired, Err(Error::Replay)));
+    assert_eq!(pair.act(pair.a, Action::List, 100)?, serde_json::json!([]));
+    assert!(pair.note("passed").is_err());
+    assert!(send(1, Verdict::Passed).is_err());
+    assert!(matches!(send(2, Verdict::Cancelled), Err(Error::Quota)));
+    let view = send(2, Verdict::Failed)?;
+    assert_eq!(view["bytes"], limit);
+    assert_eq!(view["outcome"], "failed");
+    pair.configure(pair.b, 3, &row(pair.a, "in", 128));
+    assert_eq!(send(2, Verdict::Cancelled)?["outcome"], "cancelled");
+    assert!(
+        pair.act(
+            pair.a,
+            Action::Release(uuid(view["exchange_id"].as_str().unwrap())?, None),
+            101
+        )
+        .is_err()
+    );
+    Ok(())
+}
+
+#[test]
 fn previews_are_inert_and_only_approvals_advance_the_correct_side() {
     let p = Pair::new();
     let (id, release) = p.prepare();

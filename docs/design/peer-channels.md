@@ -55,17 +55,17 @@ This is a ceiling, not a grant. Every channel needs an exact reciprocal `(peer U
 
 For the example, the offer must fit **32 KiB and 10 minutes**, not 64 KiB and 30 minutes. Each selected path must be listed by both parties; reject the whole offer on mismatch, never silently truncate it. Limits apply to canonical payload bytes, including metadata, with independent host caps on decoded size, items, outstanding bytes, rate and lifetime. Use the smaller bound and all required approvals. `review = "each"` requires a local operator decision on sealed bytes at that endpoint before release. Permit `review = "automatic"` only for a closed, host-derived status enum, never free text, files or writes. Unknown keys, duplicate peer/channel rows, self-pairs, invalid limits, missing required entries or unknown transforms don't produce a usable grant. The deny switch `direction = "none"` suspends even retained channel definitions.
 
-To return only a verdict, change **both** ceilings to `both`, keep `proposal` unchanged and append this row at `review`:
+To return only a local Trial verdict, change **both** ceilings to `both`, keep `proposal` unchanged and append this row at `review` before creating the Trial:
 
 ```toml
 [[peers.channels]]
 peer = "a1111111-1111-4111-8111-111111111111"
 channel = "verdict"
 direction = "out"
-type = "status.v1"
-max_bytes = 512
+type = "trial-verdict.v1"
+max_bytes = 128
 ttl_seconds = 300
-review = "automatic"
+review = "each"
 ```
 
 At `draft` add the same row with `peer = "b2222222-2222-4222-8222-222222222222"` and `direction = "in"`. Now a pass/fail can come back, not a patch, log or arbitrary reply. To disconnect, set either ceiling to `none` and activate that revision. Profiles resolved by `bay.lock` may narrow limits or supply type templates, never silently add recipients. The host shows the effective edges, restrictions, policy revision and blocked reasons before activation. Resolve local names for display only.
@@ -76,7 +76,8 @@ A channel fixes a schema and a built-in transformation, not a command, URL, hook
 
 | Type | Sender projects | Receiver can do |
 |---|---|---|
-| `status.v1` | Controller-observed result of an agreed check: opaque job ID and `passed`, `failed` or `cancelled`; no raw output | Display as a report, not proof of correctness or authority to run a task |
+| `trial-verdict.v1` | Host receipt of a selected Trial execution: `passed`, `failed` or `cancelled`, with opaque exchange ID. [Two local reviews](../reference/rust.md#return-a-trial-verdict) | Display historical result, not check identity, proof of correctness or authority to run a task |
+| `status.v1` | Separate paired-device status protocol, not a local Trial verdict | Display the agreed status only |
 | `note.v1` | Reviewed, bounded UTF-8 text, no active attachments | Show escaped text in the inbox; never inject it into an agent prompt or terminal |
 | `files.v1` | Selected regular file bytes with relative names, lengths and digests from a sealed snapshot | Inspect an immutable package; separately approve a staged import into an allowed local destination |
 | `change-set.v1` | For each selected file: expected old digest or absence, proposed new bytes and digest or explicit delete. No Git objects, ancestry, filters or hooks | Generate a local diff; verify preconditions before any change. A rename requires two approved paths |

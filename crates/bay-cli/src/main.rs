@@ -182,6 +182,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay peer pause-status [--verify] [--id ID]  inspect the block; verify local retirement
   bay peer unpause [--id ID]                  only with approved direction none and no channels
   bay peer note|release|receive|cancel|reject
+  bay peer verdict PEER_UUID CHANNEL TRIAL_UUID OPERATION_UUID   review a Trial exit without logs
   bay peer list PEER_UUID [--pending | --exchange EXCHANGE_ID]   inspect visible local decisions
   bay peer pending [--id ID]                  reviews across enabled local peers, plus gaps
   bay peer file PEER_UUID CHANNEL CHECKPOINT   review one approved saved file
@@ -803,6 +804,9 @@ fn dispatch(root: &Path, mut args: Vec<String>, bare: bool) -> Result<()> {
                 bay_peers::accept_file(root, &ws, &rest[1..], policy)?
             };
             actions::peer_file_result(&cfg, result)
+        }
+        "peer" if rest.first().is_some_and(|v| v == "verdict") => {
+            trial::verdict(root, &ws, &cfg, &rest[1..])
         }
         "peer" if rest.first().is_some_and(|v| v == "transform") => {
             task::project(root, &ws, &rest[1..])

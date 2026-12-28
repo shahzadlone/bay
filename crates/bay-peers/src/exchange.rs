@@ -16,6 +16,8 @@ pub(crate) const MAX_SELECTION: usize = crate::policy::MAX_BYTES / 2;
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "type", deny_unknown_fields)]
 enum Payload<'a> {
+    #[serde(rename = "trial-verdict.v1")]
+    Verdict { outcome: crate::Verdict },
     #[serde(rename = "note.v1")]
     Note {
         #[serde(borrow)]
@@ -57,7 +59,7 @@ pub(crate) struct ChangeLimits {
 // to estimate a channel's ceiling. None is distinct from an empty file.
 pub(crate) fn capacity(kind: Kind, limit: usize) -> Capacity {
     use std::sync::LazyLock;
-    static MINIMUM: LazyLock<[usize; 6]> = LazyLock::new(|| {
+    static MINIMUM: LazyLock<[usize; 7]> = LazyLock::new(|| {
         [
             Payload::Note { text: "a".into() },
             Payload::File { text: "".into() },
@@ -83,11 +85,15 @@ pub(crate) fn capacity(kind: Kind, limit: usize) -> Capacity {
                     expected_sha256: digest(b"a"),
                 },
             },
+            Payload::Verdict {
+                outcome: crate::Verdict::Passed,
+            },
         ]
         .map(|value| serde_json::to_vec(&value).expect("fixed payload").len())
     });
     let minimum = match kind {
         Kind::Note => MINIMUM[0],
+        Kind::Verdict => MINIMUM[6],
         Kind::Files => MINIMUM[1],
         Kind::Reference => MINIMUM[2],
         Kind::Change => {
@@ -111,6 +117,7 @@ pub(crate) fn capacity(kind: Kind, limit: usize) -> Capacity {
     };
     let maximum = limit.checked_sub(minimum).map(|extra| match kind {
         Kind::Note => extra + 1,
+        Kind::Verdict => 0,
         Kind::Files => (extra / 2).min(MAX_SELECTION),
         // The digest is fixed width; the decimal length grows at powers of ten.
         Kind::Reference if extra >= MAX_SELECTION.ilog10() as usize => MAX_SELECTION,
@@ -128,6 +135,7 @@ impl Payload<'_> {
     fn kind(&self) -> Kind {
         match self {
             Self::Note { .. } => Kind::Note,
+            Self::Verdict { .. } => Kind::Verdict,
             Self::File { .. } => Kind::Files,
             Self::Change { .. } => Kind::Change,
             Self::Reference { .. } => Kind::Reference,
@@ -246,6 +254,7 @@ impl Record {
     fn preview(&self, actor: Uuid, payload: &Payload<'_>, plan: String) -> Value {
         let mut view = self.view(actor);
         match payload {
+            Payload::Verdict { outcome } => view["outcome"] = json!(outcome),
             Payload::File { text } => view["hex"] = text.as_ref().into(),
             Payload::Change { change } => view["change"] = json!(change),
             Payload::Note { text } => {
@@ -654,6 +663,17 @@ impl Store {
         let a = actor.revision.id;
         let b = peer.revision.id;
         match action {
+            Action::Verdict {
+                channel,
+                generation,
+                trial_deadline,
+                outcome,
+            } => {
+                actor.verdict(peer, channel, generation)?;
+                // From sealing onward this is historical evidence, not a lease.
+                consent.recheck(&mut self.journal, trial_deadline)?;
+                self.prepare(actor, peer, channel, Payload::Verdict { outcome })
+            }
             Action::Note { channel, text } => {
                 if actor.transform(peer, channel)?.is_some() {
                     return Err(Error::Denied);

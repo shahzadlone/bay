@@ -54,7 +54,7 @@ pub enum Error {
     #[error("expected a canonical exchange UUID")]
     ExchangeId,
     #[error(
-        "invalid peer policy; expected reviewed note.v1, files.v1, change-set.v1, checkpoint-ref.v1 or pinned automatic status.v1"
+        "invalid peer policy; expected reviewed note.v1, trial-verdict.v1, files.v1, change-set.v1, checkpoint-ref.v1 or pinned automatic status.v1"
     )]
     Policy,
     #[error("workspace approval is missing, stale or belongs to another owner")]
@@ -172,7 +172,54 @@ fn uuid(text: &str) -> Result<Uuid> {
     Ok(id)
 }
 
+/// Terminal host observations only. The exchange UUID identifies the report;
+/// no caller-selected operation ID crosses the channel.
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Verdict {
+    Passed,
+    Failed,
+    Cancelled,
+}
+
+/// Called by the host while it holds the Trial lease, never from note input.
+pub fn trial_verdict(
+    root: &Path,
+    ws: &Path,
+    peer: &str,
+    channel: &str,
+    generation: u64,
+    trial_deadline: u64,
+    outcome: Verdict,
+) -> Result<()> {
+    let peer = uuid(peer)?;
+    let host = Host::lock(root, ws, peer)?;
+    let actor = host.actor.0;
+    let result = host.execute(
+        Action::Verdict {
+            channel,
+            generation,
+            trial_deadline,
+            outcome,
+        },
+        now,
+    )?;
+    deliver(
+        actor,
+        peer,
+        Some("private offer, not released"),
+        &result,
+        false,
+    )
+}
+
 enum Action<'a> {
+    Verdict {
+        channel: &'a str,
+        generation: u64,
+        trial_deadline: u64,
+        outcome: Verdict,
+    },
     Note {
         channel: &'a str,
         text: Zeroizing<String>,
@@ -320,6 +367,13 @@ impl<'a> Host<'a> {
             let actor = actor?;
             let peer = peer?;
             match &action {
+                Action::Verdict {
+                    channel,
+                    generation,
+                    ..
+                } => {
+                    actor.verdict(&peer, channel, *generation)?;
+                }
                 Action::Note { channel, text } => {
                     actor.authorize(&peer, channel, text.len())?;
                     if actor.transform(&peer, channel)?.is_some() {

@@ -160,6 +160,43 @@ fn load(ws: &Path, cfg: &Config) -> Result<Trial> {
     Ok(data)
 }
 
+pub(crate) fn verdict(root: &Path, parent: &Path, cfg: &Config, args: &[String]) -> Result<()> {
+    let [peer, channel, child, operation] = args else {
+        return Err(Error::Refused(
+            "peer verdict PEER_UUID CHANNEL TRIAL_UUID OPERATION_UUID".into(),
+        ));
+    };
+    let parse = |value: &str| {
+        Uuid::parse_str(value)
+            .ok()
+            .filter(|id| id.to_string() == value)
+            .ok_or_else(|| Error::Refused("expected canonical UUID".into()))
+    };
+    let ws = root.join("trials").join(parse(child)?.to_string());
+    store::private(&ws)?;
+    let _guard = runtime::inspect_stopped(&ws)?;
+    let child_cfg = config::load(root, &ws)?;
+    let trial = load(&ws, &child_cfg)?;
+    require!(
+        trial.id.to_string() == *child
+            && trial.parent == cfg.id
+            && trial.source_policy == config::digest(cfg)?,
+        "Trial does not belong to this parent policy"
+    );
+    let access = access(&ws, &child_cfg)?;
+    require!(access.remaining_ms > 0, "Trial expired");
+    let outcome = adapter::verdict(&ws, &child_cfg, &access, parse(operation)?)?;
+    Ok(bay_peers::trial_verdict(
+        root,
+        parent,
+        peer,
+        channel,
+        cfg.generation,
+        trial.expires / 1000,
+        outcome,
+    )?)
+}
+
 pub(crate) fn verify_custody(root: &Path, ws: &Path) -> Result<()> {
     load(ws, &config::load(root, ws)?)?;
     Ok(())

@@ -37,6 +37,8 @@ pub(crate) enum Kind {
     Note,
     #[serde(rename = "status.v1")]
     Status,
+    #[serde(rename = "trial-verdict.v1")]
+    Verdict,
     #[serde(rename = "files.v1")]
     Files,
     #[serde(rename = "checkpoint-ref.v1")]
@@ -171,6 +173,9 @@ impl Peers {
                     .is_some_and(|t| !t.valid() || row.kind != Kind::Note)
                 || !match (&row.kind, &row.review, &row.peer_key) {
                     (Kind::Note, Review::Each, None) => row.direct.is_none(),
+                    (Kind::Verdict, Review::Each, None) => {
+                        row.bridge.is_none() && row.direct.is_none()
+                    }
                     (Kind::Files | Kind::Reference | Kind::Change, Review::Each, None) => {
                         row.direct.is_none()
                             && row.bridge.is_none()
@@ -384,6 +389,16 @@ impl Endpoint {
             return Err(Error::Denied);
         }
         grant.path.as_deref().ok_or(Error::Denied)
+    }
+
+    pub fn verdict(&self, target: &Self, channel: &str, generation: u64) -> Result<()> {
+        self.authorize(target, channel, 0)?;
+        if self.revision.generation != generation
+            || self.peers.grant(target.revision.id, channel, true)?.kind != Kind::Verdict
+        {
+            return Err(Error::Denied);
+        }
+        Ok(())
     }
 
     pub fn transform(&self, target: &Self, channel: &str) -> Result<Option<&Transform>> {

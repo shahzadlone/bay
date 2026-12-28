@@ -502,6 +502,37 @@ fn target(ws: &Path, cfg: &Config, access: Option<&crate::trial::Access>) -> Res
         policy,
     })
 }
+pub(crate) fn verdict(
+    ws: &Path,
+    cfg: &Config,
+    access: &crate::trial::Access,
+    operation: Uuid,
+) -> Result<bay_peers::Verdict> {
+    use bay_peers::Verdict;
+    let mut response = Response::new(Uuid::new_v4());
+    observe(ws, cfg, operation, None, &mut response)?;
+    let receipt = response
+        .meta
+        .receipt
+        .ok_or_else(|| crate::Error::Refused("missing Trial receipt".into()))?;
+    require!(
+        receipt.target == target(ws, cfg, Some(access))?,
+        "Trial operation target changed"
+    );
+    require!(
+        !receipt.stdout_truncated && !receipt.stderr_truncated,
+        "Trial output truncated; no verdict"
+    );
+    match (receipt.state, receipt.code, receipt.signal) {
+        (State::Exited, Some(0), None) => Ok(Verdict::Passed),
+        (State::Exited, Some(1..=255), None) => Ok(Verdict::Failed),
+        (State::Cancelled, _, _) => Ok(Verdict::Cancelled),
+        _ => Err(crate::Error::Refused(
+            "no definitive Trial exit verdict".into(),
+        )),
+    }
+}
+
 pub(crate) fn trial_operation(root: &Path, id: Uuid, operation: Uuid, cancel: bool) -> Result<()> {
     let ws = root.join("trials").join(id.to_string());
     store::private(&ws)?;

@@ -4572,6 +4572,36 @@ bay peer --id "$receiver" receive "$sender" "$exchange" --confirm "$receiver_pla
 
 The first review produces an exchange ID and release plan. The receiver independently reviews the staged note. Receipt does not write a project file or execute text. The default is local custody with no external service.
 
+### Return a Trial verdict
+
+A stopped microVM sends a note to a Process Draft. To let the Draft report a check back without allowing a text reply, set both ceilings to `both` but leave the original note rows one-way. Before creating the Trial, add this separate row on the Process side. On the VM side use the Process UUID and `direction = "in"`. Review and activate both configurations.
+
+```toml
+[[peers.channels]]
+peer = "7fe52cde-0919-45e6-9220-3c1c38a7d122"
+channel = "result"
+direction = "out"
+type = "trial-verdict.v1"
+max_bytes = 128
+ttl_seconds = 300
+review = "each"
+```
+
+```sh
+bay trial receipt "$trial" "$operation"
+bay peer --id "$process" verdict "$vm" result "$trial" "$operation"
+# Use the new exchange and plan from the private preview, not the original note.
+bay peer --id "$process" release "$vm" "$exchange" --confirm "$release_plan"
+bay peer --id "$vm" receive "$process" "$exchange" -n
+bay peer --id "$vm" receive "$process" "$exchange" --confirm "$receive_plan"
+```
+
+Bay reads the stopped Trial's host receipt. A normal exit maps to `passed` (zero) or `failed` (nonzero); confirmed cancellation maps to `cancelled`. Incomplete, timed-out, signal-only, truncated or mismatched results don't qualify. The exchange UUID identifies the report. No Trial or operation ID, command, exit number, output, file or path goes with it. This reports an exit, **not** which check ran or whether code is correct. A sender can choose which result to offer.
+
+Create the offer under the original parent policy before Trial expiry (rounded down to whole seconds), promotion or discard. Once sealed it's a historical report: closing the Trial doesn't recall it. Use `peer cancel` to withdraw. Release and receipt still require current approvals, channel lifetime and separate reviews. This is a local Draft exchange, not an automatic device `status.v1` route, an agent callback or permission to start a guest.
+
+### Inspect or cancel local offers
+
 ```sh
 bay peer --id "$receiver" pending
 bay peer --id "$sender" list "$receiver"
