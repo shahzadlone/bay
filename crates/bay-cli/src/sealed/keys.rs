@@ -160,7 +160,7 @@ fn generate(root: &Path, id: Uuid, base: &File, name: &str) -> Result<()> {
         Err(rustix::io::Errno::EXIST) => (), // Validate the winning key below.
         Err(e) => return Err(e.into()),
     }
-    base.sync_all()?;
+    // The caller fences this rename on first use, including after a crash.
     Ok(())
 }
 
@@ -197,7 +197,16 @@ pub(crate) fn path(root: &Path, id: Uuid, create: bool) -> Result<PathBuf> {
     if create && exists(&birth)? {
         let lease = input.reader()?;
         let identity = Identity::inspect(root, id, &lease)?;
-        identity.bind(store::read(&birth)? == identity.digest)?;
+        require!(
+            store::read(&birth)? == identity.digest,
+            "managed conversation key generation proof changed"
+        );
+        // A visible rename or witness may have survived a failed directory
+        // sync. Retry the fences even when both names already exist.
+        parent.sync_all()?;
+        identity.bind(true)?;
+        File::open(marker.parent().unwrap())?.sync_all()?;
+        registry.sync_all()?;
         input.check_reader(&lease)?;
         input.check(&key)?;
         fs::remove_file(birth)?;
@@ -574,6 +583,12 @@ mod tests {
         assert!(path(&root, id, true).is_err());
         assert!(!witness(&root, id)?.exists());
         fs::rename(saved, &key)?;
+        let proof = dir.join("birth");
+        let digest = store::read(&proof)?;
+        Identity::inspect(&root, id, &File::open(&key)?)?.bind(true)?;
+        fs::write(&proof, "damaged")?;
+        assert!(path(&root, id, true).is_err());
+        fs::write(&proof, digest)?;
         assert_eq!(path(&root, id, true)?, key);
         assert!(witness(&root, id)?.exists());
         assert!(!dir.join("birth").exists());

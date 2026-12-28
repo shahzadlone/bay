@@ -1395,6 +1395,13 @@ recreates an incomplete one. Conflicting data blocks recovery. Neither
 path overwrites an installed key. Verify a saved point after recovery.
 Keep your backup even after successful verification.
 
+**First save reports a key issue?** The checkpoint may contain files
+without the conversation. Check `bay checkpoint list`. If the first
+key was published but its storage could not be synchronized, leave the
+key and its generation proof alone. After resolving the storage issue,
+save again and verify the **new** point with `--include-session`. This
+does not add a conversation to the earlier checkpoint.
+
 **If the local key is missing**, stop the Bay and pin a surviving managed checkpoint before more saves can expire it. Restore local custody from the separately exported key:
 
 ```sh

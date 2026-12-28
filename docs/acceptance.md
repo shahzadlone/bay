@@ -6,6 +6,8 @@
 
 ## Development checks outside the frozen kit
 
+**W5 · First conversation save (Partial).** Linux debug `48812bfa470b…`. `scripts/rust-settings-crash.py --recovery` interrupted directory syncs twice each for `session-keys` and `key-identities`, then once for the registry. Five files-only checkpoints reported a key issue; all retained the proof and key inode. A fresh capture verified the encrypted synthetic Pi journal. Focused Rust tests including a mismatched proof, export, recovery and rotation cuts, gocryptfs storage drill, Clippy and Dylint passed. This covers post-rename durability, not power loss.
+
 **R3/W5 · Transition retention (Partial).** Linux debug `f1f8bc752c63…`. `scripts/rust-restricted.py` reviewed Draft → Live and Process → Container with and without an extra save. With retention one, replacing the queued checkpoint invalidated confirmation before backup. Fresh receipts named the expired checkpoint and counted the cleared network requirement. The journal preflight test covered escaped JSON, maximum mode stamps, exact reserve and one-byte overflow. Targeted migration tests, `scripts/rust-operator.py`, Clippy and Dylint passed. This is not a prediction of final byte-budget eviction.
 
 **R3 · Barrier comparison (Partial).** Linux debug `5a539dccc7fb…`. Thirteen configuration and migration tests plus `scripts/rust-restricted.py` and `scripts/rust-approvals.py` passed with Clippy and Dylint. Compared five providers including inherited VM policy conflicts, nested entry, changed preferences, Live and same-provider rebuilds. This is static planning, not proof of an installed runtime or a qualified migration route.

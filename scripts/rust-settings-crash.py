@@ -632,7 +632,7 @@ quit 1
     assert (base / 'destination').read_bytes() == (base / 'archive').read_bytes()
 
 
-def interrupt_rotation(base, env, command, target, *, creating=False):
+def interrupt_rotation(base, env, command, target, *, creating=False, files_only=False):
     # Observe creation at openat return, or fail a particular fsync at
     # entry without letting it reach the real descriptor. Never log bytes.
     script = base / 'key-cut.gdb'
@@ -657,7 +657,7 @@ end
 continue
 end
 run
-if $_exitcode == 1
+if $_exitcode == {0 if files_only else 1}
   quit 0
 end
 quit 1
@@ -667,7 +667,38 @@ quit 1
                             capture_output=True, timeout=20)
     assert not result.returncode and 'rotation boundary' in result.stdout, result
     assert 'rotate_managed_key' not in result.stdout
-    assert 'killed' in result.stdout if creating else 'bay:' in result.stderr
+    if files_only:
+        assert 'omit conversation (key)' in result.stderr, result
+    else:
+        assert 'killed' in result.stdout if creating else 'bay:' in result.stderr
+
+
+def generation_cuts(bay, base):
+    env, run, wid, _, _ = journal_fixture(bay, base)
+    root = Path(env['BAY_HOME'])
+    parent = root / 'session-keys'
+    directory = parent / wid
+    marker = root / 'key-identities' / wid
+    checkpoint = ['checkpoint', '--id', wid]
+    # First fail the post-rename fence, then retry with the directory present.
+    # Repeat for a visible but not yet durably published identity.
+    original = None
+    for target in (parent, parent, marker.parent, marker.parent, root):
+        interrupt_rotation(base, env, [bay, *checkpoint], target, files_only=True)
+        saved = json.loads(run('checkpoint', 'list', '--id', wid))[0]
+        assert saved['session_issue'] == 'key' and not saved.get('session')
+        assert marker.exists() == (target != parent)
+        proof = directory / 'birth'
+        assert proof.is_file()
+        if marker.exists():
+            assert marker.read_bytes() == proof.read_bytes()
+        if original is None:
+            original = (directory / 'key').stat().st_ino
+        assert (directory / 'key').stat().st_ino == original
+    point = run(*checkpoint)
+    assert not proof.exists() and (directory / 'key').stat().st_ino == original
+    verified = json.loads(run('checkpoint', 'verify', point, '--include-session', '--id', wid))
+    assert verified['verified_sessions'] == 1
 
 
 def recovery_cut(bay, base, phase):
@@ -954,6 +985,9 @@ def main():
             print('transfer', change, 'refused stale progress and recovered', flush=True)
         return
     if args.recovery:
+        with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
+            generation_cuts(bay, Path(tmp))
+        print('first managed capture retained generation proof across failed directory syncs')
         for phase in ('unsupported', 'created', 'copied', 'collision', 'sync'):
             with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
                 recovery_cut(bay, Path(tmp), phase)
