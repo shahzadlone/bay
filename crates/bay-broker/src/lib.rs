@@ -46,7 +46,8 @@ pub use credential::ContentPin;
 pub use policy::decisions::{AuditCapacity, audit_capacity, policy_history, verify_policy_history};
 pub use policy::operator::{
     GrantApproval, GrantFilter, GrantWithdrawal, OrphanedApproval, PolicyCommand, RouteSummary,
-    check_ungranted, deadline_counts, expiring, require_ungranted, revoke_all, routes,
+    check_ungranted, deadline_counts, expiring, require_ungranted, revoke_all, route_review,
+    routes,
 };
 pub use policy::publication::{Publication, PublicationAuthority};
 pub use policy::{GitFetch, TrialModel};

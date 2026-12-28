@@ -295,20 +295,21 @@ impl Grant {
     }
 }
 
-fn listed(ws: &Path) -> Result<(Vec<Grant>, bool)> {
+fn listed(ws: &Path) -> Result<(Vec<Grant>, bool, bool)> {
     workspace(ws)?;
-    let Some(Record { config, .. }) = Config::read(ws)? else {
-        return Ok((Vec::new(), false));
+    let Some(Record { config, head, .. }) = Config::read(ws)? else {
+        return Ok((Vec::new(), false, false));
     };
     config.validate()?;
     // Operator displays describe managed runs, never standalone relays.
     let approved = available(ws).is_ok()
         && Active::load(ws)?.is_some_and(|active| config.matches(Some(&active)));
-    Ok((config.grants, approved))
+    let managed = head.is_some() && belongs_to(ws, &config);
+    Ok((config.grants, approved, managed))
 }
 
 fn list(ws: &Path) -> Result<Value> {
-    let (grants, approved) = listed(ws)?;
+    let (grants, approved, _) = listed(ws)?;
     Ok(Value::Array(
         grants.iter().map(|g| g.summary(approved)).collect(),
     ))
@@ -465,8 +466,14 @@ pub struct RouteSummary {
 /// Inspect saved routes, not the policy admitted by any particular running broker.
 /// Eligibility checks the reference's metadata without reading its secret.
 pub fn routes(ws: &Path) -> Result<Vec<RouteSummary>> {
-    let (grants, approved) = listed(ws)?;
-    Ok(
+    Ok(route_review(ws)?.0)
+}
+
+/// Also report whether this snapshot has the local managed approval
+/// required for a withdrawal preview. This does not acquire a writer lock.
+pub fn route_review(ws: &Path) -> Result<(Vec<RouteSummary>, bool)> {
+    let (grants, approved, managed) = listed(ws)?;
+    Ok((
         grants
             .into_iter()
             .map(|grant| {
@@ -484,7 +491,8 @@ pub fn routes(ws: &Path) -> Result<Vec<RouteSummary>> {
                 }
             })
             .collect(),
-    )
+        managed,
+    ))
 }
 
 /// A private approval head left without its managed policy. Inspection

@@ -19,6 +19,29 @@ fn workspace(root: &Path) -> Result<(PathBuf, serde_json::Value)> {
 }
 
 #[test]
+fn expiry_during_review_updates_launch_advice_and_counts_withheld() -> Result<()> {
+    let route = |expires, status, withheld_reason| bay_broker::RouteSummary {
+        name: "test".into(),
+        operation: "model.chat",
+        expires,
+        status,
+        withheld_reason,
+    };
+    let mut rows = [
+        route(10, "eligible", None),
+        route(9, "withheld", Some("credential_reference")),
+        route(3610, "withheld", Some("account_binding")),
+        route(3611, "eligible", None),
+    ];
+    assert_eq!(super::deadlines(&mut rows, 10)?, (2, 1));
+    assert_eq!(config::route_status(&rows, "test:model.chat"), "expired");
+    assert_eq!(rows[1].withheld_reason, None);
+    assert_eq!(rows[2].withheld_reason, Some("account_binding"));
+    assert!(super::deadlines(&mut rows, 8).is_err());
+    Ok(())
+}
+
+#[test]
 fn expired_and_withheld_are_not_live_and_targets_stay_private() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let root = dir.path().canonicalize()?.join("state");
@@ -38,9 +61,12 @@ fn expired_and_withheld_are_not_live_and_targets_stay_private() -> Result<()> {
     ]}))?;
     let file = ws.join("broker.json");
     store::put(&file, &policy)?;
-    let page = review(&root, &row)?;
+    let page = review(&root, &row, false)?;
     assert!(page.contains(&format!("chat · model.chat · withheld · expiry {later}")));
     assert!(page.contains("read · git.fetch · expired · expiry 1\n"));
+    assert!(page.contains("1 expired · 0 expire within 1h"));
+    assert!(page.contains("No local managed approval"));
+    assert!(!page.contains("policy withdraw"));
     assert!(page.contains("publish · git.push · withheld"));
     assert!(page.contains("not live access"));
     for private in ["hidden-model", "hidden.example", "project.git"] {
@@ -52,15 +78,15 @@ fn expired_and_withheld_are_not_live_and_targets_stay_private() -> Result<()> {
     cfg.generation += 1;
     store::put(&ws.join("bay.lock"), toml::to_string(&cfg)?.as_bytes())?;
     row["generation"] = cfg.generation.into();
-    let restricted = review(&root, &row)?;
+    let restricted = review(&root, &row, false)?;
     assert!(restricted.contains("Restricted: reviewed credential-free endpoints only"));
     assert!(restricted.contains("git.push · withheld") && !restricted.contains("Balanced"));
     cfg.network.mode = "off".into();
     cfg.generation += 1;
     store::put(&ws.join("bay.lock"), toml::to_string(&cfg)?.as_bytes())?;
-    assert!(review(&root, &row).is_err());
+    assert!(review(&root, &row, false).is_err());
     row["generation"] = cfg.generation.into();
-    let offline = review(&root, &row)?;
+    let offline = review(&root, &row, false)?;
     assert!(offline.contains("Network off") && offline.contains("git.push · withheld"));
     assert!(offline.contains("git.fetch · expired"));
     assert_eq!(std::fs::read(file)?, policy);
@@ -153,16 +179,16 @@ fn unverified_policy_is_not_empty_and_parse_errors_stay_private() -> Result<()> 
     let dir = tempfile::tempdir()?;
     let root = dir.path().canonicalize()?.join("state");
     let (ws, row) = workspace(&root)?;
-    assert!(review(&root, &row)?.contains("No saved service routes"));
+    assert!(review(&root, &row, false)?.contains("No saved service routes"));
     let mut unknown = row.clone();
     unknown["phase"] = "unknown".into();
-    assert!(review(&root, &unknown)?.contains("Current run: unknown"));
+    assert!(review(&root, &unknown, false)?.contains("Current run: unknown"));
     assert!(!ws.join("broker.lock").try_exists()?);
     store::put(&ws.join("broker.json"), b"hidden-policy")?;
-    let error = review(&root, &row).unwrap_err().to_string();
+    let error = review(&root, &row, false).unwrap_err().to_string();
     assert!(error.contains("Cannot verify") && !error.contains("hidden-policy"));
     store::put(&ws.join("bay.lock"), b"hidden-input = [")?;
-    let error = review(&root, &row).unwrap_err().to_string();
+    let error = review(&root, &row, false).unwrap_err().to_string();
     assert!(error.contains("Workspace changed") && !error.contains("hidden-input"));
     Ok(())
 }

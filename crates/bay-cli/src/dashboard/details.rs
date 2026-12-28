@@ -900,7 +900,7 @@ pub(super) fn show(root: &Path, selected: Option<&Value>, action: &str) -> Resul
             ("Broker audit", summary.as_str())
         }
         ("routes", Some(row)) => {
-            summary = super::access::review(root, row)?;
+            summary = super::access::review(root, row, false)?;
             ("Service routes", summary.as_str())
         }
         _ => return Ok(()),

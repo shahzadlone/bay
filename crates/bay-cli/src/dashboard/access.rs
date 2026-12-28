@@ -136,7 +136,29 @@ pub(super) fn audit(root: &Path, row: &Value) -> Result<String> {
     Ok(out)
 }
 
-pub(super) fn review(root: &Path, row: &Value) -> Result<String> {
+// A grant may expire while later references are being checked. Use the
+// displayed snapshot time for countdowns, launch guidance and totals alike.
+fn deadlines(routes: &mut [bay_broker::RouteSummary], now: u64) -> Result<(usize, usize)> {
+    let (mut expired, mut soon) = (0, 0);
+    for route in routes {
+        if route.expires <= now {
+            route.status = "expired";
+            route.withheld_reason = None;
+            expired += 1;
+        } else {
+            require!(
+                route.status != "expired",
+                "Clock changed. Refresh service routes."
+            );
+            if route.expires - now <= bay_execution::deadlines::WINDOW_SECONDS {
+                soon += 1;
+            }
+        }
+    }
+    Ok((expired, soon))
+}
+
+pub(super) fn review(root: &Path, row: &Value, plain: bool) -> Result<String> {
     require!(row["version"] == 2, "No route review for legacy VMs");
     // A concurrent lock edit can produce a parse error containing private inputs.
     let selected = || {
@@ -151,7 +173,7 @@ pub(super) fn review(root: &Path, row: &Value) -> Result<String> {
     let live = matches!(row["phase"].as_str(), Some("running" | "detached"))
         && !cfg.barrier.private_kernel();
     let runtime = live.then(|| crate::runtime::routes::Reading::read(&ws, &cfg));
-    let routes = bay_broker::routes(&ws);
+    let routes = bay_broker::route_review(&ws);
     selected()?;
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -168,7 +190,7 @@ pub(super) fn review(root: &Path, row: &Value) -> Result<String> {
         }
         _ => (),
     }
-    let routes = match routes {
+    let (mut routes, managed) = match routes {
         Ok(routes) => routes,
         Err(_) => {
             let error = format!("Cannot verify saved routes; check bay policy list --id {id}");
@@ -187,6 +209,22 @@ pub(super) fn review(root: &Path, row: &Value) -> Result<String> {
         );
     } else {
         out.push_str("Balanced allows brokered routes, not open Internet.\n");
+    }
+    let (expired, soon) = deadlines(&mut routes, now)?;
+    if expired + soon > 0 {
+        writeln!(
+            out,
+            "Saved grants: {expired} expired · {soon} expire within 1h (includes withheld)"
+        )
+        .unwrap();
+        if expired > 0 && managed {
+            // Plain output escapes backslashes; the pager has 37 usable
+            // columns at its minimum width, including the continuation.
+            let join = if plain { "" } else { "\\\n" };
+            writeln!(out, "Preview cleanup (confirmation interrupts all routes):\nbay policy withdraw --expired {join}{id}{join} -n").unwrap();
+        } else if expired > 0 {
+            out.push_str("No local managed approval. Inspect policy on the host before cleanup.\n");
+        }
     }
     for spec in cfg.network.required.iter().flatten() {
         let status = crate::config::route_status(&routes, spec);

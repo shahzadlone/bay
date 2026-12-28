@@ -117,7 +117,8 @@ max_ttl_seconds = 3600
         ready = ('Pi staged', 'model route eligible on next run', 'Provider not verified.', 'skips Pi') if pi else ()
         page = frame(b'r', 'BAY / Service routes', ident, 'not live access', 'model.chat · eligible',
                      'git.fetch · eligible', 'git.push · eligible', 'package.download · eligible',
-                     'left)', 'Esc back', *ready)
+                     'left)', '0 expired · 4 expire within 1h', 'Esc back', *ready)
+        assert b'Preview cleanup' not in page
         assert b'OMP' not in page
         assert all(str(route['expires']).encode() in page for route in routes)
         frame(b'ys\r', 'Service routes', 'Esc back')
@@ -128,7 +129,8 @@ max_ttl_seconds = 3600
         assert changed[1]['withheld_reason'] == 'account_binding'
         assert 'withheld_reason' not in changed[0]
         frame(b'r', 'git.fetch · withheld', 'model.chat · eligible', 'git.push · eligible',
-              'Check account binding and expiry.', 'package.download · eligible', 'Esc back')
+              'Check account binding and expiry.', 'package.download · eligible',
+              '0 expired · 4 expire within 1h', 'Esc back')
         library(b'q', ident)
         header.unlink()
         required('withheld')
@@ -286,6 +288,36 @@ max_ttl_seconds = 3600
             child.wait()
         os.close(master)
         os.close(slave)
+    temporary = ['policy', 'grant-package', 'brief', '--ttl', '2s', '--id', ident,
+                 '--url', 'https://private.example/hidden-brief.tgz', '--sha256', 'b' * 64]
+    run(*temporary, '--confirm', json.loads(run(*temporary, '-n'))['plan_id'])
+    expiry = next(r['expires'] for r in json.loads(run('policy', 'list', '--id', ident))
+                  if r['name'] == 'brief')
+    time.sleep(max(0, expiry - time.time() + 0.05))
+    unchanged = policy()
+    for width, flags in ((40, []), (80, []), (80, ['--plain'])):
+        reader, terminal = pty.openpty()
+        fcntl.ioctl(terminal, termios.TIOCSWINSZ, struct.pack('HHHH', 45, width, 0, 0))
+        client = subprocess.Popen([bay, '-i', *flags, '--id', ident], stdin=terminal, stdout=terminal,
+                                  stderr=terminal, env=env, cwd=base)
+        try:
+            frame(None, prompt if flags else 'q quit', fd=reader)
+            screen = frame(b'routes\n' if flags else b'r', '1 expired', 'Preview cleanup', ' -n',
+                           prompt if flags else 'Esc back', fd=reader)
+            lines = screen.decode().replace('\r', '').splitlines()
+            if flags:
+                command = next(line for line in lines if line.startswith('bay policy withdraw'))
+            else:
+                start = lines.index(' bay policy withdraw --expired \\')
+                command = '\n'.join(line[1:] for line in lines[start:start+3]).replace('\\\n', '')
+            assert command == f'bay policy withdraw --expired {ident} -n', command
+            assert json.loads(run(*command.split()[1:]))['expired_only'] is True
+            assert policy() == unchanged
+        finally:
+            client.kill()
+            client.wait()
+            os.close(reader)
+            os.close(terminal)
     # The cooked enrollment prompt must also discard answers sent while
     # the operator was requesting an inventory, even without a newline.
     folder = base / 'queued'

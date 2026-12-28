@@ -3051,6 +3051,13 @@ In the `bay -i` library, press **A** or search **Broker audit** (`audit` in plai
 
 Press **r** in `bay -i` to review the selected workspace's saved service routes. Check the operation and expiry before opening. This read-only snapshot hides upstream addresses, model identifiers and credential references. A saved grant does not prove the current run can use it. Press **Esc**, then **r** again to refresh.
 
+When a saved grant has expired or expires within the next hour, this panel
+counts both groups, including withheld routes. A deadline exactly at the
+snapshot time counts as expired. With a matching managed approval, copy
+the entire cleanup preview to the host, including the final `-n`.
+The panel never withdraws access. Confirming a withdrawal separately
+interrupts all routes in existing runs.
+
 **Why is a saved route withheld?** `bay policy list` reports the first
 failed check as `withheld_reason`. The **Service routes** panel and plain
 `routes` view give the corresponding next step without revealing paths:

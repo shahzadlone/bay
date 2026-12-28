@@ -6,6 +6,8 @@
 
 ## Development checks outside the frozen kit
 
+**W4/W7 · Service route deadlines (Partial).** Linux debug `cd581660ebb1…`. `scripts/rust-routes.py` used a 2s grant to check expired cleanup previews in 40- and 80-column pagers and plain mode. Each displayed command produced a scoped preview without changing policy files. The runtime drill, five access tests, broker expiry test, Clippy and Dylint passed. Counts include withheld grants. No live provider call.
+
 **D4/X1 · Managed-file repair approval (Partial).** Linux debug `f576d2ac2362…`. `scripts/rust-operator.py` verified signed and missing-file repair, preservation of the latest edit, stale review refusal, wrong key, gate removal, a key installed during dashboard confirmation, and UUID-specific recovery after lost stdout. `scripts/rust-routes.py`, the two targeted Draft recovery/export tests, Clippy and Dylint passed. Disposable host keys only. Repair copies remain host-only plaintext.
 
 **D4/X1 · Signed entry changes (Partial).** Linux debug `91ceabfb260a…`. `scripts/rust-operator.py` exercised OMP and Pi selection/reset with synthetic journals and disposable PTY signatures. Unattended attempts, wrong signatures, replay and journal changes refused. Named command reset refused changed claims and witnesses, preserved exit evidence with a directory witness and recovered a witness-only interruption. Targeted `bay-entry`, Draft and parallel reader tests covered relocation, replacement, ordinary selection, verification and observation. Clippy and Dylint passed. No real agent turn or external signer. The trusted host must keep external writers stopped.

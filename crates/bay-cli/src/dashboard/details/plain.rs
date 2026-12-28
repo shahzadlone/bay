@@ -131,7 +131,7 @@ pub(in crate::dashboard) fn browse(
                     .map(|(body, _)| body),
                     "settings" => super::settings(root, row),
                     "wip" => super::wip(root, row),
-                    "routes" => access::review(root, row),
+                    "routes" => access::review(root, row, true),
                     "audit" => access::audit(root, row),
                     "sealed" => access::sealed(root, row),
                     "tools" => super::tools(root, row),
