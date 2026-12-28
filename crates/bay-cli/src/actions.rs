@@ -2458,6 +2458,30 @@ fn entry_package(ws: &Path, cfg: &Config, journal: Journal<'_>) -> Result<serde_
 }
 
 pub(crate) fn stopped(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
+    if matches!(args, [cmd, flag, ..] if cmd == "absorb" && flag == "--profile") {
+        let [_, _, name, options @ ..] = args else {
+            return Err(Error::Refused("expected absorb --profile NAME".into()));
+        };
+        let confirm = match options {
+            [] => None,
+            [flag] if flag == "-n" || flag == "--dry-run" => None,
+            [flag, id] if flag == "--confirm" => Some(id),
+            _ => {
+                return Err(Error::Refused(
+                    "absorb --profile NAME [-n | --confirm REVIEW_ID]".into(),
+                ));
+            }
+        };
+        let guard = runtime::settings(ws, false)?;
+        let cfg = config::load(root, ws)?;
+        if cfg.workspace.exchange {
+            bay_reconcile::ensure_ready(ws)?;
+        }
+        return match confirm {
+            Some(id) => workspace::adopt(root, ws, &cfg, id, Some(name)),
+            None => workspace::preview(root, ws, &cfg, guard, Some(name)).map(drop),
+        };
+    }
     if matches!(args[0].as_str(), "apply" | "absorb" | "resolve" | "undo") {
         return exchange_at(root, ws, args, None, None).map(drop);
     }
@@ -2919,13 +2943,13 @@ pub(crate) fn stopped_at(
                 return output(&report);
             }
             [verb] if verb == "status" || verb == "refresh" => {
-                return workspace::preview(root, ws, &cfg, _guard).map(|_| ());
+                return workspace::preview(root, ws, &cfg, _guard, None).map(|_| ());
             }
             [verb, opt] if verb == "refresh" && (opt == "--dry-run" || opt == "-n") => {
-                return workspace::preview(root, ws, &cfg, _guard).map(|_| ());
+                return workspace::preview(root, ws, &cfg, _guard, None).map(|_| ());
             }
             [verb, opt, hash] if verb == "refresh" && opt == "--confirm" => {
-                return workspace::adopt(root, ws, &cfg, hash);
+                return workspace::adopt(root, ws, &cfg, hash, None);
             }
             _ => {
                 return Err(Error::Refused(

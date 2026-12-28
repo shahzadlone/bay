@@ -5868,6 +5868,156 @@ fn observation_requires_a_unique_approved_profile_digest() {
 }
 
 #[test]
+fn absorb_one_profile_preserves_sibling_pins_and_rejects_stale_or_mixed_reviews() {
+    let f = Fixture::new();
+    let publish = |name: &str, text: &str| {
+        let path = f._dir.path().join(name);
+        fs::write(&path, text).unwrap();
+        let review = f.ok(&[
+            "profile",
+            "diff-file",
+            "--channel",
+            name,
+            "--mode",
+            "managed",
+            "--to",
+            name,
+            path.to_str().unwrap(),
+        ]);
+        let digest = review.split_whitespace().last().unwrap();
+        f.ok(&[
+            "profile",
+            "publish",
+            "--channel",
+            name,
+            "--approve-scope",
+            digest,
+        ]);
+        digest.to_owned()
+    };
+    let first = publish("editor", "original");
+    publish("style", "original");
+    let id = f.ok(&[
+        "enroll",
+        "multi",
+        "--empty",
+        "--yes",
+        "--profile",
+        "@editor",
+        "--profile",
+        "style",
+    ]);
+    f.ok(&["enroll", "fixed", "--empty", "--yes", "--profile", &first]);
+    let ws = f.root.join("workspaces").join(&id);
+    let local = ws.join("bay.toml");
+    let original = read(&local);
+    let lock = read(&ws.join("bay.lock"));
+    let review = |name: &str| {
+        let text = f.ok(&["absorb", "--id", "multi", "--profile", name, "--dry-run"]);
+        assert!(text.contains("No project files exchanged"));
+        text.split_once("Review ID: ").unwrap().1.trim().to_owned()
+    };
+    f.bad(&["absorb", "--profile", "editor", "--id", "multi", "-n"]);
+    publish("editor", "second");
+    publish("style", "pending");
+    let stale = review("editor");
+    publish("editor", "third");
+    f.bad(&[
+        "absorb",
+        "--profile",
+        "editor",
+        "--id",
+        "multi",
+        "--confirm",
+        &stale,
+    ]);
+    f.bad(&["absorb", "--profile", "editor", "--id", "fixed", "-n"]);
+    f.bad(&["absorb", "--profile", "missing", "--id", "multi", "-n"]);
+    f.bad(&[
+        "absorb",
+        "--profile",
+        "editor",
+        "--path",
+        "style",
+        "--id",
+        "multi",
+        "-n",
+    ]);
+    let current = review("editor");
+    f.bad(&[
+        "absorb",
+        "--profile",
+        "style",
+        "--id",
+        "multi",
+        "--confirm",
+        &current,
+    ]);
+    let approve = [
+        "absorb",
+        "--profile",
+        "editor",
+        "--id",
+        "multi",
+        "--confirm",
+        &current,
+    ];
+    fs::write(&local, format!("{original}\n# unrelated edit\n")).unwrap();
+    f.bad(&approve);
+    fs::write(&local, &original).unwrap();
+    let defaults = f.root.join("defaults.toml");
+    fs::write(&defaults, "schema=1\n").unwrap();
+    f.bad(&approve);
+    fs::remove_file(defaults).unwrap();
+    assert_eq!(read(&ws.join("bay.lock")), lock);
+    assert_eq!(read(&ws.join("home/editor")), "original");
+    let ledger = ws.join("profiles.lock");
+    let sibling = ws.join("home/style");
+    fs::rename(&ledger, ws.join("held-ledger")).unwrap();
+    fs::rename(&sibling, ws.join("held-style")).unwrap();
+    let editor = ws.join("home/editor");
+    fs::rename(&editor, ws.join("held-editor")).unwrap();
+    f.bad(&approve);
+    assert!(!editor.exists() && !sibling.exists() && !ledger.exists());
+    fs::rename(ws.join("held-editor"), editor).unwrap();
+    fs::rename(ws.join("held-ledger"), ledger).unwrap();
+    fs::rename(ws.join("held-style"), sibling).unwrap();
+
+    // Simulate a pre-fingerprint lock that inherited settings from a
+    // since-removed defaults file. Even a fresh preview must refuse.
+    let mut old: toml::Table = toml::from_str(&lock).unwrap();
+    old["checkpoints"]
+        .as_table_mut()
+        .unwrap()
+        .insert("retain".into(), 17.into());
+    fs::write(ws.join("bay.lock"), toml::to_string(&old).unwrap()).unwrap();
+    assert!(
+        f.ok(&["config", "explain", "--id", "multi"])
+            .contains("retain = 17")
+    );
+    f.bad(&["absorb", "--profile", "editor", "--id", "multi", "-n"]);
+    fs::write(ws.join("bay.lock"), &lock).unwrap();
+    publish("style", "latest");
+    f.ok(&approve);
+    assert_eq!(read(&ws.join("home/editor")), "third");
+    assert_eq!(read(&ws.join("home/style")), "original");
+    assert_eq!(read(&local), original);
+    f.bad(&approve);
+    let style = review("style");
+    f.bad(&["config", "refresh", "--id", "multi", "--confirm", &style]);
+    f.ok(&[
+        "absorb",
+        "--profile",
+        "style",
+        "--id",
+        "multi",
+        "--confirm",
+        &style,
+    ]);
+    assert_eq!(read(&ws.join("home/style")), "latest");
+}
+
+#[test]
 fn profile_head_changes_require_review_for_each_follower() {
     let f = Fixture::new();
     let vim = f._dir.path().join("vimrc");

@@ -238,6 +238,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay upgrade ID --as NAME [--image HEX] --key KEY --out ARCHIVE -n
   bay apply [--from current|POINT] [--path FILE] [-n [--diff] | --confirm PLAN]
   bay absorb [--path FILE] [-n [--diff] | --confirm PLAN]
+  bay absorb --profile NAME [--id UUID] [-n | --confirm REVIEW_ID]  adopt one followed revision
   bay resolve | undo                     review before writing
   bay resolve --direction apply|absorb [--use-source FILE] [--keep-destination FILE] [--accept-deletion FILE] -n
   bay resolve suggest                    prepare a private three-way text candidate

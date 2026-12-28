@@ -756,8 +756,74 @@ pub(crate) fn refresh_candidate(root: &Path, ws: &Path, active: &Config) -> Resu
     resolve_image(root, proposed, None)
 }
 
+/// Resolve exactly one followed channel. Preserve every other revision
+/// (and its precedence) even when a sibling channel has a newer head.
+pub(crate) fn profile_candidate(
+    root: &Path,
+    ws: &Path,
+    active: &Config,
+    name: &str,
+) -> Result<Config> {
+    let text = store::read(&ws.join("bay.toml"))?;
+    require!(
+        digest_source(&text) == active.digest,
+        "local preferences changed; review bay config refresh -n first"
+    );
+    let mut slot = None;
+    require!(
+        active.profiles.len() == active.pins.len(),
+        "incomplete profile pins"
+    );
+    for (index, (reference, pin)) in active.profiles.iter().zip(&active.pins).enumerate() {
+        let (channel, _, follows) = bay_profiles::revision(reference, pin)
+            .ok_or_else(|| Error::Refused("invalid approved profile revision".into()))?;
+        if channel == name {
+            require!(
+                follows,
+                "profile is pinned; review preferences before following it"
+            );
+            require!(slot.replace(index).is_none(), "ambiguous profile selection");
+        }
+    }
+    let slot = slot.ok_or_else(|| Error::Refused("expected one followed profile name".into()))?;
+    bay_profiles::verify_pins(ws, &active.pins)?;
+    // Older locks did not fingerprint defaults. Missing defaults today
+    // must not silently undo inherited settings from that earlier approval.
+    let mut baseline = read_preferences(
+        root,
+        &text,
+        active.generation,
+        &mut Sources::default(),
+        Some((active, None)),
+    )?;
+    baseline
+        .barrier
+        .inventory
+        .clone_from(&active.barrier.inventory);
+    require!(
+        baseline == *active,
+        "approved settings cannot be reconstructed; review bay config refresh -n first"
+    );
+    let generation = active
+        .generation
+        .checked_add(1)
+        .ok_or_else(|| Error::Refused("settings generation exhausted".into()))?;
+    let candidate = read_preferences(
+        root,
+        &text,
+        generation,
+        &mut Sources::default(),
+        Some((active, Some(slot))),
+    )?;
+    require!(
+        candidate.pins[slot] != active.pins[slot],
+        "profile already current"
+    );
+    resolve_image(root, candidate, None)
+}
+
 fn preferences(root: &Path, text: &str, generation: u64) -> Result<Config> {
-    read_preferences(root, text, generation, &mut Sources::default())
+    read_preferences(root, text, generation, &mut Sources::default(), None)
 }
 
 #[derive(Default)]
@@ -806,6 +872,7 @@ fn read_preferences(
     text: &str,
     generation: u64,
     trace: &mut Sources,
+    focus: Option<(&Config, Option<usize>)>,
 ) -> Result<Config> {
     let local: toml::Table = toml::from_str(text)?;
     let mut table: toml::Table = toml::from_str(BASE)?;
@@ -851,6 +918,14 @@ fn read_preferences(
         .map(toml::Value::try_into)
         .transpose()?
         .unwrap_or_default();
+    if let Some((active, _)) = focus {
+        require!(
+            active.profiles == names
+                && active.defaults_sha256.as_deref()
+                    == table.get("defaults_sha256").and_then(toml::Value::as_str),
+            "global defaults or profile references changed; review bay config refresh -n first"
+        );
+    }
     let mut pins = Vec::with_capacity(names.len());
     if !names.is_empty() {
         let catalog =
@@ -860,8 +935,12 @@ fn read_preferences(
                 }
                 other => Error::Profiles(other),
             })?;
-        for name in &names {
-            let (pin, settings) = catalog.resolve(name)?;
+        for (index, name) in names.iter().enumerate() {
+            let reference = match focus {
+                Some((active, slot)) if slot != Some(index) => &active.pins[index],
+                _ => name,
+            };
+            let (pin, settings) = catalog.resolve(reference)?;
             require!(
                 settings.keys().all(|k| matches!(
                     k.as_str(),
@@ -1162,7 +1241,7 @@ fn explain_section(
     mut trace: Sources,
 ) -> Result<serde_json::Value> {
     let text = store::read(&ws.join("bay.toml"))?;
-    let mut candidate = read_preferences(root, &text, active.generation, &mut trace)?;
+    let mut candidate = read_preferences(root, &text, active.generation, &mut trace, None)?;
     let migration_required = needs_migration(active, &candidate);
     // A new provider may have no image on this host. Do not reuse inventory
     // from another image, or require the operator to install it to inspect it.
@@ -1494,7 +1573,7 @@ fn candidate_settings(
     trace: &mut Sources,
 ) -> Result<Config> {
     let text = store::read(&ws.join("bay.toml"))?;
-    let mut candidate = read_preferences(root, &text, active.generation, trace)?;
+    let mut candidate = read_preferences(root, &text, active.generation, trace, None)?;
     if !needs_migration(active, &candidate) {
         candidate
             .barrier

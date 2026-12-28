@@ -1018,7 +1018,7 @@ pub(crate) fn matching(root: &Path, query: Option<&str>) -> Result<Vec<(PathBuf,
 // previously pinned image, never a new image or a new launch approval.
 pub(crate) fn legacy_proposal(root: &Path, ws: &Path, cfg: &Config) -> Result<Config> {
     if !matches!(cfg.barrier.kind.as_str(), "container" | "gvisor") {
-        return proposal(root, ws, cfg);
+        return proposal(root, ws, cfg, None);
     }
     let id = cfg.barrier.image.as_deref().unwrap();
     let (_, checksum) = crate::image::verified_inventory(root, id)?;
@@ -1034,8 +1034,12 @@ pub(crate) fn legacy_proposal(root: &Path, ws: &Path, cfg: &Config) -> Result<Co
     checked_proposal(cfg, next)
 }
 
-fn proposal(root: &Path, ws: &Path, cfg: &Config) -> Result<Config> {
-    checked_proposal(cfg, config::refresh_candidate(root, ws, cfg)?)
+fn proposal(root: &Path, ws: &Path, cfg: &Config, profile: Option<&str>) -> Result<Config> {
+    let next = match profile {
+        Some(name) => config::profile_candidate(root, ws, cfg, name)?,
+        None => config::refresh_candidate(root, ws, cfg)?,
+    };
+    checked_proposal(cfg, next)
 }
 
 fn checked_proposal(cfg: &Config, next: Config) -> Result<Config> {
@@ -1131,9 +1135,26 @@ fn home_review(
     }
 }
 
-fn confirmation(root: &Path, ws: &Path, cfg: &Config, next: &Config) -> Result<String> {
+fn scoped_review(cfg: &Config, profile: Option<&str>, hash: String) -> Result<String> {
+    match profile {
+        Some(name) => config::digest(&("absorb-profile-v1", cfg, name, hash)),
+        None => Ok(hash),
+    }
+}
+
+fn confirmation(
+    root: &Path,
+    ws: &Path,
+    cfg: &Config,
+    next: &Config,
+    profile: Option<&str>,
+) -> Result<String> {
     let hash = settings_review(ws, cfg, next, None)?;
-    home_review(root, ws, next, hash, &mut io::sink())
+    scoped_review(
+        cfg,
+        profile,
+        home_review(root, ws, next, hash, &mut io::sink())?,
+    )
 }
 
 pub(crate) fn preview(
@@ -1141,9 +1162,16 @@ pub(crate) fn preview(
     ws: &Path,
     cfg: &Config,
     guard: crate::runtime::Locks,
+    profile: Option<&str>,
 ) -> Result<(Config, String)> {
-    let next = proposal(root, ws, cfg)?;
+    let next = proposal(root, ws, cfg, profile)?;
     let mut report = Vec::new();
+    if let Some(name) = profile {
+        writeln!(
+            report,
+            "Absorb profile {name} only. Other revisions remain pinned for this update. No project files exchanged."
+        )?;
+    }
     let hash = settings_review(ws, cfg, &next, Some(&mut report))?;
     if cfg.network.mode != "off" || next.network.mode != "off" {
         writeln!(
@@ -1165,7 +1193,11 @@ pub(crate) fn preview(
         toml::to_string_pretty(&next)?,
         next.checkpoints
     )?;
-    let hash = home_review(root, ws, &next, hash, &mut report)?;
+    let hash = scoped_review(
+        cfg,
+        profile,
+        home_review(root, ws, &next, hash, &mut report)?,
+    )?;
     drop(guard);
     let mut out = io::stdout().lock();
     out.write_all(&report)?;
@@ -1219,33 +1251,40 @@ pub(crate) fn offer(root: &Path, ws: &Path, cfg: &Config) -> Result<Option<Confi
         "review" => {}
         _ => return Err(crate::Error::Refused("open cancelled".into())),
     }
-    let (next, hash) = preview(root, ws, cfg, offer_lock(root, ws, cfg)?)?;
+    let (next, hash) = preview(root, ws, cfg, offer_lock(root, ws, cfg)?, None)?;
     match approval("Type adopt to approve these settings, cancel, or Enter for later: ")?.as_str() {
         "" => Ok(None),
         "adopt" => {
             let _guard = offer_lock(root, ws, cfg)?;
-            adopt(root, ws, cfg, &hash)?;
+            adopt(root, ws, cfg, &hash, None)?;
             Ok(Some(next))
         }
         _ => Err(crate::Error::Refused("open cancelled".into())),
     }
 }
 
-pub(crate) fn adopt(root: &Path, ws: &Path, cfg: &Config, id: &str) -> Result<()> {
+pub(crate) fn adopt(
+    root: &Path,
+    ws: &Path,
+    cfg: &Config,
+    id: &str,
+    profile: Option<&str>,
+) -> Result<()> {
     crate::runtime::require_custody(ws)?;
     require!(
         !present(&ws.join("updating"))?,
         "configuration update incomplete; keep stopped and review bay config recover -n"
     );
-    let next = proposal(root, ws, cfg)?;
+    let next = proposal(root, ws, cfg, profile)?;
     require!(
-        confirmation(root, ws, cfg, &next)? == id,
+        confirmation(root, ws, cfg, &next, profile)? == id,
         "review expired; preview again"
     );
     if crate::operator::settings(root, ws, cfg, "adopt", id)?.is_some() {
         crate::runtime::require_custody(ws)?;
         require!(
-            proposal(root, ws, cfg)? == next && confirmation(root, ws, cfg, &next)? == id,
+            proposal(root, ws, cfg, profile)? == next
+                && confirmation(root, ws, cfg, &next, profile)? == id,
             "Preferences changed during signature review. Preview again."
         );
         if cfg.workspace.exchange {

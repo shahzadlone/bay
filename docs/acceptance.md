@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**W1/W2 · Single-profile Absorb (Partial).** Linux debug `231505fba003…`.
+A stopped two-profile Bay accepted the editor update while style advanced
+twice upstream. The next style review adopted its latest version. The CLI
+refused a fixed pin, stale head, unrelated local or global edits, missing
+ledger and managed files, inherited settings drift in an older lock and
+reuse of the profile approval for a full Refresh. Configuration tests,
+Clippy and Dylint passed. Local synthetic revisions, not a fleet update.
+
 **W4 · Returned journal inspection (Partial).** Linux debug `46b1e5389c2b…`.
 Plain and full-screen PTYs showed the stopped guest selection, not a
 resume claim. **p → J** verified a synthetic Pi package. Switching the

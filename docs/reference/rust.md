@@ -2317,6 +2317,25 @@ bay config refresh --id demo --confirm "$adoption_review"
 
 To stop monitoring, run `bay profile untrack --channel editor -n` and repeat with `--confirm REVIEW_ID` instead of `-n`. This works even after the source disappears. It preserves published revisions and private copies. To move the source, untrack first, then review the new binding.
 
+**Take just the editor update.** Stop the Bay. If both `editor` and
+`style` have new revisions, Absorb can take one without accepting the
+other. Use the channel name without `@`, even for an `@editor` reference.
+
+```sh
+bay absorb --id demo --profile editor -n
+bay absorb --id demo --profile editor --confirm "$review_id"
+```
+
+Review the entire selected revision, including effective settings, private
+home destinations and possible retention changes. Omitting `-n` still
+previews unless you supply `--confirm`. This does not publish source edits,
+copy host project files or change which channels you follow. Other profiles
+keep their approved revisions, even if another update arrives during review.
+A changed selected revision needs a new review. A fixed pin, an unknown
+name or an already current revision has nothing to absorb. If `bay.toml`
+or global defaults changed, reconcile those edits first. `bay config refresh
+-n` previews **all** pending settings together; its approval is separate.
+
 **One approval for selected followers.** Individual review is the default. To participate, add `[updates]` with `approval = "followers"` to each host-managed `bay.toml` or its reviewed profile settings and approve that change individually. Override with `approval = "individual"`. Participation never installs future updates automatically.
 
 Use `bay config explain updates.approval` to check the approved rule, proposed rule and what removing a local override would restore. If Bay cannot read the proposal, **i** in the library or `settings` in plain mode still shows verified approved values. **Approved only** means comparison failed, not that the files agree. Run the displayed `bay config explain --id UUID --sources` in a private host shell for diagnostics, repair the inputs, then review again.
