@@ -3,11 +3,7 @@ use super::{FILE, SETTINGS, change::fingerprint, read_key};
 use crate::{Error, Result, config, store};
 use ed25519_dalek::VerifyingKey;
 use serde::Serialize;
-use std::{
-    collections::BTreeMap,
-    io::{self, Write},
-    path::Path,
-};
+use std::{collections::BTreeMap, path::Path};
 use uuid::Uuid;
 
 #[derive(Serialize)]
@@ -92,7 +88,7 @@ fn effective(root: &Path, id: Uuid, expected: Option<&str>) -> Result<()> {
         expected.is_none_or(|pin| pin == digest),
         "Effective operator keys changed. Check both roles with bay plan before opening."
     );
-    write_report(&serde_json::json!({"id":id,"effective":pins,"sha256":digest}))
+    crate::actions::output(&serde_json::json!({"id":id,"effective":pins,"sha256":digest}))
 }
 
 pub(crate) fn inventory(root: &Path, owner: &str, args: &[String]) -> Result<()> {
@@ -126,18 +122,8 @@ pub(crate) fn inventory(root: &Path, owner: &str, args: &[String]) -> Result<()>
         sha256: String,
         inventory: Inventory<'a>,
     }
-    write_report(&Report {
+    crate::actions::output(&Report {
         sha256: digest,
         inventory,
     })
-}
-
-fn write_report<T>(report: &T) -> Result<()>
-where
-    T: Serialize,
-{
-    let mut out = io::stdout().lock();
-    serde_json::to_writer_pretty(&mut out, report)?;
-    writeln!(out)?;
-    Ok(out.flush()?)
 }

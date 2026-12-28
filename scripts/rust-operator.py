@@ -754,10 +754,16 @@ def exercise(bay, base, races):
         recovered(*inventory, ok=False)
         recovered(*inventory, '--effective', lost, ok=False)
         assert json.loads(recovered(*check)) == dict(local, id=target)
-        with open('/dev/full', 'wb') as full:
-            broken = subprocess.run([bay, *effective], cwd=base, env=env, timeout=5,
-                                    stdout=full, stderr=subprocess.PIPE)
-            assert broken.returncode == 1 and b'panicked' not in broken.stderr
+        points = ['checkpoint', 'list', '--id', ident]
+        saved = run(*points)
+        for preview in (effective, inventory, ['config', 'explain', '--id', ident],
+                        ['checkpoint', 'reset', '--id', ident, '-n'], points):
+            run(*preview)
+            with open('/dev/full', 'wb') as full:
+                broken = subprocess.run([bay, *preview], cwd=base, env=env, timeout=5,
+                                        stdout=full, stderr=subprocess.PIPE)
+                assert broken.returncode == 1 and b'panicked' not in broken.stderr
+        assert saved == run(*points)
         (recovery / 'operator-start.pem').write_bytes(other)
         recovered(*check, ok=False)
         assert child not in report['inventory']['workspaces']

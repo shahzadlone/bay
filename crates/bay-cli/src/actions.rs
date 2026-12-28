@@ -12,8 +12,11 @@ pub(crate) fn output<T>(value: &T) -> Result<()>
 where
     T: Serialize,
 {
-    println!("{}", serde_json::to_string_pretty(value)?);
-    Ok(())
+    use std::io::Write;
+    let mut stdout = std::io::stdout().lock();
+    serde_json::to_writer_pretty(&mut stdout, value)?;
+    writeln!(stdout)?;
+    Ok(stdout.flush()?)
 }
 
 /// Do not let a failed receipt write hide an irreversible operation or
@@ -22,13 +25,7 @@ pub(crate) fn committed<T>(value: &T, guidance: &'static str) -> Result<()>
 where
     T: Serialize,
 {
-    use std::io::Write;
-    let mut stdout = std::io::stdout().lock();
-    serde_json::to_writer_pretty(&mut stdout, value)
-        .map_err(|_| Error::Refused(guidance.into()))?;
-    writeln!(stdout)
-        .and_then(|()| stdout.flush())
-        .map_err(|_| Error::Refused(guidance.into()))
+    output(value).map_err(|_| Error::Refused(guidance.into()))
 }
 
 #[derive(Serialize)]
@@ -1200,10 +1197,15 @@ fn reset_history(ws: &Path, cfg: &Config, options: &[String]) -> Result<()> {
         reset_commit(ws, cfg, id, &opts.sealed)?
     } else {
         let (id, lines) = reset_preview(ws, cfg, &opts.sealed)?;
-        for line in lines {
-            println!("{line}");
+        {
+            use std::io::Write;
+            let mut out = io::stdout().lock();
+            for line in lines {
+                writeln!(out, "{line}")?;
+            }
+            writeln!(out, "Review ID: {id}")?;
+            out.flush()?;
         }
-        println!("Review ID: {id}");
         if !options.is_empty() || !io::stdin().is_terminal() || !io::stdout().is_terminal() {
             return Ok(());
         }
@@ -2289,7 +2291,12 @@ pub(crate) fn stopped_at(
             [verb, options @ ..] if cmd == "config" && verb == "recover" => {
                 return workspace::adoption::recover(root, ws, &cfg, options);
             }
-            [verb] if verb == "explain" => println!("{}", toml::to_string_pretty(&cfg)?),
+            [verb] if verb == "explain" => {
+                use std::io::Write;
+                let mut out = std::io::stdout().lock();
+                writeln!(out, "{}", toml::to_string_pretty(&cfg)?)?;
+                out.flush()?;
+            }
             [verb, flag] if cmd == "config" && verb == "explain" && flag == "--preferences" => {
                 use std::io::Write;
                 let text = config::approved_preferences(&cfg)?;
