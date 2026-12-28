@@ -12644,7 +12644,12 @@ fn emergency_withdrawal_is_explicit_scoped_and_independent_of_shutdown() {
 fn emergency_never_unlinks_unexpected_endpoint_entries() {
     let f = Fixture::new();
     let ws = f.enroll();
-    for name in ["control.sock", "broker.sock"] {
+    for name in [
+        "control.sock",
+        "broker.sock",
+        "batch.sock",
+        "batch-metrics.sock",
+    ] {
         let path = ws.join(name);
         fs::write(&path, "other data").unwrap();
         f.bad(&["emergency-stop", "--all"]);

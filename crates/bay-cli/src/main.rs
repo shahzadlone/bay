@@ -126,6 +126,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay trial create | list | inspect | exec | import | promote | discard
   bay trial exec UUID [--operation RUN_ID] [--timeout-ms MS] [--output-limit BYTES] -- ARGV...
   bay trial receipt UUID RUN_ID           inspect one run without repeating it
+  bay trial recover UUID                  settle an abandoned Trial and verify history
   bay trial cancel UUID RUN_ID            request cancellation; check the receipt
   bay trial compare UUID --path FILE [--path FILE ...] [--text]   compare up to eight files
   bay trial storage UUID [--retired | --staged]  estimate remaining private storage

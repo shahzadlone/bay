@@ -7,6 +7,10 @@ import json
 import os
 import resource
 import runpy
+import select
+import shutil
+import signal
+import socket
 from pathlib import Path
 import subprocess
 import tempfile
@@ -134,6 +138,91 @@ def run_recovery(bay, env, source, state, run, left, right, previous):
     (project / 'new-run').unlink()
     (project / 'proof').unlink()
     (project / 'release').unlink()
+
+
+def relay_recovery(bay, base):
+    """Only a local listening socket, no inference or account."""
+    state = base / 'relay'
+    env = dict(HOME=str(base), BAY_HOME=str(state), PATH='/usr/bin:/bin')
+
+    def run(*args, ok=True):
+        result = subprocess.run([bay, *args], cwd=base, env=env, text=True, capture_output=True, timeout=12)
+        assert (result.returncode == 0) == ok, (args, result.stderr)
+        return result.stdout.strip()
+
+    def approve(*args):
+        token = json.loads(run(*args, '-n'))['plan_id']
+        return run(*args, '--confirm', token)
+
+    run('init')
+    parent = run('enroll', 'parent', '--empty', '--network', 'balanced', '--yes')
+    ws = state / 'workspaces' / parent
+    (ws / 'project/input').write_text('seed')
+    run('checkpoint', '--id', parent)
+    with socket.socket() as witness:
+        witness.bind(('127.0.0.1', 0))
+        witness.listen()
+        url = f'http://127.0.0.1:{witness.getsockname()[1]}/v1/chat/completions'
+        approve('policy', 'grant-model', 'local', '--id', parent, '--model', 'demo', '--ttl', '5m', '--url', url)
+        create = ('trial', 'create', '--id', parent, '--path', 'input', '--model', 'local')
+        left, right = approve(*create), approve(*create)
+        trial = state / 'trials' / left
+        sibling = state / 'trials' / right
+        operation = str(uuid.uuid4())
+        probe = '[[ -S /run/bay/broker.sock && $(<input) = seed ]]'
+        sockets = ['broker.sock', 'batch.sock', 'batch-metrics.sock']
+        with subprocess.Popen([bay, 'trial', 'exec', left, '--operation', operation, '--timeout-ms', '12000',
+                               '--', 'bash', '-ec', probe + ' && touch started && exec sleep 20'],
+                              cwd=base, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
+            try:
+                deadline = time.monotonic() + 5
+                while not (trial / 'project/started').exists():
+                    assert time.monotonic() < deadline and child.poll() is None
+                    time.sleep(0.01)
+                assert all((trial / name).is_socket() for name in sockets)
+                run('trial', 'recover', left, ok=False)
+                assert not (ws / 'broker.sock').exists()
+                run('trial', 'exec', right, '--', 'bash', '-ec', probe)
+                assert not any((sibling / name).exists() for name in sockets)
+                assert child.poll() is None and (trial / 'broker.sock').is_socket()
+            finally:
+                if child.poll() is None:
+                    child.kill()
+                child.wait(timeout=5)
+        assert (trial / 'broker.sock').is_socket()
+        run('emergency-stop', '--all')
+        assert not any(os.path.lexists(trial / name) for name in [*sockets, 'scope'])
+        assert json.loads(run('trial', 'receipt', left, operation))['state'] == 'lost'
+        cut = runpy.run_path(str(Path(__file__).with_name('rust-settings-crash.py')))['interrupt']
+        final = str(uuid.uuid4())
+        cut(base, dict(env, DEBUGINFOD_URLS=''),
+            [bay, 'trial', 'exec', left, '--operation', final, '--', 'bash', '-ec', probe + ' && echo done >result'],
+            'index', publication=(b'history', b''))
+        assert not any(os.path.lexists(trial / name) for name in [*sockets, 'scope'])
+        assert (trial / 'project/result').read_text() == 'done\n'
+        assert json.loads(run('trial', 'receipt', left, final))['state'] == 'lost'
+        assert (trial / 'history/capture').exists()
+        run('trial', 'inspect', left)
+        blocked = str(uuid.uuid4())
+        attempt = subprocess.run([bay, 'trial', 'exec', left, '--operation', blocked, '--', 'touch', 'wrong'],
+                                 env=env, cwd=base, text=True, capture_output=True, timeout=8)
+        assert attempt.returncode == 1 and 'Submission blocked' in attempt.stderr
+        assert f'bay trial recover {left}' in attempt.stderr and blocked not in attempt.stderr
+        assert not (trial / 'operations' / blocked).exists()
+        assert not (trial / 'project/wrong').exists() and (trial / 'history/capture').exists()
+        recovered = json.loads(run('trial', 'recover', left))
+        assert recovered == dict(trial=left, state='stopped', verified_points=2)
+        assert not (trial / 'history/capture').exists()
+        assert json.loads(run('trial', 'recover', left)) == recovered
+        assert json.loads(run('trial', 'receipt', left, final))['state'] == 'lost'
+        assert (trial / 'project/result').read_text() == 'done\n'
+        run('trial', 'exec', left, '--', 'bash', '-ec', probe)
+        run('policy', 'revoke', 'local', '--id', parent)
+        run('trial', 'exec', right, '--', 'touch', 'wrong', ok=False)
+        assert not (sibling / 'project/wrong').exists()
+        assert not (sibling / 'broker.sock').exists()
+        assert not select.select([witness], [], [], 0)[0]
+    print('Delegated Trial: sibling isolation, controller loss, abandoned listener recovery and withdrawal passed')
 
 
 def exercise(bay, base):
@@ -723,9 +812,31 @@ def exercise(bay, base):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bay', type=Path, required=True)
+    parser.add_argument('--relay', action='store_true', help='exercise isolated delegated listeners')
     options = parser.parse_args()
     if not __debug__ or os.geteuid() == 0:
         raise SystemExit('run unprivileged without -O')
     os.umask(0o077)
-    with tempfile.TemporaryDirectory(dir='/tmp', prefix='bay-trial-') as tmp:
-        exercise(options.bay.resolve(strict=True), Path(tmp))
+    bay = options.bay.resolve(strict=True)
+    if options.relay:
+        def terminate(signum, frame):
+            raise SystemExit(128 + signum)
+        signal.signal(signal.SIGTERM, terminate)
+        base = Path(tempfile.mkdtemp(dir='/tmp', prefix='bay-trial-relay-'))
+        try:
+            relay_recovery(bay, base)
+        finally:
+            state = base / 'relay'
+            if (state / 'owner').exists():
+                env = dict(HOME=str(base), BAY_HOME=str(state), PATH='/usr/bin:/bin')
+                try:
+                    subprocess.run([bay, 'emergency-stop', '--all'], env=env, cwd=base,
+                                   timeout=15, check=True, stdout=subprocess.DEVNULL)
+                    assert not any(state.glob('*/*/scope'))
+                except BaseException:
+                    print('Unconfirmed retirement; preserved', base)
+                    raise
+            shutil.rmtree(base)
+    else:
+        with tempfile.TemporaryDirectory(dir='/tmp', prefix='bay-trial-') as tmp:
+            exercise(bay, Path(tmp))

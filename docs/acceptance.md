@@ -6,6 +6,19 @@
 
 ## Development checks outside the frozen kit
 
+**W3/R2 · Trial recovery (Partial).** Debug host
+`6ab010ddcf4acb388e39b97edb9f3958806369b90773bd5e1b1b46667e723813`:
+`scripts/rust-trials.py --bay target/debug/bay --relay` under delegated
+cgroups ran simultaneous siblings, refused busy recovery, killed one
+controller, cleared abandoned listeners with isolated emergency Stop,
+then cut another controller at history index publication. Inspect left
+cleanup pending. A blocked submission wrote neither journal nor result.
+Two `trial recover` calls verified the same two points, retained the
+result and lost receipt, and permitted a fresh operation. Parent withdrawal
+blocked the sibling. No inference or upstream connections; not a model
+or release qualification. Ordinary Trial drill, focused broker, adapter
+and Draft tests, Clippy and Dylint passed.
+
 **W3/D2 · Managed relay retirement (Partial).** Linux debug
 `f1466aa1b5c7…`. The interrupted clone runs below also cut the controller
 under Balanced and Restricted before switching Off. Both emergency

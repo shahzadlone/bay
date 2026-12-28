@@ -206,6 +206,10 @@ pub fn start(ws: &Path) -> Result<Broker> {
 /// A lost workspace lock must never select the standalone policy format.
 pub fn start_managed(ws: &Path, generation: u64) -> Result<Broker> {
     let policy = Policy::load(ws, Some(generation))?;
+    private_listener(ws, policy)
+}
+
+fn private_listener(ws: &Path, policy: Policy) -> Result<Broker> {
     let meta = ws.symlink_metadata()?;
     verify(
         meta.is_dir()
@@ -235,8 +239,14 @@ impl Drop for Endpoint {
     }
 }
 
-pub fn start_trial(parent: &Path, approved: &TrialModel) -> Result<Broker> {
-    launch(approved.policy(parent)?)
+/// Read the delegated policy from the parent but keep the socket with
+/// the exclusively held child. Siblings may run concurrently.
+pub fn start_trial(parent: &Path, child: &Path, approved: &TrialModel) -> Result<Broker> {
+    verify(
+        child != parent,
+        "Trial listener requires a separate workspace",
+    )?;
+    private_listener(child, approved.policy(parent)?)
 }
 
 fn launch(policy: Policy) -> Result<Broker> {

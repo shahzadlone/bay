@@ -306,6 +306,23 @@ pub(crate) fn transition(ws: &Path) -> Result<Locks> {
     settle_offline(ws, lock, false, bay_history::reconcile)
 }
 
+/// Recover only the child under its original isolated policy. A host
+/// transition or a pending restore is never a Trial execution artifact.
+pub(crate) fn recover_trial(root: &Path, ws: &Path, id: Uuid) -> Result<Locks> {
+    let lock = store::lock(ws)?;
+    require_custody(ws)?;
+    crate::trial::verify_custody(root, ws)?;
+    let (_, expected) = config::isolated(root, id, "trial")?;
+    require!(
+        config::load(root, ws)? == expected
+            && !crate::workspace::present(&ws.join("migrating"))?
+            && !crate::workspace::present(&ws.join("history/restore-stage"))?
+            && !crate::workspace::present(&ws.join("original.json"))?,
+        "unexpected Trial settings or pending transition; keep stopped"
+    );
+    settle_offline(ws, lock, false, bay_history::try_reconcile)
+}
+
 pub(crate) fn require_custody(ws: &Path) -> Result<()> {
     require!(
         !crate::workspace::present(&ws.join("updating"))?
@@ -321,7 +338,12 @@ fn retire_endpoints(lock: &File) -> Result<()> {
     use std::os::unix::fs::{FileTypeExt, MetadataExt};
     let mut path = endpoint(lock);
     let mut changed = false;
-    for name in ["control.sock", "broker.sock"] {
+    for name in [
+        "control.sock",
+        "broker.sock",
+        "batch.sock",
+        "batch-metrics.sock",
+    ] {
         path.set_file_name(name);
         let meta = match path.symlink_metadata() {
             Ok(meta) => meta,
@@ -332,7 +354,7 @@ fn retire_endpoints(lock: &File) -> Result<()> {
             meta.file_type().is_socket()
                 && meta.nlink() == 1
                 && meta.uid() == rustix::process::geteuid().as_raw(),
-            "unexpected runtime endpoint; inspect control.sock and broker.sock"
+            "unexpected runtime endpoint; inspect the workspace socket files"
         );
         fs::remove_file(&path)?;
         changed = true;

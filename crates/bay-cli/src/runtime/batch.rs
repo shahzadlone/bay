@@ -25,9 +25,7 @@ pub(crate) fn observe(ws: &Path) -> io::Result<UnixStream> {
 }
 
 fn listen(socket: PathBuf) -> io::Result<UnixListener> {
-    if socket.try_exists()? {
-        fs::remove_file(&socket)?;
-    }
+    // Only an exclusive, reconciled transition may retire a stale endpoint.
     let listener = UnixListener::bind(socket)?;
     listener.set_nonblocking(true)?;
     Ok(listener)

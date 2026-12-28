@@ -879,7 +879,10 @@ fn trial_models_cannot_delegate_other_services_or_reactivate_replaced_policy() {
         assert!(TrialModel::review(&ws, name).is_err());
     }
     let reviewed = TrialModel::review(&ws, "local").unwrap();
-    let broker = start_trial(&ws, &reviewed).unwrap();
+    let trial = locked(root.path(), "off");
+    assert!(start_trial(&ws, &ws, &reviewed).is_err());
+    let broker = start_trial(&ws, &trial, &reviewed).unwrap();
+    assert_eq!(broker.socket(), trial.join("broker.sock"));
     response(model(&broker, "/hosted/v1/chat/completions", PROMPT), 403);
     let path = "/local/v1/models";
     response(request(&start(&ws).unwrap(), "GET", path, "", ""), 403);
@@ -914,7 +917,9 @@ fn trial_models_cannot_delegate_other_services_or_reactivate_replaced_policy() {
     fs::remove_file(&record).unwrap();
     put(&record, &saved);
     assert_eq!(upstream.read(&mut [0]).unwrap(), 0);
-    assert!(start_trial(&ws, &reviewed).is_err());
+    drop(broker);
+    assert!(!trial.join("broker.sock").exists());
+    assert!(start_trial(&ws, &trial, &reviewed).is_err());
     let other = locked(root.path(), "balanced");
     let (_dir, secret) = ephemeral("Bearer fixture");
     grant_model(&other, &listener, &secret).unwrap();

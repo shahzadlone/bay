@@ -3253,8 +3253,9 @@ retrying: an operation may still be in flight or already delivered.
 Both counts include the entire local journal, not just the current run.
 
 Managed Process listeners live inside the private workspace registry,
-outside the project and home. On controller loss, Bay retires the
-abandoned control and broker sockets only after acquiring exclusive
+outside the project and home. Each model-enabled Trial has its own
+listener, not the parent's or a sibling's. On controller loss, Bay
+retires abandoned control, batch, metrics and broker sockets after acquiring exclusive
 workspace ownership and reconciling the workload. Unexpected files
 or links at those names block cleanup. Inspect them on the host;
 don't delete the registry or scan shared temporary directories.
@@ -3521,6 +3522,16 @@ bay trial discard "$attempt" --confirm "$discard_id"
 ```
 
 Promotion preserves the whole current project in a new offline Draft, not the Trial home or running processes. It blocks further execution in that Trial. Retrying the same promotion or discard confirmation does not duplicate the action. Discard removes only that attempt. If cleanup is interrupted after retirement, repeat the original discard confirmation. A missing entry in `bay trial list` alone does not prove cleanup finished. Each registry admits at most 16 retained Trials. `--ttl` is seconds (default 3600, maximum 86400); expiry cuts off execution, not storage. Inspect and explicitly discard expired or failed attempts. This is not a disk quota or automated cleanup service. The host adapter accepts the Trial UUID for bounded tasks, transfer, receipts and cancellation; it is not a delegated controller for an untrusted agent.
+
+**Interrupted Trial execution?** Read `bay trial receipt UUID RUN_ID`
+for the interrupted operation, not a later blocked submission.
+A `lost` receipt doesn't mean the command did nothing. If a new operation
+reports `CleanupPending`, run `bay trial recover UUID` on the host. This
+takes exclusive child ownership, retires abandoned sockets and scope,
+finishes pending history cleanup and verifies retained checkpoints.
+It refuses a busy child. A stopped result doesn't establish command
+success or renew access. Compare the private result before deciding
+whether to submit a new operation. Recovery doesn't change a lost receipt.
 
 **Lost the discard confirmation?** Run `bay trial cleanup` on the host. It lists only UUIDs with private files still awaiting deletion after retirement. It does not list expired active Trials, completed discards or approval tokens. Review one with `bay trial cleanup UUID -n`, then run `bay trial cleanup UUID --confirm PLAN`. This authorizes removing **everything left under that retired root**, not a snapshot of individual files. It requires a valid local receipt and no active registration. If interrupted again, list and preview again; the original discard confirmation still works after completion.
 

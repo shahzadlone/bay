@@ -679,6 +679,16 @@ pub(crate) fn trial_exec(root: &Path, id: Uuid, operation: Uuid, task: Task) -> 
                 "Trial output failed. Check bay trial receipt {id} {operation} before retrying."
             ))
         })?;
+    if response.meta.state == State::CleanupPending {
+        let guidance = if response.meta.receipt.is_some() {
+            format!("Check bay trial receipt {id} {operation}.")
+        } else {
+            "Submission blocked. Check the earlier interrupted run's receipt if known.".into()
+        };
+        return Err(crate::Error::Refused(format!(
+            "Trial execution: CleanupPending. {guidance} Run bay trial recover {id} and compare results before submitting new work."
+        )));
+    }
     require!(
         response.meta.state == State::Exited,
         "Trial execution: {:?} (operation {operation})",
@@ -1109,7 +1119,7 @@ impl Job<'_> {
             scope.epoch.to_string().as_bytes(),
         )?;
         let broker = match self.access {
-            Some(access) => access.broker(root)?,
+            Some(access) => access.broker(root, self.ws)?,
             None => broker,
         };
         let policy = &self.cfg.checkpoints;
@@ -1153,6 +1163,7 @@ impl Job<'_> {
         }
         drop(stop);
         drop(command);
+        drop(broker);
         let mut marker = [0];
         let admitted = io::Read::read(&mut ready, &mut marker)? == 1 && marker == *b"1";
         scope.account(&mut record.usage);

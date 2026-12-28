@@ -65,6 +65,10 @@ enum Command {
     Inspect {
         id: Uuid,
     },
+    /// Settle an abandoned Trial and verify saved history without rerunning a task.
+    Recover {
+        id: Uuid,
+    },
     /// Estimate one retained Trial, retirement remainder or staging attempt.
     Storage {
         id: Uuid,
@@ -212,12 +216,12 @@ impl Access {
         crate::operator::start_policy(root, self.parent) == crate::operator::StartPolicy::Off
     }
 
-    pub fn broker(&self, root: &Path) -> Result<Option<bay_broker::Broker>> {
+    pub fn broker(&self, root: &Path, child: &Path) -> Result<Option<bay_broker::Broker>> {
         let Some(model) = &self.model else {
             return Ok(None);
         };
         let parent = root.join("workspaces").join(self.parent.to_string());
-        Ok(Some(bay_broker::start_trial(&parent, model)?))
+        Ok(Some(bay_broker::start_trial(&parent, child, model)?))
     }
 }
 
@@ -1000,6 +1004,15 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
             review,
         } => return cleanup(root, id, &review),
         Command::Inspect { id } => return actions::output(&status(root, id)?),
+        Command::Recover { id } => {
+            let ws = root.join("trials").join(id.to_string());
+            store::private(&ws)?;
+            let _guard = runtime::recover_trial(root, &ws, id)?;
+            let verified = bay_history::verify_settled(&ws)?;
+            return actions::output(
+                &json!({"trial":id, "state":"stopped", "verified_points":verified}),
+            );
+        }
         Command::Storage {
             id,
             staged,
