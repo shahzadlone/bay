@@ -177,6 +177,37 @@ fn profile_kit_rebuilds_offline_without_heads_or_private_history() -> Result<()>
 }
 
 #[test]
+fn profile_kit_checks_seed_bytes_only_before_publication() -> Result<()> {
+    let root = private();
+    let r = root.path();
+    let src = private();
+    let ws = workspace();
+    publish(r, "daily", &daily(src.path()))?;
+    let pins = [pin(r, "daily")?];
+    install(r, ws.path(), &pins, false)?;
+    let kit = profile_kit(ws.path(), &pins)?;
+    let fresh = workspace();
+    kit.install(r, fresh.path(), &pins)?;
+    let home = files::Dir::open(fresh.path())?
+        .walk("home", false)?
+        .unwrap();
+    let seed = fresh.path().join("home/.omp/agent/config.yml");
+    fs::set_permissions(&seed, fs::Permissions::from_mode(0o400))?;
+    assert!(kit.verify_initial_seeds(&home).is_err());
+    fs::set_permissions(&seed, fs::Permissions::from_mode(0o600))?;
+    fs::write(&seed, "private changes")?;
+    assert!(kit.verify_initial_seeds(&home).is_err());
+    verify_pins(fresh.path(), &pins)?;
+    fs::remove_file(&seed)?;
+    assert!(kit.verify_initial_seeds(&home).is_err());
+    install(r, fresh.path(), &pins, false)?;
+    assert!(!seed.exists());
+    symlink(src.path().join("config.yml"), &seed)?;
+    assert!(kit.verify_initial_seeds(&home).is_err());
+    verify_pins(fresh.path(), &pins)
+}
+
+#[test]
 fn profile_kit_rejects_mismatches_and_never_overwrites_records() -> Result<()> {
     let root = private();
     let r = root.path();

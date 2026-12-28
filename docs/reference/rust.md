@@ -5676,6 +5676,11 @@ checks stored bytes only, not decryptability, current profiles, project
 files or the origin of the receiving workspace. Use the same Bay version
 that wrote the restored inventory; formatting changes count as differences.
 
+During restore, Bay reads back each seed's contents and permissions in
+the unpublished private home. A mismatch stops publication. After
+publication, seeds are yours: checks don't read them, and removing a
+seed doesn't ask Bay to recreate it.
+
 **Before first open**, compare the stopped installation itself, not just
 its records. Use the new UUID from the restore review if the reply was lost:
 

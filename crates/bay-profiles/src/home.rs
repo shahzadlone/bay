@@ -462,7 +462,22 @@ impl ProfileKit {
             }
         }
         // Resolve through the same pinned reader used by later local reviews.
-        install(root, ws, pins, false)
+        install(root, ws, pins, false)?;
+        self.verify_initial_seeds(&home)
+    }
+
+    // Only before publication. A seed belongs to the user from first open;
+    // neither cold-start validation nor a later kit check may read it.
+    pub(super) fn verify_initial_seeds(&self, home: &Dir) -> Result<()> {
+        for entry in self.profiles.iter().flat_map(|p| &p.bundle.files) {
+            if entry.mode == Mode::Seed {
+                require(
+                    stamp(home, &entry.to)? == Some(Stamp::of(entry)),
+                    "initial seed differs from settings kit",
+                )?;
+            }
+        }
+        Ok(())
     }
 }
 
