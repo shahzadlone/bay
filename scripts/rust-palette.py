@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import pty
 import re
+import runpy
 import select
 import shutil
 import socket
@@ -2738,7 +2739,123 @@ def folder_choice(bay, base):
     print('Folder: unbound, ambiguous, default, filtered, explicit selection and replaced path passed')
 
 
+def guided_options(bay, base):
+    import tomllib
+    root = base / 'state'
+    folder = base / 'source'
+    folder.mkdir()
+    env = dict(HOME=str(base), BAY_HOME=str(root), PATH='/usr/bin:/bin', TERM='xterm', NO_COLOR='1')
+
+    def run(*args):
+        return subprocess.check_output([bay, *args], cwd=folder, env=env, timeout=8,
+                                       stderr=subprocess.PIPE).strip()
+
+    run('init')
+    (root / 'defaults.toml').write_text('[entry]\nkind="exec"\nargv=["echo","private-default"]\n'
+                                       '[network]\nmode="restricted"\n')
+    layout = base / 'layout'
+    digest = runpy.run_path(str(Path(__file__).with_name('rust-workspaces.py')))['image'](layout)
+    run('image', 'add', '--oci', layout, '--digest', digest)
+    ui = Console(bay, folder, env, size=(112, 38))
+    try:
+        ui.step(None, QUIT)
+        ui.step(b'n', b'Tab options')
+        ui.step(ENTER, b'Where should edits land?')
+        ui.step(b'\t', b'Barrier', b'Inherit')
+        ui.step(b'jjj', b'runsc')
+        ui.step(ENTER, b'Local OCI image', digest.encode())
+        ui.step(ESC, QUIT)
+        assert json.loads(run('list', '--json')) == []
+        ui.step(b'E', b'Tab options')
+        ui.step(b'stale\tjj\r', b'Local OCI image', digest.encode())
+        ui.step(ENTER, b'Options', b'Entry')
+        ui.step(b'j\r', b'[Y] Create stopped', digest.encode())
+        inventory = root / 'oci' / digest.split(':')[1] / 'inventory'
+        original = inventory.read_bytes()
+        try:
+            inventory.write_bytes(b'0' * 64)
+            ui.step(b'Y', b'container image changed')
+            assert json.loads(run('list', '--json')) == []
+        finally:
+            inventory.write_bytes(original)
+        for name, barrier, network, entry in [('local', b'j', b'jjj', b'j'),
+                                               ('inherited', b'', b'', b''),
+                                               ('image', b'jj', None, b'jj')]:
+            ui.step(b'E', b'Tab options')
+            ui.step(name.encode() + b'\t', b'Barrier', b'Inherit')
+            if network is None:
+                ui.step(barrier + ENTER, b'Local OCI image', digest.encode())
+                ui.step(ENTER, b'Options', b'Entry')
+            else:
+                ui.step(barrier + ENTER, b'Options', b'Network')
+                ui.step(network + ENTER, b'Options', b'Entry')
+            frame = ui.step(entry + ENTER, b'[Y] Create stopped')
+            if name == 'image':
+                assert digest.encode() in frame and b'Network: Off' in frame
+            if name == 'local':
+                assert b'/bin/bash' in frame and b'Network: Balanced' in frame
+            assert (b'private-default' in frame) == (name == 'inherited')
+            ui.step(b'Y', b'not started')
+            plan = json.loads(run('plan', name))
+            assert plan['phase'] == 'stopped'
+            ws = root / 'workspaces' / plan['id']
+            prefs = tomllib.loads((ws / 'bay.toml').read_text())
+            if name == 'inherited':
+                assert not {'entry', 'barrier', 'network'}.intersection(prefs)
+            elif name == 'image':
+                assert prefs['barrier']['image'] == digest and prefs['entry']['kind'] == 'none'
+            else:
+                assert prefs['network']['mode'] == 'balanced' and prefs['entry']['kind'] == 'shell'
+    finally:
+        ui.abort()
+    defaults = root / 'defaults.toml'
+    oci = f'[barrier]\nkind="container"\nimage="{digest}"\n[network]\nmode="balanced"\nrequired=["backup:git.push"]\n'
+    defaults.write_text(oci)
+    ui = Console(bay, folder, dict(env, BAY_PLAIN='1'), size=(132, 35))
+    try:
+        ui.step(None, QUIT)
+        ui.step(b'E', b'Name (blank cancels)')
+        ui.step(b':options\r', b'Name (blank cancels)')
+        ui.step(b'incompatible\r', b'Barrier', b'Number (blank cancels)')
+        ui.step(b'1\r', b'Network', b'Number (blank cancels)')
+        ui.step(b'4\r', b'Entry', b'Number (blank cancels)')
+        ui.step(b'1\r', b'Container and gVisor need an offline OCI Draft')
+        assert len(json.loads(run('list', '--json'))) == 3
+        ui.step(b'E', b'Name (blank cancels)')
+        ui.step(b':options\r', b'Name (blank cancels)')
+        ui.step(b'offline\r', b'Barrier', b'Number (blank cancels)')
+        ui.step(b'1\r', b'Network', b'Number (blank cancels)')
+        ui.step(b'2\r', b'Entry', b'Number (blank cancels)')
+        ui.step(b'2\r', b'Network: Off', digest.encode(), b'Type create')
+        ui.step(b'create\r', b'not started')
+        ws = root / 'workspaces' / json.loads(run('plan', 'offline'))['id']
+        locked = tomllib.loads((ws / 'bay.lock').read_text())
+        assert locked['barrier']['image'] == digest
+        assert locked['network'] == {'mode': 'off', 'required': []}
+        for stale in (True, False):
+            ui.step(b'n', b'Name:')
+            ui.step(b':options\r', b'Name (. for suggestion)')
+            ui.step(b'live\r', b'Choose copy')
+            ui.step(b'live\r', b'Entry', b'Number (blank cancels)')
+            ui.step(b'2\r', b'Network: Off', b'original folder', b'Type create')
+            if stale:
+                defaults.write_text('[network]\nmode="balanced"\n')
+                ui.step(b'create\r', b'settings changed during enrollment')
+                assert len(json.loads(run('list', '--json'))) == 4
+                defaults.write_text(oci)
+            else:
+                ui.step(b'create\r', b'not started')
+                ws = root / 'workspaces' / json.loads(run('plan'))['id']
+                prefs = tomllib.loads((ws / 'bay.toml').read_text())
+                assert prefs['barrier'] == {'kind': 'process'}
+                assert prefs['network'] == {'mode': 'off', 'required': []}
+    finally:
+        ui.abort()
+
+
 def exercise(bay, base):
+    with tempfile.TemporaryDirectory(dir=base) as tmp:
+        guided_options(bay, Path(tmp))
     with tempfile.TemporaryDirectory(dir=base) as tmp:
         folder_choice(bay, Path(tmp))
     with tempfile.TemporaryDirectory(dir=base) as tmp:

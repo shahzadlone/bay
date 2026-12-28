@@ -25,6 +25,7 @@ pub(super) enum Mode {
 pub(super) struct Picker {
     color: bool,
     open: bool,
+    pub(super) customize: bool,
 }
 
 impl Drop for Picker {
@@ -137,6 +138,7 @@ impl Picker {
         let ui = Self {
             color: crate::brand::color(),
             open,
+            customize: false,
         };
         execute!(
             io::stderr(),
@@ -229,7 +231,16 @@ impl Picker {
                 f.paint(7, " Start a-z   then A-Z a-z 0-9 . _ -", 0, false)?;
             }
             let row = f.height - 1;
-            f.paint(row, " [Enter] Continue    [Esc] Cancel", TIDE, false)?;
+            f.paint(
+                row,
+                if uppercase {
+                    " [Enter] Continue    [Esc] Cancel"
+                } else {
+                    " Enter next  Tab options  Esc cancel"
+                },
+                TIDE,
+                false,
+            )?;
             queue!(
                 f.out,
                 cursor::MoveTo((9 + at - offset) as u16, 6),
@@ -243,7 +254,8 @@ impl Picker {
             warning = "";
             match key {
                 Key::Esc => return Ok(None),
-                Key::Enter => {
+                Key::Tab if uppercase => name.make_ascii_lowercase(),
+                Key::Enter | Key::Tab => {
                     if !name.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
                         || uuid::Uuid::parse_str(&name).is_ok()
                     {
@@ -256,10 +268,10 @@ impl Picker {
                         suggested = true;
                         continue;
                     } else {
+                        self.customize = key == Key::Tab;
                         return Ok(Some(name));
                     }
                 }
-                Key::Tab if uppercase => name.make_ascii_lowercase(),
                 Key::Left => at = at.saturating_sub(1),
                 Key::Right => at = (at + 1).min(name.len()),
                 Key::Home => at = 0,
@@ -292,7 +304,7 @@ impl Picker {
         }
     }
 
-    pub(super) fn mode(&self) -> Result<Option<Mode>> {
+    pub(super) fn mode(&mut self) -> Result<Option<Mode>> {
         let modes = [
             (
                 Mode::Copy,
@@ -341,13 +353,57 @@ impl Picker {
                 false,
             )?;
             f.paint(9, &format!(" {second}"), 0, false)?;
-            f.footer(" ↑ ↓ Move  [Enter] Review  [Esc] Exit")?;
+            f.footer(if self.customize {
+                " ↑ ↓ Move  Enter options  Esc exit"
+            } else {
+                " ↑ ↓ Move  Enter review  Tab options"
+            })?;
             let Some(key) = input()? else { return Ok(None) };
             match key {
                 Key::Esc => return Ok(None),
                 Key::Up | Key::Char('k') => at = at.saturating_sub(1),
                 Key::Down | Key::Char('j') => at = (at + 1).min(modes.len() - 1),
-                Key::Enter => return Ok(Some(mode)),
+                Key::Enter | Key::Tab => {
+                    self.customize |= key == Key::Tab;
+                    return Ok(Some(mode));
+                }
+                _ => (),
+            }
+        }
+    }
+
+    pub(super) fn choose(&self, title: &str, choices: &[(&str, &str)]) -> Result<Option<usize>> {
+        let mut at: usize = 0;
+        loop {
+            let mut frame = self.frame("Options", title)?;
+            let first = at.saturating_sub(3);
+            for (i, (name, _)) in choices.iter().enumerate().skip(first).take(4) {
+                let selected = at == i;
+                let mark = if selected { '›' } else { ' ' };
+                frame.paint(
+                    2 + (i - first) as u16,
+                    &format!(" {mark}  {name}"),
+                    TIDE,
+                    selected,
+                )?;
+            }
+            for (i, line) in display_rows(choices[at].1.as_bytes(), frame.width - 1)?
+                .iter()
+                .enumerate()
+            {
+                frame.paint(7 + i as u16, &format!(" {line}"), SEA, false)?;
+            }
+            frame.footer(&format!(
+                " {}/{} ↑ ↓ Move  Enter next  Esc exit",
+                at + 1,
+                choices.len()
+            ))?;
+            let Some(key) = input()? else { return Ok(None) };
+            match key {
+                Key::Esc => return Ok(None),
+                Key::Up | Key::Char('k') => at = at.saturating_sub(1),
+                Key::Down | Key::Char('j') => at = (at + 1).min(choices.len() - 1),
+                Key::Enter => return Ok(Some(at)),
                 _ => (),
             }
         }

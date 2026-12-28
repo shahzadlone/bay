@@ -594,6 +594,26 @@ For Rust workspaces, `bay list --json` is registry-only: `phase_observed: false`
 
 Alternatively, with an initialized registry, run bare `bay` in an unbound folder. Stop outside writers. Name the Bay, highlight a workspace mode with the arrows and press **Enter** to review. The default is a private Draft. Read the entry command, permissions, recovery settings and file warnings. Press **f** for the inventory, **v** for settings and policy sources, **Esc** to return from either. **Space** advances one page. Only **Y** on the last review page creates and opens the Bay. If two terminals review the same unbound folder, only one first-use approval can succeed. Reopen after a binding change. If the workspace store is missing, check the mount and registry instead of initializing over missing data. Explicit `enroll` can intentionally create additional bindings; choose among them with `--id`.
 
+**Customize first use.** Press **Tab** instead of Enter on a valid name
+or the highlighted workspace mode. In a line prompt enter `:options`
+instead of the name, then give the name. Enter on the normal path still
+takes you straight to review. In **Options**, choose with arrows and Enter
+(or type a number in plain text). Esc or a blank line cancels setup.
+
+- **Barrier:** inherit the host configuration or select Process, Container
+  or gVisor. The latter two require a previously imported local OCI image.
+  Compare the **full digest**, not the short label. Bay verifies the selected
+  image before approval and checks it again before creation. A VM requires
+  a separate migration review.
+- **Network:** Process Drafts can select Off, Restricted or Balanced. This
+  does not grant a route. Explicit OCI choices are offline. Customizing
+  Live fixes the barrier to Process and the network to Off. Inherited
+  settings must form a supported combination or enrollment fails.
+- **Entry:** inherit your configured command, start Bash, or choose None
+  to start without attaching. Use explicit `bay enroll` for custom arguments
+  or importing an agent executable. Inherit leaves the local field unset;
+  review the effective command and its source before approving.
+
 **Plain text:** `BAY_PLAIN=1 bay` uses line prompts, as do dumb or very small terminals. Type `.` for the suggested name, `copy` for the private Draft, `files` to inspect paths and `create` to approve. Blank cancels. `NO_COLOR=1` keeps keyboard navigation without color. For scripts use `bay enroll` with explicit flags, not piped answers.
 
 **Read-only library:** `bay -i --plain` (automatic for `TERM=dumb`) prints a snapshot and waits for a line. Add `--id ID` to select a particular Bay. Type `/text` to filter by name, ID or entry. Cycle `f` (state), `m` (mode) and `v` (barrier) to narrow the results. `/` clears **all** filters. Use `list` to repeat the snapshot and `r` to refresh without following a replacement name. `>` marks the selection. Inspect it with `plan`, `settings`, `routes`, `resources`, `storage` or `git`.

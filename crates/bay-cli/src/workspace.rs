@@ -1,4 +1,5 @@
 pub(crate) mod adoption;
+mod options;
 mod picker;
 use crate::{
     Result,
@@ -175,12 +176,21 @@ pub(crate) fn guided_folder(root: &Path, console: bool) -> Result<Option<Uuid>> 
         let mut opt = Enroll::try_parse_from(["enroll", &name, "--from", ".", "--quiesced"])?;
         opt.live = mode == picker::Mode::Live;
         opt.allow_exchange = mode == picker::Mode::Exchange;
+        if ui.customize && !options::configure(root, &mut opt, Some(&ui))? {
+            return Ok(None);
+        }
         return create(root, opt, true, Some(ui));
     }
     let kind = if console { "workspace" } else { "Draft" };
     let name = prompt(&format!(
-        "Unbound folder {folder:?} · review a new {kind}\nType . for {suggestion}, or enter a name (blank cancels)\nName: "
+        "Unbound folder {folder:?} · review a new {kind}\nType . for {suggestion}, a name or :options to customize (blank cancels)\nName: "
     ))?;
+    let customize = name == ":options";
+    let name = if customize {
+        prompt("Name (. for suggestion): ")?
+    } else {
+        name
+    };
     if name.is_empty() {
         return Ok(None);
     }
@@ -192,7 +202,7 @@ pub(crate) fn guided_folder(root: &Path, console: bool) -> Result<Option<Uuid>> 
         ".".into(),
         "--quiesced".into(),
     ];
-    if console {
+    if console || customize {
         let choice = prompt(
             "Stop external writers. Beginning includes .git, ignored and untracked files.\n\
              copy      Draft Mode - Copy Workspace. No host exchange.\n\
@@ -212,7 +222,11 @@ pub(crate) fn guided_folder(root: &Path, console: bool) -> Result<Option<Uuid>> 
     {
         return Ok(None);
     }
-    create(root, Enroll::try_parse_from(args)?, true, None)
+    let mut opt = Enroll::try_parse_from(args)?;
+    if customize && !options::configure(root, &mut opt, None)? {
+        return Ok(None);
+    }
+    create(root, opt, true, None)
 }
 
 pub(crate) fn guided_empty(root: &Path) -> Result<Option<Uuid>> {
@@ -220,25 +234,29 @@ pub(crate) fn guided_empty(root: &Path) -> Result<Option<Uuid>> {
         let Some(name) = ui.name(root, None, suggested_name(root, Path::new("project"))?)? else {
             return Ok(None);
         };
-        return create(
-            root,
-            Enroll::try_parse_from(["enroll", &name, "--empty"])?,
-            false,
-            Some(ui),
-        );
+        let mut opt = Enroll::try_parse_from(["enroll", &name, "--empty"])?;
+        if ui.customize && !options::configure(root, &mut opt, Some(&ui))? {
+            return Ok(None);
+        }
+        return create(root, opt, false, Some(ui));
     }
     let name = prompt(
-        "Empty Draft · no folder copied or bound. Open by name or UUID.\nName (blank cancels): ",
+        "Empty Draft · no folder copied or bound. Open by name or UUID. Type :options to customize.\nName (blank cancels): ",
     )?;
+    let customize = name == ":options";
+    let name = if customize {
+        prompt("Name (blank cancels): ")?
+    } else {
+        name
+    };
     if name.is_empty() {
         return Ok(None);
     }
-    create(
-        root,
-        Enroll::try_parse_from(["enroll", &name, "--empty"])?,
-        false,
-        None,
-    )
+    let mut opt = Enroll::try_parse_from(["enroll", &name, "--empty"])?;
+    if customize && !options::configure(root, &mut opt, None)? {
+        return Ok(None);
+    }
+    create(root, opt, false, None)
 }
 
 struct ReviewedTool {
@@ -476,6 +494,9 @@ fn review_access(root: &Path, cfg: &Config, out: &mut dyn Write) -> Result<()> {
         out,
         "Writable: /work/repo ({project}), /home/dev (private), /tmp (temporary)"
     )?;
+    if let Some(image) = &cfg.barrier.image {
+        writeln!(out, "Image: {image}")?;
+    }
     if cfg.network.mode == "restricted" {
         writeln!(
             out,

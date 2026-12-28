@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**D0 · Guided enrollment choices (Partial).** Linux debug `c53e9e40ebb3…`:
+seven Rust cases, `rust-workspaces.py --enrollment` and the palette
+`guided_options` rehearsal passed. Checked Process overrides, unmodified
+inheritance, stopped OCI creation, gVisor selection and cancellation,
+stale image and defaults refusal, inherited OCI with incompatible network
+and explicit Off clearing required routes, and plain Live overriding OCI.
+At 42×11, cancelling Entry left the registry unchanged. These are setup
+checks, not evidence of gVisor startup or an independent-machine pilot.
+
 **W6 · Git shelf receipts (Partial).** Linux debug `62e74fde9e93…`:
 while each of Status, Save, unchanged Save, List, Compare, Inspect and
 Unschedule was blocked on a full pipe, another process could exclusively
