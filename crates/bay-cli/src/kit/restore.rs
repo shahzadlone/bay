@@ -46,6 +46,62 @@ impl Manifest {
         Ok((prefs, expected))
     }
 
+    fn preferences(&self, mut prefs: toml::Table) -> Result<String> {
+        prefs.insert("profiles".into(), toml::Value::try_from(&self.pins)?);
+        Ok(toml::to_string_pretty(&prefs)?)
+    }
+
+    pub(super) fn verify_installed(
+        &self,
+        root: &Path,
+        ws: &Path,
+        cfg: &config::Config,
+    ) -> Result<()> {
+        let text = self.preferences(self.request(cfg.id, &cfg.name)?)?;
+        require!(
+            cfg.id != self.source
+                && cfg.barrier == self.recipe.barrier
+                && store::read(&ws.join("bay.toml"))? == text
+                && *cfg == config::resolve(root, &text, 1)?,
+            "settings differ from a fresh kit restore"
+        );
+        bay_profiles::verify_pins(ws, &self.pins).map_err(|_| {
+            crate::Error::Refused("restored profile or managed file differs".into())
+        })?;
+        self.verify_tools(ws)?;
+        require!(
+            bay_history::retention(ws)?.max_storage == self.max_storage,
+            "storage budget differs from the kit"
+        );
+        Ok(())
+    }
+
+    fn verify_tools(&self, ws: &Path) -> Result<()> {
+        use bay_sandbox::tools::{declared_digest, installed_digest};
+        let dir = ws.join("tools");
+        let tools = &self.recipe.tools;
+        if !workspace::present(&dir)? {
+            require!(tools.is_empty(), "missing restored tools");
+            return Ok(());
+        }
+        store::private(&dir)?;
+        for slot in std::fs::read_dir(dir)? {
+            let name = slot?.file_name();
+            require!(
+                name.to_str().is_some_and(|key| tools.contains_key(key)),
+                "unexpected restored tool slot"
+            );
+        }
+        for (slot, digest) in tools {
+            require!(
+                declared_digest(ws, slot)?.as_ref() == Some(digest)
+                    && installed_digest(ws, slot)?.as_ref() == Some(digest),
+                "restored shared tool differs from the kit"
+            );
+        }
+        Ok(())
+    }
+
     fn artifacts(&self, dir: Option<&Path>) -> Result<Vec<File>> {
         let tools = &self.recipe.tools;
         let Some(dir) = dir else {
@@ -81,7 +137,7 @@ pub(super) fn install(
     capacity.check_write(1)?;
     // Resolve every section explicitly, without requiring a catalog write at
     // preview. After installation require exactly the same resolved behavior.
-    let (mut prefs, expected) = manifest.resolve_destination(root, id, name)?;
+    let (prefs, expected) = manifest.resolve_destination(root, id, name)?;
     workspace::unique(root, name, None)?;
     crate::trial::available_identity(root, id)?;
     let marker = root.join("registrations").join(id.to_string());
@@ -90,8 +146,7 @@ pub(super) fn install(
         "kit restore identity already used"
     );
     let inputs = manifest.artifacts(artifacts)?;
-    prefs.insert("profiles".into(), toml::Value::try_from(&manifest.pins)?);
-    let text = toml::to_string_pretty(&prefs)?;
+    let text = manifest.preferences(prefs)?;
     let review = json!({"kit":opened.review,"new_id":id,"name":name,"storage_low":capacity.low(),"artifacts":artifacts,"changes":"Install exact approved profile revisions and tool pins. No channel changes. Startup files can execute on first open."});
     let plan = format!(
         "{id}:{}",

@@ -5676,6 +5676,25 @@ checks stored bytes only, not decryptability, current profiles, project
 files or the origin of the receiving workspace. Use the same Bay version
 that wrote the restored inventory; formatting changes count as differences.
 
+**Before first open**, compare the stopped installation itself, not just
+its records. Use the new UUID from the restore review if the reply was lost:
+
+```sh
+bay kit verify "$disk/demo.kit" --key "$keys/settings.key" --signer "$public" \
+  --inventory-sha256 "$saved_digest" --records "$new_uuid" --check-installed
+```
+
+`verified_installation` requires the fresh offline Draft preferences,
+first-generation lock resolved with current defaults and image, approved
+profile revisions and managed files, shared tool pins and their executable
+bytes, and storage budget. Extra tool slots and standalone replacements
+fail even if they run the same program. No companion bundle is needed.
+Even a rename, a preference comment or a defaults change can invalidate
+this strict comparison. Inspect differences;
+don't overwrite later work to make the check pass. Use `--records` alone
+after customization. Neither check verifies mutable seed files, project
+contents, independent custody, credentials or whether a launch will succeed.
+
 **Check one recovered input** while the new Draft is stopped. Use `inventory.source` and the matching `inventory.sealed[]` revision and `ciphertext_sha256` from the independently signature-verified `bay kit verify` result, not from a local directory listing. Get the original slot from your trusted source records.
 
 ```sh

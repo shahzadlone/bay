@@ -267,6 +267,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay kit export --key KEY --sign-key PEM --out FILE [--sealed UUID | --sealed-history [--point ID]] [--include-entries] [-n | --confirm PLAN]
   bay kit verify FILE --key KEY --signer HEX [--inventory-sha256 PIN] [--check-image] [--bundle DIR] [--records UUID] [--sealed-history UUID [--ancestry] [--point ID]] [--show-profiles] [--show-entries]
   bay kit verify FILE --key KEY --signer HEX [--inventory-sha256 PIN] --entries-toml   private launch settings only
+  bay kit verify FILE --key KEY --signer HEX --records UUID --check-installed   compare fresh restore settings and tools
   bay kit restore NAME FILE --key KEY --signer HEX [--inventory-sha256 PIN] [--artifacts DIR] [-n | --confirm PLAN]
   bay kit rekey FILE --key OLD --new-key NEW --signer HEX [--inventory-sha256 PIN] --out NEW_FILE [-n | --confirm PLAN]
   bay profile list|diff|publish|resolve|status|refresh

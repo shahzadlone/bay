@@ -83,6 +83,8 @@ enum Operation {
         bundle: Option<PathBuf>,
         #[arg(long)]
         records: Option<Uuid>,
+        #[arg(long, requires = "records")]
+        check_installed: bool,
         #[arg(long, conflicts_with = "entries_toml")]
         sealed_history: Option<Uuid>,
         #[arg(long, requires = "sealed_history", conflicts_with = "entries_toml")]
@@ -550,6 +552,7 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
             entries_toml,
             bundle,
             records,
+            check_installed,
             sealed_history,
             ancestry,
             point,
@@ -563,7 +566,7 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
                 let ws = base.join(id.to_string());
                 store::private(&ws)?;
                 let _stopped = crate::runtime::inspect_stopped(&ws)?;
-                config::load(root, &ws)?;
+                let cfg = config::load(root, &ws)?;
                 let manifest = &opened.kit.inventory;
                 custody::verify_records(
                     &ws,
@@ -572,6 +575,15 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
                     manifest.policy_bytes,
                     &manifest.sealed,
                 )?;
+                if check_installed {
+                    manifest.verify_installed(root, &ws, &cfg)?;
+                    opened.review["verified_installation"] = json!({
+                        "workspace": id,
+                        "profiles":manifest.pins.len(),
+                        "tools":manifest.recipe.tools.len(),
+                        "scope":"Fresh restore settings, managed files, staged tool pins and storage budget. Excludes mutable seeds, project, credentials and launch readiness."
+                    });
+                }
                 opened.review["verified_records"] = json!({
                     "workspace": id, "ciphertexts": manifest.sealed.len(),
                     "scope":"Stored inventory, policy and encrypted copies only. No decryption, active settings or project comparison."

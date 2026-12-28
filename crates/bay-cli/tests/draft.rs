@@ -9913,6 +9913,46 @@ fn configuration_kit_rebuilds_only_approved_settings_on_a_clean_host() {
     assert_eq!(checked["verified_records"]["ciphertexts"], 0);
     assert_eq!(checked["verified_bundle"], matched["verified_bundle"]);
     assert!(!checked.to_string().contains("approved-vimrc"));
+    fresh.bad(&[&verify[..], &["--check-installed"]].concat());
+    let install = [&verify[..], &["--records", &new_id, "--check-installed"]].concat();
+    let report = fresh.json(&install);
+    assert_eq!(report["verified_installation"]["workspace"], new_id);
+    assert_eq!(report["verified_installation"]["tools"], 1);
+    assert_eq!(report["verified_installation"]["profiles"], 1);
+    assert!(!report.to_string().contains("approved-vimrc"));
+    for path in ["home/.vimrc", "bay.toml", "tools/pi"] {
+        let file = recovered.join(path);
+        let saved = recovered.join("saved-install-file");
+        fs::rename(&file, &saved).unwrap();
+        if path != "tools/pi" {
+            fs::write(&file, "changed-private").unwrap();
+        }
+        let mismatch = fresh.run(&install);
+        assert!(!mismatch.status.success() && mismatch.stdout.is_empty());
+        assert!(!String::from_utf8_lossy(&mismatch.stderr).contains("changed-private"));
+        assert_eq!(fresh.json(&records), checked);
+        fs::rename(saved, file).unwrap();
+    }
+    let unexpected = recovered.join("tools/unknown");
+    fs::write(&unexpected, "extra").unwrap();
+    fresh.bad(&install);
+    fs::remove_file(unexpected).unwrap();
+    let slot = recovered.join("tools/pi");
+    let saved = recovered.join("saved-pin");
+    fs::rename(&slot, &saved).unwrap();
+    fs::copy("/usr/bin/true", &slot).unwrap();
+    fs::set_permissions(&slot, fs::Permissions::from_mode(0o500)).unwrap();
+    assert_eq!(fresh.ok(&["recipe", "--id", &new_id]), recipe);
+    fresh.bad(&install);
+    fs::rename(saved, slot).unwrap();
+    let budget = |value| {
+        let review = bay_history::review_budget(&recovered, value).unwrap();
+        bay_history::set_budget(&recovered, &review).unwrap();
+    };
+    budget(Some(64 << 20));
+    fresh.bad(&install);
+    budget(None);
+    assert_eq!(fresh.json(&install), report);
     let inert = recovered.join("kit-records");
     let policy = inert.join("policy.json");
     fs::write(&policy, audit.replace("approved", "tampered")).unwrap();
@@ -9933,6 +9973,7 @@ fn configuration_kit_rebuilds_only_approved_settings_on_a_clean_host() {
     fresh.ok(&["checkpoint", "verify", "origin", "--id", &new_id]);
     fresh.ok(&["rename", "different", "--id", &new_id]);
     assert_eq!(fresh.json(&records), checked);
+    fresh.bad(&install);
     fresh.bad(&confirm);
     assert_eq!(
         fs::read_dir(fresh.root.join("workspaces")).unwrap().count(),
