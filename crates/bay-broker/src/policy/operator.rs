@@ -358,7 +358,11 @@ pub fn deadline_counts(ws: &Path, now: u64, through: u64) -> Result<(u16, u16)> 
 }
 
 /// Deadlines on saved grants, including withheld ones. No credential lookups.
-pub fn expiring(ws: &Path, through: u64) -> Result<Vec<(&'static str, u64)>> {
+pub fn expiring(
+    ws: &Path,
+    through: u64,
+    filter: Option<&GrantFilter<'_>>,
+) -> Result<Vec<(&'static str, u64)>> {
     let Some(record) = inventory(ws)? else {
         return Ok(Vec::new());
     };
@@ -366,6 +370,7 @@ pub fn expiring(ws: &Path, through: u64) -> Result<Vec<(&'static str, u64)>> {
         .config
         .grants
         .iter()
+        .filter(|grant| filter.is_none_or(|selection| selection.0.matches(grant)))
         .filter_map(|grant| {
             let (_, operation, expires) = grant.scope();
             (expires <= through).then_some((operation, expires))

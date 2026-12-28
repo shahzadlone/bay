@@ -1232,7 +1232,20 @@ fn expired_withdrawal_preserves_unexpired_routes_and_refuses_ambiguous_requests(
         assert_eq!(fs::read(&policy).unwrap(), prior);
     }
     let through = later["expires"].as_u64().unwrap();
-    assert_eq!(bay_broker::expiring(&ws, through - 1).unwrap().len(), 2);
+    assert_eq!(
+        bay_broker::expiring(&ws, through - 1, None).unwrap().len(),
+        2
+    );
+    let retained = bay_broker::GrantFilter::route("retained").unwrap();
+    assert!(
+        bay_broker::expiring(&ws, through - 1, Some(&retained))
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        bay_broker::expiring(&ws, through, Some(&retained)).unwrap(),
+        vec![("model.chat", through)]
+    );
     assert_eq!(
         bay_broker::deadline_counts(&ws, boundary, through).unwrap(),
         (2, 1)
@@ -1246,7 +1259,7 @@ fn expired_withdrawal_preserves_unexpired_routes_and_refuses_ambiguous_requests(
         (3, 0)
     );
     assert!(
-        bay_broker::expiring(&ws, through)
+        bay_broker::expiring(&ws, through, None)
             .unwrap()
             .contains(&("model.chat", through))
     );

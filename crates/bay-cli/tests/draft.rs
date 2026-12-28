@@ -4644,6 +4644,47 @@ fn account_grants_bind_each_workspace_to_one_private_operation_and_revision() {
         );
     }
     assert!(!deadlines.to_string().contains("example.org"));
+    let due = ["policy", "inventory", "--expires-within", "86400"];
+    let filtered = [&due[..], &["--account", "work"]].concat();
+    let selected = f.json(&filtered);
+    assert_eq!(selected["matches"].as_array().unwrap().len(), 3);
+    assert_eq!(selected["examined"], 2);
+    assert!(selected.get("wip_schedules").is_none());
+    for private in ["work", "alternate", "fixture-secret", "example.org"] {
+        assert!(!selected.to_string().contains(private));
+    }
+    let named = f.json(&[
+        "policy",
+        "inventory",
+        "--route",
+        "work",
+        "--expires-within",
+        "86400",
+    ]);
+    assert_eq!(named["matches"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        named["matches"][0]["id"],
+        ws.file_name().unwrap().to_str().unwrap()
+    );
+    assert_eq!(
+        f.json(&[&due[..], &["--account", "Work"]].concat())["matches"],
+        serde_json::json!([])
+    );
+    f.ok(&[&due[..], &["--route", "absent", "--desktop"]].concat());
+    for selector in ["--account", "--route"] {
+        let named = f.json(&[&due[..], &[selector, "--desktop"]].concat());
+        assert_eq!(named["matches"], serde_json::json!([]));
+        f.ok(&[&due[..], &[selector, "--desktop", "--desktop"]].concat());
+    }
+    for extra in [
+        &["--account", "work"][..],
+        &["--route", "work"],
+        &["--desktop", "--desktop"],
+    ] {
+        f.bad(&[&filtered[..], extra].concat());
+    }
+    f.bad(&[&due[..], &["--route", "../work"]].concat());
+    f.bad(&[&due[..], &["--account", "../work"]].concat());
     assert_eq!(saved["examined"], 2);
     let ids = saved["matches"].as_array().unwrap();
     assert_eq!(ids.len(), 2);
@@ -4675,6 +4716,11 @@ fn account_grants_bind_each_workspace_to_one_private_operation_and_revision() {
     let other_policy = f.root.join("workspaces").join(&other).join("broker.json");
     let copy = fs::read(&other_policy).unwrap();
     fs::write(&other_policy, b"unreadable-private-data").unwrap();
+    let incomplete = f.run(&[&due[..], &["--route", "absent"]].concat());
+    assert!(!incomplete.status.success());
+    let report: Value = serde_json::from_slice(&incomplete.stdout).unwrap();
+    assert_eq!(report["unavailable"], serde_json::json!([other]));
+    assert_eq!(report["matches"], serde_json::json!([]));
     let broken = f.run(&inventory);
     assert!(!broken.status.success());
     let partial: Value = serde_json::from_slice(&broken.stdout).unwrap();

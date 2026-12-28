@@ -77,7 +77,7 @@ pub(crate) fn deadline_counts(
     })
 }
 
-pub(crate) fn deadlines(root: &Path, seconds: &str, desktop: bool) -> Result<()> {
+pub(crate) fn deadlines(root: &Path, args: &[String]) -> Result<()> {
     use crate::store;
     use bay_profiles::DesktopAlert;
     use std::io::Write;
@@ -96,6 +96,29 @@ pub(crate) fn deadlines(root: &Path, seconds: &str, desktop: bool) -> Result<()>
         matches: Vec<Deadline<'a>>,
         unavailable: Vec<&'a str>,
     }
+    let (args, desktop) = match args {
+        // An account or route can itself be named "--desktop".
+        [flags @ .., last] if matches!(flags.len(), 2 | 4) && last == "--desktop" => (flags, true),
+        _ => (args, false),
+    };
+    let (seconds, selection) = match args {
+        [flag, seconds] if flag == "--expires-within" => (seconds, None),
+        [flag, seconds, kind, name] | [kind, name, flag, seconds] if flag == "--expires-within" => {
+            (seconds, Some((kind.as_str(), name.as_str())))
+        }
+        _ => {
+            return Err(Error::Refused(
+                "expected --expires-within SECONDS [--account SLOT | --route NAME] [--desktop]"
+                    .into(),
+            ));
+        }
+    };
+    let filter = match selection {
+        None => None,
+        Some(("--account", name)) => Some(bay_broker::GrantFilter::account(name)?),
+        Some(("--route", name)) => Some(bay_broker::GrantFilter::route(name)?),
+        _ => return Err(Error::Refused("choose one account or route".into())),
+    };
     let seconds = seconds
         .parse::<u64>()
         .ok()
@@ -108,7 +131,9 @@ pub(crate) fn deadlines(root: &Path, seconds: &str, desktop: bool) -> Result<()>
     let mut deadlines = Vec::new();
     for ws in &workspaces {
         let id = ws.file_name().unwrap().to_str().unwrap();
-        match config::load(root, ws).and_then(|_| Ok(bay_broker::expiring(ws, through)?)) {
+        match config::load(root, ws)
+            .and_then(|_| Ok(bay_broker::expiring(ws, through, filter.as_ref())?))
+        {
             Ok(rows) => deadlines.extend(rows.into_iter().map(|(operation, expires)| Deadline {
                 id,
                 operation,

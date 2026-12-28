@@ -3732,6 +3732,19 @@ not running leases, independent WIP schedules, Trials or trash.
 A nonzero exit with `unavailable` UUIDs means the report is partial.
 The scan is not atomic; check `bay policy list --id UUID` before acting.
 
+To check just one account slot or one route, use one exact, case-sensitive
+selector. A direct grant named `work` is not an account reference to `work`.
+
+```sh
+bay policy inventory --expires-within 900 --account work
+bay policy inventory --expires-within 0 --route chat
+```
+
+The report omits the selector. It still checks every registered workspace
+and flags unreadable policies, even when no matches are known. Add
+`--desktop` last for a redacted notification. The deadline scan excludes
+WIP schedules; use `bay policy inventory --account work` separately for those.
+
 `bay policy inventory --expires-within 900 --desktop` requests at most
 one Linux desktop notification for this scan. An incomplete report takes
 priority over expired grants, then upcoming deadlines. A clean scan

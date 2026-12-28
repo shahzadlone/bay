@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**W3 · Scoped deadline inventory (Partial).** Linux debug `9126908d3b14…`.
+The same label selected three saved account grants versus one direct
+route across two synthetic Bays, including withheld grants after account
+removal. Verified the inclusive boundary, malformed or repeated selectors,
+literal `--desktop` names and nonzero partial output for a damaged policy
+with no known matches. One broker test, two CLI tests, Clippy and Dylint
+passed. No live provider or desktop delivery.
+
 **W4 · Selective Settings review (Partial).** Linux debug `da4d4cf54ee7…`.
 `rust-palette.py`’s isolated Settings PTYs showed the single-profile
 command in plain and full-screen modes, withheld it for fixed or invalid

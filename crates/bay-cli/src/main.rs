@@ -191,7 +191,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay policy runtime                       this run's route counts, not saved approvals
   bay policy inventory --account SLOT        saved grants and separate WIP schedules
   bay policy inventory --route NAME          exact saved route across registered Bays
-  bay policy inventory --expires-within SECONDS [--desktop]   saved deadlines (0 = expired)
+  bay policy inventory --expires-within SECONDS [--account SLOT | --route NAME] [--desktop]   saved deadlines (0 = expired)
   bay policy withdraw (--account SLOT | --route NAME | --expired) UUID... {-n | --confirm PLAN}
   bay policy audit [--unknown | --capacity | --correlation UUID]  broker decisions or journal space
   bay policy grant-package NAME --url URL --sha256 HEX --ttl TTL {-n | --confirm PLAN}
@@ -498,17 +498,13 @@ fn run(mut args: Vec<String>) -> Result<()> {
             runtime::withdraw_grants(&root, &owner, &args[2..])
         }
         "policy" if args.get(1).is_some_and(|verb| verb == "inventory") => match &args[2..] {
-            [flag, alias] if flag == "--account" => runtime::grant_inventory(&root, runtime::InventoryTarget::Account(alias)),
-            [flag, name] if flag == "--route" => runtime::grant_inventory(&root, runtime::InventoryTarget::Route(name)),
-            [flag, seconds, rest @ ..]
-                if flag == "--expires-within" && (rest.is_empty() || rest == ["--desktop"]) =>
-            {
-                runtime::routes::deadlines(&root, seconds, !rest.is_empty())
+            [flag, alias] if flag == "--account" => {
+                runtime::grant_inventory(&root, runtime::InventoryTarget::Account(alias))
             }
-            _ => Err(Error::Refused(
-                "usage: bay policy inventory --account SLOT | --route NAME | --expires-within SECONDS [--desktop]"
-                    .into(),
-            )),
+            [flag, name] if flag == "--route" => {
+                runtime::grant_inventory(&root, runtime::InventoryTarget::Route(name))
+            }
+            rest => runtime::routes::deadlines(&root, rest),
         },
         "registry" if args[1..] == ["storage"] => actions::output(&serde_json::json!({
             "owner": owner,
