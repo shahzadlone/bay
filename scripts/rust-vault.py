@@ -12,6 +12,7 @@ import tempfile
 
 
 def exercise(base, bay, provider, storage_only):
+    debugger_cuts = storage_only and os.uname().machine == 'x86_64'
     root = base / 'test registry.bay-vault'
     cipher = Path(str(root) + '.cipher')
     env = dict(HOME=str(base), BAY_HOME=str(root), PATH='/usr/bin:/bin', LANG='C')
@@ -41,6 +42,46 @@ def exercise(base, bay, provider, storage_only):
     def verify_session(home, *options):
         report = json.loads(run(bay, 'checkpoint', 'verify', saved, '--id', native, *options, home=home))
         assert report['verified_sessions'] == 1
+
+    def interrupt_first_capture(member, complete):
+        stage = root / 'session-keys' / f'.initial-{member}'
+        script = base / 'initial.gdb'
+        script.write_text(f'''set confirm off
+set disable-randomization off
+catch syscall fsync
+commands
+silent
+if $rax == -38
+  python
+import os
+from pathlib import Path
+stage = Path({str(stage)!r})
+fd = int(gdb.parse_and_eval('$rdi'))
+current = os.readlink('/proc/%s/fd/%s' % (gdb.selected_inferior().pid, fd))
+key = stage / 'key'
+hit = current == str(stage) and (stage / 'birth').is_file() and key.exists() == {complete}
+gdb.set_convenience_variable('matched', int(hit))
+  end
+  if $matched
+    echo initial publication boundary\\n
+    kill
+    quit 0
+  end
+end
+continue
+end
+run
+quit 1
+''')
+        result = run('gdb', '-nx', '-batch', '-iex', 'set auto-load off', '-x', script,
+                     '--args', bay, 'checkpoint', '--id', member)
+        assert 'initial publication boundary' in result and 'killed' in result
+        assert not (root / 'key-identities' / member).exists()
+        assert not (stage.parent / member).exists()
+        assert {p.name for p in stage.iterdir()} == ({'key', 'birth'} if complete else {'birth'})
+        if complete:
+            assert (stage / 'key').stat().st_size == 32
+        return stage
 
     regular = base / 'ordinary'
     run(bay, 'init', '--encrypted', fail=True, home=regular)
@@ -97,7 +138,25 @@ def exercise(base, bay, provider, storage_only):
                       timestamp='2026-01-01T00:00:00.000Z')
         (journals / f'source_{session}.jsonl').write_text(json.dumps(header) + '\n')
         run(bay, 'entry', 'select', session, '--id', native)
+        if debugger_cuts:
+            pending = interrupt_first_capture(native, False)
+            proof = (pending / 'birth').read_bytes()
+    if debugger_cuts:
+        with mounted(root, cipher, old):
+            assert {p.name for p in pending.iterdir()} == {'birth'}
+            assert (pending / 'birth').read_bytes() == proof
+            interrupt_first_capture(native, True)
+            staged_proof = (pending / 'birth').read_bytes()
+            assert staged_proof != proof
+    with mounted(root, cipher, old):
+        if debugger_cuts:
+            assert (pending / 'birth').read_bytes() == staged_proof
+            assert (pending / 'key').stat().st_size == 32
         saved = run(bay, 'checkpoint', '--id', native)
+        if debugger_cuts:
+            assert not pending.exists()
+            assert (root / 'key-identities' / native).read_bytes() == staged_proof
+            print('Encrypted registry: proof-only retry and complete key resumption verified after remount')
         verify_session(root, '--include-session')
         backup = base / 'separate.key'
         export = [bay, 'checkpoint', 'key', '--id', native, '--out', backup]
@@ -148,7 +207,7 @@ def exercise(base, bay, provider, storage_only):
         verify_session(recovered, '--key', backup)
         recover = [bay, 'checkpoint', 'key', 'recover', '--from', backup, '--id', native]
         stage = custody.with_name('key.recover')
-        if storage_only and os.uname().machine == 'x86_64':
+        if debugger_cuts:
             for event in ('cut', 'replace'):
                 plan = json.loads(run(*recover, '-n', home=recovered))
                 script = base / 'vault-cut.gdb'
@@ -251,6 +310,8 @@ if __name__ == '__main__':
     parser.add_argument('--gocryptfs', type=Path, required=True)
     parser.add_argument('--storage-only', action='store_true')
     args = parser.parse_args()
+    if not __debug__:
+        parser.error('requires Python assertions; do not use -O')
     if os.getuid() == 0 or args.storage_only != (Path('/proc/self/uid_map').read_text().split()[2] == '1'):
         raise SystemExit('Use a non-root host, or unshare -mn --map-current-user --keep-caps with --storage-only')
     with tempfile.TemporaryDirectory(prefix='bay-vault-') as tmp:
