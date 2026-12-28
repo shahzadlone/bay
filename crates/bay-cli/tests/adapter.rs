@@ -609,6 +609,90 @@ fn wip_observer_does_not_grant_git_access_or_hide_missing_evidence() {
 }
 
 #[test]
+fn retention_observer_counts_only_eligible_saves_without_revealing_selectors() {
+    use bay_execution::history::{FEATURE, RETENTION};
+    let host = Host::new();
+    let target = host.connect().inspect(host.id);
+    let id = host.id.to_string();
+    let ws = host.workspace();
+    let mut pipe = host.pipe(&["history", &id, "--retention"], RETENTION);
+    let query = || Action::Retention {
+        owner: target.owner.clone(),
+        workspace: host.id,
+        generation: target.generation,
+    };
+    let read = |pipe: &mut Pipe| {
+        pipe.client
+            .retention(&target.owner, host.id, target.generation)
+            .unwrap()
+    };
+    let initial = read(&mut pipe);
+    assert_eq!(initial.expiring, 0);
+    assert!(!initial.budget_active);
+    let first = bay_history::save_with_session(
+        &ws,
+        "manual",
+        Some("PRIVATE"),
+        Some(3),
+        None,
+        bay_history::SessionCapture::Encrypted(b"PRIVATE-payload"),
+    )
+    .unwrap();
+    for _ in 0..2 {
+        host.cli(&["checkpoint", "--id", &id]);
+    }
+    let review = bay_history::review_budget(&ws, Some(64 << 20)).unwrap();
+    bay_history::set_budget(&ws, &review).unwrap();
+    let next = read(&mut pipe);
+    assert_eq!((next.expiring, next.expiring_sessions), (1, 1));
+    assert!(next.budget_active);
+    let raw = String::from_utf8(pipe.call(query(), &[]).1).unwrap();
+    assert!(!raw.contains("PRIVATE") && !raw.contains(&first) && !raw.contains("plan_id"));
+    let pin = ["checkpoint", "pin", &first, "--id", &id];
+    let plan: serde_json::Value =
+        serde_json::from_str(&host.cli(&[&pin[..], &["-n"]].concat())).unwrap();
+    host.cli(&[&pin[..], &["--confirm", plan["plan_id"].as_str().unwrap()]].concat());
+    let protected = read(&mut pipe);
+    assert_eq!((protected.expiring, protected.expiring_sessions), (0, 0));
+    host.cli(&["checkpoint", "--id", &id]);
+    let files = read(&mut pipe);
+    assert_eq!((files.expiring, files.expiring_sessions), (1, 0));
+    assert_eq!(pipe.call(query(), b"x").0.state, State::PolicyDenied);
+    let mut events = host.pipe(&["history", &id], FEATURE);
+    assert_eq!(events.call(query(), &[]).0.state, State::PolicyDenied);
+    assert_eq!(
+        pipe.call(
+            Action::History {
+                owner: target.owner.clone(),
+                workspace: host.id,
+                generation: target.generation
+            },
+            &[]
+        )
+        .0
+        .state,
+        State::PolicyDenied
+    );
+    assert_eq!(
+        host.connect().call(query(), &[]).0.state,
+        State::Unsupported
+    );
+    let history = ws.join("history");
+    let lock = fs::File::open(&history).unwrap();
+    rustix::fs::flock(&lock, rustix::fs::FlockOperation::NonBlockingLockExclusive).unwrap();
+    assert_eq!(pipe.call(query(), &[]).0.state, State::Capacity);
+    drop(lock);
+    let marker = history.join("capture");
+    fs::write(&marker, "unfinished").unwrap();
+    let (reply, out, err) = pipe.call(query(), &[]);
+    assert_eq!(reply.state, State::SetupFailed);
+    assert!(out.is_empty() && err.is_empty() && marker.exists());
+    fs::remove_file(marker).unwrap();
+    host.cli(&["rename", "changed", "--id", &id]);
+    assert_eq!(pipe.call(query(), &[]).0.state, State::Stale);
+}
+
+#[test]
 fn history_observer_is_bounded_and_never_repairs_or_exposes_labels() {
     let host = Host::new();
     let target = host.connect().inspect(host.id);

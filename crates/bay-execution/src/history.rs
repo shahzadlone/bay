@@ -5,6 +5,33 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 pub const FEATURE: &str = "checkpoint_history_v1";
+pub const RETENTION: &str = "checkpoint_retention_v1";
+
+/// Count-based losses on one more rolling save. No checkpoint selectors,
+/// exact storage budget, conversation identifiers or authority to write.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Retention {
+    pub workspace: Uuid,
+    pub generation: u64,
+    pub monotonic_ms: u64,
+    pub expiring: usize,
+    pub expiring_sessions: usize,
+    pub budget_active: bool,
+}
+
+impl Retention {
+    pub fn valid_for(&self, workspace: Uuid, generation: u64, now_ms: u64) -> bool {
+        !workspace.is_nil()
+            && self.workspace == workspace
+            && generation > 0
+            && self.generation == generation
+            && self.expiring_sessions <= self.expiring
+            && now_ms
+                .checked_sub(self.monotonic_ms)
+                .is_some_and(|age| age < crate::status::MAX_AGE_MS)
+    }
+}
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -75,6 +102,28 @@ where
     R: std::io::Read,
     W: std::io::Write,
 {
+    pub fn retention(
+        &mut self,
+        owner: &str,
+        workspace: Uuid,
+        generation: u64,
+    ) -> Result<Retention> {
+        let value: Retention = self.observation(
+            RETENTION,
+            owner,
+            Action::Retention {
+                owner: owner.into(),
+                workspace,
+                generation,
+            },
+            Error::History,
+        )?;
+        if !value.valid_for(workspace, generation, resources::now_ms()) {
+            return Err(Error::Frame);
+        }
+        Ok(value)
+    }
+
     pub fn history(
         &mut self,
         owner: &str,
@@ -101,6 +150,26 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn expiry_requires_a_fresh_bound_sample_and_consistent_counts() {
+        let id = Uuid::new_v4();
+        let mut data = Retention {
+            workspace: id,
+            generation: 2,
+            monotonic_ms: 500,
+            expiring: 1,
+            expiring_sessions: 1,
+            budget_active: true,
+        };
+        assert!(data.valid_for(id, 2, 2499));
+        assert!(!data.valid_for(id, 2, 499));
+        assert!(!data.valid_for(id, 2, 2500));
+        assert!(!data.valid_for(id, 3, 500));
+        assert!(!data.valid_for(Uuid::new_v4(), 2, 500));
+        data.expiring = 0;
+        assert!(!data.valid_for(id, 2, 500));
+    }
+
     #[test]
     fn omitted_protection_requires_a_truncated_timeline() {
         let id = Uuid::new_v4();

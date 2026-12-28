@@ -161,6 +161,11 @@ pub enum Action {
         workspace: Uuid,
         generation: u64,
     },
+    Retention {
+        owner: String,
+        workspace: Uuid,
+        generation: u64,
+    },
     Requirements {
         owner: String,
         workspace: Uuid,

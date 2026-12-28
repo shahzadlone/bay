@@ -44,6 +44,7 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
                 ("trials", []) => api::trials::FEATURE,
                 ("trials", [flag]) if flag == "--recovery" => api::trials::RECOVERY,
                 ("history", []) => api::history::FEATURE,
+                ("history", [flag]) if flag == "--retention" => api::history::RETENTION,
                 ("wip", []) => api::wip::FEATURE,
                 ("requirements", []) => api::requirements::FEATURE,
                 ("deadlines", []) => api::deadlines::FEATURE,
@@ -78,7 +79,7 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
         }
         _ => {
             return Err(crate::Error::Refused(
-                "expected adapter, adapter group UUID --revision N, adapter resources UUID, adapter traffic UUID, adapter terminals UUID, adapter trials UUID, adapter history UUID, adapter wip UUID, adapter requirements UUID, adapter deadlines UUID, adapter status UUID [--git], adapter transfer or adapter advance"
+                "expected adapter, adapter group UUID --revision N, adapter resources UUID, adapter traffic UUID, adapter terminals UUID, adapter trials UUID, adapter history UUID [--retention], adapter wip UUID, adapter requirements UUID, adapter deadlines UUID, adapter status UUID [--git], adapter transfer or adapter advance"
                     .into(),
             ));
         }
@@ -213,6 +214,14 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
                     },
                 )
                 | (
+                    api::history::RETENTION,
+                    Action::Retention {
+                        owner,
+                        workspace,
+                        generation,
+                    },
+                )
+                | (
                     api::history::FEATURE,
                     Action::History {
                         owner,
@@ -273,6 +282,7 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
                                     | api::trials::FEATURE
                                     | api::trials::RECOVERY
                                     | api::history::FEATURE
+                                    | api::history::RETENTION
                                     | api::wip::FEATURE
                                     | api::requirements::FEATURE
                                     | api::deadlines::FEATURE
@@ -322,6 +332,23 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
                                         generation,
                                         monotonic_ms: started.unwrap(),
                                         shelf,
+                                    })?)
+                                }
+                                api::history::RETENTION => {
+                                    let next = match bay_history::try_next_save(
+                                        ws,
+                                        cfg.checkpoints.limit(),
+                                    ) {
+                                        Ok(next) => next,
+                                        Err(err) => break 'sample history_error(err),
+                                    };
+                                    Some(serde_json::to_vec(&api::history::Retention {
+                                        workspace,
+                                        generation,
+                                        monotonic_ms: started.unwrap(),
+                                        expiring: next.expiring.len(),
+                                        expiring_sessions: next.expiring_sessions.len(),
+                                        budget_active: next.byte_budget.is_some(),
                                     })?)
                                 }
                                 api::history::FEATURE => match recent(ws, cfg, started.unwrap()) {
@@ -458,15 +485,19 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
     Ok(())
 }
 
+fn history_error(err: bay_history::Error) -> State {
+    match err {
+        bay_history::Error::Filesystem(rustix::io::Errno::AGAIN) => State::Capacity,
+        _ => State::SetupFailed,
+    }
+}
+
 fn recent(
     ws: &Path,
     cfg: &Config,
     monotonic_ms: u64,
 ) -> std::result::Result<api::history::Observation, State> {
-    let (retained, events) = bay_history::recent_events(ws).map_err(|err| match err {
-        bay_history::Error::Filesystem(rustix::io::Errno::AGAIN) => State::Capacity,
-        _ => State::SetupFailed,
-    })?;
+    let (retained, events) = bay_history::recent_events(ws).map_err(history_error)?;
     let value = api::history::Observation {
         workspace: cfg.id,
         generation: cfg.generation,
@@ -830,6 +861,7 @@ fn dispatch(root: &Path, action: Action, input: &[u8], response: &mut Response) 
         | Action::Terminals { .. }
         | Action::Trials { .. }
         | Action::History { .. }
+        | Action::Retention { .. }
         | Action::Wip { .. }
         | Action::Requirements { .. }
         | Action::Deadlines { .. }

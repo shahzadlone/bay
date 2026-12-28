@@ -4172,6 +4172,27 @@ For a trusted host display launch `bay adapter history UUID`, require `checkpoin
 
 A sample expires after two seconds on the host boot clock. `capacity` means the history lock was busy; retry later. `setup_failed` means the timeline could not be read safely, including when recovery is pending. Neither means empty history. The reader never repairs history or verifies file payloads. Reconnect after `stale`. No start, file inspection or restore authority travels over this pipe.
 
+### Will the next checkpoint retire a conversation?
+
+Start `bay adapter history UUID --retention` for a trusted host display.
+Require `checkpoint_retention_v1` and call
+`client.retention(&owner, uuid, generation)` with no input bytes. This
+pipe accepts only `retention`, not `history`, and vice versa.
+
+`expiring` counts rolling checkpoints that one more rolling save would
+retire by count. `expiring_sessions` counts those containing an encrypted
+conversation, not distinct conversations. Neither includes protected or
+pinned saves. If `budget_active` is true, a byte limit may retire more,
+even when both counts are zero. This is an estimate, not permission to
+save or proof that every Stop triggers a save. Use `bay checkpoint -n`
+on the host to inspect individual losses. The observer sends no labels,
+checkpoint IDs, contents or approval tokens.
+
+Discard the reading after two seconds. Retry `capacity` later; treat
+`setup_failed` and `timed_out` as unknown, never zero. Reconnect after
+`stale`. Reading this pipe neither repairs interrupted history nor
+verifies or decrypts saved data.
+
 ### Read-only Trial inventory
 
 Launch `bay adapter trials UUID` for one parent. Require `trial_inventory_v1` and call `client.trials(&owner, uuid, generation)` with the approved parent identity. The `trials` request carries `owner`, `workspace` and `generation`, with empty input. An empty list means no registered children, not that cleanup has finished. A failed inspection is **not** an empty list. Retry `capacity` on the same pipe when the registry writer finishes. Reconnect after a stale binding.

@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**W5/W7 · Redacted retention observer (Partial).** Linux debug
+`684a020c9e7f…`: two protocol and four adapter tests passed, including
+pinning, a byte ceiling, busy and interrupted history and separate
+event/retention permissions. An independent Python frame client matched
+the host preview for a verified, encrypted synthetic Pi checkpoint:
+one session at risk with `retain = 1`, none with `retain = "all"`.
+Wrong owner, workspace or generation returned `stale` without output.
+No third-party display or storage availability claim.
+
 **R3/W4 · Reviewed guest capture retry (Partial).** Linux debug
 `0f339e99fb10…`: ten focused Rust checks and `rust-console.py --stop-review`
 passed. Synthetic microVM and Full VM custody records under Manual:
