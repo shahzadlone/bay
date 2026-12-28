@@ -392,9 +392,9 @@ pub fn compare_incremental(
     pin: &str,
     archive: &Path,
 ) -> Result<crate::BackupReceipt> {
-    let key = storage::key(key)?;
+    let recovery = storage::key(key)?;
     let mut patch = crate::pinned_wire(delta, pin)?;
-    let (inventory, _, expected) = replay(&key, base, &mut patch, None)?;
+    let (inventory, _, expected) = replay(&recovery, base, &mut patch, None)?;
     patch.check_digest(pin)?;
     let mut wire = Wire {
         file: storage::archive(archive)?,
@@ -402,7 +402,7 @@ pub fn compare_incremental(
     };
     let revision = wire.file.metadata()?;
     let mut payload = Sha256::new();
-    let mut reader = Reader::new(&mut wire, &key)?;
+    let mut reader = Reader::new(&mut wire, &recovery)?;
     if reader.version != Version::Workspace {
         return Err(Error::Unsupported);
     }
@@ -411,7 +411,7 @@ pub fn compare_incremental(
     if verified.projects != inventory.projects || Hash::from(payload.finalize()) != expected {
         return Err(Error::CombinedMismatch);
     }
-    crate::PublishedBackup::check_revision(&revision, archive)?;
+    crate::check_verified_input(key, &recovery, archive, &revision)?;
     Ok(crate::BackupReceipt {
         verified,
         backup_sha256: format!("{:x}", wire.hash.finalize()),

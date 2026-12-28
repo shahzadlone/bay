@@ -146,6 +146,10 @@ pub enum Error {
     UnsafeEntry,
     #[error("published rollback backup changed; refusing cutover")]
     BackupChanged,
+    #[error(
+        "cannot confirm a stable recovery key and single-link archive; check the files and repeat verification"
+    )]
+    VerificationChanged,
     #[error("workspace changed during cold capture")]
     Changed,
     #[error("insufficient recovery space including a 256 MiB reserve")]
@@ -487,6 +491,39 @@ impl Wire {
     }
 }
 
+fn check_verified_input(
+    key_path: &Path,
+    key: &[u8; 32],
+    path: &Path,
+    revision: &std::fs::Metadata,
+) -> Result<()> {
+    if storage::key(key_path).is_ok_and(|current| *current == *key)
+        && PublishedBackup::check_revision(revision, path).is_ok()
+    {
+        return Ok(());
+    }
+    Err(Error::VerificationChanged)
+}
+
+#[test]
+fn verified_receipt_refuses_a_replaced_or_missing_key() -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("backup");
+    let key = dir.path().join("key");
+    let revision = File::create(&path)?.metadata()?;
+    let mut file = File::create(&key)?;
+    file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    file.write_all(&[1; 32])?;
+    let confirm = || check_verified_input(&key, &[1; 32], &path, &revision);
+    confirm()?;
+    std::fs::write(&key, [2; 32])?;
+    assert!(matches!(confirm(), Err(Error::VerificationChanged)));
+    std::fs::remove_file(&key)?;
+    assert!(matches!(confirm(), Err(Error::VerificationChanged)));
+    Ok(())
+}
+
 fn rotation_version(version: Version) -> Result<()> {
     match version {
         Version::Workspace | Version::Group => Ok(()),
@@ -761,16 +798,13 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
                 },
             };
             let revision = wire.file.metadata()?;
-            let verified = verify_stream(&mut wire, &*storage::key(&key)?)?;
+            let recovery = storage::key(&key)?;
+            let verified = verify_stream(&mut wire, &recovery)?;
             let backup_sha256 = format!("{:x}", wire.hash.finalize());
             if sha256.is_some_and(|pin| pin != backup_sha256) {
                 return Err(Error::WrongDigest);
             }
-            PublishedBackup {
-                file: wire.file,
-                revision,
-            }
-            .check_path(&archive)?;
+            check_verified_input(&key, &recovery, &archive, &revision)?;
             if receipt {
                 report(&BackupReceipt {
                     verified,

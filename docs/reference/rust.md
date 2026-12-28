@@ -2693,6 +2693,13 @@ directory and disk first. Verify full archives with `bay verify --receipt`
 and keep a known-good copy until a fresh backup and restore succeed.
 A readable file does not prove it survived a power loss.
 
+**Why did a readable archive fail verification?** `verify --receipt`,
+`verify --sha256` and `combine --compare` recheck the recovery key and
+the full archive path before reporting the digest or pin match. Use a
+stable, single-link file. If the archive has multiple hard links, make a
+separate regular copy and verify that copy against your independent pin.
+Do not remove the original to make a check pass.
+
 **Rotate a recovery key without restoring the project.** Work offline with a full workspace or group backup. Generate a separate recovery key, then write a new archive:
 
 ```sh

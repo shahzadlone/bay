@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**R1 · Stable verification inputs (Partial).** Linux debug `77c2bb4e0a3d…`:
+`verified_receipt` refused replaced and missing key material. All four
+`scripts/rust-cold-git.py` paths passed; extra links refused before a
+Verify pin match or receipt, and on the reconstructed full archive in
+Combine comparison. Removing the temporary alias allowed verification.
+Focused transfer, group and Draft tests, Clippy and Dylint passed.
+This recheck does not prevent changes after the report.
+
 **R1 · Match a rotated backup after receipt loss (Partial).** Linux
 debug `e11cd4c481b5…`: `scripts/rust-cold-git.py` passed all four
 source-free full/incremental Draft and Live cases. After `/dev/full`

@@ -150,6 +150,12 @@ def drill(bay, base, live, incremental):
         match = ('combine', '--key', key, '--base', baseline, '--delta', delta, '--sha256', delta_pin, '--compare')
         before = set(disk.iterdir())
         cli(*match, baseline, refuse='does not match the pinned incremental result')
+        alias = disk / 'combined-alias'
+        alias.hardlink_to(lost)
+        try:
+            cli(*match, lost, refuse='stable recovery key and single-link archive')
+        finally:
+            alias.unlink()
         with open('/dev/full', 'wb') as blocked:
             cli(*match, lost, stdout=blocked, refuse='Combine comparison output failed')
         recovered = json.loads(cli(*match, lost))
@@ -184,6 +190,10 @@ def drill(bay, base, live, incremental):
         alias.hardlink_to(path)
         try:
             cli(*compare_rotation, lost, refuse='retry with stable keys and archives')
+            active_key = key if path == archive else new_key
+            cli('verify', '--key', active_key, '--receipt', path, refuse='stable recovery key and single-link archive')
+            cli('verify', '--key', active_key, '--sha256', hashlib.sha256(path.read_bytes()).hexdigest(),
+                path, refuse='stable recovery key and single-link archive')
         finally:
             alias.unlink()
     if incremental:
