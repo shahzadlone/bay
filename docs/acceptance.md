@@ -6,6 +6,11 @@
 
 ## Development checks outside the frozen kit
 
+**W4 · Membership commands (Partial).** Linux debug `c1df8577b275…`.
+The group PTY checked plain output and copied the tool command from a
+40-column pager. Both Git and tool commands resolved to the reviewed
+UUID, revision and two members. Two CLI tests, Clippy and Dylint passed.
+
 **W2 · Group tool inspection (Partial).** Linux debug `4b1ed8e0250b…`.
 Two selected Bays reported a shared executable, then its absence. A bad
 unselected descriptor did not block them. A missing member, a held

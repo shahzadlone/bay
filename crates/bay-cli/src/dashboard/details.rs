@@ -841,12 +841,18 @@ fn groups(root: &Path, row: &Value, plain: bool) -> Result<String> {
     }
     let join = if plain { "" } else { "\\\n" };
     for group in memberships {
-        write!(
-            summary,
-            "\n{} · revision {}\nLocal Git review, no fetch:\nbay group git {join}{}{join}  --revision {}",
-            group.name, group.revision, group.id, group.revision
-        )
-        .unwrap();
+        write!(summary, "\n{} · revision {}", group.name, group.revision).unwrap();
+        for (command, hint) in [
+            ("git", "Local Git review, no fetch:"),
+            ("tools", "Staged tools in stopped Bays, no launch:"),
+        ] {
+            write!(
+                summary,
+                "\n{hint}\nbay group {command} {join}{}{join}  --revision {}",
+                group.id, group.revision
+            )
+            .unwrap();
+        }
     }
     Ok(summary)
 }

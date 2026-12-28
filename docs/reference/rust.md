@@ -5012,7 +5012,8 @@ observations are not simultaneous. Use `group observations` instead for
 previously recorded evidence.
 
 For an exact selection, **G** in `bay -i` or `groups` in plain mode
-prints `bay group git UUID --revision N` for each membership. The view
+prints `bay group git UUID --revision N` and
+`bay group tools UUID --revision N` for each membership. The view
 itself does not probe other members. Copy the command to check the
 reviewed selection. With `--revision`, Bay requires the UUID, not a
 reusable group name, and refuses a stale revision before probing.

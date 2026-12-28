@@ -2613,6 +2613,17 @@ def group_review(bay, base, env, run, ids):
         result = json.loads(run(*command.replace(b'\\\n', b'').split()[1:]))
         assert result['group'].encode() == shared and result['revision'] == 1
         assert sorted(row['id'].encode() for row in result['members']) == sorted(ids[:2])
+        ui.resize(40, 12)
+        ui.step(b'k', b'Group memberships', BACK)
+        frame = ui.step(b'\x1b[F', b'bay group tools', shared, b'--revision 1', BACK)
+        tools = command.replace(b'group git', b'group tools')
+        assert tools in frame.replace(b'\r', b'')
+        assert other not in frame and ids[1] not in frame
+        result = json.loads(run(*tools.replace(b'\\\n', b'').split()[1:]))
+        assert result['group'].encode() == shared and result['revision'] == 1
+        assert result['complete'] and sorted(row['id'].encode() for row in result['members']) == sorted(ids[:2])
+        ui.resize(90, 13)
+        ui.step(b'k', b'Group memberships', BACK)
         ui.step(ESC, QUIT)
         before = json.loads(run('catalog', 'query', '--json'))['cursor']
         ui.palette(b':coverage', b'Count recent and missing')
@@ -2638,6 +2649,7 @@ def group_review(bay, base, env, run, ids):
         ui.step(None, b'| q > ')
         frame = ui.step(b'groups' + ENTER, shared, other, b'not verified backups', b'| q > ')
         assert all(b'bay group git ' + group + b'  --revision 1' in frame for group in (shared, other))
+        assert all(b'bay group tools ' + group + b'  --revision 1' in frame for group in (shared, other))
         assert ids[0] not in frame
         frame = ui.step(b'coverage' + ENTER, b'Recent 1/1', b'Recent 2/2',
                         b'Recent Git: 1 for review (1 not sampled)',
