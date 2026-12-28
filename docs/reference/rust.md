@@ -1994,6 +1994,24 @@ Use `bay checkpoint` to save stopped work. A retained guest disk after
 emergency shutdown is different: it still owns the latest files. Finish
 the guest Stop before trusting the host copy.
 
+**Which copy owns my work?** Check `bay plan`, `bay status` or Next open
+in `bay -i`. These read the custody record without booting a guest.
+
+- `guest_workspace_busy`: wait and refresh. An active operation may be
+  preparing the disk or saving it; don't start recovery while it runs.
+- `retry_explicit_guest_capture`: plain `bay stop` retries the requested
+  checkpoint. Reopening for repair clears that request. After repairing,
+  use `bay stop --checkpoint` again, especially under Manual policy.
+- `retry_guest_capture`: the guest disk is authoritative. Retry `bay stop`;
+  reopen only if a guest file needs repair before capture can finish.
+- `finish_guest_stop`: the host may have installed only part of the tree.
+  Use plain `bay stop`, not `--checkpoint`. Bay finishes the prior decision
+  without making a second save. Opening is blocked until it finishes.
+- `discard_incomplete_guest_seed`: an unfinished setup never took ownership.
+  Plain Stop discards that temporary disk without saving over the host.
+- `inspect_guest_custody`: Bay cannot verify ownership. Preserve the disk
+  and registry. Do not delete the marker or edit the host copy.
+
 In `bay -i`, **S** previews the configured Stop behavior, **C** requests one Stop checkpoint and **c** saves without stopping. The confirmation estimates which rolling checkpoint would expire by count, or shows the number and oldest ID when several would expire. Protected and pinned points do not count. A byte budget may expire more points. If a timer or another terminal changes the rolling history while you review it, Bay refuses the stale save or checkpointed Stop. Review again, or pin important points in History first.
 
 ### Actions and Resources

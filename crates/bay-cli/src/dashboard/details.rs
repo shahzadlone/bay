@@ -204,24 +204,29 @@ fn plan(root: &Path, row: &Value, route_help: &str) -> Result<(String, Option<St
     let guidance;
     let routes = crate::config::RouteCheck::inspect(&ws, &cfg, &phase);
     let operator = crate::operator::Readiness::inspect(root, &cfg);
-    let next = match decision(&phase, block.is_some(), &managed, &routes, &operator) {
-        "inspect_operator_before_open" => "Check the host start policy before opening.",
-        _ if block.is_some() => "Inspect exchange receipts with bay exchange receipts --id ID.",
-        "inspect_profiles_before_open" => {
-            guidance = format!(
-                "Managed files: {}. Keep stopped. Check privately:\nbay status --id {}",
-                managed.label(),
-                cfg.id
-            );
-            &guidance
+    let next: &str = if let Some(code) = super::guest_recovery(&ws, &cfg, &phase) {
+        guidance = super::guest_guidance(&cfg, code);
+        &guidance
+    } else {
+        match decision(&phase, block.is_some(), &managed, &routes, &operator) {
+            "inspect_operator_before_open" => "Check the host start policy before opening.",
+            _ if block.is_some() => "Inspect exchange receipts with bay exchange receipts --id ID.",
+            "inspect_profiles_before_open" => {
+                guidance = format!(
+                    "Managed files: {}. Keep stopped. Check privately:\nbay status --id {}",
+                    managed.label(),
+                    cfg.id
+                );
+                &guidance
+            }
+            "inspect_routes_before_open" => route_help,
+            "verify_before_cold_open" => "Verify before a cold open.",
+            "attach_or_start_entry" => {
+                "Rejoin the terminal if present; otherwise use the configured entry."
+            }
+            "verify_guest_before_reentry" => "Verify guest custody before re-entry.",
+            _ => "Reconcile runtime state before opening.",
         }
-        "inspect_routes_before_open" => route_help,
-        "verify_before_cold_open" => "Verify before a cold open.",
-        "attach_or_start_entry" => {
-            "Rejoin the terminal if present; otherwise use the configured entry."
-        }
-        "verify_guest_before_reentry" => "Verify guest custody before re-entry.",
-        _ => "Reconcile runtime state before opening.",
     };
     let mut next = block.map_or_else(|| next.to_owned(), |reason| format!("{next}\n{reason}"));
     if let Some(message) = routes.message() {

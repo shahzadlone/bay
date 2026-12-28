@@ -210,7 +210,17 @@ pub(crate) fn describe(root: &Path, ws: &Path, cfg: &Config, json: bool, git: bo
     let managed = Managed::inspect(root, ws, cfg, phase);
     let routes = config::RouteCheck::inspect(ws, cfg, phase);
     let operator = crate::operator::Readiness::inspect(root, cfg);
-    value["decision"] = decision(phase, block.is_some(), &managed, &routes, &operator).into();
+    let recovery = guest_recovery(ws, cfg, phase);
+    let next = decision(phase, block.is_some(), &managed, &routes, &operator);
+    value["decision"] = if next == "verify_guest_before_reentry" {
+        recovery.unwrap_or(next)
+    } else {
+        next
+    }
+    .into();
+    if let Some(code) = recovery {
+        value["guest_recovery"] = code.into();
+    }
     value["operator"] = json!(&operator);
     value["required_routes"] = json!(routes);
     value["managed_files"] = managed.label().into();
@@ -237,6 +247,9 @@ pub(crate) fn describe(root: &Path, ws: &Path, cfg: &Config, json: bool, git: bo
     );
     if migration == Some(true) {
         println!("{}", crate::Error::MigrationRequired(cfg.id));
+    }
+    if let Some(code) = recovery {
+        println!("{}", guest_guidance(cfg, code));
     }
     println!("{operator}");
     println!("{}", cfg.checkpoints);
@@ -286,6 +299,33 @@ fn exchange_block(ws: &Path, cfg: &Config, phase: &str) -> Option<String> {
         Err(_) => {
             Some("Exchange journal unavailable. Open blocked. Check bay exchange receipts.".into())
         }
+    }
+}
+
+fn guest_recovery(ws: &Path, cfg: &Config, phase: &str) -> Option<&'static str> {
+    if phase != "VM custody" {
+        return None;
+    }
+    crate::machine::reentry(ws, cfg)
+}
+
+fn guest_guidance(cfg: &Config, code: &str) -> String {
+    let id = cfg.id;
+    match code {
+        "finish_guest_stop" => format!(
+            "Finish interrupted Stop before opening: bay stop {id}\nDo not add --checkpoint. Bay resumes the existing save decision."
+        ),
+        "discard_incomplete_guest_seed" => format!(
+            "Guest setup incomplete. Clean up the unfinished disk: bay stop {id}\nThe stopped workspace still owns the files. No checkpoint is created."
+        ),
+        "guest_workspace_busy" => "Workspace busy. Wait for the current operation to finish, then refresh.".into(),
+        "retry_explicit_guest_capture" => format!(
+            "Guest disk still owns the files. Retry the requested save: bay stop {id}\nIf you reopen for repair, request bay stop {id} --checkpoint again."
+        ),
+        "retry_guest_capture" => format!(
+            "Guest disk still owns the files. Retry capture: bay stop {id}\nReopen only to repair guest files if capture keeps failing."
+        ),
+        _ => "Cannot verify guest custody. Keep both copies. Check the registry and workspace lock before recovery.".into(),
     }
 }
 
@@ -526,7 +566,7 @@ fn observe(root: &Path, row: &Value) -> Result<Observation> {
 fn git_label(report: Option<bay_core::git::Report>) -> Observation {
     match report {
         Some(report) => report.into_observation(),
-        None => ("guest holds latest files · stop to inspect".into(), None),
+        None => ("withheld during VM custody · see bay status".into(), None),
     }
 }
 

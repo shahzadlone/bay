@@ -308,7 +308,9 @@ fn unresolved_guest_record_keeps_host_files_out_of_service() {
     std::os::unix::fs::symlink("absent", &record).unwrap();
     let plan = f.json(&["plan", "--git"]);
     assert_eq!(plan["phase"], "VM custody");
-    assert_eq!(plan["git"], "guest holds latest files · stop to inspect");
+    assert_eq!(plan["decision"], "inspect_guest_custody");
+    assert!(f.ok(&["status"]).contains("Cannot verify guest custody"));
+    assert_eq!(plan["git"], "withheld during VM custody · see bay status");
     assert_eq!(plan.get("git_report"), Some(&Value::Null));
     assert_eq!(
         f.json(&["list", "--git-review", "--json"])[0]["name"],
@@ -318,7 +320,7 @@ fn unresolved_guest_record_keeps_host_files_out_of_service() {
     assert_eq!(compact["git_state"], "guest_custody");
     assert!(
         f.ok(&["status", "--compact", "--git"])
-            .contains("Git: guest holds latest files")
+            .contains("Git: withheld during VM custody")
     );
     assert!(compact["git"].is_null());
     let storage = f.json(&["resources", "demo", "--storage", "--json"]);
@@ -3168,10 +3170,9 @@ fn vm_operator_preflight_blocks_reentry_even_when_custody_is_retained() {
                 }
             );
             fs::write(&custody, "unresolved").unwrap();
-            assert_eq!(
-                f.json(&["plan"])["decision"],
-                "inspect_operator_before_open"
-            );
+            let plan = f.json(&["plan"]);
+            assert_eq!(plan["decision"], "inspect_operator_before_open");
+            assert_eq!(plan["guest_recovery"], "inspect_guest_custody");
             assert!(f.ok(&["status"]).contains("VM open and reentry blocked"));
             fs::remove_file(&custody).unwrap();
         }
@@ -3304,6 +3305,31 @@ fn policy_audit_distinguishes_interrupted_intents_and_rejects_untrusted_rows() {
             f.ok(&["emergency-stop"]);
             assert!(hold.is_symlink());
             fs::remove_file(hold).unwrap();
+        }
+        for (phase, decision) in [
+            ("creating", "discard_incomplete_guest_seed"),
+            ("active", "verify_guest_before_reentry"),
+            ("capturing", "retry_guest_capture"),
+            ("committed", "finish_guest_stop"),
+        ] {
+            let marker = ws.join("machine.json");
+            let record = serde_json::json!({
+                "workspace":cfg["id"].as_str().unwrap(),
+                "machine":"3c509489-bf1e-49cf-8e84-5dfa61668769",
+                "full":kind == "fullvm", "image":"a".repeat(64),
+                "generation":cfg["generation"].as_integer().unwrap(), "phase":phase
+            });
+            fs::write(&marker, record.to_string()).unwrap();
+            fs::set_permissions(&marker, fs::Permissions::from_mode(0o600)).unwrap();
+            let lock = fs::File::open(&ws).unwrap();
+            rustix::fs::flock(&lock, rustix::fs::FlockOperation::NonBlockingLockExclusive).unwrap();
+            assert_eq!(f.json(&["plan"])["decision"], "guest_workspace_busy");
+            drop(lock);
+            let plan = f.json(&["plan", "--git"]);
+            assert_eq!(plan["decision"], decision);
+            assert_eq!(plan["git"], "withheld during VM custody · see bay status");
+            assert_eq!(read(&marker), record.to_string());
+            fs::remove_file(marker).unwrap();
         }
         let record = ws.join("machine.json");
         std::os::unix::fs::symlink("absent", &record).unwrap();

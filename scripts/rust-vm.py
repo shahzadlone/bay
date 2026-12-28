@@ -358,6 +358,22 @@ def interrupt_guest_stop(lab, ws):
             require((ws / 'project').stat().st_ino == install['project']
                     and ((ws / 'home').stat().st_ino == install['home']) == (leaf != 'project'),
                     'unexpected root exchange boundary')
+        review = json.loads(lab.bay('plan', ws.name).stdout)
+        require(review['decision'] == 'finish_guest_stop'
+                and f'bay stop {ws.name}' in lab.bay('status', ws.name).stdout,
+                'missing interrupted Stop guidance')
+        if leaf == 'project':
+            console = runpy.run_path(str(ROOT / 'scripts/rust-palette.py'))['Console']
+            ui = console(lab.bin, lab.root, dict(lab.env, TERM='xterm-256color'), size=(110, 30))
+            try:
+                ui.step(b'', b'q quit')
+                ui.step(b':plan\r', b'BAY / Next open', b'Finish interrupted Stop',
+                        f'bay stop {ws.name}'.encode(), b'Do not add --checkpoint')
+                ui.step(b'\x1b', b'q quit')
+            except BaseException:
+                ui.abort()
+                raise
+            ui.close()
         blocked = lab.bay('start', ws.name, expect=False)
         require(blocked.returncode == 1 and 'finish interrupted VM stop before reentry' in blocked.stderr,
                 'interrupted Stop did not fence the writer')
@@ -478,6 +494,26 @@ def rolling(lab, key, image, guest, *, cuts=False):
             require(tree(dest) == expected[row['id']], 'extracted guest checkpoint mismatch')
         lab.note('rolling-stop', provider=guest, cycle=n, verified=len(retained),
                  distinct_boots=len(boots), interrupted=n == 4)
+    if cuts:
+        refresh_config(lab, ws, (ws / 'bay.toml').read_text() + '\n[checkpoints]\nfrequency="manual"\n')
+        lab.admit()
+        lab.guest(ident, 'mkfifo', 'transient')
+        refusal = lab.bay('stop', ident, '--checkpoint', expect=False)
+        require(refusal.returncode and 'After reopening for repair' in refusal.stderr,
+                'missing repair warning')
+        require(json.loads(lab.bay('plan', ident).stdout)['decision'] == 'retry_explicit_guest_capture'
+                and f'bay stop {ident} --checkpoint again' in lab.bay('status', ident).stdout,
+                'manual checkpoint repair guidance missing')
+        lab.admit()
+        lab.guest(ident, 'unlink', 'transient')
+        lab.admit()
+        lab.bay('stop', ident, '--checkpoint')
+        repaired = points()
+        require(repaired[0]['explicit_stop'] and repaired[0]['parent'] == retained[0]['id']
+                and repaired[1:] == [*retained[:2], origin] and tree(ws / 'project') == snapshot,
+                'explicit save after guest repair missing or duplicated')
+        lab.bay('checkpoint', 'verify', '--all', '--id', ident)
+        lab.note('manual-guest-repair', provider=guest)
 
 
 def migration(lab, key, image, guest='microvm'):

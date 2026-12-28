@@ -67,6 +67,25 @@ fn read(ws: &Path, cfg: &Config) -> Result<Record> {
     Ok(r)
 }
 
+/// Read only the custody journal. Never connect to the provider to render a preview.
+pub(crate) fn reentry(ws: &Path, cfg: &Config) -> Option<&'static str> {
+    let _guard = match store::DirectoryLock::Shared.acquire(ws) {
+        Ok(guard) => guard,
+        Err(Error::Busy(_)) => return Some("guest_workspace_busy"),
+        Err(_) => return Some("inspect_guest_custody"),
+    };
+    let Ok(record) = read(ws, cfg) else {
+        return Some("inspect_guest_custody");
+    };
+    match record.phase {
+        Phase::Active => None,
+        Phase::Capturing if record.explicit_stop => Some("retry_explicit_guest_capture"),
+        Phase::Capturing => Some("retry_guest_capture"),
+        Phase::Creating => Some("discard_incomplete_guest_seed"),
+        Phase::Install { .. } | Phase::Committed => Some("finish_guest_stop"),
+    }
+}
+
 enum Disk<'root> {
     Micro(Box<Draft<'root>>),
     Full(crate::qemu::Machine<'root>),
@@ -236,6 +255,9 @@ fn finish(ws: &Path, cfg: &Config, r: &mut Record, vm: &Disk<'_>) -> Result<()> 
         }
         let (project,home,digest)=capture(&dir,vm).inspect_err(|_| {
             eprintln!("Private disk retained. Reopen to repair unsupported files, or retry bay stop after resolving the error.");
+            if r.explicit_stop {
+                eprintln!("After reopening for repair, request bay stop --checkpoint again.");
+            }
         })?;
         update(
             ws,

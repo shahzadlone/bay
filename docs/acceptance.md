@@ -6,6 +6,17 @@
 
 ## Development checks outside the frozen kit
 
+**D1/R3 · Guest recovery guidance (Partial).** Linux debug `352077881de4…`,
+both interrupted guest commands below. Plan and Status pointed to the
+same plain Stop at all eight cuts. At each first root swap a real
+110×30 PTY opened Next open and checked the exact workspace ID and
+warning against adding `--checkpoint`. Both guests then switched to
+Manual, failed explicit capture on a FIFO, reopened for repair and
+verified the renewed explicit save. Four targeted Draft tests passed,
+including busy versus abandoned custody, operator priority, withheld
+Git and unreadable records. Clippy and Dylint passed. This checks local
+custody, not independent recovery from missing provider storage.
+
 **D2/R3 · Interrupted guest Stop (Partial).** Linux x86-64 debug
 `330d4a2bbea5…`. Run the two rolling guest commands below with
 `--case cuts-microvm` and `--case cuts-fullvm` and GDB installed.
