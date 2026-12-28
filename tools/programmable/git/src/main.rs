@@ -5,7 +5,7 @@ type Result<T, E = Error> = std::result::Result<T, E>;
 
 #[derive(Debug, thiserror::Error)]
 enum Error {
-    #[error("usage: bay-git-profile capture repository|workspace SOURCE OUT [--ref REF] [--untracked PATH] [--ignored PATH] | inspect INVENTORY PIN NEW_DEST | restore INVENTORY PIN NEW_DEST")]
+    #[error("usage: bay-git-profile capture repository|workspace SOURCE OUT [--ref REF] [--untracked PATH] [--ignored PATH] | inspect INVENTORY PIN NEW_DEST | restore INVENTORY PIN NEW_DEST [--max-checkout-bytes N]")]
     Usage,
     #[error("inventory pin mismatch")]
     Pin,
@@ -47,7 +47,6 @@ mod inventory;
 mod source;
 mod verify;
 
-use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::{self, Write};
@@ -70,7 +69,8 @@ fn destination(out: &Path) -> Result<(PathBuf, PathBuf)> {
     Ok((parent, dest))
 }
 
-fn report(inv: &Inventory, dest: &Path, size: usize, history: &BTreeSet<String>) -> Result<()> {
+fn report(inv: &Inventory, dest: &Path, size: usize, verified: verify::Verified) -> Result<()> {
+    let verify::Verified { history, checkout_bytes } = verified;
     let objects: Vec<_> = inv.objects.iter().map(|o| json!({
         "oid": o.oid, "kind": o.kind, "index_only": !history.contains(&o.oid),
         "bytes": o.data.len(), "sha256": digest(&o.data)
@@ -87,6 +87,7 @@ fn report(inv: &Inventory, dest: &Path, size: usize, history: &BTreeSet<String>)
     let excluded = if inv.profile == Profile::Repository { "all pending work" } else { "unselected untracked and ignored paths" };
     let summary = json!({"version":inv.version, "profile":inv.profile, "format":inv.format,
         "destination_hex":hex::encode(dest.as_os_str().as_bytes()), "inventory_bytes":size,
+        "checkout_bytes":checkout_bytes,
         "head":inv.head, "revision":inv.refs[&inv.head], "refs": inv.refs, "objects": objects,
         "index":inv.index, "work":work, "missing_git_objects":[],
         "exclusions":[excluded, "unselected refs, reflogs, hooks, local config, ownership, timestamps, ACLs and xattrs", "application dependencies not assessed"]});
@@ -111,7 +112,7 @@ fn run() -> Result<()> {
         let root = source::directory(Path::new(second))?;
         ensure!(!parent.starts_with(&root), "output must be outside the source");
         let inv = source::capture(profile, &root, &temp.path().join("reader"), options)?;
-        inv.verify(&temp.path().join("verify"), false)?;
+        inv.verify(&temp.path().join("verify"), None)?;
         let bytes = serde_json::to_vec(&inv)?;
         ensure!(bytes.len() <= MAX_BYTES, "inventory too large");
         let mut output = File::options().create_new(true).write(true).mode(0o600).open(&item)?;
@@ -120,7 +121,16 @@ fn run() -> Result<()> {
         renameat_with(CWD, &item, CWD, dest, RenameFlags::NOREPLACE)?;
         writeln!(io::stdout().lock(), "{}", digest(&bytes))?;
     } else {
-        ensure!((op == "inspect" || op == "restore") && options.is_empty(), "unknown operation or options");
+        let limit = match (op.to_str(), options) {
+            (Some("inspect"), []) => None,
+            (Some("restore"), []) => Some(u64::MAX),
+            (Some("restore"), [flag, value]) if flag == "--max-checkout-bytes" => {
+                let n = value.to_str().ok_or(Error::Usage)?;
+                ensure!(n.bytes().all(|b| b.is_ascii_digit()), "expected unsigned checkout bytes");
+                Some(n.parse::<u64>().map_err(|_| Error::Usage)?)
+            }
+            _ => return Err(Error::Usage),
+        };
         let bytes = source::read(Path::new(first), MAX_BYTES)?;
         let pin = digest(&bytes);
         if *second != pin.as_str() {
@@ -130,9 +140,9 @@ fn run() -> Result<()> {
         let mut canonical = Sha256::new();
         serde_json::to_writer(&mut canonical, &inv)?;
         ensure!(hex::encode(canonical.finalize()) == pin, "noncanonical inventory");
-        let history = inv.verify(&item, op == "restore")?;
-        if op == "inspect" {
-            report(&inv, &dest, bytes.len(), &history)?;
+        let verified = inv.verify(&item, limit)?;
+        if limit.is_none() {
+            report(&inv, &dest, bytes.len(), verified)?;
         } else {
             renameat_with(CWD, &item, CWD, dest, RenameFlags::NOREPLACE)?;
         }

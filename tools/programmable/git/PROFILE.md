@@ -6,7 +6,7 @@ Standalone, experimental `bay.bwf.git.lab.1`, **not** a stable BWF version or a 
 pin=$(bay-git-profile capture repository SOURCE history.json \
   --ref refs/heads/side --ref refs/tags/v1) || exit 1
 bay-git-profile inspect history.json "$pin" NEW_CLEAN
-bay-git-profile restore history.json "$pin" NEW_CLEAN
+bay-git-profile restore history.json "$pin" NEW_CLEAN --max-checkout-bytes 16777216
 
 pin=$(bay-git-profile capture workspace SOURCE dirty.json \
   --ref refs/heads/side --ref refs/tags/v1 \
@@ -18,6 +18,20 @@ bay-git-profile restore dirty.json "$pin" NEW_DIRTY
 - **Capture** always includes the symbolic HEAD branch. Repeat `--ref` for additional full UTF-8 local branch or tag names, never globs. Repository includes exactly the Git objects reachable from those tips. Restore builds a clean index and writes HEAD's blobs and links directly, with Git executable modes, without checkout filters. Workspace adds the stage-zero index, index-only blobs and separate working bytes, regular permission bits, links and deletions. Extra paths require explicit `--untracked PATH` or `--ignored PATH` for each existing file or link; arguments are literal raw paths relative to SOURCE. Matching `.gitignore` rules must be recoverable. Nothing selects all extras. The output is a new file outside SOURCE.
 - **Review** the entire inventory before transfer: old blobs, authors and tag metadata travel too. The JSON contains plaintext in hex, **not encryption**. Keep the 64-character lowercase SHA-256 of all file bytes separately; use an independently trusted channel. The pin checks bytes, not origin, authorization or the destination. Inspect and restore take the same pin and an explicit **absent** destination. Both read the inventory once, check the pin before parsing, reconstruct only from those bytes, validate Git identity, closure, paths, modes and index, and run strict Git integrity checks. Inspect uses temporary Git storage and ignore files in the destination parent, not a full checkout. It prints JSON with destination bytes in hex, profile, revision, refs, inventory size, object IDs/types/sizes/digests and index-only flags, selected working states, exclusions and missing Git objects. Missing required objects fail the command. No application dependency assessment.
 - **Restore** stages a private new repository in the destination parent and publishes by no-replace rename. Even an existing empty directory is refused. No source repository is needed. Git runs in fresh repositories with empty templates and isolated config, no hooks, remote protocols or lazy fetch. No source Git configuration, hooks, reflogs, unselected refs, unreachable objects, host credentials or grants are copied as administrative state. Explicit file and history selection is **not redaction**. No concurrent-writer, crash recovery or durability guarantee.
+
+### Estimating restored size
+
+Compare `inventory_bytes` (transfer file) with `checkout_bytes` (expanded
+file contents and link targets). A Repository counts the HEAD blob at
+**each** path, even when several share one object. A Workspace counts only
+the selected working bytes, not deleted files or index-only content.
+`restore --max-checkout-bytes N` refuses a larger checkout before writing
+working files; equality is allowed. Zero allows empty content. Without the
+option there is no additional checkout limit.
+
+This is not a disk-space reservation. Budget separately for Git objects,
+index, directories, allocation overhead and private verification storage:
+Git reconstruction and integrity checks still run before the size decision.
 
 ## Fixed interoperability vectors
 
