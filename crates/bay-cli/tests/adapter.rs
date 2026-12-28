@@ -321,6 +321,99 @@ fn status_observers_pin_generation_and_cannot_opt_into_a_git_probe() {
 }
 
 #[test]
+fn deadlines_include_optional_saved_routes_but_never_disclose_service_details() {
+    let host = Host::new();
+    let id = host.cli(&[
+        "enroll",
+        "deadlines",
+        "--empty",
+        "--network",
+        "balanced",
+        "--yes",
+    ]);
+    let owner = host.cli(&["owner"]);
+    let workspace = Uuid::parse_str(&id).unwrap();
+    let generation = serde_json::from_str::<serde_json::Value>(
+        &host.cli(&["status", &id, "--json"]),
+    )
+    .unwrap()["generation"]
+        .as_u64()
+        .unwrap();
+    let mut pipe = host.pipe(&["deadlines", &id], bay_execution::deadlines::FEATURE);
+    let query = || Action::Deadlines {
+        owner: owner.clone(),
+        workspace,
+        generation,
+    };
+    let sample = |p: &mut Pipe| p.client.deadlines(&owner, workspace, generation).unwrap();
+    assert_eq!(sample(&mut pipe).expiring, 0);
+    for (name, ttl) in [("private", "5m"), ("later", "3h")] {
+        host.cli(&[
+            "policy",
+            "grant-model",
+            name,
+            "--model",
+            "secret-model",
+            "--url",
+            "http://127.0.0.1:8000/v1/chat/completions",
+            "--ttl",
+            ttl,
+            "--id",
+            &id,
+        ]);
+    }
+    let summary = sample(&mut pipe);
+    assert_eq!((summary.expired, summary.expiring), (0, 1));
+    let raw = String::from_utf8(pipe.call(query(), &[]).1).unwrap();
+    for private in [
+        "private",
+        "secret-model",
+        "later",
+        "127.0.0.1",
+        "model.chat",
+        "expires",
+    ] {
+        assert!(!raw.contains(private));
+    }
+    assert_eq!(pipe.call(query(), b"x").0.state, State::PolicyDenied);
+    assert_eq!(
+        pipe.call(
+            Action::Requirements {
+                owner: owner.clone(),
+                workspace,
+                generation
+            },
+            &[]
+        )
+        .0
+        .state,
+        State::PolicyDenied
+    );
+    assert_eq!(
+        host.connect().call(query(), &[]).0.state,
+        State::Unsupported
+    );
+    assert!(matches!(
+        pipe.client.deadlines(&owner, host.id, generation),
+        Err(bay_execution::Error::Deadlines(State::Stale))
+    ));
+    let policy = host
+        .dir
+        .path()
+        .join("state/workspaces")
+        .join(&id)
+        .join("broker.json");
+    let prior = fs::read(&policy).unwrap();
+    fs::write(&policy, "broken").unwrap();
+    let (reply, out, err) = pipe.call(query(), &[]);
+    assert_eq!(reply.state, State::SetupFailed);
+    assert!(out.is_empty() && err.is_empty());
+    fs::write(&policy, prior).unwrap();
+    host.cli(&["policy", "revoke", "private", "--id", &id]);
+    assert_eq!(sample(&mut pipe).expiring, 0);
+}
+
+#[test]
 fn requirements_observer_counts_only_required_routes_and_never_discloses_names() {
     let host = Host::new();
     let defaults = host.dir.path().join("state/defaults.toml");

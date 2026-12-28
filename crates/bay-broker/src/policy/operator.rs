@@ -337,6 +337,25 @@ fn inventory(ws: &Path) -> Result<Option<Record>> {
     Ok(Some(record))
 }
 
+/// Count deadlines without building a list of route details. Each valid
+/// grant needs more than 64 bytes of the 64 KiB policy document.
+pub fn deadline_counts(ws: &Path, now: u64, through: u64) -> Result<(u16, u16)> {
+    let Some(record) = inventory(ws)? else {
+        return Ok((0, 0));
+    };
+    let mut expired = 0;
+    let mut expiring = 0;
+    for grant in &record.config.grants {
+        let expires = grant.fields().2;
+        if expires <= now {
+            expired += 1;
+        } else if expires <= through {
+            expiring += 1;
+        }
+    }
+    Ok((expired, expiring))
+}
+
 /// Deadlines on saved grants, including withheld ones. No credential lookups.
 pub fn expiring(ws: &Path, through: u64) -> Result<Vec<(&'static str, u64)>> {
     let Some(record) = inventory(ws)? else {

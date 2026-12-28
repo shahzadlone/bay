@@ -6,6 +6,7 @@ pub use group::{
     GroupCheck, GroupExports, GroupInventory, GroupMember, GroupWriters, INVENTORY_UNKNOWNS,
     MemberCheck, MemberExport, Resource, WriterReview,
 };
+pub mod deadlines;
 pub mod history;
 mod progress;
 pub mod requirements;
@@ -48,6 +49,8 @@ pub enum Error {
     History(State),
     #[error("saved route requirements unavailable: {0:?}")]
     Requirements(State),
+    #[error("saved grant deadlines unavailable: {0:?}")]
+    Deadlines(State),
 }
 pub fn run(
     command: &mut std::process::Command,
@@ -148,6 +151,11 @@ pub enum Action {
         generation: u64,
     },
     Requirements {
+        owner: String,
+        workspace: Uuid,
+        generation: u64,
+    },
+    Deadlines {
         owner: String,
         workspace: Uuid,
         generation: u64,

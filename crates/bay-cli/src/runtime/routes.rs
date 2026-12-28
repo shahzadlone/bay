@@ -53,11 +53,34 @@ pub(crate) fn counts(
     Ok(sample)
 }
 
+fn wall_seconds() -> Result<u64> {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|time| time.as_secs())
+        .map_err(|_| Error::Refused("Check host clock".into()))
+}
+
+pub(crate) fn deadline_counts(
+    ws: &Path,
+    cfg: &Config,
+    monotonic_ms: u64,
+) -> Result<bay_execution::deadlines::Observation> {
+    use bay_execution::deadlines::{Observation, WINDOW_SECONDS};
+    let now = wall_seconds()?;
+    let (expired, expiring) = bay_broker::deadline_counts(ws, now, now + WINDOW_SECONDS)?;
+    Ok(Observation {
+        workspace: cfg.id,
+        generation: cfg.generation,
+        monotonic_ms,
+        expired,
+        expiring,
+    })
+}
+
 pub(crate) fn deadlines(root: &Path, seconds: &str, desktop: bool) -> Result<()> {
     use crate::store;
     use bay_profiles::DesktopAlert;
     use std::io::Write;
-    use std::time::{SystemTime, UNIX_EPOCH};
     #[derive(Serialize)]
     struct Deadline<'a> {
         id: &'a str,
@@ -78,10 +101,7 @@ pub(crate) fn deadlines(root: &Path, seconds: &str, desktop: bool) -> Result<()>
         .ok()
         .filter(|n| *n <= 86400)
         .ok_or_else(|| Error::Refused("Use a deadline window of 0 to 86400 seconds".into()))?;
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|_| Error::Refused("Check host clock".into()))?
-        .as_secs();
+    let now = wall_seconds()?;
     let through = now + seconds;
     let workspaces = store::workspaces(root)?;
     let mut unavailable = Vec::new();

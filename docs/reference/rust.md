@@ -3391,6 +3391,22 @@ A trusted host display can launch `bay adapter status UUID` and require `workspa
 
 A `status` request takes `owner`, `workspace`, `generation` and `git`, with empty binary input. The output wraps the [compact JSON](#actions-and-resources) in `status` alongside a host boot-clock `monotonic_ms` sampled before inspection. At two seconds the adapter returns `timed_out` without data; the same pipe can serve another request. The Rust client also rejects delayed or future readings. Refresh only while visible. A stale connection must be closed and the binding reviewed again, including after a rename. Do not infer pane ownership or grant control from a label.
 
+### Grant deadline warnings
+
+Launch `bay adapter deadlines UUID`, require `grant_deadlines_v1` and call
+`client.deadlines(&owner, uuid, generation)`. Send `deadlines` with those
+three fields and empty input. `expired` counts saved deadlines already
+reached; `expiring` counts the next hour, including the far endpoint.
+This includes optional and withheld grants, even while a Bay runs.
+No account lookups, route names, operations, exact deadlines or authority
+to make requests. Zero counts don't mean there are no grants. This is
+not a live lease, provider or WIP schedule check.
+
+Refresh while visible. Discard readings after two seconds. `setup_failed`
+means the saved state could not be verified, not zero. Reconnect after
+`stale`. Review exact operations with `bay policy inventory --expires-within 3600`
+on the trusted host.
+
 ### Saved route requirements
 
 For a display that needs to show **why a cold launch is blocked** without

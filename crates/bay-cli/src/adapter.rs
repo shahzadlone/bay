@@ -33,6 +33,7 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
                     | "trials"
                     | "history"
                     | "requirements"
+                    | "deadlines"
             ) =>
         {
             let feature = match (cmd.as_str(), options) {
@@ -42,6 +43,7 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
                 ("trials", []) => api::trials::FEATURE,
                 ("history", []) => api::history::FEATURE,
                 ("requirements", []) => api::requirements::FEATURE,
+                ("deadlines", []) => api::deadlines::FEATURE,
                 ("status", []) => api::status::FEATURE,
                 ("status", [flag]) if flag == "--git" => api::status::GIT_FEATURE,
                 _ => {
@@ -73,7 +75,7 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
         }
         _ => {
             return Err(crate::Error::Refused(
-                "expected adapter, adapter group UUID --revision N, adapter resources UUID, adapter traffic UUID, adapter terminals UUID, adapter trials UUID, adapter history UUID, adapter requirements UUID, adapter status UUID [--git], adapter transfer or adapter advance"
+                "expected adapter, adapter group UUID --revision N, adapter resources UUID, adapter traffic UUID, adapter terminals UUID, adapter trials UUID, adapter history UUID, adapter requirements UUID, adapter deadlines UUID, adapter status UUID [--git], adapter transfer or adapter advance"
                     .into(),
             ));
         }
@@ -161,6 +163,14 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
                     },
                 )
                 | (
+                    api::deadlines::FEATURE,
+                    Action::Deadlines {
+                        owner,
+                        workspace,
+                        generation,
+                    },
+                )
+                | (
                     api::requirements::FEATURE,
                     Action::Requirements {
                         owner,
@@ -229,6 +239,7 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
                                     | api::trials::FEATURE
                                     | api::history::FEATURE
                                     | api::requirements::FEATURE
+                                    | api::deadlines::FEATURE
                             )
                             .then(api::resources::now_ms);
                             let reading = match *feature {
@@ -239,6 +250,16 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
                                     // A cached sample can already be nearly a second old.
                                     started = Some(sample.monotonic_ms);
                                     Some(serde_json::to_vec(&sample)?)
+                                }
+                                api::deadlines::FEATURE => {
+                                    match runtime::routes::deadline_counts(
+                                        ws,
+                                        cfg,
+                                        started.unwrap(),
+                                    ) {
+                                        Ok(sample) => Some(serde_json::to_vec(&sample)?),
+                                        Err(_) => break 'sample State::SetupFailed,
+                                    }
                                 }
                                 api::requirements::FEATURE => {
                                     match runtime::routes::counts(ws, cfg, started.unwrap()) {
@@ -657,6 +678,7 @@ fn dispatch(root: &Path, action: Action, input: &[u8], response: &mut Response) 
         | Action::Trials { .. }
         | Action::History { .. }
         | Action::Requirements { .. }
+        | Action::Deadlines { .. }
         | Action::Status { .. }
         | Action::TransferInspect { .. }
         | Action::TransferAdvance { .. } => {

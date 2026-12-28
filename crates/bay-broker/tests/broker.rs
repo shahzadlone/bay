@@ -1196,11 +1196,12 @@ fn expired_withdrawal_preserves_unexpired_routes_and_refuses_ambiguous_requests(
     let root = tempdir().unwrap();
     let ws = locked(root.path(), "balanced");
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let mut later = local(&listener, now() + 3600);
+    let boundary = now();
+    let mut later = local(&listener, boundary + 3600);
     later["name"] = json!("retained");
-    let mut old = local(&listener, now() - 60);
+    let mut old = local(&listener, boundary - 60);
     old["name"] = json!("old");
-    approve(&ws, json!([local(&listener, now()), old, later]));
+    approve(&ws, json!([local(&listener, boundary), old, later]));
     let policy = ws.join("broker.json");
     let prior = fs::read(&policy).unwrap();
     for conflict in [&["--all"][..], &["--account", "work"], &["retained"]] {
@@ -1209,6 +1210,18 @@ fn expired_withdrawal_preserves_unexpired_routes_and_refuses_ambiguous_requests(
     }
     let through = later["expires"].as_u64().unwrap();
     assert_eq!(bay_broker::expiring(&ws, through - 1).unwrap().len(), 2);
+    assert_eq!(
+        bay_broker::deadline_counts(&ws, boundary, through).unwrap(),
+        (2, 1)
+    );
+    assert_eq!(
+        bay_broker::deadline_counts(&ws, through - 1, through - 1).unwrap(),
+        (2, 0)
+    );
+    assert_eq!(
+        bay_broker::deadline_counts(&ws, through, through + 3600).unwrap(),
+        (3, 0)
+    );
     assert!(
         bay_broker::expiring(&ws, through)
             .unwrap()
