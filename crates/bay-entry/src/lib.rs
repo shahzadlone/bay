@@ -38,6 +38,8 @@ pub enum Error {
         "this one-shot command was already claimed; use a manual shell or explicitly reset the entry"
     )]
     Claimed,
+    #[error("entry changed; review again")]
+    ChangedEntry,
     #[error("missing or invalid command receipt; inspect the work before using bay entry reset")]
     Receipt,
     #[error("expected a full lowercase native session UUID")]
@@ -418,9 +420,142 @@ pub fn select(ws: &Path, kind: &str, id: &str, cwd: &str) -> Result<()> {
     if !valid_id(id) {
         return Err(Error::Id);
     }
+    let root = history::workspace(ws)?;
+    let sessions = native(kind)?;
+    let guest = history::find(&root, sessions, id, cwd)?.ok_or(Error::Missing)?;
+    save_selection(&root, sessions, id, cwd, guest)
+}
+
+fn native(kind: &str) -> Result<history::Sessions> {
     match kind {
-        "omp" => omp::select(&history::workspace(ws)?, id, cwd),
-        "pi" => pi::select(&history::workspace(ws)?, id, cwd),
+        "omp" => Ok(history::Sessions::Omp),
+        "pi" => Ok(history::Sessions::Pi),
+        _ => Err(Error::Arguments),
+    }
+}
+
+fn save_selection(
+    root: &File,
+    sessions: history::Sessions,
+    id: &str,
+    cwd: &str,
+    guest: String,
+) -> Result<()> {
+    match sessions {
+        history::Sessions::Omp => omp::select(root, id, cwd, guest),
+        history::Sessions::Pi => pi::select(root, id, cwd, guest),
+    }
+}
+
+/// Bind a stopped entry change to its current host records, including
+/// malformed claims that the operator may explicitly need to reset.
+pub fn change_pin(
+    ws: &Path,
+    kind: &str,
+    argv: &[String],
+    cwd: &str,
+    select: Option<&str>,
+) -> Result<String> {
+    Ok(resolve_change(ws, kind, argv, cwd, select)?.pin)
+}
+
+struct ResolvedChange<'a> {
+    pin: String,
+    root: File,
+    name: String,
+    selection: Option<(history::Sessions, &'a str, String)>,
+}
+
+fn resolve_change<'a>(
+    ws: &Path,
+    kind: &str,
+    argv: &[String],
+    cwd: &str,
+    select: Option<&'a str>,
+) -> Result<ResolvedChange<'a>> {
+    use std::os::unix::fs::MetadataExt;
+    validate(kind, argv, cwd)?;
+    let mut hash = Sha256::new();
+    hash.update(serde_json::to_vec(&(kind, argv, cwd, select)).map_err(|_| Error::Arguments)?);
+    let mut stamp = |metadata: Option<std::fs::Metadata>| {
+        hash.update([u8::from(metadata.is_some())]);
+        if let Some(m) = metadata {
+            hash.update(m.dev().to_le_bytes());
+            hash.update(m.ino().to_le_bytes());
+            hash.update(m.ctime().to_le_bytes());
+            hash.update(m.ctime_nsec().to_le_bytes());
+            hash.update(m.len().to_le_bytes());
+        }
+    };
+    let root = history::workspace(ws)?;
+    stamp(Some(root.metadata()?));
+    let name = record_name(kind, argv, cwd)?;
+    stamp(marker(&root, &name)?);
+    if kind == "exec" {
+        stamp(marker(&root, &format!("claimed-{name}"))?);
+    }
+    let selection = if let Some(id) = select {
+        if !valid_id(id) {
+            return Err(Error::Id);
+        }
+        let sessions = native(kind)?;
+        let guest = history::find(&root, sessions, id, cwd)?.ok_or(Error::Missing)?;
+        let relative = Path::new(&guest)
+            .strip_prefix(sessions.guest())
+            .map_err(|_| Error::UnsafeFile)?;
+        let path = Path::new(sessions.root()).join(relative);
+        let file = history::regular(&root, &path)?.ok_or(Error::Missing)?;
+        stamp(Some(file.metadata()?));
+        hash.update(guest.as_bytes());
+        Some((sessions, id, guest))
+    } else {
+        None
+    };
+    Ok(ResolvedChange {
+        pin: format!("{:x}", hash.finalize()),
+        root,
+        name,
+        selection,
+    })
+}
+
+fn marker(root: &File, name: &str) -> Result<Option<std::fs::Metadata>> {
+    let Some(handle) = history::below(root, Path::new(name), OFlags::PATH | OFlags::NOFOLLOW)?
+    else {
+        return Ok(None);
+    };
+    let meta = handle.metadata()?;
+    if meta.is_dir() {
+        return Err(Error::UnsafeFile);
+    }
+    Ok(Some(meta))
+}
+
+/// Re-resolve once under stopped custody. Save exactly the path checked
+/// against the review, without performing another discovery pass.
+pub fn commit_change(
+    ws: &Path,
+    kind: &str,
+    argv: &[String],
+    cwd: &str,
+    select: Option<&str>,
+    expected: &str,
+) -> Result<()> {
+    let change = resolve_change(ws, kind, argv, cwd, select)?;
+    if change.pin != expected {
+        return Err(Error::ChangedEntry);
+    }
+    match change.selection {
+        Some((sessions, id, path)) => save_selection(&change.root, sessions, id, cwd, path),
+        None => clear(&change.root, &change.name, kind == "exec"),
+    }
+}
+
+fn record_name(kind: &str, argv: &[String], cwd: &str) -> Result<String> {
+    match kind {
+        "exec" => Ok(receipt(argv, cwd)),
+        "omp" => Ok(omp::RECORD.to_owned()),
+        "pi" => Ok(pi::RECORD.to_owned()),
         _ => Err(Error::Arguments),
     }
 }
@@ -429,23 +564,25 @@ pub fn select(ws: &Path, kind: &str, id: &str, cwd: &str) -> Result<()> {
 /// transcripts and other commands' claims are never deleted.
 pub fn reset(ws: &Path, kind: &str, argv: &[String], cwd: &str) -> Result<()> {
     validate(kind, argv, cwd)?;
-    let name = match kind {
-        "exec" => receipt(argv, cwd),
-        "omp" => omp::RECORD.to_owned(),
-        "pi" => pi::RECORD.to_owned(),
-        _ => return Err(Error::Arguments),
-    };
+    let name = record_name(kind, argv, cwd)?;
     let root = history::workspace(ws)?;
+    if kind == "exec" {
+        marker(&root, &format!("claimed-{name}"))?;
+    }
+    clear(&root, &name, kind == "exec")
+}
+
+fn clear(root: &File, name: &str, exec: bool) -> Result<()> {
     let remove = |path: &str| -> Result<()> {
-        match unlinkat(&root, path, AtFlags::empty()) {
+        match unlinkat(root, path, AtFlags::empty()) {
             Ok(()) => root.sync_all()?,
             Err(Errno::NOENT) => (),
             Err(e) => return Err(e.into()),
         }
         Ok(())
     };
-    remove(&name)?;
-    if kind == "exec" {
+    remove(name)?;
+    if exec {
         remove(&format!("claimed-{name}"))?;
     }
     Ok(())

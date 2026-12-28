@@ -348,6 +348,69 @@ def sealed_changes(base, run, interactive, transition, ident, gate, public, age_
     print('Signed sealed inputs: native capture, direct export, kit export, unsigned withdrawal passed')
 
 
+def entry_changes(root, run, interactive, transition):
+    for kind in ('omp', 'pi'):
+        uid = run('enroll', 'native-' + kind, '--empty', '--entry', kind,
+                  '--' + kind + '-binary', '/usr/bin/true', '--yes')
+        ws = root / 'workspaces' / uid
+        folder = ws / f'home/.{kind}/agent/sessions'
+        if kind == 'omp':
+            folder = folder / '--work-repo--'
+        folder.mkdir(parents=True, exist_ok=True)
+        ident = '00000000-0000-4000-8000-000000000003'
+        journal = folder / f'2026-01-01T00-00-00-000Z_{ident}.jsonl'
+        header = dict(type='session', version=3, id=ident, cwd='/work/repo',
+                      timestamp='2026-01-01T00:00:00.000Z')
+        journal.write_text(json.dumps(header) + '\n')
+        select = ['entry', 'select', ident, '--id', uid]
+        reset = ['entry', 'reset', '--id', uid]
+        status = lambda: json.loads(run('entry', 'status', '--id', uid))[kind]
+        run(*select, ok=False)
+        approved = transition(select)
+        run(*approved, ok=False)
+        interactive(approved, 'wrong')
+        interactive(approved, 'changed', before_sign=lambda: journal.write_text(journal.read_text() + '\n'))
+        assert status() is None
+        run(*approved, ok=False)
+        interactive(transition(select), 'ok')
+        assert status() == ident
+        run(*reset, ok=False)
+        interactive(transition(reset), 'replay')
+        assert status() == ident
+        interactive(transition(reset), 'ok')
+        assert status() is None and journal.exists()
+
+    uid = run('enroll', 'one-shot', '--empty', '--yes')
+    ws = root / 'workspaces' / uid
+    with (ws / 'bay.toml').open('a') as prefs:
+        prefs.write("\n[entries.once]\nkind='exec'\nargv=['true']\n")
+    refresh = ['config', 'refresh', '--id', uid]
+    interactive([*refresh, '--confirm', run(*refresh, '-n').split('Review ID: ')[1].splitlines()[0]], 'ok')
+    digest = hashlib.sha256()
+    for field in (b'/work/repo', b'true'):
+        digest.update(len(field).to_bytes(8, 'big') + field)
+    claim = ws / ('entry-exec-' + digest.hexdigest())
+    claim.touch()
+    reset = ['entry', 'reset', '--entry', 'once', '--id', uid]
+    run(*reset, ok=False)
+    interactive(transition(reset), 'changed', before_sign=lambda: claim.write_text('{"state":"exited","code":1}'))
+    witness = claim.with_name('claimed-' + claim.name)
+    witness.mkdir()
+    run(*reset, '-n', ok=False)
+    assert json.loads(claim.read_text())['code'] == 1
+    witness.rmdir()
+    witness.write_text('true')
+    interactive(transition(reset), 'changed', before_sign=lambda: witness.write_text('broken'))
+    assert claim.exists()
+    claim.unlink()
+    interactive(transition(reset), 'ok')
+    assert not witness.exists()
+    claim.touch()
+    interactive(transition(reset), 'ok')
+    assert not claim.exists()
+    print('Signed entry changes: OMP and Pi switch, reset, journal and named claim races passed')
+
+
 def recipes(base, run, interactive, transition, ident, gate, public):
     import tomllib
 
@@ -789,7 +852,7 @@ def exercise(bay, base, races):
         try:
             if case != 'warm':
                 wait(b'Signature (hex)')
-                settings = args[0] in ('config', 'exchange', 'remap', 'mode', 'migrate', 'policy', 'wip', 'rename', 'operator', 'recipe', 'sealed', 'kit', 'peer')
+                settings = args[0] in ('config', 'exchange', 'remap', 'mode', 'migrate', 'policy', 'wip', 'rename', 'operator', 'recipe', 'sealed', 'kit', 'peer', 'entry')
                 prefix = b'bay-settings-v1:' if settings else b'bay-start-v1:'
                 text = next(line for line in data.splitlines() if line.startswith(prefix))
                 workspace = args[args.index('--id') + 1] if '--id' in args else ident
@@ -800,7 +863,7 @@ def exercise(bay, base, races):
                             'operator': 'operator-start-current' if '--disable' in args else 'operator-start-replacement',
                             'wip': f'wip-{args[1]}'}.get(args[0], args[0])
                     plan = args[args.index('--confirm') + 1] if '--confirm' in args else args[-1].split('=', 1)[1]
-                    if verb in ('kit', 'sealed', 'peer'):
+                    if verb in ('kit', 'sealed', 'peer', 'entry'):
                         verb += '-' + args[1]
                     if verb == 'recipe' and '--install' not in args:
                         verb += '-' + next(op for op in ('add', 'replace', 'remove') if '--' + op in args)
@@ -1034,6 +1097,8 @@ def exercise(bay, base, races):
             if extra:
                 command.extend(['--approve-live', proposal['transition']['approve_live']])
             return command
+
+        entry_changes(root, run, interactive, transition)
 
         # Removing authority must not require the settings key.
         run(*transition(['exchange', 'disable', '--id', ident]))

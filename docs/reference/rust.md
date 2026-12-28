@@ -180,6 +180,34 @@ follower can already be updated when a later approval fails. Recheck
 the remaining review set. A peer public key adopted through `config
 refresh` is part of the signed settings. Creating the identity is separate.
 
+**Changing what reopens.** On stopped host-managed Bays, the Settings
+key gates `entry select` and `entry reset`, including named one-shot
+commands. Without that key, the direct forms still work. To preview
+either way, append `-n`. Check the exact entry, arguments, working
+directory and effect on a trusted terminal. The preview can reveal
+private arguments. For example:
+
+```sh
+bay entry select "$conversation" -n
+read -r plan
+bay entry select "$conversation" --confirm "$plan"
+bay entry status
+```
+
+Sign `entry-select` or `entry-reset` with the reviewed ID. Selection
+checks the named journal for the configured OMP or Pi entry. A moved
+or replaced file needs fresh review. This checks file identity and
+launch metadata, not the authenticity of the conversation. Stop external
+writers. A reset forgets the selection without deleting conversations.
+
+For `bay entry reset --entry hello -n`, inspect the prior result with
+`bay entry status --entry hello` and check the files. Reset can make
+a command run **again** even after an uncertain exit. Use the same
+arguments with `--confirm PLAN` instead of `-n`. A changed claim or
+witness invalidates the review. After interruption, inspect status again
+before opening. Neither command launches anything, repairs pending
+history nor authorizes a cold start.
+
 The sender's Settings key also gates `bay peer release --confirm`.
 Compare `peer-release` and the exact plan ID with your independent
 `bay peer --id "$sender" release "$receiver" "$exchange" -n` review.

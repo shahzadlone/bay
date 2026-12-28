@@ -1832,6 +1832,96 @@ pub(crate) fn conversation_issue(
     }
 }
 
+fn change_entry(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
+    use crate::operator;
+    let (name, select, flags) = match args {
+        [op, id, flags @ ..] if op == "select" => (None, Some(id.as_str()), flags),
+        [op, flag, name, flags @ ..] if op == "reset" && flag == "--entry" => {
+            (Some(name.as_str()), None, flags)
+        }
+        [op, flags @ ..] if op == "reset" => (None, None, flags),
+        _ => {
+            return Err(Error::Refused(
+                "entry reset [--entry NAME] | select UUID".into(),
+            ));
+        }
+    };
+    let entry = match name {
+        Some(name) => {
+            let entry = cfg.named(name)?;
+            require!(entry.kind == "exec", "only named commands have claims");
+            entry
+        }
+        None => &cfg.entry,
+    };
+    let action = if select.is_some() {
+        "entry-select"
+    } else {
+        "entry-reset"
+    };
+    let signer = operator::settings_signer(root, cfg.id)?;
+    let argv = entry.command()?;
+    let cwd = entry.path()?;
+    if flags.is_empty() {
+        require!(
+            signer.is_none(),
+            "Signed entry change required. Preview with -n, then use --confirm PLAN."
+        );
+    } else {
+        let before = bay_entry::change_pin(ws, &entry.kind, &argv, &cwd, select)?;
+        let plan = review_id(
+            cfg,
+            action,
+            (
+                &cfg.owner,
+                &cfg.digest,
+                name,
+                entry,
+                select,
+                signer,
+                &before,
+            ),
+        )?;
+        if preview(flags, &plan)? {
+            return output(&serde_json::json!({
+                "workspace":cfg.id,"generation":cfg.generation,"action":action,"entry":entry,
+                "name":name,"select":select,"signature_required":signer.is_some(),"plan_id":plan,
+                "effect": match (select, entry.kind.as_str()) {
+                    (Some(_),_) => "Select this native UUID for the next cold open. No transcript or file restore.",
+                    (_, "exec") => "Clear the claim. The command can run again even if earlier effects are unknown.",
+                    _ => "Forget the native selection, not its transcripts. The next cold open can start a new conversation."
+                }
+            }));
+        }
+        require!(
+            operator::settings(root, ws, cfg, action, &plan)? == signer,
+            "Entry approval changed. Review again."
+        );
+        runtime::require_custody(ws)?;
+        if cfg.workspace.exchange {
+            bay_reconcile::ensure_ready(ws)?;
+        }
+        runtime::check_binding(ws, cfg)?;
+        if let Some(original) = cfg.workspace.original() {
+            bay_history::original_directory(ws, original)?;
+        }
+        return Ok(bay_entry::commit_change(
+            ws,
+            &entry.kind,
+            &argv,
+            &cwd,
+            select,
+            &before,
+        )?);
+    }
+    if let Some(id) = select {
+        bay_entry::select(ws, &entry.kind, id, &cwd)?;
+    } else {
+        bay_entry::reset(ws, &entry.kind, &argv, &cwd)?;
+    }
+    Ok(())
+}
+
 pub(crate) fn inspect_entry(ws: &Path, cfg: &Config, id: &str) -> Result<serde_json::Value> {
     entry_package(ws, cfg, Journal::Named(id))
 }
@@ -2008,10 +2098,9 @@ pub(crate) fn stopped_at(
         return compare_saved(root, ws, args, generation);
     }
     let bounded_history = matches!(args,[cmd,op,flag,..] if cmd=="checkpoint" && op=="list" && matches!(flag.as_str(),"--latest"|"--limit"|"--point"));
-    let inspecting = args.first().is_some_and(|cmd| cmd == "entry")
-        && !args
-            .get(1)
-            .is_some_and(|op| matches!(op.as_str(), "select" | "reset"));
+    let changing_entry =
+        matches!(args, [cmd, op, ..] if cmd == "entry" && matches!(op.as_str(),"select"|"reset"));
+    let inspecting = !changing_entry && args.first().is_some_and(|cmd| cmd == "entry");
     let saved_only = matches!(args,[cmd,sub,..] if cmd=="checkpoint" && matches!(sub.as_str(),"list"|"receipts"|"extract"));
     let rollback = matches!(args, [cmd, op, ..] if cmd == "migrate" && matches!(op.as_str(), "verify" | "identify"));
     let comparing = args[0] == "export"
@@ -2096,8 +2185,8 @@ pub(crate) fn stopped_at(
     let explaining = matches!(args, [cmd, op, ..] if cmd == "config" && op == "explain");
     let lock = if recovering_settings || refreshing {
         runtime::settings(ws, recovering_settings)
-    } else if args == ["observe"] {
-        runtime::catalog_sample(ws)
+    } else if changing_entry || args == ["observe"] {
+        runtime::inspect_offline(ws)
     } else if inspecting
         || bounded_history
         || managed
@@ -2193,22 +2282,20 @@ pub(crate) fn stopped_at(
             return output(&serde_json::json!({"entry":cfg.entry,"state":"guest"}));
         }
         "entry" => match rest {
-            [op, flag, name] if flag == "--entry" && matches!(op.as_str(), "status" | "reset") => {
+            [op, ..] if matches!(op.as_str(), "select" | "reset") => {
+                return change_entry(root, ws, &cfg, rest);
+            }
+            [op, flag, name] if flag == "--entry" && op == "status" => {
                 let entry = cfg.named(name)?;
-                if op == "reset" {
-                    require!(entry.kind == "exec", "only named commands have claims");
-                    bay_entry::reset(ws, "exec", &entry.argv, &entry.path()?)?;
-                } else {
-                    let mut status = serde_json::json!({"name":name,"entry":entry});
-                    if entry.kind == "exec" {
-                        status["one_shot"] = serde_json::to_value(bay_entry::one_shot(
-                            ws,
-                            &entry.argv,
-                            &entry.path()?,
-                        )?)?;
-                    }
-                    return output(&status);
+                let mut status = serde_json::json!({"name":name,"entry":entry});
+                if entry.kind == "exec" {
+                    status["one_shot"] = serde_json::to_value(bay_entry::one_shot(
+                        ws,
+                        &entry.argv,
+                        &entry.path()?,
+                    )?)?;
                 }
+                return output(&status);
             }
             [op] if op == "verify" => return output(&verify_entry(ws, &cfg, None)?),
             [op] if op == "status" => {
@@ -2248,15 +2335,6 @@ pub(crate) fn stopped_at(
                     )?)?;
                 }
                 return output(&status);
-            }
-            [op] if op == "reset" => bay_entry::reset(
-                ws,
-                &cfg.entry.kind,
-                &cfg.entry.command()?,
-                &cfg.entry.path()?,
-            )?,
-            [op, id] if op == "select" && matches!(cfg.entry.kind.as_str(), "omp" | "pi") => {
-                bay_entry::select(ws, &cfg.entry.kind, id, &cfg.entry.path()?)?
             }
             _ => {
                 return Err(Error::Refused(

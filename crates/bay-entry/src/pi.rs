@@ -89,15 +89,14 @@ pub(super) fn reserved(ws: &File, id: &str) -> Result<bool> {
     Ok(selection.id == id)
 }
 
-pub(super) fn select(ws: &File, id: &str, cwd: &str) -> Result<()> {
-    let mut selection = Selection {
+pub(super) fn select(ws: &File, id: &str, cwd: &str, path: String) -> Result<()> {
+    let selection = Selection {
         version: 1,
         id: id.to_owned(),
         cwd: cwd.to_owned(),
-        path: None,
+        path: Some(path),
         observing: false,
     };
-    selection.resolve(ws)?;
     history::save(ws, RECORD, &selection)
 }
 

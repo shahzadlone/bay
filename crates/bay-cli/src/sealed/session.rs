@@ -363,7 +363,7 @@ pub(crate) fn journal<'a>(
 ) -> Result<JournalReview<'a>> {
     let registry = store::DirectoryLock::Shared.acquire(root)?;
     let _guard = if options.key.is_some() {
-        runtime::catalog_sample(ws).map_err(|error| match error {
+        runtime::inspect_offline(ws).map_err(|error| match error {
             Error::Busy(path) if path != ws => Operation::Verify.busy("[source_busy] Live source"),
             other => other,
         })?

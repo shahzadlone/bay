@@ -15,6 +15,29 @@ pub(super) fn journal(ws: &Path, id: &str) -> Result<PathBuf> {
 }
 
 #[test]
+fn reviewed_selection_refuses_relocation_and_replacement_of_same_uuid() -> Result<()> {
+    let dir = tempdir()?;
+    let ws = dir.path();
+    let path = journal(ws, CHOSEN)?;
+    let args = argv(&["pi"]);
+    let review = || change_pin(ws, "pi", &args, CWD, Some(CHOSEN));
+    let commit = |pin: &str| commit_change(ws, "pi", &args, CWD, Some(CHOSEN), pin);
+    let first = review()?;
+    let moved = path.with_file_name(format!("2026-12-17T00-06-52-683Z_{CHOSEN}.jsonl"));
+    fs::rename(&path, &moved)?;
+    assert!(matches!(commit(&first), Err(Error::ChangedEntry)));
+    let second = review()?;
+    let replacement = moved.with_extension("replacement");
+    fs::copy(&moved, &replacement)?;
+    fs::rename(replacement, moved)?;
+    assert!(matches!(commit(&second), Err(Error::ChangedEntry)));
+    assert_eq!(selected(ws, "pi")?, None);
+    commit(&review()?)?;
+    assert_eq!(selected(ws, "pi")?.as_deref(), Some(CHOSEN));
+    Ok(())
+}
+
+#[test]
 fn pins_before_spawn_resumes_exact_file_and_never_recreates_missing_history() -> Result<()> {
     let dir = tempdir()?;
     let ws = dir.path();

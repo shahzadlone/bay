@@ -276,8 +276,8 @@ fn settled_offline(ws: &Path, workspace: File, saved_only: bool) -> Result<Locks
     Ok(locks)
 }
 
-/// A catalog sample must not repair the workspace it describes.
-pub(crate) fn catalog_sample(ws: &Path) -> Result<Locks> {
+/// Check stopped custody and lock the Live original without settling recovery.
+pub(crate) fn inspect_offline(ws: &Path) -> Result<Locks> {
     let workspace = store::lock(ws)?;
     require_custody(ws)?;
     settled_offline(ws, workspace, false)

@@ -337,6 +337,8 @@ fn authenticate_settings(
                     | "sealed-verify"
                     | "sealed-validate"
                     | "kit-export"
+                    | "entry-reset"
+                    | "entry-select"
                     | "peer-release"
                     | "peer-accept-file"
                     | "peer-accept-change"

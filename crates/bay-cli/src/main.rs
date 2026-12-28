@@ -162,7 +162,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay restore POINT --include-session [--key KEY] [-n | --confirm PLAN]
   bay restore POINT --new-bay NAME [--key KEY] [-n | --confirm PLAN]
   bay restore --undo RECEIPT [-n | --confirm PLAN]
-  bay entry status|reset|select UUID      manage native conversation or exec receipt
+  bay entry status | reset | select UUID  changes accept -n or --confirm PLAN
   bay entry list                         list approved presets without arguments
   bay entry status|reset --entry NAME     inspect a stopped preset or clear its exec claim
   bay entry verify                        check selected OMP/Pi package without saving

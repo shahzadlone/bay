@@ -342,7 +342,6 @@ pub(super) fn reserved(ws: &File, id: &str) -> Result<bool> {
     Ok(selection.id == id)
 }
 
-pub(super) fn select(ws: &File, id: &str, cwd: &str) -> Result<()> {
-    let path = history::find(ws, Omp, id, cwd)?.ok_or(Error::Missing)?;
+pub(super) fn select(ws: &File, id: &str, cwd: &str, path: String) -> Result<()> {
     Selection::new(id.to_owned(), cwd, Some(path)).save(ws)
 }
