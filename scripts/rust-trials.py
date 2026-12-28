@@ -168,9 +168,35 @@ def relay_recovery(bay, base):
         left, right = approve(*create), approve(*create)
         trial = state / 'trials' / left
         sibling = state / 'trials' / right
+
+        def check_status(expected, pending=False):
+            snapshot = json.loads(run('trial', 'inspect', left))
+            fleet = {row['trial']['id']: row for row in json.loads(run('trial', 'list'))}
+            for row in (snapshot, fleet[left]):
+                assert row['state'] == expected
+                assert row['recovery'] == (f'bay trial recover {left}' if pending else None)
+            assert fleet[right]['state'] == 'stopped' and fleet[right]['recovery'] is None
+
+        check_status('stopped')
+        fd = os.open(trial / 'history', os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            check_status('unknown')
+        finally:
+            os.close(fd)
         operation = str(uuid.uuid4())
         probe = '[[ -S /run/bay/broker.sock && $(<input) = seed ]]'
         sockets = ['broker.sock', 'batch.sock', 'batch-metrics.sock']
+        assert not (trial / 'scope').exists()
+        for name in [*sockets, 'control.sock']:
+            endpoint = trial / name
+            with socket.socket(socket.AF_UNIX) as listener:
+                listener.bind(str(endpoint))
+            check_status('unknown', pending=True)
+            assert endpoint.is_socket()
+            run('trial', 'recover', left)
+            assert not os.path.lexists(endpoint)
+            check_status('stopped')
         with subprocess.Popen([bay, 'trial', 'exec', left, '--operation', operation, '--timeout-ms', '12000',
                                '--', 'bash', '-ec', probe + ' && touch started && exec sleep 20'],
                               cwd=base, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
@@ -181,6 +207,7 @@ def relay_recovery(bay, base):
                     time.sleep(0.01)
                 assert all((trial / name).is_socket() for name in sockets)
                 run('trial', 'recover', left, ok=False)
+                check_status('unknown')
                 assert not (ws / 'broker.sock').exists()
                 run('trial', 'exec', right, '--', 'bash', '-ec', probe)
                 assert not any((sibling / name).exists() for name in sockets)
@@ -189,8 +216,10 @@ def relay_recovery(bay, base):
                 if child.poll() is None:
                     child.kill()
                 child.wait(timeout=5)
+        check_status('unknown', pending=True)
         assert (trial / 'broker.sock').is_socket()
         run('emergency-stop', '--all')
+        check_status('stopped')
         assert not any(os.path.lexists(trial / name) for name in [*sockets, 'scope'])
         assert json.loads(run('trial', 'receipt', left, operation))['state'] == 'lost'
         cut = runpy.run_path(str(Path(__file__).with_name('rust-settings-crash.py')))['interrupt']
@@ -202,7 +231,7 @@ def relay_recovery(bay, base):
         assert (trial / 'project/result').read_text() == 'done\n'
         assert json.loads(run('trial', 'receipt', left, final))['state'] == 'lost'
         assert (trial / 'history/capture').exists()
-        run('trial', 'inspect', left)
+        check_status('unknown', pending=True)
         blocked = str(uuid.uuid4())
         attempt = subprocess.run([bay, 'trial', 'exec', left, '--operation', blocked, '--', 'touch', 'wrong'],
                                  env=env, cwd=base, text=True, capture_output=True, timeout=8)
@@ -214,6 +243,7 @@ def relay_recovery(bay, base):
         assert recovered == dict(trial=left, state='stopped', verified_points=2)
         assert not (trial / 'history/capture').exists()
         assert json.loads(run('trial', 'recover', left)) == recovered
+        check_status('stopped')
         assert json.loads(run('trial', 'receipt', left, final))['state'] == 'lost'
         assert (trial / 'project/result').read_text() == 'done\n'
         run('trial', 'exec', left, '--', 'bash', '-ec', probe)

@@ -332,18 +332,44 @@ pub(crate) fn require_custody(ws: &Path) -> Result<()> {
     Ok(())
 }
 
+const PROCESS_ENDPOINTS: [&str; 4] = [
+    "control.sock",
+    "broker.sock",
+    "batch.sock",
+    "batch-metrics.sock",
+];
+
+/// A Trial has no attachable terminal. Only classify abandoned state after
+/// excluding a running writer. Never reconcile on behalf of an observer.
+pub(crate) fn trial_pending(ws: &Path) -> Result<bool> {
+    let _guard = store::DirectoryLock::Shared.acquire(ws)?;
+    require_custody(ws)?;
+    for name in [
+        "machine.json",
+        "migrating",
+        "history/restore-stage",
+        "original.json",
+    ] {
+        require!(
+            !crate::workspace::present(&ws.join(name))?,
+            "unexpected Trial transition"
+        );
+    }
+    for name in PROCESS_ENDPOINTS.into_iter().chain(["scope"]) {
+        if crate::workspace::present(&ws.join(name))? {
+            return Ok(true);
+        }
+    }
+    Ok(bay_history::index_summary(ws)?.interrupted)
+}
+
 // The workspace lock excludes a successor and Scope reconciliation has
 // established that the previous controller's workload is gone.
 fn retire_endpoints(lock: &File) -> Result<()> {
     use std::os::unix::fs::{FileTypeExt, MetadataExt};
     let mut path = endpoint(lock);
     let mut changed = false;
-    for name in [
-        "control.sock",
-        "broker.sock",
-        "batch.sock",
-        "batch-metrics.sock",
-    ] {
+    for name in PROCESS_ENDPOINTS {
         path.set_file_name(name);
         let meta = match path.symlink_metadata() {
             Ok(meta) => meta,

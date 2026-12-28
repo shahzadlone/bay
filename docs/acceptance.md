@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**W3 · Trial recovery visibility (Partial).** Debug `c6cb6b5347dd…`,
+`rust-trials.py --relay`: Inspect and List both suggested child-specific
+recovery after controller and checkpoint cuts and independently for each
+of four abandoned sockets without a scope. Observation preserved evidence;
+explicit recovery cleared the hints. Neither a held history write lock
+nor a running child produced a recovery instruction. Sibling status
+remained stopped. This is a point-in-time observation, not admission.
+
 **W3/R2 · Trial recovery (Partial).** Debug host
 `6ab010ddcf4acb388e39b97edb9f3958806369b90773bd5e1b1b46667e723813`:
 `scripts/rust-trials.py --bay target/debug/bay --relay` under delegated

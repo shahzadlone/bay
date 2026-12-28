@@ -658,11 +658,16 @@ fn registration(root: &Path, id: Uuid) -> Result<(Trial, bool)> {
 fn status(root: &Path, id: Uuid) -> Result<Value> {
     let (trial, promoted) = registration(root, id)?;
     let ws = root.join("trials").join(id.to_string());
+    let (state, recovery) = match runtime::trial_pending(&ws) {
+        Ok(true) => ("unknown", Some(format!("bay trial recover {id}"))),
+        Ok(false) => ("stopped", None),
+        Err(_) => ("unknown", None),
+    };
     Ok(
         json!({"trial":trial,"expired":now()?>=trial.expires, "promoted":promoted,
             "start_policy":{"parent":crate::operator::start_policy(root,trial.parent),
                 "trial":crate::operator::start_policy(root,id)},
-            "state":runtime::state(&ws),"barrier":"process","network":if trial.model.is_some() {"local-model"} else {"off"}}),
+            "state":state,"recovery":recovery,"barrier":"process","network":if trial.model.is_some() {"local-model"} else {"off"}}),
     )
 }
 
