@@ -114,6 +114,9 @@ enum Command {
     /// Inspect up to eight selected results against their starting versions and stopped Draft.
     Compare {
         id: Uuid,
+        /// Include a second stopped Trial from the same parent checkpoint.
+        #[arg(long)]
+        sibling: Option<Uuid>,
         #[arg(long, required = true)]
         path: Vec<String>,
         /// Include escaped UTF-8 contents (64 KiB per file).
@@ -1170,7 +1173,12 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
                 },
             );
         }
-        Command::Compare { id, path, text } => return compare::run(root, id, &path, text),
+        Command::Compare {
+            id,
+            sibling,
+            path,
+            text,
+        } => return compare::run(root, id, sibling, &path, text),
         Command::Import { id, .. } | Command::Promote { id, .. } | Command::Discard { id, .. } => {
             id
         }

@@ -441,6 +441,30 @@ def exercise(bay, base):
     assert json.loads(run('trial', 'inspect', left))['trial']['id'] == left
     right = approved(*create)
     assert len({parent, left, right}) == 3
+    siblings = ('trial', 'compare', left, '--path', 'work', '--sibling', right)
+    same = json.loads(run(*siblings))
+    assert same['sibling'] == dict(trial=right, state='unchanged', agrees=True, result=same['base'])
+    assert not run(*siblings[:-1], left, ok=False)
+    assert not run(*siblings, '--path', 'private', '--text', ok=False)
+    files = [state / 'trials' / ident / 'project/work' for ident in (left, right)]
+    original_mode = files[1].stat().st_mode & 0o777
+    files[1].chmod(original_mode ^ 0o100)
+    mode = json.loads(run(*siblings))
+    assert not mode['sibling']['agrees'] and mode['sibling']['state'] == 'trial_changed'
+    files[1].chmod(original_mode)
+    for file in files:
+        file.rename(file.with_name('saved'))
+    assert json.loads(run(*siblings))['sibling']['agrees']
+    for file in files:
+        file.with_name('saved').rename(file)
+    new = files[0].with_name('extra')
+    new.write_text('private result')
+    assert not run(*siblings, '--path', 'extra', '--text', ok=False)
+    link = files[1].with_name('extra')
+    link.symlink_to('work')
+    assert not run(*siblings, '--path', 'extra', '--text', ok=False)
+    link.unlink()
+    new.unlink()
     inventory = ('trial', 'operations', left)
     assert json.loads(run(*inventory)) == dict(trial=left, operations=[], next_after=None)
     for invalid in ('0', '65'):
@@ -522,6 +546,10 @@ def exercise(bay, base):
         assert execute(ident, 'cat work') == data
         run('exec', ident, '--', 'true', ok=False)
     assert (ws / 'project/work').read_text() == 'start'
+    split = json.loads(run(*siblings, '--text'))
+    assert split['state'] == split['sibling']['state'] == 'trial_changed'
+    assert split['result']['escaped_text'] == 'left'
+    assert not split['sibling']['agrees'] and split['sibling']['result']['escaped_text'] == 'right'
     result = ('import', left, '--path', 'work')
     stale = preview(*result)
     execute(left, 'printf changed > work')
@@ -550,6 +578,8 @@ def exercise(bay, base):
     assert lost_output('Trial import', *result) == parent
     assert started <= (ws / 'project/work').stat().st_mtime_ns <= time.time_ns()
     assert (ws / 'project/work').read_text() == 'changed'
+    conflict = json.loads(run(*siblings))
+    assert conflict['state'] == 'matched' and conflict['sibling']['state'] == 'conflict'
     assert (ws / 'project/private').read_text() == 'omit'
     assert (source / 'work').read_text() == 'start'
     original_import, = json.loads(run('checkpoint', 'receipts'))
@@ -626,6 +656,7 @@ def exercise(bay, base):
     assert commit() == alternative and marker.read_text() == alternative
     execute(right, 'true', ok=False)
     run('trial', 'compare', right, '--path', 'work', ok=False)
+    assert not run(*siblings, '--text', ok=False)
     assert json.loads(run('trial', 'storage', right))['size']['allocated_bytes'] > 0
     run('exec', alternative, '--', 'bash', '-ec', 'test "$(cat work)" = right; test ! -e ~/note')
     outside = base / 'untouched'

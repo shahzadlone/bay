@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**R2 · Sibling Trial comparison (Partial).** Debug `ed8ec375a4bd…`:
+`scripts/rust-trials.py` compared equal, mode-only, deleted and divergent
+outcomes, then matched one import against its conflicting sibling.
+Missing or linked second results withheld the full text batch. Separate
+disposable checks refused a different parent, different inputs, busy
+participants, an expired sibling and reused `origin` after Reset with a
+different manifest. A blocked 4 KiB stdout pipe held none of the three
+workspace locks. No merge or multi-file import authority.
+
 **W1 · Settings cleanup (Partial).** Debug `f0f212048711…`:
 in GDB stop at `bay::workspace::adoption::finish`, catch the following
 `fsync` exit and substitute `-EIO`. Both Refresh and Recover reported

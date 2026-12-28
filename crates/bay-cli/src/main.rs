@@ -129,7 +129,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay trial receipt UUID RUN_ID           inspect one run without repeating it
   bay trial recover UUID                  settle an abandoned Trial and verify history
   bay trial cancel UUID RUN_ID            request cancellation; check the receipt
-  bay trial compare UUID --path FILE [--path FILE ...] [--text]   compare up to eight files
+  bay trial compare UUID [--sibling UUID] --path FILE [--path FILE ...] [--text]   compare up to eight files
   bay trial storage UUID [--retired | --staged]  estimate remaining private storage
   bay trial cleanup [UUID {-n | --confirm PLAN}]  find or finish interrupted discards
   bay trial cleanup --staged [UUID {-n | --confirm PLAN}]  recover interrupted staging

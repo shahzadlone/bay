@@ -5,7 +5,7 @@ use crate::{Error, Result, actions, config, runtime, store};
 use bay_execution::{Bundle, Entry};
 use rustix::fs::{AtFlags, Mode, OFlags, ResolveFlags, openat2, statat};
 use serde_json::{Value, json};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
 const TEXT_LIMIT: usize = 64 << 10;
@@ -74,7 +74,37 @@ fn current(ws: &Path, path: &str, text: bool, shared: bool) -> Result<Value> {
     describe(&bundle, text.then_some(&data))
 }
 
-pub(super) fn run(root: &Path, id: Uuid, paths: &[String], text: bool) -> Result<()> {
+struct Attempt {
+    ws: PathBuf,
+    trial: Trial,
+    _guard: runtime::Locks,
+}
+
+fn inspect(root: &Path, id: Uuid) -> Result<Attempt> {
+    let ws = root.join("trials").join(id.to_string());
+    store::private(&ws)?;
+    let guard = runtime::inspect_stopped(&ws)?;
+    runtime::require_custody(&ws)?;
+    let cfg = config::load(root, &ws)?;
+    let trial = super::load(&ws, &cfg)?;
+    require!(
+        trial.id == id && access(&ws, &cfg)?.remaining_ms > 0,
+        "expired or misplaced Trial"
+    );
+    Ok(Attempt {
+        ws,
+        trial,
+        _guard: guard,
+    })
+}
+
+pub(super) fn run(
+    root: &Path,
+    id: Uuid,
+    sibling: Option<Uuid>,
+    paths: &[String],
+    text: bool,
+) -> Result<()> {
     require!(
         (1..=8).contains(&paths.len()),
         "compare one to eight Trial files"
@@ -85,16 +115,22 @@ pub(super) fn run(root: &Path, id: Uuid, paths: &[String], text: bool) -> Result
             "duplicate Trial comparison path"
         );
     }
-    let ws = root.join("trials").join(id.to_string());
-    store::private(&ws)?;
-    let child = runtime::inspect_stopped(&ws)?;
-    runtime::require_custody(&ws)?;
-    let trial_cfg = config::load(root, &ws)?;
-    let trial: Trial = super::load(&ws, &trial_cfg)?;
-    require!(
-        trial.id == id && access(&ws, &trial_cfg)?.remaining_ms > 0,
-        "expired or misplaced Trial"
-    );
+    require!(sibling != Some(id), "choose two different Trials");
+    let child = inspect(root, id)?;
+    let trial = &child.trial;
+    let other = sibling.map(|other| inspect(root, other)).transpose()?;
+    let mut expires = trial.expires;
+    if let Some(second) = &other {
+        let second = &second.trial;
+        require!(
+            second.parent == trial.parent
+                && second.source_policy == trial.source_policy
+                && second.point == trial.point
+                && second.digest == trial.digest,
+            "compare Trials from the same parent policy and checkpoint"
+        );
+        expires = expires.min(second.expires);
+    }
     let parent = root.join("workspaces").join(trial.parent.to_string());
     store::private(&parent)?;
     let guard = runtime::inspect_stopped(&parent)?;
@@ -108,13 +144,13 @@ pub(super) fn run(root: &Path, id: Uuid, paths: &[String], text: bool) -> Result
     );
     let mut reports = Vec::with_capacity(paths.len());
     for path in paths {
-        require!(super::now()? < trial.expires, "expired Trial");
-        reports.push(compare(&trial, &ws, &parent, path, text)?);
+        require!(super::now()? < expires, "expired Trial");
+        reports.push(compare(&child, other.as_ref(), &parent, path, text)?);
     }
-    require!(super::now()? < trial.expires, "expired Trial");
-    // The comparison is an owned snapshot, not authorization. A blocked
-    // reader must not keep either workspace from stopping or moving.
+    require!(super::now()? < expires, "expired Trial");
+    // Output is a snapshot, not authorization. No lease follows the reader.
     drop(guard);
+    drop(other);
     drop(child);
     if reports.len() == 1 {
         return actions::output(&reports[0]);
@@ -122,8 +158,22 @@ pub(super) fn run(root: &Path, id: Uuid, paths: &[String], text: bool) -> Result
     actions::output(&reports)
 }
 
-fn compare(trial: &Trial, ws: &Path, parent: &Path, path: &str, text: bool) -> Result<Value> {
-    let base = if let Some(bundle) = result_base(trial, path)? {
+fn compare(
+    child: &Attempt,
+    sibling: Option<&Attempt>,
+    parent: &Path,
+    path: &str,
+    text: bool,
+) -> Result<Value> {
+    let Attempt { trial, ws, .. } = child;
+    let input = result_base(trial, path)?;
+    if let Some(second) = sibling {
+        require!(
+            result_base(&second.trial, path)? == input,
+            "different Trial inputs at this path"
+        );
+    }
+    let base = if let Some(bundle) = input {
         let bytes = text
             .then(|| bay_history::saved_file(ws, "origin", path, TEXT_LIMIT))
             .transpose()?;
@@ -139,7 +189,29 @@ fn compare(trial: &Trial, ws: &Path, parent: &Path, path: &str, text: bool) -> R
     // Only a shared directory proves that a missing child was absent at
     // creation. A new top-level name may collide with an omitted parent file.
     let draft = current(parent, path, text, !base.is_null() || path.contains('/'))?;
-    let state = if base == draft && draft == result {
+    let other = if let Some(second) = sibling {
+        let value = current(&second.ws, path, text, true)?;
+        require!(
+            !base.is_null() || !value.is_null(),
+            "no shared input or sibling result at this path"
+        );
+        Some(
+            json!({"trial":second.trial.id, "state":state(&base,&draft,&value),
+            "agrees":value == result, "result":value}),
+        )
+    } else {
+        None
+    };
+    let state = state(&base, &draft, &result);
+    let mut report = json!({"trial":trial.id,"parent":trial.parent,"path":path.escape_default().to_string(),"state":state,"base":base,"draft":draft,"result":result});
+    if let Some(other) = other {
+        report["sibling"] = other;
+    }
+    Ok(report)
+}
+
+fn state(base: &Value, draft: &Value, result: &Value) -> &'static str {
+    if base == draft && draft == result {
         "unchanged"
     } else if draft == result {
         "matched"
@@ -149,8 +221,5 @@ fn compare(trial: &Trial, ws: &Path, parent: &Path, path: &str, text: bool) -> R
         "parent_changed"
     } else {
         "conflict"
-    };
-    Ok(
-        json!({"trial":trial.id,"parent":trial.parent,"path":path.escape_default().to_string(),"state":state,"base":base,"draft":draft,"result":result}),
-    )
+    }
 }

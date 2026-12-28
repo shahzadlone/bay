@@ -3528,6 +3528,17 @@ alone do not invalidate your approved input selection.
 
 Add `--text` **only in a private terminal** to include all three escaped contents, including any private changes made in the parent. Each file must be UTF-8 without NUL and at most 64 KiB. Compare before lease expiry or promotion. This uses the Trial's own Beginning, not a rolling parent checkpoint.
 
+**Two attempts, one decision.** Run
+`bay trial compare "$left" --sibling "$right" --path work` to compare
+both outcomes with the same current Draft and base under one set of
+locks. Both attempts must be distinct, unexpired and unpromoted, from
+the same parent policy and checkpoint, with matching inputs at this
+path. A new unshared file must exist in both attempts. `sibling.state`
+classifies the second result against the Draft, while `sibling.agrees`
+compares the two results, including mode and deletion. The two can both
+say `trial_changed` and still disagree. No content crosses between
+Trials. Import one result separately; review again before using the other.
+
 Repeat `--path` for up to eight distinct files to review related edits
 while both workspaces stay stopped. A single path returns one JSON object;
 multiple paths return an array in the order requested. `--text` applies
