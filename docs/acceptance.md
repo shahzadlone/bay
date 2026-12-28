@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**W5 · Expired checkpoint identity (Partial).** Linux debug `702a33a70846…`:
+11 CLI and 15 history store/publication cases. `checkpoint lookup`
+distinguished released Beginning, pinned, protected, unknown, expired and
+wrong-history IDs. A collected Pi save retained its sequence and digest
+without revealing the label or conversation. A missing manifest did not
+become an expiry. Held workspace/history writers and interrupted capture
+blocked inspection without cleanup. No audit continuity across Reset:
+the new history rejects the old UUID.
+
 **W4b/BAY-08 · Console receipt identity (Partial).** Linux debug
 `f12c5881c8ba…`: `scripts/rust-palette.py` narrow recovery and mixed
 history PTYs checked whole project, path and Undo IDs against persisted

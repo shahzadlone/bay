@@ -6645,6 +6645,14 @@ fn protection_moves_without_relabeling_beginning_or_reusing_restore_consent() {
     let origin = f.json(&["checkpoint", "list", "--cause", "beginning"]);
     assert_eq!(origin[0]["id"], "origin");
     assert_eq!(origin[0]["protected"], false);
+    let epoch = origin[0]["history_id"].as_str().unwrap();
+    let lookup = |id| f.json(&["checkpoint", "lookup", epoch, id]);
+    assert_eq!(lookup("origin")["retention"], "retained");
+    assert_eq!(lookup(&manual)["pinned"], true);
+    assert_eq!(
+        lookup(protected[0]["id"].as_str().unwrap())["protected"],
+        true
+    );
     f.bad(&[
         "restore",
         "origin",
@@ -6662,6 +6670,25 @@ fn protection_moves_without_relabeling_beginning_or_reusing_restore_consent() {
     );
     assert_eq!(selected("--protected"), protected);
     assert_eq!(selected("--pinned")[0]["id"], manual);
+    let expired = lookup("origin");
+    assert_eq!(expired["retention"], "expired");
+    for field in ["history_id", "id", "sequence", "manifest_sha256"] {
+        assert_eq!(expired[field], origin[0][field]);
+    }
+    for (history, point, expected) in [
+        (epoch, "never-saved", "checkpoint not found"),
+        (
+            "00000000-0000-4000-8000-000000000001",
+            "origin",
+            "checkpoint history changed",
+        ),
+    ] {
+        let failure = f.run(&["checkpoint", "lookup", history, point]);
+        assert!(!failure.status.success() && failure.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&failure.stderr).contains(expected));
+    }
+    f.bad(&["checkpoint", "lookup", epoch]);
+    f.bad(&["checkpoint", "lookup", epoch, "origin", "--latest"]);
 }
 
 #[test]
@@ -6702,6 +6729,21 @@ fn resetting_paired_history_requires_the_reviewed_host_and_draft() {
     f.bad(&["checkpoint", "reset", "--confirm", &hash]);
     let saved = f.json(&["checkpoint", "list"]);
     assert!(receipt.contains(saved[0]["history_id"].as_str().unwrap()));
+    let old: serde_json::Value = serde_json::from_str(&history).unwrap();
+    f.bad(&[
+        "checkpoint",
+        "lookup",
+        old[0]["history_id"].as_str().unwrap(),
+        "origin",
+    ]);
+    let fresh = f.json(&[
+        "checkpoint",
+        "lookup",
+        saved[0]["history_id"].as_str().unwrap(),
+        "origin",
+    ]);
+    assert_eq!(fresh["manifest_sha256"], saved[0]["manifest_sha256"]);
+    assert_eq!(fresh["protected"], true);
     assert_eq!(saved.as_array().unwrap().len(), 1);
     assert_eq!(saved[0]["coverage"], "paired");
     assert_eq!(read(&f.src.join("hello")), "host changed");
@@ -10202,6 +10244,13 @@ fn latest_summary_reads_only_the_newest_retained_manifest_and_never_substitutes(
     let origin = ["checkpoint", "list", "--point", "origin"];
     assert_eq!(f.json(&exact), serde_json::json!([all[0]]));
     f.bad(&origin);
+    let lookup = [
+        "checkpoint",
+        "lookup",
+        all[1]["history_id"].as_str().unwrap(),
+        "origin",
+    ];
+    assert_eq!(f.json(&lookup)["retention"], "retained");
     f.bad(&["checkpoint", "list", "--point", "latest"]);
     f.bad(&["checkpoint", "list", "--point", &id, "--sessions"]);
     let one = f.json(&latest);
@@ -10231,6 +10280,7 @@ fn latest_summary_reads_only_the_newest_retained_manifest_and_never_substitutes(
     f.bad(&latest);
     f.bad(&exact);
     f.bad(&page);
+    f.bad(&lookup);
     assert_eq!(read(&marker), "pending");
 }
 

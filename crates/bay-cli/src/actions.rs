@@ -1674,6 +1674,8 @@ fn checkpoint(
             return history_result(cfg, &report.result?, "Checkpoint");
         }
         [cmd,..] if cmd=="create"=>return capture_command(ws,cfg,args,guard),
+        [cmd,history,id] if cmd=="lookup"=>return snapshot(&bay_history::lookup(ws,history,id)?,guard),
+        [cmd,..] if cmd=="lookup"=>return Err(Error::Refused("checkpoint lookup HISTORY_UUID POINT".into())),
         [cmd] if cmd=="list"=>return snapshot(&bay_history::list(ws)?,guard),
         [cmd,flag] if cmd=="list" && flag=="--latest"=>return snapshot(&[bay_history::latest_point(ws)?],guard),
         [cmd,flag,id] if cmd=="list" && flag=="--point"=>return snapshot(&[bay_history::retained_point(ws,id)?],guard),
@@ -2275,7 +2277,8 @@ pub(crate) fn stopped_at(
     {
         return compare_saved(root, ws, args, generation);
     }
-    let bounded_history = matches!(args,[cmd,op,flag,..] if cmd=="checkpoint" && op=="list" && matches!(flag.as_str(),"--latest"|"--limit"|"--point"));
+    let bounded_history = matches!(args,[cmd,op,flag,..] if cmd=="checkpoint" && op=="list" && matches!(flag.as_str(),"--latest"|"--limit"|"--point"))
+        || matches!(args,[cmd,op,..] if cmd=="checkpoint" && op=="lookup");
     let changing_entry =
         matches!(args, [cmd, op, ..] if cmd == "entry" && matches!(op.as_str(),"select"|"reset"));
     let inspecting = !changing_entry && args.first().is_some_and(|cmd| cmd == "entry");

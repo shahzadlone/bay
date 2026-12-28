@@ -1273,6 +1273,17 @@ Undo trees for cleanup. If one is missing, Bay refuses that review
 before importing the conversation. Use `--session-only` to recover just
 the journal from an intact checkpoint.
 
+**Did a particular checkpoint expire?** Save `history_id` and `id` from
+the list together. On a stopped Bay, run
+`bay checkpoint lookup HISTORY_UUID POINT --id UUID`. The index reports
+`retention: "retained"` or `"expired"` with the original sequence and
+manifest digest, even after collection. An unknown ID is an error, not
+evidence of expiry. Reset replaces the index: an old history UUID fails
+rather than returning the new `origin`. Independent backups are separate.
+This reads no manifest or file data. Even a damaged save can be marked
+retained. Use `bay observe --checkpoint HISTORY_UUID POINT` to verify
+the data and record the result, not `lookup`.
+
 **Missing Restore output?** Restore and its Undo each create a separate
 receipt when files change. If stdout fails after commit, stderr gives
 the new receipt and exact Undo preview. If both streams were lost, check

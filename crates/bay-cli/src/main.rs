@@ -150,6 +150,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay checkpoint extract ID --out NEW_DIRECTORY [--host | --paired | --receipt]   recover files separately
   bay checkpoint list [--point ID | --latest | --cause CAUSE | --protected | --pinned | --automatic | --sessions | --session-issues | --sealed [REVISION]]
   bay checkpoint list --limit N [--cursor TOKEN] [FILTER]   inspect 1..100 points; repeat the same filter
+  bay checkpoint lookup HISTORY_UUID POINT   retained or expired in that history (index only)
   bay checkpoint diff ID [--parent | --paired | TO [--host]]   compare current or saved files
   bay checkpoint receipts [--exchange EXCHANGE_UUID]
   bay checkpoint usage|pin ID|unpin ID

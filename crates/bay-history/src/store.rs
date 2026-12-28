@@ -385,6 +385,43 @@ pub fn page(
     })
 }
 
+/// A retention decision, not evidence that the files are readable. Expiry
+/// drops the manifest; its digest and event position stay in the index.
+#[derive(Serialize)]
+pub struct RetentionRecord {
+    pub workspace: String,
+    pub history_id: String,
+    pub id: String,
+    pub sequence: u64,
+    pub manifest_sha256: String,
+    pub retention: &'static str,
+    pub pinned: bool,
+    pub protected: bool,
+}
+
+/// Never reinterpret an earlier Beginning as the origin of a new history.
+pub fn lookup(ws: &Path, history: &str, id: &str) -> Result<RetentionRecord> {
+    let mut state = crate::cold_history(ws)?.state;
+    check(state.history_id == history, "checkpoint history changed")?;
+    let index = state.event_index(id)?;
+    let retention = if state.retained(id) {
+        "retained"
+    } else {
+        "expired"
+    };
+    let event = state.events.swap_remove(index);
+    Ok(RetentionRecord {
+        workspace: state.workspace,
+        history_id: state.history_id,
+        id: event.id,
+        sequence: index as u64 + 1,
+        manifest_sha256: event.digest,
+        retention,
+        pinned: state.pins.contains(id),
+        protected: state.protected == id,
+    })
+}
+
 /// Read exactly one retained manifest. This does not verify file objects.
 pub fn retained_point(ws: &Path, id: &str) -> Result<Point> {
     let store = crate::cold_history(ws)?;
@@ -734,12 +771,15 @@ impl State {
             || self.rolling.iter().any(|other| other == id)
     }
 
-    fn locate(&self, id: &str) -> Result<usize> {
-        let index = self
-            .events
+    fn event_index(&self, id: &str) -> Result<usize> {
+        self.events
             .iter()
             .position(|event| event.id == id)
-            .ok_or_else(|| Error::Missing(id.to_owned()))?;
+            .ok_or_else(|| Error::Missing(id.to_owned()))
+    }
+
+    fn locate(&self, id: &str) -> Result<usize> {
+        let index = self.event_index(id)?;
         if !self.retained(id) {
             return Err(Error::Expired(id.to_owned()));
         }

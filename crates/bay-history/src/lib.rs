@@ -32,8 +32,8 @@ pub use store::{
     Page, PointFilter, RecentEvent, check_restore_inputs, page, recent_events, try_reconcile,
 };
 pub use store::{
-    Point, SessionCapture, latest_session, retained_point, session_bytes, session_issue,
-    verified_point, verify_sessions,
+    Point, RetentionRecord, SessionCapture, latest_session, lookup, retained_point, session_bytes,
+    session_issue, verified_point, verify_sessions,
 };
 
 use rustix::fs::{CWD, RenameFlags, renameat_with};
