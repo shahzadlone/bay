@@ -6,6 +6,13 @@ use serde::Serialize;
 use std::path::Path;
 
 #[derive(Default, Serialize)]
+struct Retention {
+    count_expiry: usize,
+    session_expiry: usize,
+    byte_budgets: usize,
+}
+
+#[derive(Default, Serialize)]
 struct Counts {
     examined: usize,
     low_space: usize,
@@ -13,6 +20,8 @@ struct Counts {
     attention: usize,
     handoffs: usize,
     unavailable: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    retention: Option<Retention>,
 }
 
 impl Counts {
@@ -22,8 +31,16 @@ impl Counts {
         require!(cfg.owner == owner, "registry changed; inspect again");
         // Keep positive evidence even when the other inspection fails.
         let files = self.history(ws);
+        let forecast = self.retention.as_mut().map(|counts| {
+            bay_history::try_next_save(ws, cfg.checkpoints.limit()).map(|next| {
+                counts.count_expiry += usize::from(!next.expiring.is_empty());
+                counts.session_expiry += usize::from(!next.expiring_sessions.is_empty());
+                counts.byte_budgets += usize::from(next.byte_budget.is_some());
+            })
+        });
         self.runtime(ws, &cfg)?;
         files?;
+        forecast.transpose()?;
         require!(
             config::load(root, ws)? == cfg,
             "workspace changed; inspect again"
@@ -93,16 +110,23 @@ impl Counts {
             Some(DesktopAlert::CheckIncomplete)
         } else if self.handoffs != 0 {
             Some(DesktopAlert::TerminalRequest)
+        } else if self
+            .retention
+            .as_ref()
+            .is_some_and(|counts| counts.session_expiry != 0)
+        {
+            Some(DesktopAlert::RetentionReview)
         } else {
             None
         }
     }
 }
 
-pub(super) fn run(root: &Path, notify: bool) -> Result<()> {
+pub(super) fn run(root: &Path, notify: bool, retention: bool) -> Result<()> {
     let inventory = Inventory::read(root)?;
     let mut counts = Counts {
         examined: inventory.paths.len(),
+        retention: retention.then(Retention::default),
         ..Counts::default()
     };
     for ws in &inventory.paths {

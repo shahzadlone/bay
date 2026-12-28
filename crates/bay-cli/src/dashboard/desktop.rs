@@ -239,17 +239,19 @@ impl Inventory {
 pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
     if let [cmd, flags @ ..] = args {
         if cmd == "alerts" {
+            let notify = flags.iter().any(|flag| flag == "--notify");
+            let retention = flags.iter().any(|flag| flag == "--retention");
             require!(
-                flags.is_empty() || flags == ["--notify"],
-                "desktop alerts [--notify]"
+                flags.len() == usize::from(notify) + usize::from(retention),
+                "desktop alerts [--retention] [--notify]"
             );
-            return alerts::run(root, !flags.is_empty());
+            return alerts::run(root, notify, retention);
         }
     }
     let watch = args == ["watch"];
     require!(
         watch || args == ["snapshot"] || args == ["snapshot", "--git"],
-        "desktop snapshot [--git] | desktop watch | desktop alerts [--notify]"
+        "desktop snapshot [--git] | desktop watch | desktop alerts [--retention] [--notify]"
     );
     let observation = if watch {
         Observation::Watch

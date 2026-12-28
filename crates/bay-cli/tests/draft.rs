@@ -346,6 +346,79 @@ fn desktop_alerts_report_partial_checks_without_exporting_private_data_or_repair
 }
 
 #[test]
+fn retention_alerts_count_workspaces_not_private_conversations_or_pinned_saves() {
+    let f = Fixture::in_dir(tempfile::tempdir_in("/tmp").unwrap());
+    let (id, session, _, _) = managed_pi(&f);
+    let first = f.ok(&["checkpoint", "--label", "private-label"]);
+    f.ok(&["checkpoint"]);
+    f.ok(&["checkpoint"]);
+    let other = f.ok(&["enroll", "other", "--empty", "--yes"]);
+    for _ in 0..3 {
+        f.ok(&["checkpoint", "--id", &other]);
+    }
+    let ws = f.root.join("workspaces").join(&other);
+    let budget = bay_history::review_budget(&ws, Some(64 << 20)).unwrap();
+    bay_history::set_budget(&ws, &budget).unwrap();
+    let args = ["desktop", "alerts", "--retention"];
+    assert!(f.json(&args[..2]).get("retention").is_none());
+    let report = f.json(&args);
+    assert_eq!(report["examined"], 2);
+    assert_eq!(
+        report["retention"],
+        serde_json::json!({
+            "count_expiry":2, "session_expiry":1, "byte_budgets":1
+        })
+    );
+    for private in [
+        id.as_str(),
+        other.as_str(),
+        session,
+        &first,
+        "private-label",
+    ] {
+        assert!(!report.to_string().contains(private));
+    }
+    let notify = ["desktop", "alerts", "--retention", "--notify"];
+    if report["low_space"] == 0 {
+        f.ok(&["desktop", "alerts", "--notify"]);
+        let result = f.run(&notify);
+        assert!(!result.status.success());
+        assert!(String::from_utf8_lossy(&result.stderr).contains("Desktop alert unavailable"));
+        assert_eq!(
+            serde_json::from_slice::<Value>(&result.stdout).unwrap(),
+            report
+        );
+    }
+    let pending = ws.join("history/capture");
+    fs::write(&pending, "unsettled").unwrap();
+    for flags in [["--notify", "--retention"], ["--retention", "--notify"]] {
+        let out = f.run(&["desktop", "alerts", flags[0], flags[1]]);
+        assert!(!out.status.success());
+        let partial: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(partial["unavailable"], 1);
+        assert_eq!(partial["retention"]["session_expiry"], 1);
+        assert_eq!(partial["retention"]["count_expiry"], 1);
+    }
+    assert_eq!(read(&pending), "unsettled");
+    fs::remove_file(pending).unwrap();
+    let pin = f.json(&["checkpoint", "pin", &first, "-n"]);
+    f.ok(&[
+        "checkpoint",
+        "pin",
+        &first,
+        "--confirm",
+        pin["plan_id"].as_str().unwrap(),
+    ]);
+    let report = f.json(&args);
+    assert_eq!(report["retention"]["count_expiry"], 1);
+    assert_eq!(report["retention"]["session_expiry"], 0);
+    if report["low_space"] == 0 {
+        assert_eq!(f.json(&notify), report);
+    }
+    f.bad(&["desktop", "alerts", "--retention", "--retention"]);
+}
+
+#[test]
 fn desktop_alerts_surface_guest_start_under_process_settings_even_without_history() {
     let f = Fixture::new();
     let ws = f.enroll();

@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**W4/W5 · Fleet retention alerts (Partial).** Linux debug `f8bb942ec14f…`:
+eight focused checks passed. On an isolated D-Bus, two disposable Bays
+with a files-only point and a synthetic encrypted Pi save produced no
+default alert. `--retention --notify` delivered one fixed reminder.
+A busy second history took priority without hiding the known count.
+Pinning the session left the files-only expiry silent. No real desktop
+session, account, scheduled notification or unattended save was used.
+
 **W5/W7 · Redacted retention observer (Partial).** Linux debug
 `684a020c9e7f…`: two protocol and four adapter tests passed, including
 pinning, a byte ceiling, busy and interrupted history and separate

@@ -4007,6 +4007,21 @@ Run `bay desktop alerts` on the host for a one-time count, or add
 The command does not subscribe to events or launch a service. Repeat
 checks can repeat a warning. Nothing is sent for a clear scan.
 
+Use `bay desktop alerts --retention` to check all registered Bays before
+a round of saves. The optional `retention` block counts **Bays**, not
+checkpoints or unique chats:
+
+- `count_expiry`: one more rolling save would retire at least one point.
+- `session_expiry`: at least one of those points includes an encrypted conversation.
+- `byte_budgets`: a storage ceiling could retire more than the count predicts.
+
+Add `--notify` to request a generic reminder for `session_expiry`. This
+reminder has lower priority than all other alerts. A files-only expiry
+or a budget alone does not trigger it. The scan cannot reserve a slot.
+Review individual losses with `bay checkpoint -n --id UUID` and pin
+anything you need to keep. If `unavailable` is nonzero, the counts
+are partial; a zero does not clear every Bay.
+
 Counts are per workspace and can overlap. `low_space` uses the checkpoint
 filesystem warning threshold (below 256 MiB or 256 available inodes).
 `incomplete_saves` flags any incomplete conversation among the latest

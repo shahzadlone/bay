@@ -304,6 +304,7 @@ pub enum DesktopAlert {
     StorageLow,
     RecoveryAttention,
     TerminalRequest,
+    RetentionReview,
     CheckIncomplete,
     SaveCompleted,
     SaveReview,
@@ -349,6 +350,10 @@ impl DesktopAlert {
             Self::TerminalRequest => (
                 "Bay terminal",
                 "A handoff request is pending. Review in the host terminal.",
+            ),
+            Self::RetentionReview => (
+                "Bay checkpoint",
+                "Review checkpoint retention in the host terminal before saving.",
             ),
             Self::CheckIncomplete => (
                 "Bay recovery",
