@@ -306,6 +306,34 @@ struct Ranges {
     repaired: u64,
     tail: u64,
     first_damaged_chunk: Option<u64>,
+    gaps: Gaps,
+}
+
+// One-based inclusive bounds. Keep tracking adjacent omissions after the
+// display limit so a long missing suffix counts as a single omitted range.
+#[derive(Default)]
+struct Gaps {
+    ranges: Vec<[u64; 2]>,
+    last: Option<u64>,
+    omitted: u64,
+}
+
+impl Gaps {
+    fn record(&mut self, chunk: u64) {
+        const LIMIT: usize = 32;
+        if self.last == Some(chunk - 1) {
+            if self.omitted == 0 {
+                if let Some(range) = self.ranges.last_mut() {
+                    range[1] = chunk;
+                }
+            }
+        } else if self.ranges.len() < LIMIT {
+            self.ranges.push([chunk, chunk]);
+        } else {
+            self.omitted += 1;
+        }
+        self.last = Some(chunk);
+    }
 }
 
 struct Plan<'a> {
@@ -625,6 +653,7 @@ impl Stage {
         let mut repaired = 0;
         let mut tail = 0;
         let mut first_damaged_chunk = None;
+        let mut gaps = Gaps::default();
         let mut remaining = if let Some(limit) = args.through_chunk {
             limit.get().saturating_sub(present / CHUNK)
         } else {
@@ -640,12 +669,18 @@ impl Stage {
                         self.fetch(&plan.source, verified, 0, bytes, args)?;
                         repaired += n;
                         first_damaged_chunk.get_or_insert(verified / CHUNK + 1);
+                        if args.dry_run {
+                            gaps.record(verified / CHUNK + 1);
+                        }
                     }
                     Err(err) => return Err(err),
                 }
             } else if remaining > 0 {
                 let partial = present.saturating_sub(verified) as usize;
                 let kept = self.fetch(&plan.source, verified, partial, bytes, args)? as u64;
+                if args.dry_run {
+                    gaps.record(verified / CHUNK + 1);
+                }
                 tail += kept;
                 repaired += partial as u64 - kept;
                 if kept < partial as u64 {
@@ -663,6 +698,7 @@ impl Stage {
             repaired,
             tail,
             first_damaged_chunk,
+            gaps,
         })
     }
 
@@ -861,6 +897,8 @@ pub(super) enum Outcome {
         intact_bytes: u64,
         damaged_chunks: u64,
         first_damaged_chunk: Option<u64>,
+        missing_chunk_ranges: Vec<[u64; 2]>,
+        omitted_ranges: u64,
         missing_chunks: u64,
         missing_bytes: u64,
         reusable_bytes: u64,
@@ -940,6 +978,8 @@ fn preview_repair(
         intact_bytes: ranges.reused,
         damaged_chunks: ranges.repaired.div_ceil(CHUNK),
         first_damaged_chunk: ranges.first_damaged_chunk,
+        missing_chunk_ranges: ranges.gaps.ranges,
+        omitted_ranges: ranges.gaps.omitted,
         missing_chunks: plan.size.div_ceil(CHUNK) - intact_chunks,
         missing_bytes: plan.size - ranges.reused,
         reusable_bytes: ranges.reused + ranges.tail,
@@ -1149,6 +1189,20 @@ fn copy(root: &Path, args: &Args, key: &[u8; 32], plan: Plan<'_>) -> Result<Prog
 #[cfg(test)]
 mod tests {
     use super::{CHUNK, required_chunk};
+
+    #[test]
+    fn fragmented_repair_preserves_the_final_visible_boundary() {
+        let mut gaps = super::Gaps::default();
+        for chunk in (1..=63).step_by(2) {
+            gaps.record(chunk);
+        }
+        for chunk in [64, 65, 67, 68, 69, 72] {
+            gaps.record(chunk);
+        }
+        assert_eq!(gaps.ranges.len(), 32);
+        assert_eq!(gaps.ranges[31], [63, 65]);
+        assert_eq!(gaps.omitted, 2);
+    }
 
     #[test]
     fn transfer_sync_failure_reports_the_existing_publication() -> crate::Result<()> {

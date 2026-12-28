@@ -747,6 +747,11 @@ fn explicit_repair_refetches_bad_staging_ranges_but_not_published_bytes() -> Res
     assert_eq!(preview["first_damaged_chunk"], 1);
     assert_eq!(preview["intact_chunks"], 1);
     assert_eq!(preview["damaged_chunks"], 2);
+    assert_eq!(
+        preview["missing_chunk_ranges"],
+        serde_json::json!([[1, 1], [3, wire.len().div_ceil(MIB)]])
+    );
+    assert_eq!(preview["omitted_ranges"], 0);
     assert_eq!(preview["missing_chunks"], wire.len().div_ceil(MIB) - 1);
     assert_eq!(preview["missing_bytes"], wire.len() - MIB);
     assert_eq!(preview["minimum_write_ms"], wire.len() - MIB);
@@ -787,6 +792,7 @@ fn repair_preview_reuses_torn_bytes_and_counts_only_rewrites_for_full_staging() 
     assert_eq!(preview["damaged_chunks"], 0);
     assert!(preview["first_damaged_chunk"].is_null());
     assert_eq!(preview["invocation_bytes"], wire.len() - MIB - 53);
+    assert_eq!(preview["missing_chunk_ranges"], serde_json::json!([[2, 2]]));
     file.write_all_at(&wire[MIB..], MIB as u64)?;
     let all = f.options(&dry)?;
     assert_eq!(all["invocation_bytes"], 0);
@@ -794,6 +800,7 @@ fn repair_preview_reuses_torn_bytes_and_counts_only_rewrites_for_full_staging() 
     assert_eq!(all["intact_chunks"], 2);
     assert_eq!(all["missing_bytes"], 0);
     assert_eq!(all["missing_chunks"], 0);
+    assert_eq!(all["missing_chunk_ranges"], serde_json::json!([]));
     file.write_all_at(&[wire[MIB] ^ 1], MIB as u64)?;
     let preview = f.options(&dry)?;
     assert_eq!(preview["repair_bytes"], wire.len() - MIB);
@@ -809,6 +816,10 @@ fn repair_preview_reuses_torn_bytes_and_counts_only_rewrites_for_full_staging() 
     assert_eq!(intact_tail["intact_bytes"], wire.len() - MIB);
     assert_eq!(intact_tail["missing_bytes"], MIB);
     assert_eq!(intact_tail["first_damaged_chunk"], 1);
+    assert_eq!(
+        intact_tail["missing_chunk_ranges"],
+        serde_json::json!([[1, 1]])
+    );
     assert!(f.inspect(id).is_err());
     file.set_len(wire.len() as u64 + 1)?;
     assert!(f.options(&dry).is_err());

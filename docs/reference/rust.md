@@ -2444,6 +2444,12 @@ mismatch. A matching partial chunk can save writes (`reusable_bytes`)
 but remains missing in full. These figures describe the current file,
 not a successful repair or publication.
 
+`missing_chunk_ranges` lists the first 32 contiguous gaps as inclusive,
+one-based `[first, last]` pairs. For example, `[[1,1],[3,5]]` means
+chunk 2 is intact between gaps. A matching but incomplete prefix still
+puts its entire chunk in the list. If `omitted_ranges` is nonzero,
+more gaps follow; totals and the repair itself include them all.
+
 `--inspect` requires an existing transfer ID and no copy limits. Use it between invocations, not while another process holds the transfer lock. It authenticates the manifest and rechecks completed chunks without appending, repairing or publishing. `paused` excludes any incomplete tail from verified bytes. `staged` means all bytes verified but the destination has not been published; resume without `--inspect` to finish. `complete` means the published file verified, not that ownership moved.
 
 After a disconnect, even an inspection can wait for disk writes from the previous process to finish. Bay syncs staging data or the publication directories before acknowledging progress. A sync failure returns no progress report. Keep the original archive and journal and inspect again after resolving the storage problem.

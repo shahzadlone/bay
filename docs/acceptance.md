@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**R1 · Repair inventory (Partial).** Linux debug `74ad6e93607d…`.
+`cargo test -p bay-transfer --lib -- resume:: workspace::tests::transfer::`,
+`scripts/rust-settings-crash.py --transfer`, Clippy and Dylint passed.
+The read-only preview separated damaged chunks around an intact middle,
+included a matching torn prefix, and reported no gaps for complete staging.
+The fragment test checked the end of range 32 and two omitted runs.
+The map is local, not a verified remote inventory.
+
 **X2 · Bounded private replay (Partial).** Linux debug `6570184f0278…`.
 Run `cargo test -p bay-catalog --lib -- defra::tests:: service_use_requires`
 and the two opt-in private service tests in the catalog crate instructions.
