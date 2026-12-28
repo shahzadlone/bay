@@ -4682,10 +4682,30 @@ fn group_review_covers_only_the_exact_approved_data_revision_and_recipients() {
     let stale = review();
     assert!(preview().contains("2 eligible"));
     assert_eq!(read(&left.join("home/notes.txt")), "old");
+    for args in [vec!["-n"], vec!["--confirm", &stale]] {
+        let result = Command::new(env!("CARGO_BIN_EXE_bay"))
+            .env_clear()
+            .env("BAY_HOME", &f.root)
+            .current_dir(&f.src)
+            .args(["profile", "refresh", "--followers", "team"])
+            .args(args)
+            .stdout(fs::File::options().write(true).open("/dev/full").unwrap())
+            .output()
+            .unwrap();
+        assert!(
+            !result.status.success()
+                && !String::from_utf8_lossy(&result.stderr).contains("panicked")
+        );
+        assert_eq!(read(&left.join("home/notes.txt")), "old");
+        assert_eq!(read(&right.join("home/notes.txt")), "old");
+    }
     for marker in [
         "transfer.hold",
         "updating",
         "control.sock",
+        "batch.sock",
+        "batch-metrics.sock",
+        "broker.sock",
         "history/capture",
     ] {
         let path = right.join(marker);

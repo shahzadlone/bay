@@ -832,7 +832,20 @@ impl Repair {
 /// exclusive stopped-workspace lock. Pass reviewed pins for race-free consent.
 /// A preview never creates directories, updates the lock, or recovers intent.
 pub fn install(root: &Path, ws: &Path, names: &[String], dry_run: bool) -> Result<()> {
-    apply(root, ws, names, dry_run, || Ok(()))
+    if dry_run {
+        preview_install(root, ws, names, &mut io::stdout().lock())
+    } else {
+        apply(root, ws, names, None, || Ok(()))
+    }
+}
+
+pub fn preview_install(
+    root: &Path,
+    ws: &Path,
+    names: &[String],
+    out: &mut dyn Write,
+) -> Result<()> {
+    apply(root, ws, names, Some(out), || Ok(()))
 }
 
 pub trait BeginAdoption: FnOnce() -> io::Result<()> {}
@@ -842,7 +855,7 @@ impl<F> BeginAdoption for F where F: FnOnce() -> io::Result<()> {}
 /// transaction only after the complete file plan passed conflict checks.
 /// The caller must also commit its lock when no home files need changing.
 pub fn adopt(root: &Path, ws: &Path, names: &[String], begin: impl BeginAdoption) -> Result<()> {
-    apply(root, ws, names, false, begin)
+    apply(root, ws, names, None, begin)
 }
 
 fn selection(root: &Path, names: &[String]) -> Result<Vec<Snapshot>> {
@@ -887,9 +900,10 @@ fn apply(
     root: &Path,
     ws: &Path,
     names: &[String],
-    dry_run: bool,
+    mut preview: Option<&mut dyn Write>,
     begin: impl BeginAdoption,
 ) -> Result<()> {
+    let dry_run = preview.is_some();
     let dir = Dir::open(ws)?;
     let home = dir
         .walk("home", false)?
@@ -906,8 +920,8 @@ fn apply(
         return Ok(());
     }
     let profiles = selection(root, names)?;
-    if dry_run {
-        old.report(&mut io::stdout().lock(), &profiles)?;
+    if let Some(out) = preview.as_mut() {
+        old.report(*out, &profiles)?;
     }
     let mut seeded = old.seeded.clone();
     for entry in profiles.iter().flat_map(|p| &p.bundle.files) {
@@ -921,8 +935,7 @@ fn apply(
         seeded,
     };
     let changes = plan(&home, &old, &next)?;
-    if dry_run {
-        let mut out = io::stdout().lock();
+    if let Some(out) = preview {
         for change in changes {
             let action = change.after.map_or("remove", |e| e.mode.label());
             writeln!(out, "{action} {}", change.path)?;

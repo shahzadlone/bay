@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**W1/W2 · Follower admission (Partial).** Debug `6dbde357c35b…`:
+a blocked 4 KiB preview pipe allowed another review of that recipient.
+Disconnecting it refused preview. `/dev/full` before admission left
+both private homes unchanged; redirecting stdout there at first activation
+in GDB returned incomplete delivery with both approved files installed.
+Forcibly closing fd 1 inside the process instead was silently accepted
+by Rust stdout; this is not delivery acknowledgement. Stale control,
+broker and both batch socket markers excluded their owner.
+
 **W4 · Plain Git review (Partial).** Debug `5a87d11dc343…`:
 `rust-palette.py` plain and dumb PTYs exercised exact-ID filtering,
 empty results and a held checkout with no observation time. A separate

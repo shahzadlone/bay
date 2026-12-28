@@ -1904,6 +1904,13 @@ bay profile refresh --followers team --dry-run
 bay profile refresh --followers team --confirm REVIEW_ID
 ```
 
+The preview checks each home before listing it as eligible and releases
+that workspace before printing its diff. If summary output fails before
+admission, no follower changes. If output fails after updates start,
+Bay still attempts the approved set. Check `bay config explain --id UUID`
+for each recipient before a fresh preview. A missing line is not proof
+that a file stayed unchanged.
+
 Use the channel name, not a digest. Review the printed UUIDs, destinations, text and exclusions. This operation only updates existing managed `.txt` data mappings in stopped non-VM Drafts. Never use those files as programs. Startup files, changed settings, new destinations, seed files, diverged copies, pinned revisions and unrelated changes need separate review. A changed eligible set or revision invalidates confirmation. Each installation rechecks its own lock and managed files; a late failure is reported separately and does not roll back other completed recipients. Preview again before retrying.
 
 ```toml

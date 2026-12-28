@@ -4,6 +4,7 @@ use crate::{
     runtime, store, workspace,
 };
 use serde::Serialize;
+use std::io::{self, Write};
 use std::path::Path;
 use uuid::Uuid;
 
@@ -17,7 +18,7 @@ struct Recipient {
 fn follower_lock(ws: &Path) -> Result<runtime::Locks> {
     let guard = runtime::exchange(ws)?;
     require!(
-        !workspace::present(&ws.join("control.sock"))?,
+        !runtime::endpoints_present(ws)?,
         "requires stopped and reconciled workspace"
     );
     Ok(guard)
@@ -30,7 +31,7 @@ fn eligible(
     slot: usize,
     pin: &str,
     preview: bool,
-) -> Result<Recipient> {
+) -> Result<(Recipient, Vec<u8>)> {
     require!(
         cfg.updates
             .as_ref()
@@ -70,15 +71,29 @@ fn eligible(
     pin.clone_into(prior);
     cfg.generation += 1;
     require!(cfg == next, "unrelated preference or profile change");
+    // Validate even when confirming. Only a complete review may name an
+    // eligible follower, and stdout must never own the workspace lock.
+    let mut report = Vec::new();
     if preview {
-        println!("Eligible {} {} · {}", cfg.name, cfg.id, files.join(", "));
-        bay_profiles::install(root, ws, &next.pins, true)?;
+        writeln!(
+            report,
+            "Eligible {} {} · {}",
+            cfg.name,
+            cfg.id,
+            files.join(", ")
+        )?;
+        bay_profiles::preview_install(root, ws, &next.pins, &mut report)?;
+    } else {
+        bay_profiles::preview_install(root, ws, &next.pins, &mut io::sink())?;
     }
-    Ok(Recipient {
-        id: cfg.id,
-        active,
-        review: config::digest(&next)?,
-    })
+    Ok((
+        Recipient {
+            id: cfg.id,
+            active,
+            review: config::digest(&next)?,
+        },
+        report,
+    ))
 }
 
 fn activate(root: &Path, recipient: &Recipient) -> Result<()> {
@@ -110,6 +125,7 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
     let channel = format!("@{name}");
     let pin = bay_profiles::pin(root, &channel)?;
     let mut recipients = Vec::new();
+    let mut out = io::stdout().lock();
     for ws in store::workspaces(root)? {
         let cfg = config::load(root, &ws)?;
         let Some(slot) = cfg.profiles.iter().position(|p| p == name || p == &channel) else {
@@ -118,21 +134,25 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
                 .iter()
                 .any(|p| p.split_once('@').is_some_and(|(n, _)| n == name))
             {
-                println!("Excluded {} {} · pinned", cfg.name, cfg.id);
+                writeln!(out, "Excluded {} {} · pinned", cfg.name, cfg.id)?;
             }
             continue;
         };
         let id = cfg.id;
         match eligible(root, &ws, cfg, slot, &pin, confirm.is_none()) {
-            Ok(row) => recipients.push(row),
-            Err(e) => println!("Excluded {id} · {}", e.to_string().escape_debug()),
+            Ok((row, report)) => {
+                out.write_all(&report)?;
+                recipients.push(row);
+            }
+            Err(e) => writeln!(out, "Excluded {id} · {}", e.to_string().escape_debug())?,
         }
     }
     let hash = config::digest(&("profile-followers-v1", &pin, &recipients))?;
-    println!("{} eligible · {pin}", recipients.len());
+    writeln!(out, "{} eligible · {pin}", recipients.len())?;
+    out.flush()?;
     let Some(confirm) = confirm else {
         if !recipients.is_empty() {
-            println!("Review ID: {hash}");
+            writeln!(out, "Review ID: {hash}")?;
         }
         return Ok(());
     };
@@ -141,19 +161,26 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
         "membership or revision changed; preview again"
     );
     let mut failures = 0;
+    let mut lost = false;
     for recipient in recipients {
-        match activate(root, &recipient) {
-            Ok(()) => println!("Updated {}", recipient.id),
+        let delivered = match activate(root, &recipient) {
+            Ok(()) => writeln!(out, "Updated {}", recipient.id),
             Err(e) => {
                 failures += 1;
-                eprintln!(
+                writeln!(
+                    io::stderr().lock(),
                     "Not confirmed {} · {}",
                     recipient.id,
                     e.to_string().escape_debug()
-                );
+                )
             }
-        }
+        };
+        lost |= delivered.is_err();
     }
+    require!(
+        !lost && out.flush().is_ok(),
+        "Follower results incomplete; {failures} not confirmed. Inspect bay config explain for each recipient before a fresh review."
+    );
     require!(failures == 0, "{failures} recipients need review");
     Ok(())
 }
