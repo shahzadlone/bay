@@ -2819,6 +2819,14 @@ fn observe_active_batch(host: &Host, scope: &std::path::Path) {
     assert!(!cli.contains("sleep") && !cli.contains("running"));
     let next: bay_execution::resources::Sample = serde_json::from_str(&cli).unwrap();
     assert_eq!(next, first);
+    let recovery = host.cli(&["resources", "trial", "--recovery", "--json"]);
+    assert!(!recovery.contains("sleep") && !recovery.contains("running"));
+    let report: serde_json::Value = serde_json::from_str(&recovery).unwrap();
+    assert_eq!(
+        report["batch_run_epoch"],
+        first.run_epoch.unwrap().to_string()
+    );
+    assert_eq!(report["terminals"]["occupancy"]["state"], "unavailable");
 }
 
 #[test]

@@ -2961,6 +2961,14 @@ A stopped workspace, network-off run, unsupported VM or unavailable supervisor h
 
 **Work and recovery:** press **w** in Resources, type `recovery` in the plain console or run `bay resources NAME --recovery [--json]`. This is a fresh inspection, not a replay of the frozen chart. It shows primary control, viewers and attached vs total extra shells separately from the latest retained and protected checkpoint IDs. A detached primary can still be working. Checkpoint IDs come from the index, not a verification of every saved byte. Refresh the selection after moving or renaming a workspace.
 
+**Is a command running without a terminal?** A separate `Batch controller
+observed` line identifies the non-interactive run by UUID. In JSON,
+`batch_run_epoch` can be present even when `terminals.occupancy.state`
+is `unavailable`. There is no terminal to attach to. This confirms a
+controller answered for the recorded scope, not that a command succeeded
+or is still making progress. A null value means no batch was confirmed,
+**not** that the workspace is idle. The report omits command arguments.
+
 **Does this machine still have my conversation key?** Check
 `local_conversation_key` in that report. This local snapshot reads
 metadata and identity or first-save records, never key contents. It can change

@@ -90,6 +90,26 @@ pub(crate) struct Pool {
 }
 
 impl Pool {
+    fn verified(
+        ws: &Path,
+        cfg: &Config,
+        identity: (Uuid, String),
+        mut stream: std::os::unix::net::UnixStream,
+    ) -> Option<Self> {
+        let query = format!("pool-info {} {} {}", cfg.owner, cfg.id, cfg.generation);
+        stream
+            .set_read_timeout(Some(Duration::from_millis(500)))
+            .ok()?;
+        let reply = runtime::request(&mut stream, &query).ok()?;
+        let pool: Pool = serde_json::from_str(&reply).ok()?;
+        current(ws, cfg).ok()?;
+        (identity.0 == pool.epoch
+            && pool.path_digest.as_ref()? == &identity.1
+            && Scope::recorded_identity(ws).ok()? == identity
+            && now_ms().checked_sub(pool.monotonic_ms)? < 2000)
+            .then_some(pool)
+    }
+
     pub(crate) fn sample(scope: &Scope) -> Self {
         Self {
             epoch: scope.epoch,
@@ -135,24 +155,11 @@ impl Shared {
             }
             return reading;
         };
-        let observe = || -> Option<Pool> {
-            let query = format!("pool-info {} {} {}", cfg.owner, cfg.id, cfg.generation);
-            let mut stream = runtime::connect(ws)
-                .or_else(|_| runtime::batch::observe(ws))
-                .ok()?;
-            stream
-                .set_read_timeout(Some(Duration::from_millis(500)))
-                .ok()?;
-            let reply = runtime::request(&mut stream, &query).ok()?;
-            let pool: Pool = serde_json::from_str(&reply).ok()?;
-            current(ws, cfg).ok()?;
-            (identity.0 == pool.epoch
-                && pool.path_digest.as_ref()? == &identity.1
-                && Scope::recorded_identity(ws).ok()? == identity
-                && now_ms().checked_sub(pool.monotonic_ms)? < 2000)
-                .then_some(pool)
-        };
-        if let Some(pool) = observe() {
+        let response = runtime::connect(ws)
+            .or_else(|_| runtime::batch::observe(ws))
+            .ok()
+            .and_then(|stream| Pool::verified(ws, cfg, identity, stream));
+        if let Some(pool) = response {
             reading.run_epoch = Some(pool.epoch);
             if let Some((id, charge, limit)) = pool.counters {
                 reading.state = State::Observed;

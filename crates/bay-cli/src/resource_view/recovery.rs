@@ -147,6 +147,7 @@ struct Index {
 pub(super) struct Recovery {
     schema: u8,
     terminals: Observation,
+    batch_run_epoch: Option<Uuid>,
     checkpoint_index: Option<Index>,
     local_conversation_key: crate::sealed::keys::status::Observation,
     last_verified_export: Export,
@@ -179,9 +180,23 @@ impl Recovery {
             retained: s.retained,
             interrupted: s.interrupted,
         });
+        let terminals = runtime::terminals(ws, cfg);
+        // Only the batch observer can attest to a non-terminal run. A
+        // workspace lock or a leftover socket is not evidence of work.
+        let batch_run_epoch = if matches!(terminals.occupancy, Occupancy::Unavailable {}) {
+            super::Scope::recorded_identity(ws)
+                .ok()
+                .and_then(|identity| {
+                    let stream = runtime::batch::observe(ws).ok()?;
+                    Some(super::Pool::verified(ws, cfg, identity, stream)?.epoch)
+                })
+        } else {
+            None
+        };
         let reading = Self {
             schema: 1,
-            terminals: runtime::terminals(ws, cfg),
+            terminals,
+            batch_run_epoch,
             checkpoint_index,
             local_conversation_key: crate::sealed::keys::status::observe(
                 ws.parent().unwrap().parent().unwrap(),
@@ -199,7 +214,13 @@ impl Recovery {
         match self.terminals.occupancy {
             Occupancy::Stopped {} => rows.push("Terminals: stopped".into()),
             Occupancy::Unsupported {} => rows.push("Terminals: unsupported".into()),
-            Occupancy::Unavailable {} => rows.push("Terminals: unknown".into()),
+            Occupancy::Unavailable {} => match self.batch_run_epoch {
+                Some(epoch) => {
+                    rows.push("Batch controller observed. No terminal to attach.".into());
+                    rows.push(format!("Run: {epoch}"));
+                }
+                None => rows.push("Terminals: unknown".into()),
+            },
             Occupancy::Observed {
                 primary,
                 viewers,

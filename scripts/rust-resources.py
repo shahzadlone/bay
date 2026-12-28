@@ -61,8 +61,14 @@ def exercise(bay, root, delegated):
         assert value['schema'] == 1 and value['workspace_id'] == ident and value['host']['memory_available_bytes'] > 0
         return value
 
+    def recovery():
+        raw = run('resources', ident, '--recovery', '--json')
+        assert 'batch-ready' not in raw and str(root) not in raw and '/sys/' not in raw
+        return json.loads(raw)
+
     def stopped():
         value = read()
+        assert recovery()['batch_run_epoch'] is None
         assert json.loads(run('resources', 'meter', '--traffic', '--json'))['state'] == 'stopped'
         assert value['state'] == 'stopped' and value['scope'] is None and not (ws / 'scope').exists()
         pool = json.loads(run('resources', 'meter', '--shared', '--json'))
@@ -268,6 +274,7 @@ def exercise(bay, root, delegated):
             assert run('status', '--compact', '--id', ident) == 'meter / Draft | process | running'
             live_status = status()
             assert live_status['phase'] == 'running' and live_status['generation'] == default['generation']
+            assert recovery()['batch_run_epoch'] is None
             scope = Path((ws / 'scope').read_text())
             with api['connect'](bay, env, ['resources_v1'], ['resources', ident]) as client:
                 reply, data, err = api['call'](client, binding)
@@ -499,6 +506,18 @@ def exercise(bay, root, delegated):
                     batch_pool = json.loads(run('resources', ident, '--shared', '--json'))
                     assert batch_pool['run_epoch'] == batch['run_epoch']
                     assert batch_pool['state'] == pool['state'] and batch_pool['pool_id'] == pool['pool_id']
+                    actual = record.read_text()
+                    try:
+                        record.write_text(saved)
+                        assert recovery()['batch_run_epoch'] is None
+                    finally:
+                        record.write_text(actual)
+                    assert recovery()['batch_run_epoch'] == batch['run_epoch']
+                    with pane('-i', '--plain', '--id', ident) as (keys, view, _, _):
+                        view(b'Read-only library', b'recovery')
+                        keys(b'recovery\r')
+                        view(b'Batch controller observed', b'No terminal to attach', batch['run_epoch'].encode())
+                        keys(b'q\r')
                     with socket.socket(socket.AF_UNIX) as observer, socket.socket(socket.AF_UNIX) as stop:
                         if abort:
                             os.kill(process.pid, signal.SIGSTOP)
