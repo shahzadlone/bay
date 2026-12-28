@@ -1433,6 +1433,20 @@ Repeat flags to include more files. Only named files are reviewed. `--use-source
 
 Review every path, especially automation and deletions. Stop external writers first. A change to even a skipped input before confirmation invalidates the review. One successful transfer gives one receipt; Undo reverses only its writes. Files can become visible individually. After interruption check `bay exchange receipts` rather than repeating the transfer.
 
+**Portable new names.** For new files, including Keep both, Bay compares
+the selected names and parent components with directory entries on both
+sides. `Straße` and `STRASSE` collide, as do composed and decomposed
+spellings of `é`. Bay refuses an ambiguous addition rather than renaming
+a file or changing a selected path. Names that cannot be read as UTF-8
+in those directories also block this check. For a saved Apply, the
+source is the selected checkpoint, not the current Draft. Bay also
+checks deletions before writing so a name collision won't prevent
+recreating the deleted file. Undo checks its destination again.
+Review an alternative name and stop external
+writers before trying again. These checks supplement no-overwrite creation;
+they cannot serialize edits from programs outside Bay or predict every
+filesystem's naming rules.
+
 **Generate a three-way candidate.** Use a stopped Draft with exchange enabled. Prepare a new private directory outside the registry and all projects. Put the exact last agreed file in `base` there. Do not create `result`. For example, with a trusted matching copy in `$HOME/private-backup/parser.rs`:
 
 ```sh

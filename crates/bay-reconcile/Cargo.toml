@@ -7,6 +7,8 @@ publish.workspace = true
 
 [dependencies]
 bay-terminal = { path = "../bay-terminal" }
+caseless.workspace = true
+unicode-normalization.workspace = true
 diffy.workspace = true
 thiserror.workspace = true
 clap.workspace = true

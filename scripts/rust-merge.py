@@ -36,7 +36,19 @@ def exercise(bay, root, direction, saved=False):
     result = stage / 'result'
     common = ['--id', ident, '--direction', direction, '--path', 'note', '--merge-dir', stage]
     if saved:
+        saved_alias = draft / 'STRASSE'
+        saved_alias.write_bytes(b'only in checkpoint')
         point = call('checkpoint', '--id', ident).decode()
+        saved_alias.unlink()
+        active_alias = draft / 'CAFÉ'
+        active_alias.write_bytes(b'only in current')
+        both = ['resolve', '--direction', 'apply', '--path', 'note', '--id', ident,
+                '--choice', 'both', '--save-as']
+        for sibling, saved_collision in [('straße', True), ('cafe\u0301', False)]:
+            call(*both, sibling, '--from', point, '-n', fail=saved_collision)
+            call(*both, sibling, '-n', fail=not saved_collision)
+            assert not (host / sibling).exists()
+        assert active_alias.read_bytes() == b'only in current'
         common.extend(['--from', point])
         src.write_bytes(b'newer Draft')
     suggest = ['resolve', 'suggest', *common]

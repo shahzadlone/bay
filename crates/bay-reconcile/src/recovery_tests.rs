@@ -6,6 +6,65 @@ use crate::tree::open_root;
 use crate::{Error, Pair, Result, ensure_ready, seed, transaction};
 
 #[test]
+fn interrupted_deletion_waits_for_an_unambiguous_recovery_name() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path().canonicalize()?;
+    let ws = root.join("ws");
+    let host = root.join("host");
+    let draft = ws.join("project");
+    for path in [&host, &draft] {
+        fs::create_dir_all(path)?;
+        fs::write(path.join("straße"), b"before")?;
+    }
+    seed(&ws, &host)?;
+    fs::remove_file(draft.join("straße"))?;
+    let pair = Pair::open(&ws, &host)?;
+    let (store, mut state) = Store::load(&ws)?;
+    let request = Request {
+        direction: Direction::Apply,
+        from: None,
+        paths: vec!["straße".into()],
+        decisions: Default::default(),
+        checkpoints: None,
+        choice: None,
+        save_as: None,
+        merge_dir: None,
+        undo: None,
+    };
+    let apply = Plan::build(&pair, &state, &store, request.clone(), 1)?;
+    let id = store.remember(&apply)?;
+    let stage = tempfile::tempdir_in(&host)?;
+    let dir = open_root(stage.path())?;
+    transaction::prepare(&store, &apply, &pair, &dir)?;
+    state.pending = Some(id.clone());
+    store.save(&state)?;
+    transaction::install(&dir, "0", &pair.host, &apply.entries[0])?;
+    drop(pair);
+    let recovery = Request {
+        undo: Some(id),
+        ..request
+    };
+    let pair = Pair::open(&ws, &host)?;
+    let (store, mut state) = Store::load(&ws)?;
+    fs::write(host.join("STRASSE"), b"new")?;
+    assert!(
+        matches!(Plan::build(&pair, &state, &store, recovery.clone(), 2),
+        Err(Error::Unsafe(reason)) if reason.contains("collision"))
+    );
+    assert!(matches!(ensure_ready(&ws), Err(Error::Pending(_))));
+    assert!(!host.join("straße").exists());
+    assert_eq!(fs::read(host.join("STRASSE"))?, b"new");
+    fs::rename(host.join("STRASSE"), host.join("independent"))?;
+    let rollback = Plan::build(&pair, &state, &store, recovery, 3)?;
+    let receipt = store.remember(&rollback)?;
+    transaction::execute(&pair, &mut state, &store, &receipt, &rollback)?;
+    ensure_ready(&ws)?;
+    assert_eq!(fs::read(host.join("straße"))?, b"before");
+    assert_eq!(fs::read(host.join("independent"))?, b"new");
+    Ok(())
+}
+
+#[test]
 fn interruption_rolls_back_only_known_postimages_and_blocks_on_a_third_value() -> Result<()> {
     let tmp = tempfile::tempdir()?;
     let root = tmp.path().canonicalize()?;

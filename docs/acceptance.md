@@ -6,6 +6,22 @@
 
 ## Development checks outside the frozen kit
 
+**D5 · Portable creation and deletion (Partial).** Linux debug
+`aa159b1129f7`, Rust 1.85.1, Unicode 16. Locked offline
+`cargo test -p bay-reconcile --lib --test transfers` passed 26 cases.
+`rust-workspaces.py --exchange-only`, `rust-merge.py`, Clippy and Dylint
+passed. Composed/decomposed names, `ß`/`SS`, mixed-case ancestors,
+non-UTF-8 neighbors, symlink names, batch collisions and aliases created
+after preview blocked writes. Saved and current Apply used their own
+source. An interrupted deletion stayed pending until the operator moved
+the conflicting new file aside; recovery preserved both files. A
+source-only case rename did not block a separate destination deletion.
+An ordinary exact-path approval cannot name an extra output; Keep both
+requires its own reviewed sibling. No new file-scoped grant mechanism.
+This changes refusal rules for additions, deletions and recovery in
+development, not the frozen D5 results. No claim of atomicity against
+external writers or universal filesystem equivalence.
+
 **D5 · Keep both (Partial).** Linux debug `23d2bfcce594`.
 `rust-palette.py` exercised Tab from an empty field, extensionless and
 nested names, editing without unwanted completion, cancellation, occupied

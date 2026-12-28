@@ -13,6 +13,9 @@ version = "0.1.0"
 publish = false
 
 [workspace.dependencies]
+# Keep the canonical caseless filename comparison on Unicode 16.
+caseless = "=0.2.2"
+unicode-normalization = "=0.1.24"
 diffy = "0.5.2"
 flate2 = "1"
 wyhash-final4 = { version = "0.2.2", default-features = false, features = ["wyhash64"] }

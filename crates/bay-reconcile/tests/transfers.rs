@@ -537,6 +537,161 @@ fn incomplete_or_ambiguous_decisions_do_not_authorize_any_write() -> Result<()> 
 }
 
 #[test]
+fn keep_both_refuses_portable_aliases_without_expanding_scope() -> Result<()> {
+    for (direction, proposed, alias) in [
+        ("apply", "src/é.rs", "src/e\u{301}.rs"),
+        ("absorb", "src/straße", "src/STRASSE"),
+        ("apply", "src/ReadMe", "src/README"),
+    ] {
+        let p = Project::new()?;
+        let (src, dst) = if direction == "apply" {
+            (&p.draft, &p.host)
+        } else {
+            (&p.host, &p.draft)
+        };
+        fs::write(src.join("src/a"), b"incoming")?;
+        fs::write(dst.join("src/a"), b"local")?;
+        let args = [
+            "resolve",
+            "--direction",
+            direction,
+            "--path",
+            "src/a",
+            "--choice",
+            "both",
+            "--save-as",
+            proposed,
+        ];
+        for root in [src, dst] {
+            symlink("b", root.join(alias))?;
+            assert!(p.command(&args).is_err());
+            fs::remove_file(root.join(alias))?;
+        }
+        let id = p.preview(&args)?;
+        fs::write(dst.join(alias), b"independent")?;
+        assert!(p.command(&[direction, "--confirm", &id]).is_err());
+        assert_eq!(fs::read(dst.join(alias))?, b"independent");
+        assert_eq!(fs::read(dst.join("src/b"))?, b"original");
+        assert_eq!(fs::read(dst.join("src/a"))?, b"local");
+        assert!(!dst.join(proposed).exists());
+        assert!(
+            p.command(&[direction, "--path", "src/a", "--save-as", proposed, "-n"])
+                .is_err()
+        );
+        assert!(
+            p.command(&[
+                "resolve",
+                "--direction",
+                direction,
+                "--path",
+                "src/a",
+                "--choice",
+                "both",
+                "--save-as",
+                "outside"
+            ])
+            .is_err()
+        );
+        assert!(!dst.join("outside").exists());
+    }
+    Ok(())
+}
+
+#[test]
+fn refuse_deletion_when_undo_would_recreate_an_alias() -> Result<()> {
+    let p = Project::new()?;
+    fs::remove_file(p.draft.join("src/a"))?;
+    let one = ["apply", "--path", "src/a", "-n"];
+    let id = p.preview(&one)?;
+    fs::write(p.host.join("src/A"), b"second")?;
+    assert!(p.command(&["apply", "--confirm", &id]).is_err());
+    assert!(p.command(&one).is_err());
+    let batch = p.command(&[
+        "resolve",
+        "--direction",
+        "apply",
+        "--accept-deletion",
+        "src/a",
+        "--accept-deletion",
+        "src/A",
+        "-n",
+    ]);
+    assert!(matches!(batch, Err(Error::Unsafe(reason)) if reason.contains("collision")));
+    assert_eq!(fs::read(p.host.join("src/a"))?, b"initial");
+    assert_eq!(fs::read(p.host.join("src/A"))?, b"second");
+    ensure_ready(&p.ws)?;
+    fs::remove_file(p.host.join("src/A"))?;
+    // A rename on the source does not make deletion or recovery on
+    // the destination ambiguous, even alongside a new unrelated file.
+    fs::write(p.draft.join("src/A"), b"renamed")?;
+    fs::write(p.draft.join("src/other"), b"new")?;
+    let id = p.preview(&["apply", "--path", "src/a", "--path", "src/other", "-n"])?;
+    p.command(&["apply", "--confirm", &id])?;
+    assert_eq!(fs::read(p.host.join("src/other"))?, b"new");
+    assert_eq!(fs::read(p.draft.join("src/A"))?, b"renamed");
+    let undo = p.preview(&["undo", &id, "-n"])?;
+    fs::write(p.host.join("src/A"), b"after deletion")?;
+    assert!(p.command(&["undo", "--confirm", &undo]).is_err());
+    assert!(!p.host.join("src/a").exists());
+    fs::remove_file(p.host.join("src/A"))?;
+    p.command(&["undo", "--confirm", &undo])?;
+    assert_eq!(fs::read(p.host.join("src/a"))?, b"initial");
+    Ok(())
+}
+
+#[test]
+fn additions_reject_ambiguous_ancestors_and_undecodable_names() -> Result<()> {
+    use std::os::unix::ffi::OsStrExt;
+    let p = Project::new()?;
+    fs::write(p.draft.join("src/new"), b"new")?;
+    let args = ["apply", "-n", "--path", "src/new"];
+    fs::create_dir(p.host.join("SRC"))?;
+    assert!(p.command(&args).is_err());
+    fs::remove_dir(p.host.join("SRC"))?;
+    let raw = p
+        .host
+        .join("src")
+        .join(std::ffi::OsStr::from_bytes(b"raw-\xff"));
+    fs::write(&raw, b"raw bytes")?;
+    assert!(p.command(&args).is_err());
+    assert!(!p.host.join("src/new").exists());
+    assert_eq!(fs::read(raw)?, b"raw bytes");
+    Ok(())
+}
+
+#[test]
+fn additions_recheck_batch_aliases_before_writing_any_path() -> Result<()> {
+    let p = Project::new()?;
+    fs::write(p.draft.join("src/straße"), b"one")?;
+    fs::write(p.draft.join("src/STRASSE"), b"two")?;
+    assert!(
+        p.command(&[
+            "apply",
+            "--path",
+            "src/straße",
+            "--path",
+            "src/STRASSE",
+            "-n"
+        ])
+        .is_err()
+    );
+    fs::remove_file(p.draft.join("src/STRASSE"))?;
+    fs::write(p.draft.join("src/b"), b"edited")?;
+    let id = p.preview(&["apply", "--path", "src/straße", "--path", "src/b", "-n"])?;
+    fs::create_dir(p.host.join("src/STRASSE"))?;
+    assert!(p.command(&["apply", "--confirm", &id]).is_err());
+    assert!(!p.host.join("src/straße").exists());
+    assert_eq!(fs::read(p.host.join("src/b"))?, b"original");
+    fs::remove_dir(p.host.join("src/STRASSE"))?;
+    fs::write(p.host.join("src/unrelated"), b"untouched")?;
+    p.command(&["apply", "--confirm", &id])?;
+    assert_eq!(fs::read(p.host.join("src/straße"))?, b"one");
+    assert_eq!(fs::read(p.host.join("src/b"))?, b"edited");
+    assert_eq!(fs::read(p.host.join("src/unrelated"))?, b"untouched");
+    Ok(())
+}
+
+#[test]
 fn keep_both_only_creates_and_reverses_the_reviewed_sibling() -> Result<()> {
     let p = Project::new()?;
     fs::write(p.host.join("src/a"), b"host")?;

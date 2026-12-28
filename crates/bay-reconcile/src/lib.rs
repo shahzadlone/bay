@@ -1,6 +1,7 @@
 //! Reviewed, offline, one-way Draft file transfers on Linux. The controller
 //! owns the workspace lock and authorizes the operator, roots and direction.
 
+mod aliases;
 mod batch;
 pub use batch::{BatchApproval, BatchChoice, BatchFile, BatchReview};
 mod cli;
