@@ -699,7 +699,7 @@ fn summary(p: &Point, live: bool, message: &str) -> String {
         });
     }
     if live {
-        out.push_str(" LIVE: Restore and Undo replace files in the host folder.\n");
+        out.push_str(" LIVE: Restore/Undo replace host files. Reopen afterward.\n");
     }
     if !message.is_empty() {
         writeln!(out, " {}", message.trim().escape_default()).unwrap();

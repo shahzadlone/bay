@@ -1358,6 +1358,11 @@ and whether it still applies. The viewer never executes it. Use
 `bay checkpoint receipts` for older records, or **e** in the library
 for Apply and Absorb receipts instead.
 
+After a whole-project or path Restore or Undo, the History result line
+shows the exact receipt UUID. Compare that ID with the one in the Undo
+preview: another write can change which receipt is newest. In Live,
+reopen the host folder even if you restored only one file.
+
 Press **r** to preview restoring the selected point, or **u** to review reversing the latest restore receipt, independent of the selected row. Both require a stopped workspace. Read the target: Live replaces the original host folder; Draft replaces only its private project. Stop external writers before a Live restore and reopen the folder afterward. For a paired point, Restore uses the workspace component. Space advances through changed paths. A `|` in the left margin continues a long name from the previous line or page. Only uppercase **Y** on the final page confirms. Resize or another key cancels. Use the CLI for older receipts. Changes after review can invalidate the operation.
 
 **Recover a file or directory.** Run `bay restore POINT --path src/parser.rs -n`, review `added`, `removed` and `modified`, then repeat with `--confirm PLAN_ID` instead of `-n`. Use a project-relative path, not a glob. The selected subtree becomes an exact copy: later additions inside it disappear, including a selected file absent from the checkpoint. A missing parent, a hard link crossing the selection or included Git administration data blocks the operation. Select a wider safe parent or extract elsewhere. Other entries, including the current Git index, retain their contents. Bay still stages and exchanges the entire directory, so allow space for a full copy, stop external writers and reopen Live folders afterward. Changes anywhere in the project invalidate review. Undo uses the same restore receipt as whole-project recovery.

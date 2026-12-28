@@ -272,16 +272,19 @@ pub(super) fn review(
     } else {
         None
     };
-    let (cfg, id, review) = {
-        let _guard = runtime::transition(ws)?;
+    let inspect = || -> Result<_> {
+        let guard = runtime::transition(ws)?;
         let cfg = current(root, row)?;
+        if cfg.workspace.exchange {
+            bay_reconcile::ensure_ready(ws)?;
+        }
         if undo {
             let receipt = bay_history::receipts(ws)?
                 .into_iter()
                 .next()
                 .ok_or_else(|| crate::Error::Refused("No restore receipt".into()))?;
             let review = actions::RestoreReview::undo(ws, &cfg, &receipt)?;
-            (cfg, receipt.id, review)
+            Ok((guard, cfg, receipt.id, review))
         } else {
             actions::check_protection(ws, point)?;
             let review = actions::RestoreReview::restore(ws, &cfg, &point.id, path.as_deref())?;
@@ -289,9 +292,10 @@ pub(super) fn review(
                 review.changes.manifest_sha256 == point.manifest_sha256,
                 "Checkpoint changed; reload before restore"
             );
-            (cfg, point.id.clone(), review)
+            Ok((guard, cfg, point.id.clone(), review))
         }
     };
+    let (_, cfg, id, review) = inspect()?;
     let plan = &review.changes;
     if plan.before_sha256 == plan.after_sha256 {
         return Ok(" Already matches checkpoint".into());
@@ -313,20 +317,21 @@ pub(super) fn review(
     if !display(&target, &source, plan, Some(&review))? {
         return Ok(" Cancelled".into());
     }
-    let mut args = vec!["restore".into()];
-    if undo {
-        args.push("--undo".into());
-    }
-    args.push(id);
-    let status = if let Some(scope) = path {
-        args.extend(["--path".into(), scope]);
-        " Restored path"
-    } else if undo {
-        " Undid restore"
-    } else {
-        " Restored project"
+    let (guard, active, source, checked) = inspect()?;
+    require!(
+        source == id && checked.plan_id == review.plan_id,
+        "invalid or stale review; run --dry-run first"
+    );
+    let receipt = checked.execute(ws, &active, &source, path.as_deref(), undo, guard)?;
+    let Some(receipt) = receipt else {
+        return Ok(" Already matches checkpoint".into());
     };
-    args.extend(["--confirm".into(), review.plan_id]);
-    actions::stopped(root, ws, &args)?;
-    Ok(status.into())
+    let status = if path.is_some() {
+        "Restored path"
+    } else if undo {
+        "Undid restore"
+    } else {
+        "Restored project"
+    };
+    Ok(format!(" {status}: {receipt}"))
 }

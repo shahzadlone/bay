@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**W4b/BAY-08 · Console receipt identity (Partial).** Linux debug
+`f12c5881c8ba…`: `scripts/rust-palette.py` narrow recovery and mixed
+history PTYs checked whole project, path and Undo IDs against persisted
+receipts, the Live reopen reminder, and no raw CLI output before redraw.
+At 102×27, changing the tree cancelled approval. Replacing the latest
+receipt with another restore to identical bytes also invalidated Undo;
+a fresh review recovered the newer preimage. The 60×12 and 78×12
+fixtures cover Linux terminals, not desktop notifications.
+
 **D5 · Restore receipt identity (Partial).** Linux debug `8ccab379fca1…`:
 17 restore, import, Undo and reader cases plus 60×12 Live and 78×12 Draft
 console recovery passed. Blocked previews and results for whole and

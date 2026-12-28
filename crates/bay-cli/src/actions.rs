@@ -587,26 +587,42 @@ fn restore(ws: &Path, cfg: &Config, args: &[String], guard: runtime::Locks) -> R
         (id, path, review)
     };
 
-    let capture = restore_capture(ws, cfg, &review);
-    let policy = restore_policy(cfg, &capture);
-    let result = if undo {
-        bay_history::undo_restore(ws, id, policy)
-    } else if let Some(scope) = path {
-        bay_history::selected_restore(ws, id, scope, Some((&review.changes, policy))).map(drop)
-    } else {
-        bay_history::restore_reviewed(ws, id, &review.changes, policy)
-    };
-    // Resolve the exact receipt before a second writer can replace the tip.
-    let receipt = result.map_err(Error::from).and_then(|()| {
-        let plan = &review.changes;
-        let operation = if undo { "Undo" } else { "Restore" };
-        (plan.before_sha256 != plan.after_sha256)
-            .then(|| restored_receipt(ws, cfg, plan, operation))
-            .transpose()
-    });
-    drop(guard);
-    automatic::warn_omission(capture.issue());
-    restore_result(cfg, receipt?, path, undo)
+    let receipt = review.execute(ws, cfg, id, path, undo, guard)?;
+    restore_result(cfg, receipt, path, undo)
+}
+
+impl RestoreReview {
+    // Both clients regenerate and validate the plan under this same guard.
+    pub(crate) fn execute(
+        self,
+        ws: &Path,
+        cfg: &Config,
+        id: &str,
+        path: Option<&str>,
+        undo: bool,
+        guard: runtime::Locks,
+    ) -> Result<Option<String>> {
+        let capture = restore_capture(ws, cfg, &self);
+        let policy = restore_policy(cfg, &capture);
+        let result = if undo {
+            bay_history::undo_restore(ws, id, policy)
+        } else if let Some(scope) = path {
+            bay_history::selected_restore(ws, id, scope, Some((&self.changes, policy))).map(drop)
+        } else {
+            bay_history::restore_reviewed(ws, id, &self.changes, policy)
+        };
+        // Resolve the exact receipt before a second writer can replace the tip.
+        let receipt = result.map_err(Error::from).and_then(|()| {
+            let plan = &self.changes;
+            let operation = if undo { "Undo" } else { "Restore" };
+            (plan.before_sha256 != plan.after_sha256)
+                .then(|| restored_receipt(ws, cfg, plan, operation))
+                .transpose()
+        });
+        drop(guard);
+        automatic::warn_omission(capture.issue());
+        receipt
+    }
 }
 
 pub(crate) fn extraction_parent(ws: &Path, cfg: &Config, dest: &Path) -> Result<std::fs::File> {

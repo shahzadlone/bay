@@ -1167,7 +1167,15 @@ def narrow_recovery(bay, base, env, run):
             assert b'CHANGE  ' + name.encode() in frame, frame
             if live:
                 assert str(source).encode() in frame
-            ui.step(b'Y', b'Restored path')
+            def committed(label):
+                ui.step(b'Y', label)
+                receipt = json.loads(run('checkpoint', 'receipts', '--id', ident))[0]['id']
+                frame = ui.step(None, label + b': ' + receipt.encode())
+                assert (b'Reopen afterward.' in frame) == live, frame
+                assert b'Preview Undo:' not in ui.captured, ui.captured
+                return receipt
+
+            first = committed(b'Restored path')
             assert item.read_text() == 'original'
 
             def receipt_views(label):
@@ -1186,7 +1194,7 @@ def narrow_recovery(bay, base, env, run):
             assert item.read_text() == 'original'
             history_at(width, 12)
             pages(b'u')
-            ui.step(b'Y', b'Undid restore')
+            assert committed(b'Undid restore') != first
             assert item.read_text() == 'edited'
             assert (source / name).read_text() == ('edited' if live else 'original')
             receipt_views(b'2 receipts')
@@ -1547,6 +1555,9 @@ def mixed_history(bay, base, env, run):
         ui.step(b'r', b'Workspace only')
         ui.step(ENTER, b'CHANGE  note', b'Y confirm restore')
         ui.step(b'Y', b'Restored project')
+        receipt = json.loads(run('checkpoint', 'receipts', '--id', ident))[0]['id']
+        ui.step(None, b'Restored project: ' + receipt.encode())
+        assert b'Preview Undo:' not in ui.captured, ui.captured
         assert marker.read_text() == 'before' and not any(sessions.iterdir())
         assert selection == run('entry', 'status', '--id', ident)
         ui.step(b'r', b'> Workspace only', b'Esc cancels')
