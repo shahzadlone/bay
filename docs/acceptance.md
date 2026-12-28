@@ -6,6 +6,17 @@
 
 ## Development checks outside the frozen kit
 
+**D2/R3 · Folderless clone (Partial).** Linux debug `79086f19d508…`,
+`scripts/bay-delegate python3 -IBu scripts/rust-clone.py --bay target/debug/bay --interrupt`.
+Both SHA-1 and SHA-256 Process clones passed in fresh disposable
+registries. After withdrawing the local fetch route, verified no grants
+or binding, reviewed network Off, checked branch, upstream and clean
+index, then saved the checkout. Controller loss preserved flushed
+tracked, untracked and private-home edits without creating a Stop.
+Reentry and normal Stop kept those edits. All three extractions matched:
+empty Beginning, first checkout and final Stop. No further requests
+reached the fixture service. Not a remote forge or hardware-loss test.
+
 **D2/R3 · Unlimited non-Git recovery (Partial).** Linux debug
 `79086f19d508…`, runsc `22d81b723a1b…`. Repeat the default rolling
 command below with `--unlimited`. Process, Container and gVisor each

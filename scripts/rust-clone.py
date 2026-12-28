@@ -8,6 +8,8 @@ from pathlib import Path
 import runpy
 import secrets
 import shlex
+import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -27,6 +29,69 @@ def endpoint(handler):
             super().do_POST()
 
     return Endpoint
+
+
+def recover_clone(bay, base, env, run, ident, oid):
+    """No host binding and no grant: recover only the new registry's local bytes."""
+    from hashlib import sha256
+    rolling = runpy.run_path(str(Path(__file__).with_name('rust-rolling.py')))
+    tree, shell = rolling['tree'], rolling['shell']
+    ws = Path(env['BAY_HOME']) / 'workspaces' / ident
+    project, note = ws / 'project', ws / 'home/marker'
+    assert json.loads(run(bay, 'policy', 'list', '--id', ident)) == []
+    plan = json.loads(run(bay, 'plan', ident))
+    assert not plan['binding'] and plan['network'] in ('balanced', 'restricted')
+    # No throwaway listeners outside the lab after the supervisor is killed.
+    prefs = ws / 'bay.toml'
+    policy = prefs.read_text()
+    mode = f'mode = "{plan["network"]}"'
+    assert policy.count(mode) == 1
+    prefs.write_text(policy.replace(mode, 'mode = "off"'))
+    refresh = [bay, 'config', 'refresh', '--id', ident]
+    token = run(*refresh, '-n').split('Review ID: ')[1].splitlines()[0]
+    run(*refresh, '--confirm', token)
+    assert json.loads(run(bay, 'plan', ident))['network'] == 'off'
+    assert run('git', 'symbolic-ref', 'HEAD', cwd=project) == 'refs/heads/main'
+    assert run('git', 'rev-parse', '@{u}', cwd=project) == oid
+    assert run('git', 'rev-parse', 'HEAD', cwd=project) == oid
+    assert not run('git', '--no-optional-locks', 'status', '--porcelain', cwd=project)
+    listing = [bay, 'checkpoint', 'list', '--id', ident]
+    origin, = json.loads(run(*listing))
+    assert origin['id'] == 'origin' and origin['protected']
+    pristine = tree(project)
+    assert pristine['file'][1] == sha256(b'private clone').hexdigest()
+    saved = run(bay, 'checkpoint', '--id', ident, '--label', 'first checkout')
+    manual, beginning = json.loads(run(*listing))
+    assert beginning == origin and manual['id'] == saved and manual['parent'] == 'origin'
+    assert manual['cause'] == 'manual' and manual['sequence'] == origin['sequence'] + 1
+    terminal = dict(env, TERM='xterm-256color')
+    try:
+        shell(bay, ident, base, terminal,
+              '[[ $(<file) = "private clone" ]] && printf working >file && printf local >extra && printf kept >~/marker')
+        rolling['flush'](project / 'file', project / 'extra', project, note, note.parent)
+        newest = dict(pristine)
+        for name, data in [('file', b'working'), ('extra', b'local')]:
+            newest[name] = (pristine['file'][0], sha256(data).hexdigest())
+        assert tree(project) == newest and note.read_bytes() == b'kept'
+        rolling['FIXTURE']['interrupt'](ws, bay)
+        assert json.loads(run(*listing)) == [manual, origin]
+        assert tree(project) == newest and note.read_bytes() == b'kept'
+        shell(bay, ident, base, terminal, '[[ $(<file) = working && $(<extra) = local && $(<~/marker) = kept ]]')
+        run(bay, 'stop', ident)
+        latest, *rest = json.loads(run(*listing))
+        assert rest == [manual, origin] and latest['parent'] == saved
+        assert latest['cause'] == 'stop' and latest['reason'] == 'operator' and not latest['explicit_stop']
+        assert latest['sequence'] == manual['sequence'] + 1 and latest['id'] not in (saved, 'origin')
+        run(bay, 'checkpoint', 'verify', '--all', '--id', ident)
+        for point, expected in [('origin', {'.': pristine['.']}), (saved, pristine), (latest['id'], newest)]:
+            dest = base / ('review-' + point)
+            run(bay, 'checkpoint', 'extract', point, '--id', ident, '--out', dest)
+            assert tree(dest) == expected, ('clone extraction', point)
+        assert tree(project) == newest and note.read_bytes() == b'kept'
+        assert run('git', 'rev-parse', 'HEAD', cwd=project) == oid
+    finally:
+        if (ws / 'scope').exists() or (ws / 'control.sock').exists():
+            run(bay, 'emergency-stop', ident)
 
 
 def exercise(bay, base, private, fmt, interrupt):
@@ -284,6 +349,10 @@ def exercise(bay, base, private, fmt, interrupt):
         run(bay, 'policy', 'revoke', 'freshgit', '--id', fresh)
         assert json.loads(run(bay, 'clone', '--verify', '--id', fresh, '--commit', oid))['phase'] == 'local_head_matches'
         assert (base / 'fresh/workspaces' / fresh / 'project/file').read_text() == 'private clone'
+        requests = len(server.requests)
+        recover_clone(bay, base, env, run, fresh, oid)
+        assert len(server.requests) == requests, 'cold recovery contacted the withdrawn Git service'
+        print(fmt, 'folderless recovery: empty Beginning, checkout, newer work and cold Stop verified')
         server.shutdown()
     print(fmt, 'review, stale grant, wrong commit, custody hold, emergency stop, controller loss, late file, atomic installation and history passed')
 
@@ -296,6 +365,17 @@ if __name__ == '__main__':
     if not __debug__ or os.getuid() == 0:
         raise SystemExit('requires an unprivileged user and assertions')
     os.umask(0o077)
+    def terminate(signum, frame):
+        raise SystemExit(128 + signum)
+
+    signal.signal(signal.SIGTERM, terminate)
     for fmt in ('sha1', 'sha256'):
-        with tempfile.TemporaryDirectory(dir='/tmp') as tmp, tempfile.TemporaryDirectory(dir='/dev/shm') as private:
-            exercise(args.bay.resolve(), Path(tmp), Path(private), fmt, args.interrupt)
+        base = Path(tempfile.mkdtemp(dir='/tmp', prefix='bay-clone-'))
+        try:
+            with tempfile.TemporaryDirectory(dir='/dev/shm') as private:
+                exercise(args.bay.resolve(), base, Path(private), fmt, args.interrupt)
+        finally:
+            if any(base.glob('*/workspaces/*/scope')) or any(base.glob('*/workspaces/*/control.sock')):
+                print(f'Unconfirmed shutdown; preserved disposable lab {base}', file=sys.stderr)
+                raise RuntimeError('check remaining lab workloads')
+            shutil.rmtree(base)
