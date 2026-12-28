@@ -6,6 +6,17 @@
 
 ## Development checks outside the frozen kit
 
+**D2/R3 · Default rolling history (Partial).** Linux debug `9745d70e0172…`,
+runsc `22d81b723a1b…`. Run `scripts/bay-delegate python3 -IBu scripts/rust-rolling.py --bay target/debug/bay --runsc "$BAY_RUNSC"`.
+Process, Container and gVisor each passed four detached PTY edits, four
+ordinary Stops and four duplicate refusals on a dirty Git Draft. Each
+verified extraction matched external file hashes, modes, links, empty
+directories and Git metadata. Killing the verified supervisor before
+Stop four preserved newer work and the home marker without adding a point.
+Each ended with protected Beginning and the latest three Stops. Original
+edits stayed independent. Temporary registries removed. Controller loss
+is not host power loss or a guest recovery test.
+
 **W3 · Named route inventory (Partial).** Linux debug `9745d70e0172…`.
 `cargo test -p bay-cli --test draft -- reviewed_route_withdrawal account_grants policy_audit route_review`
 passed five cases, plus Clippy and Dylint. A malformed policy gave a partial
