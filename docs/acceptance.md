@@ -6,6 +6,13 @@
 
 ## Development checks outside the frozen kit
 
+**W5 · Retained savings (Partial).** Linux debug `353bdfb878c8…`.
+Six history tests, five CLI cases and a storage adapter check passed.
+Storage PTYs distinguished 13 repeated bytes across a paired Beginning
+and two Draft saves, exercised the compact budget display and checked
+mixed history. History and CLI Clippy/Dylint passed. The calculation
+uses encoded lengths, not measured filesystem reclamation.
+
 **W5 · Save estimates (Partial).** Linux debug `2a02508e415a…`.
 History matched CLI previews for Workspace, Host and Paired in an
 80×18 PTY. Two identical changed seven-byte files on opposite sides

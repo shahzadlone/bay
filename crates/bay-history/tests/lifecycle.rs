@@ -560,6 +560,17 @@ fn usage_separates_undo_objects_from_retained_charges() -> Result<()> {
     let usage = bay_history::usage(&ws)?;
     assert_eq!(initial.charged_bytes, usage.charged_bytes);
     let details = usage.storage.unwrap();
+    let savings = details.savings.as_ref().unwrap();
+    assert_eq!(
+        savings.encoded_object_bytes,
+        initial
+            .storage
+            .unwrap()
+            .savings
+            .unwrap()
+            .encoded_object_bytes
+    );
+    assert_eq!(savings.deduplication_bytes, 0);
     assert_eq!(details.receipts, 1);
     let history = ws.join("history");
     let mut blocks = history.metadata()?.blocks();

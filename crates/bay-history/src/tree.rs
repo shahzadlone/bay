@@ -985,13 +985,17 @@ impl Tree {
     }
 
     pub fn objects(&self) -> impl Iterator<Item = &str> {
+        self.object_sizes().map(|(key, _, _)| key)
+    }
+
+    pub(crate) fn object_sizes(&self) -> impl Iterator<Item = (&str, u64, u64)> {
         self.entries
             .iter()
             .filter_map(|(name, entry)| {
                 let Kind::File(content) = &entry.kind else {
                     return None;
                 };
-                Some(content.file_objects(self.layout(name)).map(|(key, _)| key))
+                Some(content.object_sizes(self.layout(name)))
             })
             .flatten()
     }

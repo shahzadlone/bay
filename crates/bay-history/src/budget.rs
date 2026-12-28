@@ -36,6 +36,8 @@ pub struct Usage {
 pub struct Storage {
     /// st_blocks for the history root and its index, object and manifest stores.
     pub allocated_bytes: u64,
+    /// Retained file and ciphertext objects, excluding manifests and Undo.
+    pub savings: Option<Savings>,
     pub undo_only_bytes: u64,
     /// Minimum retention charge with the current protected point and pins.
     pub protected_and_pinned_bytes: u64,
@@ -44,6 +46,29 @@ pub struct Storage {
     pub receipts: usize,
     pub cleanup_pending: bool,
     pub available_inodes: Option<u64>,
+}
+
+#[derive(Debug, Default, Serialize)]
+pub struct Savings {
+    pub deduplication_bytes: u64,
+    pub compression_bytes: u64,
+    pub frame_header_bytes: u64,
+    pub encoded_object_bytes: u64,
+}
+
+impl Savings {
+    fn add(&mut self, raw: u64, framed: u64, encoded: u64) -> Option<()> {
+        let header = framed.checked_sub(raw)?;
+        let compressed = framed.checked_sub(encoded)?;
+        if encoded < header || (raw != 0 && encoded == header) {
+            return None;
+        }
+        self.deduplication_bytes = self.deduplication_bytes.checked_sub(raw)?;
+        self.compression_bytes = self.compression_bytes.checked_add(compressed)?;
+        self.frame_header_bytes = self.frame_header_bytes.checked_add(header)?;
+        self.encoded_object_bytes = self.encoded_object_bytes.checked_add(encoded)?;
+        Some(())
+    }
 }
 
 struct Object {
@@ -112,22 +137,31 @@ impl Store {
         };
         let mut charges = HashMap::new();
         let mut refs = HashMap::new();
+        let mut savings = inventory.then(Savings::default);
         for (index, digest) in self.retained() {
             let manifest = self.load(index)?;
             let bytes = stored_bytes(&self.manifests, digest)?;
             let logical = manifest.logical_bytes()?;
-            let objects: HashSet<_> = manifest
-                .objects()
-                .map(std::borrow::Cow::into_owned)
-                .collect();
+            let mut objects = HashSet::new();
             usage.charged_bytes = plus(usage.charged_bytes, bytes)?;
             usage.logical_bytes = plus(usage.logical_bytes, logical)?;
-            for key in &objects {
-                let object = match refs.entry(key.clone()) {
+            if let Some(totals) = &mut savings {
+                totals.deduplication_bytes = plus(totals.deduplication_bytes, logical)?;
+            }
+            for (key, raw, framed) in manifest.object_sizes() {
+                if objects.contains(key.as_ref()) {
+                    continue;
+                }
+                let object = match refs.entry(key.to_string()) {
                     std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
                     std::collections::hash_map::Entry::Vacant(entry) => {
-                        let bytes = stored_bytes(&self.objects, key)?;
+                        let bytes = stored_bytes(&self.objects, &key)?;
                         usage.charged_bytes = plus(usage.charged_bytes, bytes)?;
+                        if let Some(totals) = &mut savings {
+                            if totals.add(raw, framed, bytes).is_none() {
+                                savings = None;
+                            }
+                        }
                         entry.insert(Object {
                             bytes,
                             references: 0,
@@ -135,6 +169,7 @@ impl Store {
                     }
                 };
                 object.references += 1;
+                objects.insert(key.into_owned());
             }
             let (id, detail) = manifest.into_charge_identity();
             usage.session_points += usize::from(detail.session);
@@ -156,7 +191,7 @@ impl Store {
                     .is_none_or(|limit| usage.charged_bytes <= limit),
                 "stored history exceeds its committed budget; verify checkpoint data",
             )?;
-            usage.storage = Some(self.storage(refs, charges, space.available_inodes)?);
+            usage.storage = Some(self.storage(refs, charges, space.available_inodes, savings)?);
             return Ok(usage);
         }
         // A count preview releases exactly the selected prefix, regardless
@@ -268,6 +303,7 @@ impl Store {
         mut retained: HashMap<String, Object>,
         charges: HashMap<String, Charge>,
         available_inodes: Option<u64>,
+        savings: Option<Savings>,
     ) -> Result<Storage> {
         let (protected_and_pinned_bytes, mut rolling_only_bytes) =
             self.partition(&mut retained, charges)?;
@@ -295,6 +331,7 @@ impl Store {
         }
         Ok(Storage {
             allocated_bytes: self.allocated_bytes()?,
+            savings,
             undo_only_bytes,
             protected_and_pinned_bytes,
             rolling_only_bytes,

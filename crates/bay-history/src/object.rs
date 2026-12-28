@@ -425,16 +425,27 @@ impl Content {
 
     /// A file pack is one object even when several frames have the same hash.
     pub(crate) fn file_objects(&self, layout: Deduplication) -> impl Iterator<Item = (&str, u64)> {
+        self.object_sizes(layout)
+            .map(|(key, _, framed)| (key, framed))
+    }
+
+    /// Address, logical payload, and raw size including all frame headers.
+    pub(crate) fn object_sizes(
+        &self,
+        layout: Deduplication,
+    ) -> impl Iterator<Item = (&str, u64, u64)> {
         let packed = self.packed(layout);
         let chunks = if packed { &[][..] } else { &self.chunks[..] };
         packed
-            .then(|| (self.sha256.as_str(), self.pack_limit()))
+            .then(|| (self.sha256.as_str(), self.size, self.pack_limit()))
             .into_iter()
-            .chain(
-                chunks
-                    .iter()
-                    .map(|chunk| (chunk.sha256.as_str(), u64::from(chunk.len) + HEADER as u64)),
-            )
+            .chain(chunks.iter().map(|chunk| {
+                (
+                    chunk.sha256.as_str(),
+                    u64::from(chunk.len),
+                    u64::from(chunk.len) + HEADER as u64,
+                )
+            }))
     }
 
     fn pack_limit(&self) -> u64 {

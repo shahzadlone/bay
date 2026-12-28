@@ -483,6 +483,13 @@ fn budget_and_reset_track_shared_ciphertext_until_last_reference() -> Result<()>
         both.charged_bytes - used.charged_bytes,
         manifest.metadata()?.len()
     );
+    let savings = both.storage.as_ref().unwrap().savings.as_ref().unwrap();
+    assert_eq!(savings.deduplication_bytes, bytes.len() as u64);
+    assert_eq!(savings.compression_bytes, 0);
+    assert_eq!(
+        savings.encoded_object_bytes,
+        bytes.len() as u64 + savings.frame_header_bytes
+    );
     let finite = Some(both.charged_bytes);
     bay_history::set_budget(&ws, &bay_history::review_budget(&ws, finite)?)?;
     let plan = bay_history::review_budget(&ws, Some(both.charged_bytes - 1))?;

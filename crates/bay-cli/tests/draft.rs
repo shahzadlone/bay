@@ -125,6 +125,16 @@ fn compression_changes_only_new_approved_objects_and_keeps_mixed_history_readabl
     fs::write(project.join("fourth"), file(4)).unwrap();
     f.ok(&["checkpoint"]);
     assert!(stored(4) < 1024 && stored(3) >= 65536);
+    let usage = f.json(&["checkpoint", "usage"]);
+    let savings = &usage["savings"];
+    let encoded: u64 = (1..=4).map(stored).sum();
+    assert_eq!(savings["encoded_object_bytes"], encoded);
+    assert_eq!(
+        savings["deduplication_bytes"],
+        usage["logical_bytes"].as_u64().unwrap() - 4 * 65536
+    );
+    assert_eq!(savings["frame_header_bytes"], 4 * 13);
+    assert_eq!(savings["compression_bytes"], 4 * (65536 + 13) - encoded);
     f.ok(&["checkpoint", "verify", "--all"]);
     let dest = f._dir.path().join("recovered");
     fs::set_permissions(f._dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
@@ -181,6 +191,17 @@ fn file_deduplication_uses_only_approved_settings_and_restores_offline() {
     f.ok(&["config", "refresh", "--confirm", hash]);
     f.ok(&["checkpoint"]);
     assert!(packed.metadata().unwrap().len() < data.len() as u64);
+    let savings = f.json(&["checkpoint", "usage"])["savings"].clone();
+    let encoded: u64 = fs::read_dir(ws.join("history/objects"))
+        .unwrap()
+        .map(|entry| entry.unwrap().metadata().unwrap().len())
+        .sum();
+    assert_eq!(savings["encoded_object_bytes"], encoded);
+    assert_eq!(
+        savings["compression_bytes"].as_u64().unwrap() + encoded
+            - savings["frame_header_bytes"].as_u64().unwrap(),
+        2 * data.len() as u64 + 8
+    );
     f.ok(&["checkpoint", "verify", "--all"]);
     f.ok(&["keygen", "../key"]);
     f.ok(&["export", "--key", "../key", "--out", "../archive"]);

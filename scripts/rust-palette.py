@@ -1327,6 +1327,14 @@ def history_estimates(bay, base, env, run):
         review(b'', 'workspace', 7, 1)
         review(b'jj', 'paired', 14, 1)
         assert len(json.loads(run('checkpoint', 'list', '--id', ident))) == 1
+        run('checkpoint', '--id', ident)
+        run('checkpoint', '--id', ident)
+        ui.step(b's', b'D data')
+        # Paired Beginning shares six bytes; the two Draft saves share seven.
+        detail = ui.step(b'D', b'Storage / Data', b'Deduplication saved: 13 bytes',
+                         b'Compression saved: 0 bytes', b'Encoded objects:', BACK)
+        assert b'not free space' in detail
+        ui.step(ESC, b'BAY / History')
     finally:
         ui.abort()
 

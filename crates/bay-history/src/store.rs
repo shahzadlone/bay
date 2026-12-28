@@ -711,14 +711,20 @@ impl Manifest {
     }
 
     pub fn objects(&self) -> impl Iterator<Item = std::borrow::Cow<'_, str>> {
+        self.object_sizes().map(|(key, _, _)| key)
+    }
+
+    pub(crate) fn object_sizes(
+        &self,
+    ) -> impl Iterator<Item = (std::borrow::Cow<'_, str>, u64, u64)> {
         self.trees()
-            .flat_map(Tree::objects)
-            .map(std::borrow::Cow::Borrowed)
+            .flat_map(Tree::object_sizes)
+            .map(|(key, raw, framed)| (std::borrow::Cow::Borrowed(key), raw, framed))
             .chain(
                 self.session
                     .iter()
-                    .flat_map(|session| &session.chunks)
-                    .map(|chunk| self.session_space().key(&chunk.sha256)),
+                    .flat_map(|session| session.object_sizes(crate::Deduplication::Chunked))
+                    .map(|(key, raw, framed)| (self.session_space().key(key), raw, framed)),
             )
     }
 

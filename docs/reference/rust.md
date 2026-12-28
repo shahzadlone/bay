@@ -1670,6 +1670,18 @@ In **History → Storage** on a stopped Bay, press **L** to review a budget or *
 
 If Bay refuses a save, **need at least** includes the new point as well as the protected and pinned data that must survive. The protected and pinned number is part of that total, not an extra charge. In History, press **s** to see the current minimum or **L** to review a new limit. Raising the retention budget does not create free disk space.
 
+**What did deduplication and compression save?** In History press
+**s → D**, or inspect `savings` in `bay checkpoint usage`. Start with
+`logical_bytes`, subtract `deduplication_bytes` for repeated content,
+subtract `compression_bytes` for smaller encoded payloads, then add
+`frame_header_bytes`. That gives `encoded_object_bytes`. Adding retained
+manifests gives the retention charge. The figures use the stored layouts,
+not today’s settings. A packed file may contain multiple frames. Both
+sides of paired points and encrypted session bytes count; Undo-only
+objects do not. This is an accounting estimate from manifest lengths
+and object sizes, not a verification or a measure of filesystem free
+space. If `savings` is null, verify history before relying on the figures.
+
 **Stop refused because the checkpoint budget is too small?** Leave the shell running. On a running or detached Process, OCI or gVisor Bay, press **h → s → L** or preview `bay checkpoint budget 10GiB -n --id UUID`. Check `previous_limit` and `max_storage` in bytes. Choose a larger limit that fits the requested save or `unlimited`. Confirm the same value with `bay checkpoint budget 10GiB --confirm PLAN_ID --id UUID`. `applied: true` means the controller raised the ceiling. This does not expire anything, save files, retry a failed Stop or guarantee that a later save will fit. Check Storage if the reply is lost. Repeat the original Stop command separately. If you used `bay stop UUID --checkpoint`, keep `--checkpoint`: under Manual, plain Stop does not save. A changed history, different controller or transfer hold invalidates the operation. Stop first to reduce the limit or set one on an unlimited Bay. This route does not operate on VM guests.
 
 **Rolling only** (`rolling_only_bytes`) estimates the encoded data held exclusively by all rolling checkpoints together. A shared chunk counts once, and never if protected, pinned or needed by Undo. This is not a promise of free space or the result of deleting one point. Viewing it changes nothing.

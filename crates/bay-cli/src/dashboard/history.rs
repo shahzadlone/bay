@@ -196,16 +196,38 @@ fn storage(ws: &Path, phase: &str) -> Result<Option<KeyCode>> {
     )?;
     let can_raise = matches!(phase, "running" | "detached") && usage.max_storage.is_some();
     let actions = if stopped {
-        "Any key returns except: L budget  Z reset  T retain"
+        "Any key returns except: L budget  Z reset  T retain D data"
     } else if can_raise {
-        "L raise budget only. Other keys return."
+        "L raise budget only. D data. Other keys return."
     } else {
-        "Any key returns. Editing requires a stopped Bay."
+        "D data. Other keys return. Stop before editing."
     };
     write!(out, " {actions}")?;
     out.flush()?;
     drop(out);
     Ok(match review_key(size)? {
+        Some(KeyCode::Char('D')) => {
+            let breakdown = match details.savings {
+                Some(s) => format!(
+                    "Logical payload: {} bytes\nDeduplication saved: {} bytes\nCompression saved: {} bytes\nFrame headers added: {} bytes\nEncoded objects: {} bytes\nManifests: {} bytes",
+                    usage.logical_bytes,
+                    s.deduplication_bytes,
+                    s.compression_bytes,
+                    s.frame_header_bytes,
+                    s.encoded_object_bytes,
+                    usage.charged_bytes - s.encoded_object_bytes
+                ),
+                None => "Breakdown unavailable. Verify checkpoint data.".into(),
+            };
+            pager(
+                "Storage / Data",
+                &format!(
+                    "{breakdown}\nRetained charge: {} bytes\n\nRetained files and encrypted sessions only. Undo-only data and filesystem blocks are separate. These savings are not free space or proof of integrity.",
+                    usage.charged_bytes
+                ),
+            )?;
+            None
+        }
         Some(code @ KeyCode::Char('L' | 'Z' | 'T')) if stopped => Some(code),
         Some(code @ KeyCode::Char('L')) if can_raise => Some(code),
         _ => None,
