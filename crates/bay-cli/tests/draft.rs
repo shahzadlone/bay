@@ -14980,7 +14980,34 @@ fn trial_marker_failure_recovers_only_the_original_promotion() {
     );
     fs::remove_dir(&marker).unwrap();
     f.bad(&[&promote[..], &["--confirm", "stale"]].concat());
+    let dest = f.root.join("workspaces").join(id);
+    let registration = f.root.join("registrations").join(id);
+    fs::remove_dir(&registration).unwrap();
+    for file in ["bay.lock", "trial-ancestry.json", "history/index"] {
+        let path = dest.join(file);
+        let original = path.with_extension("held");
+        fs::rename(&path, &original).unwrap();
+        fs::write(&path, "invalid-private-record").unwrap();
+        fs::set_permissions(&path, fs::metadata(&original).unwrap().permissions()).unwrap();
+        let failed = f.run(&args);
+        let message = String::from_utf8(failed.stderr).unwrap();
+        assert!(
+            !failed.status.success() && message.contains(id),
+            "{message}"
+        );
+        assert!(!message.contains("invalid-private-record"));
+        assert!(!marker.exists() && !registration.exists());
+        fs::rename(original, &path).unwrap();
+    }
+    let lock = fs::File::open(dest.join("history")).unwrap();
+    rustix::fs::flock(&lock, rustix::fs::FlockOperation::NonBlockingLockExclusive).unwrap();
+    f.bad(&args);
+    assert!(!marker.exists() && !registration.exists());
+    drop(lock);
+    fs::write(dest.join("project/hello"), "new work").unwrap();
     assert_eq!(f.ok(&args), id);
+    assert!(registration.is_dir());
+    assert_eq!(read(&dest.join("project/hello")), "new work");
     assert_eq!(read(&marker), id);
     assert_eq!(f.json(&["plan", "alternative"])["id"], id);
 }

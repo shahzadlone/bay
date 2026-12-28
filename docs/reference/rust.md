@@ -4653,6 +4653,10 @@ or local promotion marker blocks further work in that Trial. Inspect
 and recover the original Draft; never erase a marker to restart a child.
 If publication succeeded but the final receipt was lost, repeat the
 original promotion confirmation against the intact destination.
+Bay checks its registered identity, the saved Trial ancestry and the
+currently protected checkpoint before restoring a missing receipt. A busy
+or damaged checkpoint blocks the retry. This does not compare or overwrite
+later edits in the promoted project, or verify every other retained save.
 
 **How much storage is left behind?** In `bay -i`, select the parent,
 press **t** then **s**. In the line console type `trials storage`.

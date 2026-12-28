@@ -1163,6 +1163,28 @@ fn promote(
             proof == config::digest(&(trial, &name, &request.confirm))?,
             "promotion already recorded; use original confirmation"
         );
+        // A surviving confirmation file alone is not a recoverable Draft.
+        // Check the durable identity, not the mutable name or current files.
+        let incomplete = || Error::WorkspacePublished {
+            id,
+            issue: "cannot verify promotion identity, ancestry or protected checkpoint; recover the original Draft before retrying",
+        };
+        config::load(root, &published).map_err(|_| incomplete())?;
+        let ancestry =
+            store::read(&published.join("trial-ancestry.json")).map_err(|_| incomplete())?;
+        if ancestry != serde_json::to_string(trial)? {
+            return Err(incomplete());
+        }
+        bay_history::try_verify_protected(&published).map_err(|_| Error::WorkspacePublished {
+            id,
+            issue: "protected checkpoint busy or unverifiable; verify the Draft before retrying",
+        })?;
+        File::open(&dest)
+            .and_then(|dir| dir.sync_all())
+            .map_err(|_| Error::WorkspacePublished {
+                id,
+                issue: "durability uncertain",
+            })?;
         store::remember(root, id).map_err(|_| Error::WorkspacePublished {
             id,
             issue: "registration unconfirmed",
