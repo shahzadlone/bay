@@ -539,6 +539,12 @@ pub fn settled_receipts(ws: &Path) -> Result<Vec<Receipt>> {
     Ok(receipts)
 }
 
+/// Check one saved point without waiting for writers or completing recovery.
+pub fn verify_settled_point(ws: &Path, id: &str) -> Result<()> {
+    cold_history(ws)?.verified(id)?;
+    Ok(())
+}
+
 /// Verify only settled history, without waiting for a history writer.
 pub fn verify_settled(ws: &Path) -> Result<usize> {
     cold_history(ws)?.verify_retained()

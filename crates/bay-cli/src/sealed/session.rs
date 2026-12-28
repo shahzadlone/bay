@@ -128,6 +128,55 @@ struct Verify {
     cwd: Option<String>,
 }
 
+impl Verify {
+    fn contents_only(&self) -> bool {
+        self.key.is_none() && !self.include_session && self.point_key.is_empty()
+    }
+
+    fn contents(
+        &self,
+        ws: &Path,
+        cfg: &Config,
+        registry: File,
+        guard: Option<runtime::Locks>,
+    ) -> Result<()> {
+        require!(
+            !self.ancestry && self.adapter.is_none() && self.point_context.is_empty(),
+            "ancestry and adapter options require --include-session, --key or --point-key"
+        );
+        let count = if guard.is_some() {
+            match &self.point {
+                Some(id) => bay_history::verify(ws, id).map(|()| None),
+                None => bay_history::verify_all(ws).map(Some),
+            }?
+        } else {
+            let epoch = runtime::history_epoch(ws, cfg)?;
+            let checked = match &self.point {
+                Some(id) => bay_history::verify_settled_point(ws, id).map(|()| None),
+                None => bay_history::verify_settled(ws).map(Some),
+            }
+            .map_err(|error| match error {
+                bay_history::Error::Filesystem(rustix::io::Errno::AGAIN) => {
+                    Operation::Verify.busy("[history_busy] Checkpoint history")
+                }
+                other => other.into(),
+            })?;
+            actions::active_snapshot(ws, cfg, epoch, checked)?
+        };
+        drop((guard, registry));
+        if let Some(count) = count {
+            return actions::output(&json!({"workspace":cfg.id, "verified_points":count}))
+                .map_err(|_| verification_output_failed());
+        }
+        use std::io::Write;
+        let id = self.point.as_deref().expect("single point verified");
+        let mut out = std::io::stdout().lock();
+        writeln!(out, "verified {id}")
+            .and_then(|()| out.flush())
+            .map_err(|_| verification_output_failed())
+    }
+}
+
 #[derive(Parser)]
 #[command(name = "bay restore")]
 struct Restore {
@@ -270,6 +319,23 @@ impl Operation {
         let verify = matches!(self, Self::Verify)
             .then(|| Verify::try_parse_from(&args[1..]))
             .transpose()?;
+        if let Some(opts) = verify.as_ref().filter(|opts| opts.contents_only()) {
+            if matches!(runtime::state(ws).as_str(), "running" | "detached") {
+                let registry = self.mode().acquire(root).map_err(|e| match e {
+                    Error::Busy(_) => self.registry_busy(),
+                    other => other,
+                })?;
+                let cfg = config::load(root, ws)?;
+                require!(
+                    !cfg.barrier.private_kernel(),
+                    "stop the guest before verification"
+                );
+                if cfg.workspace.exchange {
+                    bay_reconcile::ensure_ready(ws)?;
+                }
+                return opts.contents(ws, &cfg, registry, None);
+            }
+        }
         let (registry, guard) = self.guards(root, ws, self.mode(), verify.as_ref())?;
         let cfg = config::load(root, ws)?;
         require!(
@@ -294,26 +360,8 @@ impl Operation {
                         || (opts.all && !(opts.include_session && opts.key.is_some())),
                     "point keys require --all and at most one default: --key or --include-session"
                 );
-                if opts.key.is_none() && !opts.include_session && opts.point_key.is_empty() {
-                    require!(
-                        !opts.ancestry && opts.adapter.is_none() && opts.point_context.is_empty(),
-                        "ancestry and adapter options require --include-session, --key or --point-key"
-                    );
-                    if let Some(id) = opts.point {
-                        bay_history::verify(ws, &id)?;
-                        drop((guard, registry));
-                        use std::io::Write;
-                        let mut out = std::io::stdout().lock();
-                        return writeln!(out, "verified {id}")
-                            .and_then(|()| out.flush())
-                            .map_err(|_| verification_output_failed());
-                    }
-                    let count = bay_history::verify_all(ws)?;
-                    drop((guard, registry));
-                    return actions::output(&serde_json::json!({
-                        "workspace":cfg.id, "verified_points":count
-                    }))
-                    .map_err(|_| verification_output_failed());
+                if opts.contents_only() {
+                    return opts.contents(ws, &cfg, registry, Some(guard));
                 }
                 let default = (opts.key.is_some() || opts.include_session)
                     .then(|| open(opts.key.as_deref(), opts.ancestry))

@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**W5 · Verify during a host run (Partial).** Linux debug `6c9ea5f1f306…`:
+`rust-grace.py` replaced a stored object with a same-size, same-mode
+copy differing by one bit. The affected point and `--all` failed;
+`origin` still verified and the index stayed unchanged. Reinstating the
+original object restored verification. Writer contention, pending cleanup,
+restore stages and expired points refused. The five parallel-reader tests
+and three stopped conversation verification cases passed. No active
+conversation decryption or live guest disk reads.
+
 **W5 · Active history inspection (Partial).** Linux debug `162f8ed9c00c…`:
 `rust-grace.py` checked retained, pinned and expired lookups, usage,
 writer contention and restore stages. After a refused Stop, usage reported

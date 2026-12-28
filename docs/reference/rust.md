@@ -1412,6 +1412,14 @@ retries a failed Stop during a host-supervised run. If a capture holds the
 history lock, wait and retry the read. A long verification or usage scan
 can likewise cause a concurrent save to report busy.
 
+**Check contents while you work.** `bay checkpoint verify POINT` and
+`bay checkpoint verify --all` also work on a running or detached host
+terminal. The latter includes retained Undo data. Both read saved bytes,
+not unsaved edits. Encrypted conversations are checked as stored, without
+opening a key. Stop first for decryption, ancestry, interrupted storage
+recovery or a private-kernel guest. A full check holds a shared history
+lock: avoid scheduling it across Stop or a planned save.
+
 **Long histories.** `bay checkpoint list --limit 10` returns
 `{retained, points, next}` newest first. Add one filter after the limit,
 for example `bay checkpoint list --limit 10 --sessions`. Repeat it on each

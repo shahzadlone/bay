@@ -128,6 +128,7 @@ def exercise(bay, base):
 
         boundary = '12345678901234 ' + ws.name
         older = [cp('--label', label) for label in ('one', boundary)]
+        (ws / 'project/note').write_bytes(b'saved object\n')
         point = cp('--label', 'keep through Stop')
         config = ws / 'bay.toml'
         config.write_text(config.read_text() + '\n[checkpoints]\nretain=1\n')
@@ -174,6 +175,24 @@ def exercise(bay, base):
             return json.loads(cp('lookup', history, ident))
         assert lookup(point)['retention'] == 'retained' and not lookup(point)['pinned']
         assert json.loads(cp('usage'))['charged_bytes'] > 0
+        assert cp('verify', point) == 'verified ' + point
+        assert json.loads(cp('verify', '--all')) == dict(workspace=ws.name, verified_points=len(saved))
+        obj, = (ws / 'history/objects').iterdir()
+        good = obj.read_bytes()
+        intact = obj.rename(base / 'intact-object')
+        try:
+            obj.write_bytes(good[:-1] + bytes([good[-1] ^ 1]))
+            obj.chmod(intact.stat().st_mode & 0o777)
+            cp('verify', point, refused=True)
+            cp('verify', '--all', refused=True)
+            assert cp('verify', 'origin') == 'verified origin'
+            assert (ws / 'history/index').read_bytes() == before
+        finally:
+            intact.replace(obj)
+        assert cp('verify', point) == 'verified ' + point
+        cp('verify', '--all', '--include-session', refused=True)
+        cp('verify', point, '--key', '/not-opened', refused=True)
+        cp('verify', '--all', '--ancestry', refused=True)
         cp('usage', '--all', refused=True)
         cp('lookup', history, refused=True)
         cp('lookup', ws.name, point, refused=True)
@@ -200,7 +219,10 @@ def exercise(bay, base):
             cp('list', '--limit', '1', refused=True)
             cp('lookup', history, point, refused=True)
             cp('usage', refused=True)
+            for target in (point, '--all'):
+                cp('verify', target, refused=True)
             fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            assert cp('verify', point) == 'verified ' + point
             cp(*approve, refused=True)
             assert terminals(ws)['primary']
         finally:
@@ -212,6 +234,8 @@ def exercise(bay, base):
                 cp('list', *query, refused=True)
             cp('lookup', history, point, refused=True)
             cp('usage', refused=True)
+            cp('verify', point, refused=True)
+            cp('verify', '--all', refused=True)
         finally:
             stage.rmdir()
         assert json.loads(cp(*pin, '-n')) == preview
@@ -229,6 +253,8 @@ def exercise(bay, base):
         cp('--label', 'advance')
         assert lookup(point)['pinned']
         assert all(lookup(ident)['retention'] == 'expired' for ident in older)
+        cp('verify', older[0], refused=True)
+        assert json.loads(cp('verify', '--all'))['verified_points'] == 3
         cp('pin', 'origin', '--confirm', old, refused=True)
         run(*stop, '--confirm', json.loads(run(*stop, '-n'))['plan_id'])
         run(*stop, '-n', refused=True)
@@ -338,6 +364,8 @@ def exercise(bay, base):
         index = ws / 'history/index'
         original = index.read_bytes()
         cp('lookup', json.loads(cp('list'))[0]['history_id'], 'origin', refused=True)
+        cp('verify', 'origin', refused=True)
+        cp('verify', '--all', refused=True)
         assert index.read_bytes() == original and capture.read_bytes() == b'1'
         for invalid in [floor, '1', '0', '1GB']:
             cp('budget', invalid, '-n', refused=True)
