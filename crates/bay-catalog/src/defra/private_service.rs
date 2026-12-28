@@ -132,7 +132,8 @@ fn private_defra_release_refusal() -> Result<()> {
         rebuild(
             root,
             &snapshot,
-            &plan_id(&snapshot, &[&snapshot.documents[0]])?
+            &plan_id(&snapshot, &[&snapshot.documents[0]])?,
+            None
         ),
         Err(Error::Service)
     ));
@@ -234,11 +235,11 @@ fn private_defra_scoped_projection() -> Result<()> {
     }
     let snapshot = journal::read(root, true, None)?;
     assert!(matches!(verify(root, &snapshot, None), Err(Error::Stale)));
-    let plan = preview(root, &snapshot)?;
+    let plan = preview(root, &snapshot, None)?;
     assert_eq!(plan.missing as u64, snapshot.cursor);
     assert_eq!(plan.missing_policy, PAGE + usize::from(!first));
     assert_eq!(plan.missing_verified_receipts, plan.missing_policy);
-    let reviews = workspace_previews(root, &snapshot)?;
+    let reviews = workspace_previews(root, &snapshot, None)?;
     assert_eq!(reviews.len(), 2);
     let dense = reviews
         .iter()
@@ -266,12 +267,38 @@ fn private_defra_scoped_projection() -> Result<()> {
         require_denied(&writer, WRITE_PROBE)?;
         add(&writer, &snapshot.documents[PAGE])?;
         assert!(matches!(
-            rebuild(root, &snapshot, &plan.plan_id),
-            Err(Error::Changed)
+            rebuild(root, &snapshot, &plan.plan_id, None),
+            Err(Error::Changed(_))
         ));
-        let updated = preview(root, &snapshot)?;
+        let updated = preview(root, &snapshot, None)?;
         assert_eq!(updated.missing, PAGE);
-        assert_eq!(rebuild(root, &snapshot, &updated.plan_id)?, PAGE);
+        let limited = preview(root, &snapshot, Some(2))?;
+        assert_eq!(
+            (limited.missing, limited.submitting, limited.missing_policy),
+            (PAGE, 2, 2)
+        );
+        assert_eq!(
+            rebuild(root, &snapshot, &limited.plan_id, Some(2))?,
+            Replay {
+                added: 2,
+                remaining: PAGE - 2
+            }
+        );
+        assert!(matches!(verify(root, &snapshot, None), Err(Error::Stale)));
+        let stale = rebuild(root, &snapshot, &limited.plan_id, Some(2)).unwrap_err();
+        assert!(
+            stale
+                .to_string()
+                .ends_with("bay catalog rebuild --defra --limit 2 -n")
+        );
+        let rest = preview(root, &snapshot, None)?;
+        assert_eq!(
+            rebuild(root, &snapshot, &rest.plan_id, None)?,
+            Replay {
+                added: PAGE - 2,
+                remaining: 0
+            }
+        );
         verify(root, &snapshot, None)?;
         let id = snapshot.documents[0].workspace;
         let (token, position) = crate::query::projected_since(root, id, None)?;
@@ -332,7 +359,7 @@ fn private_defra_scoped_projection() -> Result<()> {
                 }),
             },
         )?;
-        let pending = preview(root, &journal::read(root, true, None)?)?;
+        let pending = preview(root, &journal::read(root, true, None)?, None)?;
         assert_eq!(pending.missing_recovery, 1);
         assert_eq!(pending.missing_profiles, 1);
         assert_eq!(pending.missing_profile_revisions, 1);
@@ -389,7 +416,13 @@ fn private_defra_scoped_projection() -> Result<()> {
         let signal = |project| crate::git_signal(root, &id.to_string(), 3, project);
         assert!(matches!(signal(true), Err(Error::Stale)));
         let all = journal::read(root, true, None)?;
-        assert_eq!(rebuild(root, &all, &preview(root, &all)?.plan_id)?, 1);
+        assert_eq!(
+            rebuild(root, &all, &preview(root, &all, None)?.plan_id, None)?,
+            Replay {
+                added: 1,
+                remaining: 0
+            }
+        );
         assert_eq!(lookup(false)?, lookup(true)?);
         assert_eq!(historical(false)?, historical(true)?);
         let verified = signal(true)?;
@@ -402,13 +435,13 @@ fn private_defra_scoped_projection() -> Result<()> {
         // A new in-memory store and fresh principals, same signed local journal.
         let other = snapshot.documents[PAGE].workspace;
         let only = journal::read(root, true, Some(other))?;
-        let scoped = preview(root, &only)?;
+        let scoped = preview(root, &only, None)?;
         assert_eq!(scoped.workspace, Some(other));
         assert_eq!(
             (scoped.selected, scoped.missing, scoped.missing_policy),
             (1, 1, 0)
         );
-        let stale = rebuild(root, &only, &plan.plan_id).unwrap_err();
+        let stale = rebuild(root, &only, &plan.plan_id, None).unwrap_err();
         assert!(
             stale
                 .to_string()
@@ -417,15 +450,53 @@ fn private_defra_scoped_projection() -> Result<()> {
         let issued = reviews.iter().find(|p| p.workspace == Some(other)).unwrap();
         assert_eq!(issued.plan_id, scoped.plan_id);
         assert_eq!(issued.missing_unapplied_counts, 0);
-        assert_eq!(rebuild(root, &only, &issued.plan_id)?, 1);
-        let remaining_reviews = workspace_previews(root, &snapshot)?;
+        assert_eq!(
+            rebuild(root, &only, &issued.plan_id, None)?,
+            Replay {
+                added: 1,
+                remaining: 0
+            }
+        );
+        let remaining_reviews = workspace_previews(root, &snapshot, None)?;
         assert_eq!(remaining_reviews.len(), 1);
         assert_eq!(remaining_reviews[0].plan_id, dense.plan_id);
         verify(root, &only, Some(other))?;
         assert!(matches!(verify(root, &snapshot, None), Err(Error::Stale)));
-        let remaining = preview(root, &snapshot)?;
+        let remaining = preview(root, &snapshot, None)?;
         assert_eq!(remaining.missing, PAGE + 1);
-        assert_eq!(rebuild(root, &snapshot, &remaining.plan_id)?, PAGE + 1);
+        let bounded = workspace_previews(root, &snapshot, Some(1))?;
+        let entry = &bounded[0];
+        let member = entry.workspace.unwrap();
+        let local = journal::read(root, true, Some(member))?;
+        assert_eq!(entry.plan_id, preview(root, &local, Some(1))?.plan_id);
+        assert_eq!(entry.submitting, 1);
+        let member = member.to_string();
+        for tail in [vec!["-n"], vec!["--confirm", &entry.plan_id, "--json"]] {
+            let mut command = vec![
+                "catalog", "rebuild", "--defra", "--id", &member, "--limit", "1",
+            ];
+            command.extend(tail);
+            crate::run(
+                root,
+                &command.into_iter().map(String::from).collect::<Vec<_>>(),
+            )?;
+        }
+        assert!(matches!(
+            verify(root, &local, entry.workspace),
+            Err(Error::Stale)
+        ));
+        let stale = rebuild(root, &local, &entry.plan_id, Some(1)).unwrap_err();
+        assert!(stale.to_string().ends_with(&format!(
+            "bay catalog rebuild --defra --id {member} --limit 1 -n"
+        )));
+        let rest = preview(root, &snapshot, None)?;
+        assert_eq!(
+            rebuild(root, &snapshot, &rest.plan_id, None)?,
+            Replay {
+                added: PAGE,
+                remaining: 0
+            }
+        );
         let token = fs::read_to_string("continuation")?;
         let id = snapshot.documents[0].workspace;
         let (same, position) = crate::query::projected_since(root, id, Some(token.clone()))?;
@@ -448,10 +519,16 @@ fn private_defra_scoped_projection() -> Result<()> {
         .id;
     let lookup = |project| crate::query::receipt(root, &workspace.to_string(), selected, project);
     assert_eq!(lookup(false)?, lookup(true)?);
-    let current = preview(root, &projected)?;
-    assert_eq!(rebuild(root, &projected, &current.plan_id)?, 0);
+    let current = preview(root, &projected, None)?;
+    assert_eq!(
+        rebuild(root, &projected, &current.plan_id, None)?,
+        Replay {
+            added: 0,
+            remaining: 0
+        }
+    );
     assert_eq!((current.missing, current.missing_git), (0, 0));
-    assert!(workspace_previews(root, &projected)?.is_empty());
+    assert!(workspace_previews(root, &projected, None)?.is_empty());
     let id = projected.documents[0].workspace;
     verify(root, &journal::read(root, true, Some(id))?, Some(id))?;
     crate::query::compare_unapplied(root, id, (PAGE + 2) as u64)?;
@@ -529,7 +606,7 @@ fn private_defra_scoped_projection() -> Result<()> {
             },
         )?;
         let one = journal::read(root, true, Some(sender))?;
-        let preview = preview(root, &one)?;
+        let preview = preview(root, &one, None)?;
         assert_eq!(
             (
                 preview.missing,
@@ -545,7 +622,13 @@ fn private_defra_scoped_projection() -> Result<()> {
         assert!(matches!(identity(true), Err(Error::Stale)));
         assert!(matches!(find(true), Err(Error::Stale)));
         assert!(matches!(policy(true), Err(Error::Stale)));
-        assert_eq!(rebuild(root, &one, &preview.plan_id)?, 3);
+        assert_eq!(
+            rebuild(root, &one, &preview.plan_id, None)?,
+            Replay {
+                added: 3,
+                remaining: 0
+            }
+        );
         assert_eq!(find(false)?, find(true)?);
         assert_eq!(policy(false)?, policy(true)?);
         assert_eq!(identity(false)?, identity(true)?);

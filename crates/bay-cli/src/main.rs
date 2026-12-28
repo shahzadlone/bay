@@ -286,8 +286,8 @@ const HELP: &str = "Bay · Rust Linux preview
   bay catalog checkpoint HISTORY_UUID POINT --id WORKSPACE_UUID [--defra]   last checkpoint verification
   bay catalog receipt UUID --id WORKSPACE_UUID [--defra]   last verified Restore observation
   bay catalog staged EXCHANGE_UUID --id SENDER_UUID [--defra]   last observed staging, not delivery
-  bay catalog rebuild --defra [--id UUID] (-n | --confirm PLAN)   preview or submit missing observations
-  bay catalog rebuild --defra -n --json --by-workspace   separate previews for Bays with gaps
+  bay catalog rebuild --defra [--id UUID] [--limit 1..100] (-n | --confirm PLAN)   preview or submit oldest gaps
+  bay catalog rebuild --defra -n --json --by-workspace [--limit 1..100]   separate previews for Bays with gaps
   bay keygen FILE
   bay verify --key KEY [--sha256 DIGEST] [--receipt] ARCHIVE
   bay rekey --key OLD --new-key NEW --out NEW_ARCHIVE [--sha256 DIGEST] [--receipt] ARCHIVE

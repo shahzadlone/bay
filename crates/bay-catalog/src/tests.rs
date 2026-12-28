@@ -387,7 +387,16 @@ fn service_use_requires_explicit_opt_in_and_never_falls_back() -> Result<()> {
         ));
     }
     assert!(run(root, &args("catalog query --defra")).is_err());
-    for flags in ["", "--json", "--confirm invalid", "--confirm bad -n"] {
+    for flags in [
+        "",
+        "--json",
+        "--confirm invalid",
+        "--confirm bad -n",
+        "-n --limit 0",
+        "-n --limit 101",
+        "--limit 1",
+        "-n --limit 1 --limit 2",
+    ] {
         assert!(matches!(
             run(root, &args(&format!("catalog rebuild --defra {flags}"))),
             Err(Error::Usage)

@@ -5925,6 +5925,30 @@ change count, including zero. It is not the number of changed paths.
 Disclosure categories can overlap. Every record includes identity,
 phase, observation time and chain metadata.
 
+**Review a small batch first.** `--limit 1` through `--limit 100`
+selects the oldest missing observations in journal order. Without a limit
+the review covers every gap in scope. With `--by-workspace`, the limit
+applies separately to each proposed workspace, never as a batch approval.
+
+```sh
+bay catalog rebuild --defra --id "$id" --limit 5 -n --json
+bay catalog rebuild --defra --id "$id" --limit 5 --confirm "$plan_id" --json
+```
+
+`missing` counts **all** gaps in scope. `submitting` counts the reviewed
+batch only. `missing_git` and the other disclosure counts cover only this
+batch. `submitting_record_bytes` measures UTF-8 bytes of those signed
+records, not network traffic. A small limit does not reduce the scope
+of the integrity check. Bay compares the complete selection before and
+after submission, including which records should still be absent.
+
+Check `added`, `verified` (including previously present observations) and
+`remaining` after a limited replay. If anything remains, preview again.
+The previous approval cannot advance another batch, change its limit or
+authorize unlimited replay. A partial projection still fails `--defra`
+queries for that scope. A failed write or lost reply may have left some
+records in place; always get a new preview.
+
 **Replay one Draft without submitting its siblings.** Use the exact UUID
 from the signed observations. A scoped replay needs a fresh confirmation:
 
@@ -5935,9 +5959,9 @@ bay catalog query --defra --id "$id" --json
 ```
 
 Check `workspace` and `selected` (all samples for that UUID), not just
-`cursor` (the whole local journal). `missing` and the disclosure counts
-refer only to the selection. The complete local chain is verified; only
-selected records are submitted and compared. Their sequence numbers,
+`cursor` (the whole local journal). The complete local chain is verified.
+Only that UUID's observations are compared, and only reviewed gaps are
+submitted. Their sequence numbers,
 predecessor hashes and common operator identity can reveal that other
 events exist. This uses the same private audience, not a new access rule.
 An absent UUID fails. A whole-journal confirmation cannot be used for

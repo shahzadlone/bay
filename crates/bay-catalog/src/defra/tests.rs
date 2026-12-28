@@ -107,12 +107,12 @@ fn local_replay_contention_still_allows_observation_and_review() -> Result<()> {
     observe(root, &id, "stopped", Some(1))?;
     let current = journal::read(root, true, None)?;
     assert!(matches!(
-        rebuild(root, &current, &plan_id(&current, &[])?),
+        rebuild(root, &current, &plan_id(&current, &[])?, None),
         Err(Error::Rebuilding)
     ));
     let empty = json!({"data":{"BayObservation":[]}});
     let server = serve(root, vec![Step::DenyRead, Step::Query(empty)], false)?;
-    assert_eq!(preview(root, &current)?.missing, 2);
+    assert_eq!(preview(root, &current, None)?.missing, 2);
     server.join().unwrap()?;
     drop(writer);
     fs::remove_file(root.join("defra.sock"))?;
@@ -125,7 +125,13 @@ fn local_replay_contention_still_allows_observation_and_review() -> Result<()> {
         ],
         true,
     )?;
-    assert_eq!(rebuild(root, &current, &plan_id(&current, &[])?)?, 0);
+    assert_eq!(
+        rebuild(root, &current, &plan_id(&current, &[])?, None)?,
+        Replay {
+            added: 0,
+            remaining: 0
+        }
+    );
     server.join().unwrap()
 }
 
@@ -150,8 +156,20 @@ fn replay_fills_gaps_verifies_membership_and_deduplicates_after_a_retry() -> Res
     ];
     let server = serve(root, steps, true)?;
     let reviewed = plan_id(&journal, &[&journal.documents[0]])?;
-    assert_eq!(rebuild(root, &journal, &reviewed)?, 1);
-    assert_eq!(rebuild(root, &journal, &plan_id(&journal, &[])?)?, 0);
+    assert_eq!(
+        rebuild(root, &journal, &reviewed, None)?,
+        Replay {
+            added: 1,
+            remaining: 0
+        }
+    );
+    assert_eq!(
+        rebuild(root, &journal, &plan_id(&journal, &[])?, None)?,
+        Replay {
+            added: 0,
+            remaining: 0
+        }
+    );
     server.join().unwrap()
 }
 
@@ -164,7 +182,7 @@ fn workspace_replay_needs_exact_scope_even_when_every_row_matches() -> Result<()
     let all = journal::read(root, true, None)?;
     let only = journal::read(root, true, Some(id))?;
     let blank = journal::read(root, true, Some(Uuid::new_v4()))?;
-    assert!(matches!(preview(root, &blank), Err(Error::NoRecords)));
+    assert!(matches!(preview(root, &blank, None), Err(Error::NoRecords)));
     let args = ["catalog", "rebuild", "--defra", "--id", &id.to_string()].map(String::from);
     assert!(matches!(crate::run(root, &args), Err(Error::Usage)));
     let pending = [&only.documents[0]];
@@ -189,10 +207,13 @@ fn workspace_replay_needs_exact_scope_even_when_every_row_matches() -> Result<()
         ],
         true,
     )?;
-    assert!(matches!(rebuild(root, &all, &scoped), Err(Error::Changed)));
     assert!(matches!(
-        rebuild(root, &only, &global),
-        Err(Error::ScopedChanged(workspace)) if workspace == id
+        rebuild(root, &all, &scoped, None),
+        Err(Error::Changed(_))
+    ));
+    assert!(matches!(
+        rebuild(root, &only, &global, None),
+        Err(Error::Changed(scope)) if scope == format!(" --id {id}")
     ));
     let id = id.to_string();
     let args = [
@@ -211,6 +232,66 @@ fn workspace_replay_needs_exact_scope_even_when_every_row_matches() -> Result<()
 }
 
 #[test]
+fn bounded_replay_verifies_the_exact_remaining_gaps_and_discloses_only_the_batch() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let id = Uuid::new_v4().to_string();
+    observe(root, &id, "stopped", None)?;
+    crate::observe_git(root, &id, Some(3), journal::Git::Unknown {})?;
+    let snapshot = journal::read(root, true, None)?;
+    let empty = json!({"data":{"BayObservation":[]}});
+    let first = &snapshot.documents[0];
+    let second = &snapshot.documents[1];
+    let reader = serve(
+        root,
+        vec![Step::DenyRead, Step::Query(empty.clone())],
+        false,
+    )?;
+    let review = preview(root, &snapshot, Some(1))?;
+    reader.join().unwrap()?;
+    fs::remove_file(root.join("defra.sock"))?;
+    let server = serve(
+        root,
+        vec![
+            Step::DenyRead,
+            Step::DenyCreate,
+            Step::Query(empty.clone()),
+            Step::DenyRead,
+            Step::DenyCreate,
+            Step::Query(empty.clone()),
+            Step::DenyRead,
+            Step::DenyCreate,
+            Step::Query(empty),
+            Step::Add(json!(first)),
+            // Same number of gaps, wrong remaining observation.
+            Step::Query(json!({"data":{"BayObservation":[second]}})),
+        ],
+        true,
+    )?;
+    assert_eq!(
+        (
+            review.missing,
+            review.submitting,
+            review.missing_git,
+            review.missing_unapplied_counts
+        ),
+        (2, 1, 0, 0)
+    );
+    assert_eq!(review.submitting_record_bytes, first.record.len());
+    for limit in [None, Some(2)] {
+        assert!(matches!(
+            rebuild(root, &snapshot, &review.plan_id, limit),
+            Err(Error::Changed(_))
+        ));
+    }
+    assert!(matches!(
+        rebuild(root, &snapshot, &review.plan_id, Some(1)),
+        Err(Error::Stale)
+    ));
+    server.join().unwrap()
+}
+
+#[test]
 fn workspace_reviews_bind_present_rows_and_count_zero_without_exposing_samples() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let root = dir.path();
@@ -222,7 +303,7 @@ fn workspace_reviews_bind_present_rows_and_count_zero_without_exposing_samples()
     let snapshot = journal::read(root, true, None)?;
     let partial = json!({"data":{"BayObservation":[snapshot.documents[0],snapshot.documents[1]]}});
     let server = serve(root, vec![Step::DenyRead, Step::Query(partial)], false)?;
-    let reviews = workspace_previews(root, &snapshot)?;
+    let reviews = workspace_previews(root, &snapshot, None)?;
     assert_eq!(reviews.len(), 1);
     let row = &reviews[0];
     assert_eq!(row.workspace, Some(id));
@@ -260,7 +341,7 @@ fn preview_counts_historical_git_gaps_without_rebuild_access() -> Result<()> {
         ],
         false,
     )?;
-    let plan = preview(root, &snapshot)?;
+    let plan = preview(root, &snapshot, None)?;
     assert_eq!((plan.cursor, plan.missing, plan.missing_git), (3, 2, 1));
     assert_ne!(
         plan.plan_id,
@@ -268,7 +349,10 @@ fn preview_counts_historical_git_gaps_without_rebuild_access() -> Result<()> {
     );
     let args = ["catalog", "rebuild", "--defra", "-n", "--json"].map(String::from);
     crate::run(root, &args)?;
-    assert!(matches!(preview(root, &snapshot), Err(Error::Conflict)));
+    assert!(matches!(
+        preview(root, &snapshot, None),
+        Err(Error::Conflict)
+    ));
     server.join().unwrap()
 }
 
@@ -383,7 +467,10 @@ fn review_includes_the_exact_historical_signature_sent_to_the_projection() -> Re
         ],
         true,
     )?;
-    assert!(matches!(rebuild(root, &updated, &pin), Err(Error::Changed)));
+    assert!(matches!(
+        rebuild(root, &updated, &pin, None),
+        Err(Error::Changed(_))
+    ));
     server.join().unwrap()
 }
 
@@ -417,10 +504,10 @@ fn same_count_different_gap_or_new_journal_requires_review() -> Result<()> {
         true,
     )?;
     assert!(matches!(
-        rebuild(root, &snapshot, &pin),
-        Err(Error::Changed)
+        rebuild(root, &snapshot, &pin, None),
+        Err(Error::Changed(_))
     ));
-    assert!(matches!(crate::run(root, &args), Err(Error::Changed)));
+    assert!(matches!(crate::run(root, &args), Err(Error::Changed(_))));
     server.join().unwrap()
 }
 
@@ -446,7 +533,8 @@ fn replay_requires_anonymous_read_and_create_denials_before_disclosure() -> Resu
         rebuild(
             root,
             &snapshot,
-            &plan_id(&snapshot, &[&snapshot.documents[0]])?
+            &plan_id(&snapshot, &[&snapshot.documents[0]])?,
+            None
         ),
         Err(Error::Service)
     ));
@@ -455,7 +543,8 @@ fn replay_requires_anonymous_read_and_create_denials_before_disclosure() -> Resu
             rebuild(
                 root,
                 &snapshot,
-                &plan_id(&snapshot, &[&snapshot.documents[0]])?
+                &plan_id(&snapshot, &[&snapshot.documents[0]])?,
+                None
             ),
             Err(Error::Anonymous)
         ));

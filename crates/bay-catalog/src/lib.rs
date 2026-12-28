@@ -125,13 +125,9 @@ pub enum Error {
     #[error("DefraDB projection conflicts with the local journal; use a clean private store")]
     Conflict,
     #[error(
-        "catalog replay review no longer matches; preview again with catalog rebuild --defra -n"
+        "catalog replay review no longer matches; preview again with bay catalog rebuild --defra{0} -n"
     )]
-    Changed,
-    #[error(
-        "workspace replay review no longer matches; preview again with bay catalog rebuild --defra --id {0} -n"
-    )]
-    ScopedChanged(uuid::Uuid),
+    Changed(String),
     #[error("another local catalog rebuild is active; preview again after it finishes")]
     Rebuilding,
     #[error(
@@ -210,8 +206,8 @@ pub enum Error {
         | catalog receipt UUID --id WORKSPACE_UUID [--defra] \
         | catalog staged EXCHANGE_UUID --id SENDER_UUID [--defra] \
         | catalog anchor [--at SEQUENCE | --check] [--defra] \
-        | catalog rebuild --defra [--id UUID] (--dry-run | --confirm PLAN) [--json] \
-        | catalog rebuild --defra -n --json --by-workspace"
+        | catalog rebuild --defra [--id UUID] [--limit 1..100] (--dry-run | --confirm PLAN) [--json] \
+        | catalog rebuild --defra -n --json --by-workspace [--limit 1..100]"
     )]
     Usage,
 }
@@ -298,6 +294,9 @@ enum Action {
         /// Issue separate scoped previews for each workspace with outstanding records.
         #[arg(long, requires_all=["dry_run","json"],conflicts_with_all=["id","confirm"])]
         by_workspace: bool,
+        /// Approve at most this many oldest missing observations in each selected scope.
+        #[arg(long, value_parser=clap::value_parser!(u8).range(1..=100))]
+        limit: Option<u8>,
         /// Count missing records with the query identity. Never submit a mutation.
         #[arg(short = 'n', long)]
         dry_run: bool,
@@ -307,6 +306,16 @@ enum Action {
         #[arg(long)]
         json: bool,
     },
+}
+
+fn replay_scope(workspace: Option<uuid::Uuid>, limit: Option<u8>) -> String {
+    let mut scope = workspace
+        .map(|id| format!(" --id {id}"))
+        .unwrap_or_default();
+    if let Some(limit) = limit {
+        scope.push_str(&format!(" --limit {limit}"));
+    }
+    scope
 }
 
 fn now_ms() -> Result<u64> {
@@ -411,6 +420,7 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
             defra: true,
             id,
             by_workspace,
+            limit,
             json,
             dry_run,
             confirm,
@@ -425,7 +435,7 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
             }
             let snapshot = journal::read(root, true, workspace)?;
             if by_workspace {
-                let reviews = defra::workspace_previews(root, &snapshot)?;
+                let reviews = defra::workspace_previews(root, &snapshot, limit)?;
                 #[derive(serde::Serialize)]
                 struct Report {
                     cursor: u64,
@@ -436,11 +446,9 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
                     reviews,
                 });
             }
-            let scope = workspace
-                .map(|id| format!(" --id {id}"))
-                .unwrap_or_default();
+            let scope = replay_scope(workspace, limit);
             if dry_run {
-                let preview = defra::preview(root, &snapshot)?;
+                let preview = defra::preview(root, &snapshot, limit)?;
                 if json {
                     return print_record(&preview);
                 } else {
@@ -454,9 +462,11 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
                     }
                     writeln!(
                         out,
-                        "DefraDB preview: {} missing of {} observations ({} include Git, {} include barrier, {} include recovery, {} include profiles, {} include profile digests, {} include verified checkpoints, {} include Restore receipts, {} include policy digests, {} include staged exchange IDs); no writes",
+                        "DefraDB preview: {} missing of {} observations; no writes\nThis batch: {} records ({} signed record bytes). Disclosures: {} include Git, {} include barrier, {} include recovery, {} include profiles, {} include profile digests, {} include verified checkpoints, {} include Restore receipts, {} include policy digests, {} include staged exchange IDs",
                         preview.missing,
                         preview.selected,
+                        preview.submitting,
+                        preview.submitting_record_bytes,
                         preview.missing_git,
                         preview.missing_barrier,
                         preview.missing_recovery,
@@ -486,11 +496,20 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
                 }
                 return Ok(());
             }
-            let added = defra::rebuild(root, &snapshot, confirm.as_deref().ok_or(Error::Usage)?)?;
-            let verified = snapshot.documents.len();
+            let defra::Replay { added, remaining } = defra::rebuild(
+                root,
+                &snapshot,
+                confirm.as_deref().ok_or(Error::Usage)?,
+                limit,
+            )?;
+            let verified = snapshot.documents.len() - remaining;
             if json {
                 let mut result =
                     serde_json::json!({"source":"defra","verified":verified,"added":added});
+                if let Some(limit) = limit {
+                    result["limit"] = limit.into();
+                    result["remaining"] = remaining.into();
+                }
                 if let Some(id) = workspace {
                     result["workspace"] = id.to_string().into();
                     result["cursor"] = snapshot.cursor.into();
@@ -498,9 +517,12 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
                 print_record(&result).map_err(|_| Error::RebuildOutput)
             } else {
                 let mut out = std::io::stdout().lock();
-                writeln!(out, "DefraDB{scope}: {verified} verified, {added} added")
-                    .and_then(|()| out.flush())
-                    .map_err(|_| Error::RebuildOutput)
+                writeln!(
+                    out,
+                    "DefraDB{scope}: {verified} verified, {added} added, {remaining} remaining"
+                )
+                .and_then(|()| out.flush())
+                .map_err(|_| Error::RebuildOutput)
             }
         }
         Action::Rebuild { defra: false, .. } => Err(Error::Usage),

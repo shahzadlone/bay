@@ -136,6 +136,10 @@ pub(crate) struct Preview {
     pub selected: usize,
     pub cursor: u64,
     pub missing: usize,
+    pub submitting: usize,
+    pub submitting_record_bytes: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u8>,
     pub missing_unapplied_counts: usize,
     pub missing_git: usize,
     pub missing_barrier: usize,
@@ -188,7 +192,20 @@ where
     Ok(hex::encode(hash.finalize()))
 }
 
-pub(crate) fn preview(root: &Path, snapshot: &Snapshot) -> Result<Preview> {
+fn approval(plan: String, limit: Option<u8>) -> String {
+    let Some(limit) = limit else { return plan };
+    let mut hash = Sha256::new();
+    hash.update(b"bay:operator:catalog-rebuild:bounded:v1\0");
+    hash.update([limit]);
+    hash.update(plan.as_bytes());
+    hex::encode(hash.finalize())
+}
+
+fn count(missing: usize, limit: Option<u8>) -> usize {
+    limit.map_or(missing, |n| missing.min(usize::from(n)))
+}
+
+pub(crate) fn preview(root: &Path, snapshot: &Snapshot, limit: Option<u8>) -> Result<Preview> {
     if snapshot.documents.is_empty() {
         return Err(Error::NoRecords);
     }
@@ -199,12 +216,17 @@ pub(crate) fn preview(root: &Path, snapshot: &Snapshot) -> Result<Preview> {
         snapshot.documents.len(),
         plan_id(snapshot, &pending)?,
         &pending,
+        limit,
     )
 }
 
 /// One query-only scan, then independent reviews for workspaces with gaps.
 /// Never issue a whole-journal approval alongside scoped options.
-pub(crate) fn workspace_previews(root: &Path, snapshot: &Snapshot) -> Result<Vec<Preview>> {
+pub(crate) fn workspace_previews(
+    root: &Path,
+    snapshot: &Snapshot,
+    limit: Option<u8>,
+) -> Result<Vec<Preview>> {
     use std::collections::BTreeMap;
     if snapshot.documents.is_empty() {
         return Err(Error::NoRecords);
@@ -225,7 +247,14 @@ pub(crate) fn workspace_previews(root: &Path, snapshot: &Snapshot) -> Result<Vec
         .into_iter()
         .map(|(id, (selected, pending))| {
             let plan = review_digest(snapshot, Some(id), selected.iter().copied(), &pending)?;
-            summarize(snapshot.cursor, Some(id), selected.len(), plan, &pending)
+            summarize(
+                snapshot.cursor,
+                Some(id),
+                selected.len(),
+                plan,
+                &pending,
+                limit,
+            )
         })
         .collect()
 }
@@ -236,6 +265,7 @@ fn summarize(
     selected: usize,
     plan_id: String,
     pending: &[&Document],
+    limit: Option<u8>,
 ) -> Result<Preview> {
     #[derive(Deserialize)]
     struct Saved {
@@ -270,7 +300,10 @@ fn summarize(
     let mut missing_policy = 0;
     let mut missing_staged = 0;
     let mut missing_peer_identities = 0;
-    for document in pending {
+    let submitting = count(pending.len(), limit);
+    let mut submitting_record_bytes = 0;
+    for document in &pending[..submitting] {
+        submitting_record_bytes += document.record.len();
         // Count the actual historical records, not just the latest per workspace.
         let record: Saved = serde_json::from_str(&document.record)?;
         missing_unapplied_counts += usize::from(record.observation.dirty.is_some());
@@ -291,7 +324,10 @@ fn summarize(
         );
     }
     Ok(Preview {
-        plan_id,
+        plan_id: approval(plan_id, limit),
+        submitting,
+        submitting_record_bytes,
+        limit,
         workspace,
         selected,
         cursor,
@@ -317,7 +353,18 @@ pub(crate) fn verify(root: &Path, snapshot: &Snapshot, id: Option<Uuid>) -> Resu
     Ok(())
 }
 
-pub(crate) fn rebuild(root: &Path, snapshot: &Snapshot, confirm: &str) -> Result<usize> {
+#[derive(Debug, PartialEq)]
+pub(crate) struct Replay {
+    pub added: usize,
+    pub remaining: usize,
+}
+
+pub(crate) fn rebuild(
+    root: &Path,
+    snapshot: &Snapshot,
+    confirm: &str,
+    limit: Option<u8>,
+) -> Result<Replay> {
     if snapshot.documents.is_empty() {
         return Err(Error::NoRecords);
     }
@@ -326,16 +373,21 @@ pub(crate) fn rebuild(root: &Path, snapshot: &Snapshot, confirm: &str) -> Result
     require_denied(&client, READ_PROBE)?;
     require_denied(&client, WRITE_PROBE)?;
     let pending = missing(&client, snapshot, snapshot.workspace)?;
-    if plan_id(snapshot, &pending)? != confirm {
-        return Err(snapshot
-            .workspace
-            .map_or(Error::Changed, Error::ScopedChanged));
+    if approval(plan_id(snapshot, &pending)?, limit) != confirm {
+        return Err(Error::Changed(crate::replay_scope(
+            snapshot.workspace,
+            limit,
+        )));
     }
-    for document in &pending {
+    let (batch, remaining) = pending.split_at(count(pending.len(), limit));
+    for document in batch {
         add(&client, document)?;
     }
-    if !pending.is_empty() && !missing(&client, snapshot, snapshot.workspace)?.is_empty() {
+    if !batch.is_empty() && missing(&client, snapshot, snapshot.workspace)? != remaining {
         return Err(Error::Stale);
     }
-    Ok(pending.len())
+    Ok(Replay {
+        added: batch.len(),
+        remaining: remaining.len(),
+    })
 }

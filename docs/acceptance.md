@@ -6,6 +6,17 @@
 
 ## Development checks outside the frozen kit
 
+**X2 · Bounded private replay (Partial).** Linux debug `6570184f0278…`.
+Run `cargo test -p bay-catalog --lib -- defra::tests:: service_use_requires`
+and the two opt-in private service tests in the catalog crate instructions.
+Thirteen selected cases, v0.20.0 refusal, both disposable native stores,
+Clippy and Dylint passed. A scoped limit of one reported one added,
+one verified and 24 remaining. A global limit of two left 22 gaps.
+Both stale previews kept the limit in the recovery command. A changed
+limit and same-count wrong remaining set failed. Fresh previews completed
+replay and restored verified queries. Local projection only, not a bound
+on traffic or independent-machine replication.
+
 **W7 · Pinned publication pipe (Partial).** Linux debug `b1a83fda8377…`. The Rust client and `scripts/rust-adapter.py` exercised `transfer_publish_v1` with conflicting handshakes, short staging, wrong offsets, unexpected input, mixed authority, lost replies and verified replay. The restricted client published an already staged archive without allowing new payload writes. Focused transfer, adapter, sync-interruption, Clippy and Dylint checks passed. No distributed handoff or ownership claim.
 
 **R1 · Publish-only Resume (Partial).** Linux debug `e2f2f9994343…`. Targeted transfer and adapter tests, `scripts/rust-adapter.py`, `scripts/rust-settings-crash.py --transfer`, Clippy and Dylint passed. Short, damaged and occupied targets refused publication. Repeated publication preserved the inode and copied zero bytes. Failed staging sync left no destination. Displacing the journal during directory sync withheld success even when the file was already visible. Local storage only.
