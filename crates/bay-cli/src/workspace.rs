@@ -1034,9 +1034,17 @@ pub(crate) fn legacy_proposal(root: &Path, ws: &Path, cfg: &Config) -> Result<Co
     checked_proposal(cfg, next)
 }
 
-fn proposal(root: &Path, ws: &Path, cfg: &Config, profile: Option<&str>) -> Result<Config> {
+#[derive(Clone, Copy)]
+pub(crate) enum Absorb<'a> {
+    Profile(&'a str),
+    File(&'a str),
+}
+
+fn proposal(root: &Path, ws: &Path, cfg: &Config, profile: Option<Absorb<'_>>) -> Result<Config> {
     let next = match profile {
-        Some(name) => config::profile_candidate(root, ws, cfg, name)?,
+        Some(Absorb::Profile(name) | Absorb::File(name)) => {
+            config::profile_candidate(root, ws, cfg, name)?
+        }
         None => config::refresh_candidate(root, ws, cfg)?,
     };
     checked_proposal(cfg, next)
@@ -1135,9 +1143,25 @@ fn home_review(
     }
 }
 
-fn scoped_review(cfg: &Config, profile: Option<&str>, hash: String) -> Result<String> {
+fn scoped_review(
+    root: &Path,
+    cfg: &Config,
+    next: &Config,
+    profile: Option<Absorb<'_>>,
+    hash: String,
+) -> Result<String> {
     match profile {
-        Some(name) => config::digest(&("absorb-profile-v1", cfg, name, hash)),
+        Some(Absorb::Profile(name)) => config::digest(&("absorb-profile-v1", cfg, name, hash)),
+        Some(Absorb::File(name)) => {
+            let (old, new) = cfg
+                .pins
+                .iter()
+                .zip(&next.pins)
+                .find(|(a, b)| a != b)
+                .ok_or_else(|| crate::Error::Refused("no file update".into()))?;
+            let binding = bay_profiles::file_review(root, old, new)?;
+            config::digest(&("absorb-file-v1", cfg, name, binding, hash))
+        }
         None => Ok(hash),
     }
 }
@@ -1147,11 +1171,13 @@ fn confirmation(
     ws: &Path,
     cfg: &Config,
     next: &Config,
-    profile: Option<&str>,
+    profile: Option<Absorb<'_>>,
 ) -> Result<String> {
     let hash = settings_review(ws, cfg, next, None)?;
     scoped_review(
+        root,
         cfg,
+        next,
         profile,
         home_review(root, ws, next, hash, &mut io::sink())?,
     )
@@ -1162,14 +1188,18 @@ pub(crate) fn preview(
     ws: &Path,
     cfg: &Config,
     guard: crate::runtime::Locks,
-    profile: Option<&str>,
+    profile: Option<Absorb<'_>>,
 ) -> Result<(Config, String)> {
     let next = proposal(root, ws, cfg, profile)?;
     let mut report = Vec::new();
-    if let Some(name) = profile {
+    if let Some(scope) = profile {
+        let (kind, name) = match scope {
+            Absorb::Profile(name) => ("profile", name),
+            Absorb::File(name) => ("tracked file", name),
+        };
         writeln!(
             report,
-            "Absorb profile {name} only. Other revisions remain pinned for this update. No project files exchanged."
+            "Absorb {kind} {name} only. Other revisions remain pinned for this update. No project files exchanged."
         )?;
     }
     let hash = settings_review(ws, cfg, &next, Some(&mut report))?;
@@ -1194,7 +1224,9 @@ pub(crate) fn preview(
         next.checkpoints
     )?;
     let hash = scoped_review(
+        root,
         cfg,
+        &next,
         profile,
         home_review(root, ws, &next, hash, &mut report)?,
     )?;
@@ -1268,7 +1300,7 @@ pub(crate) fn adopt(
     ws: &Path,
     cfg: &Config,
     id: &str,
-    profile: Option<&str>,
+    profile: Option<Absorb<'_>>,
 ) -> Result<()> {
     crate::runtime::require_custody(ws)?;
     require!(

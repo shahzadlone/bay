@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**W2 · Tracked file Absorb (Partial).** Linux debug `db8d9aef1c03…`.
+A stopped Bay took one published managed file by tracking ID. Changing
+the source, removing tracking or rebinding to a different path with
+identical bytes invalidated approval. A tree grant and a single-file
+grant with another pending mapping both required wider review. The CLI
+refused paths and mixed scopes. Clippy and Dylint passed for `bay-cli`
+and `bay-profiles`. No desktop notification or agent launch.
+
 **W1/W2 · Single-profile Absorb (Partial).** Linux debug `231505fba003…`.
 A stopped two-profile Bay accepted the editor update while style advanced
 twice upstream. The next style review adopted its latest version. The CLI

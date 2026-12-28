@@ -2317,6 +2317,23 @@ bay config refresh --id demo --confirm "$adoption_review"
 
 To stop monitoring, run `bay profile untrack --channel editor -n` and repeat with `--confirm REVIEW_ID` instead of `-n`. This works even after the source disappears. It preserves published revisions and private copies. To move the source, untrack first, then review the new binding.
 
+**Take one tracked file, not a whole profile.** After publishing the
+change, review the stopped Bay by tracking ID (the local channel name,
+never a filesystem path):
+
+```sh
+bay absorb --id demo --file editor -n
+bay absorb --id demo --file editor --confirm "$file_review"
+```
+
+Only the contents of that existing managed mapping may change. Bay
+rechecks the source against the publication. If the file changed again,
+review publication again. Moving its tracking grant invalidates the old
+approval even for identical content. Tree tracking, changed settings,
+other changed files or new mappings require a separate profile review.
+This command does not publish, accept other host edits or write to the
+source. A profile approval and a file approval are not interchangeable.
+
 **Take just the editor update.** Stop the Bay. If both `editor` and
 `style` have new revisions, Absorb can take one without accepting the
 other. Use the channel name without `@`, even for an `@editor` reference.

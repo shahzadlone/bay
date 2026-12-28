@@ -2458,9 +2458,17 @@ fn entry_package(ws: &Path, cfg: &Config, journal: Journal<'_>) -> Result<serde_
 }
 
 pub(crate) fn stopped(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
-    if matches!(args, [cmd, flag, ..] if cmd == "absorb" && flag == "--profile") {
-        let [_, _, name, options @ ..] = args else {
-            return Err(Error::Refused("expected absorb --profile NAME".into()));
+    if matches!(args, [cmd, flag, ..] if cmd == "absorb" && matches!(flag.as_str(), "--profile" | "--file"))
+    {
+        let [_, flag, name, options @ ..] = args else {
+            return Err(Error::Refused(
+                "expected absorb --profile NAME or --file ID".into(),
+            ));
+        };
+        let scope = if flag == "--file" {
+            workspace::Absorb::File(name)
+        } else {
+            workspace::Absorb::Profile(name)
         };
         let confirm = match options {
             [] => None,
@@ -2468,7 +2476,7 @@ pub(crate) fn stopped(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
             [flag, id] if flag == "--confirm" => Some(id),
             _ => {
                 return Err(Error::Refused(
-                    "absorb --profile NAME [-n | --confirm REVIEW_ID]".into(),
+                    "absorb (--profile NAME | --file ID) [-n | --confirm REVIEW_ID]".into(),
                 ));
             }
         };
@@ -2478,8 +2486,8 @@ pub(crate) fn stopped(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
             bay_reconcile::ensure_ready(ws)?;
         }
         return match confirm {
-            Some(id) => workspace::adopt(root, ws, &cfg, id, Some(name)),
-            None => workspace::preview(root, ws, &cfg, guard, Some(name)).map(drop),
+            Some(id) => workspace::adopt(root, ws, &cfg, id, Some(scope)),
+            None => workspace::preview(root, ws, &cfg, guard, Some(scope)).map(drop),
         };
     }
     if matches!(args[0].as_str(), "apply" | "absorb" | "resolve" | "undo") {

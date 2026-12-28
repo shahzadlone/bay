@@ -105,6 +105,43 @@ impl Binding {
     }
 }
 
+/// Bind an individual adoption to an existing tracking grant and the
+/// exact published bytes. Never publish, or accept other bundle edits.
+pub fn file_review(root: &Path, previous: &str, next: &str) -> Result<String> {
+    let catalog = Catalog::try_read(root)?;
+    let prior = catalog.snapshot(previous)?;
+    let name = &prior.name;
+    let channel = catalog.channel(name, false)?;
+    let binding = Binding::read(&channel.dir)?.ok_or(Error::Invalid("no tracked source"))?;
+    require(
+        binding.version == 1
+            && prior.reference() == previous
+            && next == format!("{name}@{}", channel.bundle.id()?),
+        "expected a current single-file channel; review the full profile instead",
+    )?;
+    let captured = binding.capture(root, name, &channel)?;
+    require(
+        captured == channel.bundle,
+        "source changed; review profile update before absorbing",
+    )?;
+    let old = &prior.bundle;
+    require(
+        old.settings == captured.settings
+            && old.version == captured.version
+            && old.files.len() == captured.files.len()
+            && old.files.iter().zip(&captured.files).all(|(a, b)| {
+                if a.to != binding.to {
+                    a == b
+                } else {
+                    a.from == b.from && a.to == b.to && a.mode == b.mode && a.text != b.text
+                }
+            })
+            && previous != next,
+        "other profile changes require full profile review",
+    )?;
+    Ok(digest(&canonical(&binding)?))
+}
+
 pub(super) enum Action {
     Track(PathBuf, String, Option<Vec<String>>),
     Update,

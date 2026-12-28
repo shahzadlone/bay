@@ -6944,6 +6944,7 @@ fn tracked_tree_observes_exact_managed_files_and_publishes_them_together() {
     fs::rename(dir.join("away"), dir.join("editor")).unwrap();
     approve(&update);
     assert_eq!(f.ok(&files), "@daily current");
+    f.bad(&["absorb", "--id", &id, "--file", "daily", "-n"]);
     assert_eq!(read(&home.join("editor/vim/init")), "a1");
     assert_eq!(read(&home.join("instructions")), "b1");
     approve(&["config", "refresh", "--id", &id]);
@@ -7108,11 +7109,83 @@ fn tracked_file_is_host_only_reviewed_and_never_follows_replacements() {
         f.json(&["plan", "fixed"])["source_notices"],
         serde_json::json!([])
     );
+    let single = ["absorb", "--file", "daily", "--id", "active"];
+    f.bad(&[&single[..], &["-n"]].concat());
     approve(&update, &review(&update));
     assert_eq!(read(&target), "old");
+    f.bad(&["absorb", "--file", file, "--id", "active", "-n"]);
+    f.bad(&[
+        "absorb",
+        "--file",
+        "daily",
+        "--profile",
+        "daily",
+        "--id",
+        "active",
+        "-n",
+    ]);
+    let selected = review(&single);
+    let confirm = [&single[..], &["--confirm", &selected]].concat();
+    f.bad(&[
+        "absorb",
+        "--profile",
+        "daily",
+        "--id",
+        "active",
+        "--confirm",
+        &selected,
+    ]);
+    fs::write(&path, "changed after publication").unwrap();
+    f.bad(&confirm);
+    fs::write(&path, "second revision").unwrap();
+    approve(&untrack, &review(&untrack));
+    f.bad(&confirm);
+    let moved = f._dir.path().join("moved");
+    fs::create_dir(&moved).unwrap();
+    let replacement = moved.join("editor");
+    fs::copy(&path, &replacement).unwrap();
+    let mut rebind = track;
+    rebind[6] = replacement.to_str().unwrap();
+    approve(&rebind, &review(&rebind));
+    f.bad(&confirm);
+    assert_eq!(read(&target), "old");
+    approve(&single, &review(&single));
+    assert_eq!(read(&target), "second revision");
+    f.bad(&[&single[..], &["-n"]].concat());
+    approve(&untrack, &review(&untrack));
+    approve(&track, &review(&track));
     let adopt = ["config", "refresh", "--id", "active"];
     approve(&adopt, &review(&adopt));
     assert_eq!(read(&target), "second revision");
+    let other = f._dir.path().join("guide");
+    fs::write(&other, "another mapping").unwrap();
+    let mixed = f.ok(&[
+        "profile",
+        "diff-file",
+        "--channel",
+        "daily",
+        "--mode",
+        "managed",
+        "--to",
+        "guide.txt",
+        other.to_str().unwrap(),
+    ]);
+    f.ok(&[
+        "profile",
+        "publish",
+        "--channel",
+        "daily",
+        "--approve-scope",
+        mixed.split_whitespace().last().unwrap(),
+    ]);
+    fs::write(&path, "third revision").unwrap();
+    approve(&update, &review(&update));
+    assert_eq!(f.ok(&watch), "@daily current");
+    f.bad(&[&single[..], &["-n"]].concat());
+    let full = f.ok(&["absorb", "--profile", "daily", "--id", "active", "-n"]);
+    assert!(full.contains("guide.txt") && full.contains("Review ID:"));
+    assert_eq!(read(&target), "second revision");
+    assert!(!target.with_file_name("guide.txt").exists());
     fs::remove_file(&path).unwrap();
     let outside = f._dir.path().join("unapproved");
     fs::write(&outside, "not for publication").unwrap();
