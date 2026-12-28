@@ -6,6 +6,18 @@
 
 ## Development checks outside the frozen kit
 
+**D2/R3 · Unlimited non-Git recovery (Partial).** Linux debug
+`79086f19d508…`, runsc `22d81b723a1b…`. Repeat the default rolling
+command below with `--unlimited`. Process, Container and gVisor each
+preserved two identical manual saves with duplicate labels, a distinct
+explicit Stop, and Frequent Open and Stop alongside Beginning. All six
+extractions per provider matched independent inventories. Ordinary
+Manual Stops added no points. A controller cut preserved a stopped
+operator rename and deletion plus newer flushed shell changes and a
+private note. The separately edited host stayed unchanged. The default
+Git rerun also passed on all three. This is not a folderless clone,
+native journal, attachment or host power-loss proof.
+
 **D2/R3 · Reviewed guest identity (Partial).** Linux debug `79086f19d508…`.
 Both guest cut runs passed and cleaned up. Each blocked `S` and `C`
 while recovering a real incomplete install. On stopped disposable
