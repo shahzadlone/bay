@@ -358,7 +358,7 @@ pub(crate) fn choose(root: &Path, matches: &mut Vec<(PathBuf, Config)>) -> Resul
     Ok(())
 }
 
-fn show(root: &Path) -> Result<()> {
+fn decision(root: &Path) -> Result<serde_json::Value> {
     use serde_json::{Value, json};
 
     let registry = store::DirectoryLock::Shared.acquire(root)?;
@@ -390,12 +390,60 @@ fn show(root: &Path) -> Result<()> {
         .first()
         .and_then(|(_, cfg)| cfg.workspace.binding.as_ref());
     drop(registry);
-    actions::output(&json!({"reason":reason,"selected":selected,"folder":folder,"bindings":rows}))
+    Ok(json!({"reason":reason,"selected":selected,"folder":folder,"bindings":rows}))
+}
+
+pub(crate) fn summary(root: &Path) -> Result<String> {
+    use std::fmt::Write;
+    let report = decision(root).map_err(|_| {
+        crate::Error::Refused(
+            "Folder choice unavailable. Check bay default --show privately.".into(),
+        )
+    })?;
+    let selected = report["selected"].as_str();
+    let reason = match report["reason"].as_str() {
+        Some("unbound") => "No binding. Bare bay offers setup.",
+        Some("nearest") => "Nearest binding",
+        Some("default") => "Saved Draft default",
+        Some("ambiguous") => "Multiple bindings. Choose a UUID.",
+        Some("changed_folder") => "Folder identity changed. Review the default again.",
+        Some("unbound_default") => {
+            "Default no longer points to a bound Draft. Clear or replace it."
+        }
+        Some("legacy_overlap") => "Legacy VM and workspace overlap. Choose explicitly.",
+        Some("legacy_ambiguous") => "Multiple legacy VMs. Choose explicitly.",
+        Some("legacy") => "Legacy VM",
+        _ => return Err(crate::Error::Refused("Unknown folder choice".into())),
+    };
+    let mut body = format!("Bare bay in this directory\n{reason}\n");
+    if let Some(id) = selected {
+        writeln!(body, "{}", id.escape_debug()).unwrap();
+    }
+    body.push_str("Selection only. No readiness check.\nYour dashboard selection is unchanged.\n");
+    for row in report["bindings"].as_array().unwrap() {
+        let mode = if row["mode"] == "original" {
+            "LIVE: original"
+        } else {
+            "Draft: copy"
+        };
+        writeln!(
+            body,
+            "\n{} · {mode}\n{}\n{} · {} · generation {}",
+            row["name"].as_str().unwrap(),
+            row["id"].as_str().unwrap(),
+            row["barrier"].as_str().unwrap(),
+            row["entry"].as_str().unwrap(),
+            row["generation"]
+        )
+        .unwrap();
+    }
+    body.push_str("\nPrivate paths: bay default --show\nUse --id for Stop and file changes.");
+    Ok(body)
 }
 
 pub(crate) fn run(root: &Path, owner: &str, args: &[String]) -> Result<()> {
     if args == ["default", "--show"] {
-        return show(root);
+        return actions::output(&decision(root)?);
     }
     let args = Args::try_parse_from(args)?;
     let mut registry = store::lock(root)?;

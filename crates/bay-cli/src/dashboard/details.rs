@@ -36,6 +36,7 @@ P   Choose an approved preset on a stopped Process, Container or gVisor Bay. Rev
 r   Review model, Git and package routes, status and expiry. No changes.
 A   Check broker audit space and unknown outcomes. No route names.
 K   Check sealed inputs for missing captures. Counts only.
+d   Check which Bay opens here, independent of the highlighted row.
 X   Compare barriers from approved settings. No image or runtime checks.
 T   Inspect transition receipts on a stopped workspace. No private paths.
 V   Check staged tools and their SHA-256 digests while stopped. No launch.
@@ -832,6 +833,10 @@ pub(super) fn show(root: &Path, selected: Option<&Value>, action: &str) -> Resul
     let summary;
     let (title, content) = match (action, selected) {
         ("help", _) => ("Keys", HELP),
+        ("folder", _) => {
+            summary = crate::opening::summary(root)?;
+            ("Folder choice", summary.as_str())
+        }
         ("trash", _) => {
             summary = crate::trash::summary(root).map_err(|_| {
                 crate::Error::Refused("Cannot inspect quarantine. Check bay trash list.".into())

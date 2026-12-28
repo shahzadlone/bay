@@ -60,7 +60,7 @@ pub(in crate::dashboard) fn browse(
     let mut stdin = io::stdin().lock();
     loop {
         print!(
-            "list | /text | plan | history | git | wip | resources | shared | storage | traffic | recovery | settings | tools | barriers | transitions | trials | trials storage | groups | coverage | channels | routes | audit | sealed | trash | r | q > "
+            "list | /text | folder | plan | history | git | wip | resources | shared | storage | traffic | recovery | settings | tools | barriers | transitions | trials | trials storage | groups | coverage | channels | routes | audit | sealed | trash | r | q > "
         );
         io::stdout().flush()?;
         input.clear();
@@ -71,6 +71,15 @@ pub(in crate::dashboard) fn browse(
         match command {
             "q" | "quit" => return Ok(()),
             "list" | "" => (),
+            "folder" => {
+                match crate::opening::summary(root) {
+                    Ok(summary) => display(&summary),
+                    Err(_) => {
+                        println!("Folder choice unavailable. Check bay default --show privately.")
+                    }
+                }
+                continue;
+            }
             "trash" => {
                 match crate::trash::summary(root) {
                     Ok(summary) => display(&summary),

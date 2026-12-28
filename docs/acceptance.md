@@ -6,6 +6,8 @@
 
 ## Development checks outside the frozen kit
 
+**W1/W4 · Folder choice (Partial).** Linux debug `147166297a0e…`. `scripts/rust-palette.py` exercised the empty plain console, two bindings, an explicit selection different from the saved default, no filter matches, Draft → Live → Draft and directory replacement. `scripts/rust-console.py`, focused opening and shortcut tests, Clippy and Dylint passed. These checks cover selection, not runtime readiness.
+
 **W4/R3 · Compare barriers (Partial).** Linux debug `f59a2bd99de5…`. `scripts/rust-palette.py`, `scripts/rust-console.py` and `scripts/rust-restricted.py` passed. PTYs exercised the picker, 40/54-column **X** and End, plain comparison with broken local TOML, and an exchange-enabled Container with a different proposed image. The warning covered rebuilds and the display omitted both pins. Fourteen targeted tests, Clippy and Dylint passed. No provider is launched by this comparison.
 
 **W5/X1 · Signed custody changes (Partial).** Linux x86-64 debug `a353d47f6c45…`. `scripts/rust-operator.py` exercised signed recovery and fresh rotation. With `--races`, GDB interrupted an unsigned rotation after intent publication. Installing a Settings gate required a new signed review. Wrong and stale approvals left the old key installed. Only the replacement authenticated the next point. Focused Rust tests, gocryptfs storage, export, recovery and rotation drills, Clippy and Dylint passed. Disposable software keys only.

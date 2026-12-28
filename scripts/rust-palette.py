@@ -2588,7 +2588,78 @@ def trash_test(bay, base):
     trash_review(bay, base, env, run)
 
 
+def folder_choice(bay, base):
+    root = base / 'registry'
+    folder = base / 'private-folder-name'
+    folder.mkdir()
+    env = dict(HOME=str(base), BAY_HOME=str(root), PATH='/usr/bin:/bin', TERM='xterm', NO_COLOR='1')
+
+    def run(*args):
+        return subprocess.check_output([bay, *args], cwd=folder, env=env, timeout=8,
+                                       stderr=subprocess.PIPE).strip()
+
+    run('init')
+    ui = Console(bay, folder, env, '--plain')
+    try:
+        ui.step(None, b'No workspaces yet', b'| q > ')
+        ui.step(b'folder\r', b'No binding', b'| q > ')
+        ui.send(b'q\r')
+        assert ui.process.wait(timeout=3) == 0
+    finally:
+        ui.abort()
+    first = run('enroll', 'first', '--empty', '--bind', '.', '--network', 'off', '--yes')
+    second = run('enroll', 'second', '--from', '.', '--quiesced', '--network', 'off', '--yes')
+    ui = Console(bay, folder, env, '--id', first, size=(80, 19))
+    try:
+        ui.step(None, b'ID: ' + first, QUIT)
+        ui.palette(b':folder choice', b'See what bare bay opens here')
+        frame = ui.step(ENTER, b'Multiple bindings', first, second, BACK)
+        assert bytes(folder) not in frame
+        ui.step(ESC, b'ID: ' + first, QUIT)
+        plan = json.loads(run('default', '--id', second, '-n'))['plan_id']
+        run('default', '--id', second, '--confirm', plan)
+        ui.step(b'd', b'Saved Draft default', second, b'No readiness check', BACK)
+        ui.step(ESC, b'ID: ' + first, QUIT)
+        ui.step(b'/nothing-matches\r', b'No matches', QUIT)
+        ui.step(b'd', b'Saved Draft default', second, BACK)
+        ui.step(ESC, b'No matches', QUIT)
+    finally:
+        ui.abort()
+    key = base / 'mode-key'
+    run('keygen', key)
+    for mode in ('live', 'draft'):
+        args = ['mode', mode, '--id', second, '--quiesced', '--key', key, '--out', base / f'{mode}.bay']
+        preview = json.loads(run(*args, '-n'))
+        approval = ['--approve-live', preview['transition']['approve_live']] if mode == 'live' else []
+        run(*args, '--confirm', preview['plan_id'], *approval)
+        if mode == 'live':
+            ui = Console(bay, folder, env, '--plain')
+            try:
+                ui.step(None, b'| q > ')
+                ui.step(b'folder\r', b'Default no longer points to a bound Draft', second,
+                        b'LIVE: original', b'| q > ')
+                ui.send(b'q\r')
+                assert ui.process.wait(timeout=3) == 0
+            finally:
+                ui.abort()
+    folder.rename(base / 'retired')
+    folder.mkdir()
+    ui = Console(bay, folder, env, '--plain')
+    try:
+        ui.step(None, b'| q > ')
+        frame = ui.step(b'folder\r', b'Folder identity changed', b'| q > ')
+        assert bytes(folder) not in frame and b'Saved Draft default' not in frame
+        ui.send(b'q\r')
+        assert ui.process.wait(timeout=3) == 0
+    finally:
+        ui.abort()
+    assert not list((root / 'workspaces').glob('*/control.sock'))
+    print('Folder: unbound, ambiguous, default, filtered, explicit selection and replaced path passed')
+
+
 def exercise(bay, base):
+    with tempfile.TemporaryDirectory(dir=base) as tmp:
+        folder_choice(bay, Path(tmp))
     with tempfile.TemporaryDirectory(dir=base) as tmp:
         import_test(bay, Path(tmp))
     with tempfile.TemporaryDirectory(dir=base) as tmp:

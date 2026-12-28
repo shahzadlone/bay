@@ -215,6 +215,12 @@ const ACTIONS: &[Action] = &[
     ),
     action(
         "Library",
+        "d",
+        "Folder choice",
+        "See what bare bay opens here. No launch or selection change.",
+    ),
+    action(
+        "Library",
         "Z",
         "Trash / Quarantine",
         "List quarantined Bays and unfinished purges. Read only.",
@@ -385,7 +391,9 @@ impl Context<'_> {
         match key {
             "R" | "q" | "/" | "f" | "m" | "v" | "Esc" => return None,
             "!" if !warning && !self.notice => return Some("No recent notice"),
-            "?" | "!" | "Z" => return (width < 40 || height < 7).then_some("Enlarge to 40x7"),
+            "?" | "!" | "Z" | "d" => {
+                return (width < 40 || height < 7).then_some("Enlarge to 40x7");
+            }
             _ if warning => return Some("Refresh with R"),
             "D" => return None,
             "n" | "E" | "I" => return view.compact().then_some("Enlarge to 60x12"),

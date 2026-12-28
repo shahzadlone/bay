@@ -472,6 +472,13 @@ signers' workspaces to be available at publication. Finish a pending
 transfer or settings update first. After a lost receipt use
 `bay default --show`.
 
+In `bay -i`, press **d** or search `:folder choice` to see what bare
+`bay` would open **in the directory where you started the dashboard**.
+In `--plain`, enter `folder`. This reads the current bindings even when
+your filter hides every row. It doesn't move the selection, start a Bay
+or print host paths. The highlighted row may differ from the folder
+default. Press **p** to inspect the highlighted Bay instead.
+
 **Which Bay would open here?** `bay default --show` reports folder
 selection without starting a runtime or asking to create a Bay. `folder`
 and `bindings` show the nearest native shortcuts, including their approved

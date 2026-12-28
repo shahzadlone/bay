@@ -893,6 +893,7 @@ fn snapshot(
         "plan"
             | "help"
             | "trash"
+            | "folder"
             | "routes"
             | "audit"
             | "sealed"
@@ -1168,6 +1169,7 @@ pub(crate) fn browse(root: &Path, args: &[String]) -> Result<()> {
             "plan"
                 | "help"
                 | "trash"
+                | "folder"
                 | "routes"
                 | "audit"
                 | "sealed"
@@ -1504,6 +1506,7 @@ fn choose(
                 continue;
             }
             KeyCode::Char('?') => return Ok("help"),
+            KeyCode::Char('d') if key.modifiers.is_empty() => return Ok("folder"),
             KeyCode::Char('Z') if (key.modifiers - event::KeyModifiers::SHIFT).is_empty() => {
                 return Ok("trash");
             }
