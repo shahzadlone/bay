@@ -5,7 +5,7 @@
 mod budget;
 mod disk;
 mod estimate;
-pub use estimate::FileEstimate;
+pub use estimate::{FileEstimate, promotion_estimate};
 mod object;
 mod original;
 mod provenance;

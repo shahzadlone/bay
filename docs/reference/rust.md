@@ -4538,6 +4538,14 @@ reservation: metadata, private home, logs and later edits are extra.
 Bay checks working-file space again before staging. Free-space changes
 alone do not invalidate your approved input selection.
 
+`bay trial promote UUID --name NAME -n` gives the same breakdown for
+the **current** Trial project, including generated and ignored files.
+A duplicate file increases the working estimate but adds no second copy
+of identical content to Beginning. A hard link to an existing file adds
+neither file bytes nor another working inode. Reflinks and sparse files can make
+the actual copy cheaper. The estimate is advisory, not a requirement
+for that much free space. A changed project needs a new approval.
+
 **Compare before importing.** With the Trial and its original Draft stopped, `bay trial compare UUID --path src/lib.rs` shows size, mode and digest at creation (`base`), in the parent now (`draft`) and in the Trial (`result`). A missing file is `null`; a missing containing directory or an unsafe path stops the comparison. Select a shared file or an actual Trial result. A new top-level result that collides with an unshared Draft file is refused without reading that file. `unchanged` means all three agree. `matched` means both sides made the same change. `parent_changed` and `trial_changed` identify a one-sided edit; `conflict` means the two edits differ. This inspection grants no approval. A deleted file cannot be imported as a deletion.
 
 Add `--text` **only in a private terminal** to include all three escaped contents, including any private changes made in the parent. Each file must be UTF-8 without NUL and at most 64 KiB. Compare before lease expiry or promotion. This uses the Trial's own Beginning, not a rolling parent checkpoint.

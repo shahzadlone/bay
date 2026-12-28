@@ -595,6 +595,21 @@ fn created(id: Uuid) -> Result<()> {
     )
 }
 
+fn copy_forecast(
+    space: bay_history::Capacity,
+    entries: u64,
+    working: u64,
+    beginning: bay_history::FileEstimate,
+) -> Value {
+    let mut combined = beginning;
+    combined.estimated_bytes = working.saturating_add(beginning.estimated_bytes);
+    combined.new_objects = combined.new_objects.saturating_add(entries);
+    json!({"working_file_bytes":working,"working_inodes":entries,"beginning":beginning,"estimated_bytes":combined.estimated_bytes,
+        "available_bytes":space.available_bytes,"available_inodes":space.available_inodes,
+        "low_after":combined.low_after(space),
+        "scope":"Private working files and Beginning objects before compression or reflinks. Excludes metadata, logs and subsequent writes. No reservation."})
+}
+
 fn create(root: &Path, seed: Seed, request: Approval, creation: Creation) -> Result<()> {
     let operation = match creation {
         Creation::Host(op) => op,
@@ -661,15 +676,10 @@ fn create(root: &Path, seed: Seed, request: Approval, creation: Creation) -> Res
     let (working, beginning) = selection.estimate(space)?;
     let hash = config::digest(&details)?;
     let Some(given) = request.confirm else {
-        let mut combined = beginning;
-        combined.estimated_bytes = working.saturating_add(beginning.estimated_bytes);
-        combined.new_objects += inputs.iter().map(|b| b.entries.len() as u64).sum::<u64>();
+        let entries = inputs.iter().map(|b| b.entries.len() as u64).sum();
         drop(_guard);
         return actions::output(&json!({"plan_id":hash,"review":details,
-            "storage":{"working_file_bytes":working,"beginning":beginning,"estimated_bytes":combined.estimated_bytes,
-                "available_bytes":space.available_bytes,"available_inodes":space.available_inodes,
-                "low_after":combined.low_after(space),
-                "scope":"Private working files and Beginning objects before compression. Excludes metadata, logs and subsequent writes. No reservation."}}));
+            "storage":copy_forecast(space, entries, working, beginning)}));
     };
     require!(given == hash, "stale Trial approval; preview again");
     space.check_write(working)?;
@@ -1248,9 +1258,25 @@ fn promote(
     workspace::unique(root, &name, None)?;
     workspace::check_copy_tool()?;
     let project = ws.join("project");
-    let digest = bay_history::fingerprint(&project)?;
+    let (digest, forecast) = if request.confirm.is_none() {
+        let space = bay_history::capacity(&dest)?;
+        let (digest, entries, working, beginning) =
+            bay_history::promotion_estimate(&project, space)?;
+        (
+            digest,
+            Some(copy_forecast(space, entries, working, beginning)),
+        )
+    } else {
+        (bay_history::fingerprint(&project)?, None)
+    };
     let details = json!({"action":"promote","trial":trial.id,"workspace":id,"name":name,"project":digest,"effect":"Entire current project including generated and ignored files. Fresh offline Draft, new Beginning and empty home. Trial locked until discarded."});
     require!(now()? < trial.expires, "expired Trial");
+    if let Some(storage) = forecast {
+        drop((child, registry));
+        return actions::output(
+            &json!({"plan_id":config::digest(&details)?,"review":details,"storage":storage}),
+        );
+    }
     let Some((_, guards)) = review(&request, details, (child, registry))? else {
         return Ok(());
     };

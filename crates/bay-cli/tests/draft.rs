@@ -15011,7 +15011,32 @@ fn trial_marker_failure_recovers_only_the_original_promotion() {
     let discard = ["trial", "discard", &trial];
     let original = f.json(&[&discard[..], &["-n"]].concat());
     let promote = ["trial", "promote", &trial, "--name", "alternative"];
-    let plan = f.json(&[&promote[..], &["-n"]].concat());
+    let preview = [&promote[..], &["-n"]].concat();
+    let initial = f.json(&preview);
+    let project = f.root.join("trials").join(&trial).join("project");
+    fs::copy(project.join("hello"), project.join(".generated")).unwrap();
+    fs::hard_link(project.join("hello"), project.join("alias")).unwrap();
+    let plan = f.json(&preview);
+    let storage = &plan["storage"];
+    let working = initial["storage"]["working_file_bytes"].as_u64().unwrap();
+    assert!(working > 0);
+    assert_eq!(storage["working_file_bytes"], working * 2);
+    assert_eq!(storage["working_inodes"], 2);
+    assert_eq!(storage["beginning"]["new_objects"], 1);
+    assert_eq!(storage["estimated_bytes"], working * 3);
+    assert_eq!(
+        storage["beginning"]["logical_bytes"],
+        2 * fs::metadata(project.join("hello")).unwrap().len()
+    );
+    assert!(storage["low_after"].is_boolean());
+    f.bad(
+        &[
+            &promote[..],
+            &["--confirm", initial["plan_id"].as_str().unwrap()],
+        ]
+        .concat(),
+    );
+    assert_eq!(plan["plan_id"], f.json(&preview)["plan_id"]);
     let id = plan["review"]["workspace"].as_str().unwrap();
     let args = [
         &promote[..],

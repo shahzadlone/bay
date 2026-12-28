@@ -24,10 +24,27 @@ impl crate::TrialSelection<'_> {
     /// Working files plus an independent default-layout Beginning. Repeated
     /// contents need separate writable copies but only one saved object.
     pub fn estimate(&self, space: Capacity) -> Result<(u64, FileEstimate)> {
+        self.tree.copy_estimate(space)
+    }
+}
+
+/// Bind a stopped Trial's complete promotion preview to the same scan as
+/// its storage forecast. No object store is shared with the promoted Bay.
+pub fn promotion_estimate(
+    path: &Path,
+    space: Capacity,
+) -> Result<(String, u64, u64, FileEstimate)> {
+    let tree = Tree::scan(path, None)?;
+    let (working, beginning) = tree.copy_estimate(space)?;
+    Ok((tree.digest()?, tree.copy_inodes(), working, beginning))
+}
+
+impl Tree {
+    fn copy_estimate(&self, space: Capacity) -> Result<(u64, FileEstimate)> {
         let mut working = 0u128;
         let mut history = 0u128;
         let mut objects = HashSet::new();
-        for file in self.tree.files() {
+        for file in self.files() {
             working += space.rounded(file.size);
             for (id, size) in file.file_objects(Deduplication::default()) {
                 if objects.insert(id) {
@@ -40,7 +57,7 @@ impl crate::TrialSelection<'_> {
         Ok((
             bytes(working)?,
             FileEstimate {
-                logical_bytes: self.tree.bytes()?,
+                logical_bytes: self.bytes()?,
                 estimated_bytes: bytes(history)?,
                 new_objects: objects.len() as u64,
             },

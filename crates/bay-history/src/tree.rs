@@ -629,6 +629,13 @@ impl Tree {
         })
     }
 
+    pub(crate) fn copy_inodes(&self) -> u64 {
+        self.entries
+            .iter()
+            .filter(|(name, entry)| !name.is_empty() && !matches!(entry.kind, Kind::Hardlink(_)))
+            .count() as u64
+    }
+
     pub(crate) fn paths(&self) -> impl Iterator<Item = &str> {
         self.entries
             .keys()
