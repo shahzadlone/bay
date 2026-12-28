@@ -3,6 +3,7 @@
 import argparse
 import json
 from pathlib import Path
+import shlex
 import subprocess
 import tempfile
 
@@ -51,6 +52,32 @@ def exercise(bay, root, direction, saved=False):
         assert active_alias.read_bytes() == b'only in current'
         common.extend(['--from', point])
         src.write_bytes(b'newer Draft')
+    selected = ['--from', point] if saved else []
+    conflict = call(direction, '--id', ident, '--path', 'note', *selected, '-n')
+    lines = [line for line in conflict.decode().splitlines() if line.startswith('bay resolve ')]
+    assert len(lines) == 1, conflict
+    command = shlex.split(lines[0])
+    assert command == ['bay', 'resolve', '--id', ident, '--direction', direction, *selected, '--path=note', '-n']
+    resolved = json.loads(call(*command[1:], '--json'))
+    assert resolved['plan_id'] is None and resolved['entries'][0]['action'] == 'conflict'
+    assert resolved['request'].get('from') == (point if saved else None)
+    assert dst.read_bytes() == local
+    if not saved:
+        unusual = "-don't substitute $name; (copy)"
+        (src.parent / unusual).write_text('first')
+        (dst.parent / unusual).write_text('second')
+        batch = call(direction, '--id', ident, '--path', 'note', '--path=' + unusual, '-n')
+        commands = [shlex.split(line) for line in batch.decode().splitlines() if line.startswith('bay resolve ')]
+        assert len(commands) == 2
+        for review in commands:
+            reply = json.loads(call(*review[1:], '--json'))
+            assert len(reply['entries']) == 1 and reply['plan_id'] is None
+            assert reply['entries'][0]['path'] == review[-2].removeprefix('--path=')
+        assert {args[-2] for args in commands} == {'--path=note', '--path=' + unusual}
+        for tree in (src.parent, dst.parent):
+            (tree / unusual).rename(tree / 'résumé')
+        unicode_review = call(direction, '--id', ident, '--path', 'résumé', '-n')
+        assert b'(escaped)' in unicode_review and b'\nbay resolve ' not in unicode_review
     suggest = ['resolve', 'suggest', *common]
     merge = ['resolve', *common, '--choice', 'merge', '-n', '--json']
     call(*suggest, '-n', fail=True)

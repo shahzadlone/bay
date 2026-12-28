@@ -6,6 +6,16 @@
 
 ## Development checks outside the frozen kit
 
+**D5 · Conflict continuation (Partial).** Linux debug `f727af402f87`.
+`rust-merge.py` followed printed Resolve commands for Apply, Absorb
+and saved Apply after the current Draft changed. Each preview retained
+its source and direction, addressed one conflict and yielded no write
+approval. A two-file review included an apostrophe, leading hyphen,
+spaces and shell punctuation. Non-ASCII names showed escaped guidance.
+`rust-workspaces.py --exchange-only`, 27 reconciliation and eight Draft
+tests, Clippy and Dylint passed. Command parsing used POSIX `shlex`,
+not every interactive shell.
+
 **D5 · Review totals (Partial).** Linux debug `7f1cd58176a7`.
 `rust-palette.py` checked a four-file review in both directions: one
 skipped, one deleted and two replaced. The actual three writes showed

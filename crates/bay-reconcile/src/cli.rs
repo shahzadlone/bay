@@ -165,6 +165,47 @@ pub(crate) fn describe(file: Option<&Image>) -> String {
 }
 
 impl Preview<'_> {
+    fn conflict_help(&self, out: &mut impl Write) -> Result<()> {
+        let request = &self.plan.request;
+        writeln!(
+            out,
+            "Blocked by conflicts. Review one path at a time; nothing transferred."
+        )?;
+        let mut prefix = String::from("bay resolve");
+        if let Some(draft) = &self.selected_draft {
+            prefix.push_str(" --id ");
+            prefix.push_str(&draft.id);
+        }
+        prefix.push_str(" --direction ");
+        prefix.push_str(request.direction.command());
+        if let Some(point) = &request.from {
+            prefix.push_str(" --from ");
+            prefix.push_str(point);
+        }
+        for row in self
+            .plan
+            .entries
+            .iter()
+            .filter(|row| row.action == Action::Conflict)
+        {
+            if row.path.is_ascii() {
+                let path = row.path.replace('\'', "'\\''");
+                writeln!(out, "{prefix} --path='{path}' -n")?;
+            } else {
+                writeln!(
+                    out,
+                    "For {} (escaped), use {prefix} -n with the exact --path argument.",
+                    row.path.escape_default()
+                )?;
+            }
+        }
+        writeln!(
+            out,
+            "To choose a result add --choice source, destination, both (with --save-as PATH) or merge (with --merge-dir DIR). Review again before confirming."
+        )?;
+        Ok(())
+    }
+
     fn print(&self, json: bool) -> Result<()> {
         let mut out = io::stdout().lock();
         if json {
@@ -284,14 +325,7 @@ impl Preview<'_> {
             .iter()
             .any(|row| row.action == Action::Conflict)
         {
-            writeln!(
-                out,
-                "Blocked by conflicts. Review with bay resolve{} --direction {} --path FILE --choice source|destination|both|merge (both needs --save-as PATH; merge needs --merge-dir DIR).",
-                self.selected_draft
-                    .as_ref()
-                    .map_or_else(String::new, |d| format!(" --id {}", d.id)),
-                direction.command()
-            )?;
+            self.conflict_help(&mut out)?;
         } else if plan
             .entries
             .iter()
