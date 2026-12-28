@@ -2949,6 +2949,31 @@ Stop the affected run and check the provider for earlier requests.
 This applies to a saved grant with a drain warning too: the new policy
 is already on disk, but earlier requests may have been delivered.
 
+**Clear expired grants across Bays.** Use the same review and interruption
+procedure with `--expired` instead of `--account SLOT`. Choose 1–128 distinct
+workspace UUIDs with expired grants. This includes direct routes and all
+accounts, not just the account used for your last inventory.
+
+```sh
+bay policy inventory --expires-within 0
+bay policy withdraw --expired "$a" "$b" -n
+read -r plan
+bay policy withdraw --expired "$a" "$b" --confirm "$plan"
+bay policy inventory --expires-within 0
+```
+
+Check `expired_only: true` and each operation and Unix deadline. Bay takes
+one clock reading for the batch at preview and another at confirmation.
+If a new grant expires between them, review again. A Bay with no expired
+grants blocks the batch. Unexpired grants stay saved, but existing runs
+lose their routes. Reopen to use them. This is local cleanup, not
+provider cancellation or a way to extend a grant.
+
+Both batch forms require existing managed approval records. Inventory may
+also find legacy standalone policies without an approval head. For those,
+inspect the individual Bay and use `bay policy revoke --expired --id UUID`
+for expired routes. Do not broaden a failed cleanup to `--all`.
+
 **Inspect broker decisions.** `bay policy audit --id UUID` groups local records by correlation ID in start order. `slot` is the route name, not an account or credential. `approved` records a policy change. `accepted` means the broker accepted an upstream response for processing, not that the client finished reading it or a remote operation succeeded. `denied`, `rejected` and `revoked` are separate decisions. A Trial using delegated access records use on its parent.
 
 `bay policy audit --unknown --id UUID` shows intents with no matching completion, including requests still in flight. Check current grants and the provider before retrying: an interruption may have happened after delivery. An absent log gives an empty list, not proof there was no activity. A damaged, foreign or changing log fails inspection rather than returning a partial report. This local journal is not an independently authenticated record.

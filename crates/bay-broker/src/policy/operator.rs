@@ -353,13 +353,18 @@ pub fn expiring(ws: &Path, through: u64) -> Result<Vec<(&'static str, u64)>> {
         .collect())
 }
 
-/// Exact saved alias, independent of whether the host binding still exists.
-pub struct AccountFilter<'a>(&'a str);
+/// A single selection for all locked policies. Never take an expiry cutoff
+/// from a caller or resample it while publishing a reviewed batch.
+pub struct GrantFilter<'a>(Withdrawal<'a>);
 
-impl<'a> AccountFilter<'a> {
-    pub fn new(alias: &'a str) -> Result<Self> {
+impl<'a> GrantFilter<'a> {
+    pub fn account(alias: &'a str) -> Result<Self> {
         super::account::validate_name(alias)?;
-        Ok(Self(alias))
+        Ok(Self(Withdrawal::Account(alias)))
+    }
+
+    pub fn expired() -> Self {
+        Self(Withdrawal::Expired(unix_time()))
     }
 
     /// Report saved scope only. No account file or credential is consulted.
@@ -371,7 +376,7 @@ impl<'a> AccountFilter<'a> {
         config
             .grants
             .iter()
-            .filter(|g| g.uses_account(self.0))
+            .filter(|g| self.0.matches(g))
             .map(|g| {
                 let (_, operation, expires) = g.scope();
                 json!({"operation":operation,"expires":expires})
@@ -381,7 +386,7 @@ impl<'a> AccountFilter<'a> {
 
     /// Lock only an existing managed policy. No slot resolution, credential
     /// access, lock creation or broad fallback to all-route revocation.
-    pub fn withdrawal(&self, ws: &Path) -> Result<AccountWithdrawal<'a>> {
+    pub fn withdrawal(&self, ws: &Path) -> Result<GrantWithdrawal<'a>> {
         let guard = acquire_policy(ws, false, false)?;
         let record = inventory(ws)?.ok_or(Error::Denied)?;
         let head = record.head.as_ref().ok_or(Error::Denied)?;
@@ -390,15 +395,15 @@ impl<'a> AccountFilter<'a> {
             "unexpected policy identity",
         )?;
         let saved = self.saved(&record.config);
-        verify(!saved.is_empty(), "no matching account grants")?;
+        verify(!saved.is_empty(), "no matching saved grants")?;
         let pin = serde_json::to_vec(&(
             &record.config.revision,
             Stamp::from(&head.metadata),
             Stamp::from(&record.source.metadata),
         ))
         .map_err(|_| Error::Invalid("invalid approval revision"))?;
-        Ok(AccountWithdrawal {
-            alias: self.0,
+        Ok(GrantWithdrawal {
+            target: self.0,
             guard,
             record,
             ws: ws.to_owned(),
@@ -409,8 +414,8 @@ impl<'a> AccountFilter<'a> {
 }
 
 /// Holds a nonblocking per-policy guard until the host approves or cancels.
-pub struct AccountWithdrawal<'a> {
-    alias: &'a str,
+pub struct GrantWithdrawal<'a> {
+    target: Withdrawal<'a>,
     guard: File,
     record: Record,
     ws: PathBuf,
@@ -418,19 +423,14 @@ pub struct AccountWithdrawal<'a> {
     pub revision: String,
 }
 
-impl AccountWithdrawal<'_> {
+impl GrantWithdrawal<'_> {
     pub fn current(&self) -> bool {
         self.record.source.unchanged() && self.record.head.as_ref().is_some_and(Approval::unchanged)
     }
 
     pub fn withdraw(self) -> Result<()> {
-        verify(self.current(), "account withdrawal changed")?;
-        revoke_record(
-            &self.ws,
-            Withdrawal::Account(self.alias),
-            &self.guard,
-            self.record,
-        )
+        verify(self.current(), "grant withdrawal changed")?;
+        revoke_record(&self.ws, self.target, &self.guard, self.record)
     }
 }
 
@@ -539,11 +539,23 @@ pub fn revoke_all(ws: &Path) -> Result<()> {
     revoke(ws, Withdrawal::All, &lock(ws)?)
 }
 
+#[derive(Clone, Copy)]
 enum Withdrawal<'a> {
     All,
     Expired(u64),
     Name(&'a str),
     Account(&'a str),
+}
+
+impl Withdrawal<'_> {
+    fn matches(self, grant: &Grant) -> bool {
+        match self {
+            Self::Name(route) => grant.fields().0 == route,
+            Self::Expired(cutoff) => grant.fields().2 <= cutoff,
+            Self::Account(alias) => grant.uses_account(alias),
+            Self::All => true,
+        }
+    }
 }
 
 fn revoke(ws: &Path, target: Withdrawal<'_>, guard: &File) -> Result<()> {
@@ -592,13 +604,10 @@ fn revoke_record(ws: &Path, target: Withdrawal<'_>, guard: &File, record: Record
     } else {
         // Match the saved alias, not today's binding. Withdrawal must work
         // even after an account was rotated, removed or made unreadable.
-        let (removed, retained): (Vec<_>, Vec<_>) =
-            config.grants.into_iter().partition(|grant| match target {
-                Withdrawal::Name(route) => grant.fields().0 == route,
-                Withdrawal::Expired(cutoff) => grant.fields().2 <= cutoff,
-                Withdrawal::Account(alias) => grant.uses_account(alias),
-                Withdrawal::All => unreachable!(),
-            });
+        let (removed, retained): (Vec<_>, Vec<_>) = config
+            .grants
+            .into_iter()
+            .partition(|grant| target.matches(grant));
         if removed.is_empty() {
             return Err(Error::Denied);
         }

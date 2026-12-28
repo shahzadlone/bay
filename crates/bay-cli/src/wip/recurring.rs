@@ -289,13 +289,16 @@ fn disable_locked(
 }
 
 pub(crate) fn cancel_account(root: &Path, owner: &str, args: &[String]) -> Result<()> {
-    use crate::runtime::{AccountSelection, account_selection};
-    let AccountSelection {
-        alias,
-        ids,
-        approval,
-    } = account_selection("wip unschedule", args)?;
-    bay_broker::AccountFilter::new(alias)?;
+    use crate::runtime::{BatchSelection, batch_selection};
+    let [flag, alias, rest @ ..] = args else {
+        return Err(Error::Refused(
+            "expected --account SLOT and workspace UUIDs".into(),
+        ));
+    };
+    require!(flag == "--account", "expected --account SLOT");
+    let alias = alias.as_str();
+    bay_broker::GrantFilter::account(alias)?;
+    let BatchSelection { ids, approval } = batch_selection("wip unschedule --account SLOT", rest)?;
     let registry = store::DirectoryLock::Shared.acquire(root)?;
     let base = root.join("workspaces");
     let shelf = root.join("wip");

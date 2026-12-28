@@ -172,7 +172,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay policy runtime                       this run's route counts, not saved approvals
   bay policy inventory --account SLOT        saved grants and separate WIP schedules
   bay policy inventory --expires-within SECONDS [--desktop]   saved deadlines (0 = expired)
-  bay policy withdraw --account SLOT UUID... {-n | --confirm PLAN}
+  bay policy withdraw (--account SLOT | --expired) UUID... {-n | --confirm PLAN}
   bay policy audit [--unknown | --capacity | --correlation UUID]  broker decisions or journal space
   bay policy grant-package NAME --url URL --sha256 HEX --ttl TTL {-n | --confirm PLAN}
   bay policy grant-model NAME --model ID (--url URL | --account SLOT) --ttl TTL [-n | --confirm PLAN]
@@ -465,7 +465,7 @@ fn run(mut args: Vec<String>) -> Result<()> {
             wip::cancel_account(&root, &owner, &args[2..])
         }
         "policy" if args.get(1).is_some_and(|verb| verb == "withdraw") => {
-            runtime::withdraw_account(&root, &owner, &args[2..])
+            runtime::withdraw_grants(&root, &owner, &args[2..])
         }
         "policy" if args.get(1).is_some_and(|verb| verb == "inventory") => match &args[2..] {
             [flag, alias] if flag == "--account" => runtime::account_inventory(&root, alias),

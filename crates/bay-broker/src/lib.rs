@@ -45,7 +45,7 @@ mod server;
 pub use credential::ContentPin;
 pub use policy::decisions::{AuditCapacity, audit_capacity, policy_history, verify_policy_history};
 pub use policy::operator::{
-    AccountFilter, AccountWithdrawal, GrantApproval, OrphanedApproval, PolicyCommand, RouteSummary,
+    GrantApproval, GrantFilter, GrantWithdrawal, OrphanedApproval, PolicyCommand, RouteSummary,
     check_ungranted, expiring, require_ungranted, revoke_all, routes,
 };
 pub use policy::publication::{Publication, PublicationAuthority};

@@ -3587,7 +3587,7 @@ fn account_grants_bind_each_workspace_to_one_private_operation_and_revision() {
     fs::remove_file(&slot).unwrap();
     let id = ws.file_name().unwrap().to_str().unwrap();
     for name in ["broker.lock", "broker.json"] {
-        let filter = bay_broker::AccountFilter::new("work").unwrap();
+        let filter = bay_broker::GrantFilter::account("work").unwrap();
         let guard = filter.withdrawal(&ws).unwrap();
         let path = ws.join(name);
         let temp = ws.join("replacement");
