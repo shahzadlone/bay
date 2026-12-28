@@ -1045,12 +1045,7 @@ impl Tree {
             fs::read_dir(dest)?.next().is_none(),
             "extraction destination must be empty",
         )?;
-        let stat = rustix::fs::statvfs(dest)?;
-        check(
-            stat.f_bavail.saturating_mul(stat.f_frsize) >= self.bytes()?.saturating_add(1 << 20)
-                && (stat.f_files == 0 || stat.f_favail >= self.entries.len() as u64 + 4),
-            "insufficient space or inodes for extraction",
-        )?;
+        disk::Capacity::for_directory(&root)?.check_extraction(self)?;
         for (name, entry) in &self.entries {
             if name.is_empty() {
                 continue;

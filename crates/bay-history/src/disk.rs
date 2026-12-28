@@ -140,8 +140,18 @@ impl Capacity {
         u128::from(bytes.div_ceil(self.block)) * u128::from(self.block)
     }
 
+    pub(crate) fn check_extraction(self, tree: &crate::Tree) -> Result<()> {
+        self.check_inodes(tree.copy_inodes() + Self::MIN_WRITE_INODES)?;
+        let bytes = tree.files().map(|file| self.rounded(file.size)).sum();
+        self.check_allocated(bytes)
+    }
+
     fn check_bytes(self, bytes: u64) -> Result<()> {
-        let required = self.rounded(bytes) + u128::from(Self::WRITE_RESERVE_BYTES);
+        self.check_allocated(self.rounded(bytes))
+    }
+
+    fn check_allocated(self, bytes: u128) -> Result<()> {
+        let required = bytes + u128::from(Self::WRITE_RESERVE_BYTES);
         if u128::from(self.available_bytes) < required {
             return Err(Error::Space {
                 required,
@@ -150,6 +160,36 @@ impl Capacity {
         }
         Ok(())
     }
+}
+
+#[test]
+fn extraction_charges_each_copy_but_not_aliases_or_the_existing_root() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path();
+    fs::write(path.join("one"), "x")?;
+    fs::write(path.join("two"), "x")?;
+    fs::hard_link(path.join("one"), path.join("alias"))?;
+    fs::create_dir(path.join("empty"))?;
+    std::os::unix::fs::symlink("two", path.join("link"))?;
+    let tree = crate::Tree::scan(path, None)?;
+    let mut space = Capacity {
+        available_bytes: Capacity::WRITE_RESERVE_BYTES + 8192,
+        available_inodes: Some(Capacity::MIN_WRITE_INODES + 4),
+        block: 4096,
+    };
+    space.check_extraction(&tree)?;
+    space.available_inodes = Some(Capacity::MIN_WRITE_INODES + 3);
+    assert!(matches!(
+        space.check_extraction(&tree),
+        Err(Error::Inodes { required: 8, .. })
+    ));
+    space.available_inodes = None;
+    space.available_bytes -= 1;
+    assert!(
+        matches!(space.check_extraction(&tree), Err(Error::Space { required, .. })
+        if required == u128::from(space.available_bytes) + 1)
+    );
+    Ok(())
 }
 
 #[test]

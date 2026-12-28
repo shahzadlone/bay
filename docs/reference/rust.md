@@ -1447,6 +1447,13 @@ In `bay -i`, press **h**, select a checkpoint, then press **a** and type one exa
 
 For a stopped workspace, `bay checkpoint extract POINT --out NEW_DIRECTORY` writes a separate verified project tree without changing your current work. Append `--host` for a point that captured a host component. Use an absolute new path under a private directory outside the registry and original workspace. Never execute extracted code without review. This is not an export of the private home or conversation history.
 
+Before extracting a checkpoint tree, Bay checks free space at the
+destination. Each independent file counts in whole filesystem blocks.
+Hard-link aliases share one allocation; directories and symlinks need
+their own inodes. The check leaves a margin of 1 MiB and four inodes
+(where reported). This is not a reservation: metadata and concurrent
+writes can still exhaust space.
+
 **Sparse recovery.** Extract, Restore, Undo, encrypted Draft recovery
 and cold guest transfers can leave large runs of zeroes unallocated
 on filesystems that support sparse files. The transfer still carries
