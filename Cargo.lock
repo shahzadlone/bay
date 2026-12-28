@@ -299,6 +299,7 @@ dependencies = [
 name = "bay-history"
 version = "0.1.0"
 dependencies = [
+ "bay-sparse",
  "fastcdc",
  "libc",
  "rustix 1.1.6",
@@ -373,6 +374,7 @@ dependencies = [
 name = "bay-portable"
 version = "0.1.0"
 dependencies = [
+ "bay-sparse",
  "rustix 1.1.6",
  "sha2",
  "tempfile",
@@ -428,6 +430,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "bay-sparse"
+version = "0.1.0"
+
+[[package]]
 name = "bay-terminal"
 version = "0.1.0"
 dependencies = [
@@ -442,6 +448,7 @@ version = "0.1.0"
 dependencies = [
  "aes-gcm",
  "bay-core",
+ "bay-sparse",
  "clap",
  "ed25519-dalek",
  "getrandom 0.3.4",
