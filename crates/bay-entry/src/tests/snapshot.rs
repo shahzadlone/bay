@@ -151,6 +151,15 @@ fn guest_directory_depends_on_the_exact_portable_entry() -> Result<()> {
     record["Config"]["argv"] = json!(["custom"]);
     fs::write(&path, record.to_string())?;
     assert_eq!(guest_resume_directory(ws, "shell", CWD)?, None);
+    let exact = || guest_saved_directory(ws, "shell", &["custom".into()], CWD);
+    assert!(exact().is_err());
+    record["LastCwd"] = json!("/work/repo/other");
+    fs::write(&path, record.to_string())?;
+    assert_eq!(exact()?.as_deref(), Some("/work/repo/other"));
+    assert_eq!(
+        guest_saved_directory(ws, "shell", &["other".into()], CWD)?,
+        None
+    );
     fs::remove_file(&path)?;
     symlink("/dev/null", path)?;
     assert!(resume().is_err());

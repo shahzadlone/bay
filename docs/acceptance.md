@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**R3 · Cold terminal directory (Partial).** Linux debug `c119451c8af0…`.
+With a disposable stopped microVM record pointing to a missing directory,
+plain Plan and full-screen Next open warned and PTY Open refused without
+changing history or taking VM custody. Covered symlink, repair, changed
+entry arguments, torn record and pending VM custody. Entry, migration,
+dashboard and machine controls passed, including three guest fixtures
+under umask `0002`, plus Clippy and Dylint. No guest boot.
+
 **W5 · Inspect a returned conversation (Partial).** Linux debug
 `b9bb86f108e2…`. Synthetic guest homes exercised `entry status` with
 absent, recorded and unverified Pi selections. `entry verify` rejected

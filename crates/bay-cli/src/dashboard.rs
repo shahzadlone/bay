@@ -444,7 +444,9 @@ fn cold_entry(
         journal: None,
         index: None,
     };
-    if phase != "stopped" || cfg.barrier.private_kernel() || cfg.entry.kind == "none" {
+    let guest = crate::machine::uses_guest_directory(cfg);
+    if phase != "stopped" || (!guest && (cfg.barrier.private_kernel() || cfg.entry.kind == "none"))
+    {
         return Ok(preview);
     }
     preview.directory = "unknown";
@@ -452,6 +454,14 @@ fn cold_entry(
         return Ok(preview);
     };
     if runtime::require_custody(ws).is_err() || config::load(root, ws)? != *cfg {
+        return Ok(preview);
+    }
+    if guest {
+        preview.directory = if crate::machine::check_cold_directory(ws, cfg).is_ok() {
+            "available"
+        } else {
+            "guest_unavailable"
+        };
         return Ok(preview);
     }
     preview.directory = if runtime::check_entry_directory(ws, cfg, &cfg.entry).is_ok() {
@@ -482,6 +492,9 @@ fn directory_guidance(cwd: &str) -> Option<&'static str> {
     match cwd {
         "unavailable" => Some(
             "Entry directory unavailable. Check the project root and entry.cwd for missing directories, links or mount changes.",
+        ),
+        "guest_unavailable" => Some(
+            "Guest entry directory unavailable. Check entry.cwd, the saved terminal directory and the private guest record before opening.",
         ),
         "unknown" => {
             Some("Entry directory not verified. Check stopped state and recovery before opening.")

@@ -1159,7 +1159,15 @@ guaranteed. For `unavailable`, check the Live binding or Draft tree and
 stopped custody could not be checked. The next decision can be
 `inspect_directory_before_open`; other recovery work takes priority.
 `bay status` and Next open in `bay -i` show the warning too.
-Warm runs, VM guests and no automatic entry report `not_checked`.
+Stopped microVMs with a configured terminal also check the directory
+remembered by that exact entry, including a manual `none` terminal.
+`guest_unavailable` means the configured or saved directory did not
+resolve safely, or the private terminal record could not be read. A cold
+`bay open` refuses before provisioning. Restore the directory or review a
+different entry. The check does not predict journal recovery. A separate
+`bay shell` or `bay exec` remains available for repair.
+Warm runs, guests in VM custody, default root-only VM shells, Full VM
+and host-managed entries with no automatic command report `not_checked`.
 This preview neither starts a terminal nor validates every named preset.
 
 **When you select `shell`:**

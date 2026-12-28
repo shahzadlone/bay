@@ -365,6 +365,24 @@ fn configured_entry(cfg: &Config) -> bool {
     cfg.entry.kind != "shell" || !cfg.entry.argv.is_empty() || cfg.entry.cwd != "project:/"
 }
 
+/// Only the stopped host tree can answer this question. A running guest
+/// may already have repaired or removed a path that is still in that copy.
+pub(super) fn check_cold_directory(ws: &Path, cfg: &Config) -> Result<()> {
+    let entry = &cfg.entry;
+    let cwd = entry.path()?;
+    bay_sandbox::check_entry_cwd(ws, None, &cwd)?;
+    if let Some(saved) = bay_entry::guest_saved_directory(ws, &entry.kind, &entry.argv, &cwd)? {
+        bay_sandbox::check_entry_cwd(ws, None, &saved).map_err(|_| {
+            Error::Refused("saved guest directory unavailable; restore it or review a different entry directory before opening".into())
+        })?;
+    }
+    Ok(())
+}
+
+pub(super) fn uses_guest_directory(cfg: &Config) -> bool {
+    cfg.barrier.kind == "microvm" && configured_entry(cfg)
+}
+
 fn missing_disk(ws: &Path) -> Result<Error> {
     if crate::workspace::present(&ws.join("scope"))? {
         Ok(Error::StopUnconfirmed)
@@ -535,6 +553,9 @@ pub(crate) fn handle(
         bay_history::reconcile(ws)?;
         bay_history::verify_protected(ws)?;
         bay_profiles::verify_pins(ws, &cfg.pins)?;
+        if command == "open" && uses_guest_directory(&cfg) {
+            check_cold_directory(ws, &cfg)?;
+        }
         create(root, ws, &cfg, &cfg.barrier, false, &mut notices)?
     };
     // Hold a separate lease for the shared terminal while releasing the

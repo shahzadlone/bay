@@ -370,9 +370,33 @@ pub fn guest_resume_directory(ws: &Path, kind: &str, cwd: &str) -> Result<Option
         // configuration would immediately retire it.
         history::observe_guest(ws, &t.config.mode, &t.id)?;
     }
+    saved_directory(t, kind, &[], cwd)
+}
+
+/// Inspect the last directory only. Unlike a migration review, a routine
+/// status check must not enumerate an old conversation's session directory.
+pub fn guest_saved_directory(
+    ws: &Path,
+    kind: &str,
+    argv: &[String],
+    cwd: &str,
+) -> Result<Option<String>> {
+    check_cwd(cwd)?;
+    let Some(t) = guest_terminal(ws)? else {
+        return Ok(None);
+    };
+    saved_directory(t, kind, argv, cwd)
+}
+
+fn saved_directory(
+    t: GuestTerminal,
+    kind: &str,
+    argv: &[String],
+    cwd: &str,
+) -> Result<Option<String>> {
     if t.config.mode != kind
         || t.config.cwd != cwd
-        || t.config.argv.is_some_and(|v| !v.is_empty())
+        || t.config.argv.as_deref().unwrap_or_default() != argv
         || !t.config.conversation.is_empty()
         || t.last_cwd.is_empty()
         || t.last_cwd == cwd

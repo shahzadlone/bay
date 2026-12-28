@@ -1351,9 +1351,19 @@ fn pi_workspace(f: &Fixture, access: &str) -> (String, &'static str, std::path::
     (uuid, id, journal, bytes)
 }
 
+fn write_guest_record(path: &Path, record: &Value) {
+    let parent = path.parent().unwrap();
+    fs::create_dir_all(parent).unwrap();
+    fs::set_permissions(parent, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::write(path, record.to_string()).unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap();
+}
+
 #[test]
 fn strict_guest_checkpoint_uses_only_the_stopped_native_selection() {
     let f = Fixture::in_dir(tempfile::tempdir_in("/tmp").unwrap());
+    fs::set_permissions(&f.src, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::set_permissions(f.src.join("hello"), fs::Permissions::from_mode(0o600)).unwrap();
     let (uuid, host_id, journal, bytes) = managed_pi(&f);
     let ws = f.root.join("workspaces").join(&uuid);
     let lock = ws.join("bay.lock");
@@ -1371,13 +1381,12 @@ fn strict_guest_checkpoint_uses_only_the_stopped_native_selection() {
     f.ok(&["keygen", key]);
     let save = ["checkpoint", "create", "--include-session", "--key", key];
     let terminal = ws.join("home/.bay/terminal.json");
-    fs::create_dir_all(terminal.parent().unwrap()).unwrap();
     let guest_id = "00000000-0000-4000-8000-000000000002";
     let guest = journal.with_file_name(format!("2026-01-02T00-00-00-000Z_{guest_id}.jsonl"));
     let select = |id: &str, verified: bool| {
         let record = serde_json::json!({"Config":{"mode":"pi","cwd":"/work/repo","argv":["pi"]},
             "LastCwd":"/work/repo","ID":id,"Verified":verified,"IdleStopped":false});
-        fs::write(&terminal, record.to_string()).unwrap();
+        write_guest_record(&terminal, &record);
     };
     let index = ws.join("history/index");
     let before = fs::read(&index).unwrap();
@@ -1459,7 +1468,6 @@ fn strict_guest_reset_replaces_a_source_free_beginning_with_the_reviewed_omp_ses
     fs::write(&lock, toml::to_string(&cfg).unwrap()).unwrap();
     let sessions = ws.join("home/.omp/agent/sessions/--work-repo--");
     fs::create_dir_all(&sessions).unwrap();
-    fs::create_dir_all(ws.join("home/.bay")).unwrap();
     let select = |id: &str| {
         let header = serde_json::json!({"type":"session","version":3,"id":id,"cwd":"/work/repo","timestamp":"2026-01-01T00:00:00.000Z"});
         let message = serde_json::json!({"type":"message","id":"b","parentId":null,"message":{"role":"user","content":"private omp"}});
@@ -1470,7 +1478,7 @@ fn strict_guest_reset_replaces_a_source_free_beginning_with_the_reviewed_omp_ses
         .unwrap();
         let record = serde_json::json!({"Config":{"mode":"omp","cwd":"/work/repo","argv":["omp"]},
             "LastCwd":"/work/repo","ID":id,"Verified":true,"IdleStopped":false});
-        fs::write(ws.join("home/.bay/terminal.json"), record.to_string()).unwrap();
+        write_guest_record(&ws.join("home/.bay/terminal.json"), &record);
     };
     let key = f._dir.path().join("recovery");
     let key = key.to_str().unwrap();
@@ -3769,6 +3777,53 @@ fn policy_audit_capacity_measures_the_validated_snapshot_only() {
     fs::write(&path, b"malformed\n").unwrap();
     let failure = f.run(&args);
     assert!(!failure.status.success() && failure.stdout.is_empty());
+}
+
+#[test]
+fn cold_guest_preview_checks_the_matching_terminal_directory_only_outside_vm_custody() {
+    use std::os::unix::fs::symlink;
+    let f = Fixture::new();
+    fs::set_permissions(&f.src, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::set_permissions(f.src.join("hello"), fs::Permissions::from_mode(0o600)).unwrap();
+    let ws = f.enroll();
+    let lock = ws.join("bay.lock");
+    let mut cfg: toml::Table = toml::from_str(&read(&lock)).unwrap();
+    cfg["network"]["mode"] = "off".into();
+    cfg["workspace"]["exchange"] = false.into();
+    cfg["barrier"]["kind"] = "microvm".into();
+    cfg["barrier"]
+        .as_table_mut()
+        .unwrap()
+        .insert("image".into(), "a".repeat(64).into());
+    cfg["entry"]["kind"] = "none".into();
+    fs::write(&lock, toml::to_string(&cfg).unwrap()).unwrap();
+    let record = ws.join("home/.bay/terminal.json");
+    let mut terminal = serde_json::json!({"Config":{"mode":"none","cwd":"/work/repo","argv":[]},
+        "LastCwd":"/work/repo/lost","ID":"","Verified":false,"IdleStopped":false});
+    write_guest_record(&record, &terminal);
+    let plan = || f.json(&["plan"]);
+    let blocked = plan();
+    assert_eq!(blocked["entry_directory"], "guest_unavailable");
+    assert_eq!(blocked["decision"], "inspect_directory_before_open");
+    assert!(
+        f.ok(&["status"])
+            .contains("Guest entry directory unavailable")
+    );
+    let path = ws.join("project/lost");
+    symlink(".", &path).unwrap();
+    assert_eq!(plan()["entry_directory"], "guest_unavailable");
+    fs::remove_file(&path).unwrap();
+    fs::create_dir(&path).unwrap();
+    assert_eq!(plan()["entry_directory"], "available");
+    fs::remove_dir(&path).unwrap();
+    terminal["Config"]["mode"] = "shell".into();
+    fs::write(&record, terminal.to_string()).unwrap();
+    assert_eq!(plan()["entry_directory"], "available");
+    fs::write(&record, "{").unwrap();
+    assert_eq!(plan()["entry_directory"], "guest_unavailable");
+    fs::write(ws.join("machine.json"), "unresolved").unwrap();
+    assert_eq!(plan()["entry_directory"], "not_checked");
+    assert_eq!(read(&record), "{");
 }
 
 #[test]
