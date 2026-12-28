@@ -29,7 +29,8 @@ pub use restore::{
     selected_restore, undo_restore, verified_receipt,
 };
 pub use store::{
-    Page, PointFilter, RecentEvent, check_restore_inputs, page, recent_events, try_reconcile,
+    Page, PointFilter, RecentEvent, RecoveryCounts, check_restore_inputs,
+    inherited_recovery_counts, page, recent_events, recovery_counts, try_reconcile,
 };
 pub use store::{
     Point, RetentionRecord, SessionCapture, latest_session, lookup, retained_point, session_bytes,
@@ -404,11 +405,6 @@ pub fn index_summary(ws: &Path) -> Result<IndexSummary> {
 /// Newest first. Reads the committed index and sealed manifests, not file data.
 pub fn list(ws: &Path) -> Result<Vec<Point>> {
     Store::read(ws)?.points(&mut |_, _| Ok(()))
-}
-
-/// Like `list`, but never queue behind a writer while inspecting a registry.
-pub fn try_list(ws: &Path) -> Result<Vec<Point>> {
-    Store::open(ws, rustix::fs::FlockOperation::NonBlockingLockShared)?.points(&mut |_, _| Ok(()))
 }
 
 /// Read just the newest retained manifest, not necessarily the protected one.

@@ -6,6 +6,16 @@
 
 ## Development checks outside the frozen kit
 
+**W5 · Quarantine loss review (Partial).** Linux debug `2e57b3e4b471…`:
+Draft, group, history and narrow/plain trash tests passed. A sparse
+1 GiB file, symlink and internal and external hard links matched both
+`du -B1` and `du -B1 --count-links`. Retired Undo data remained counted
+after Reset. A fork with no local conversation reported its inherited
+encrypted checkpoint and receipts separately. Interrupted capture,
+missing fork receipt and missing ancestry each blocked Purge without
+blocking Restore. Verified the repaired ancestry. No claim about actual
+filesystem reclamation or independent backup availability.
+
 **W5 · Expired checkpoint identity (Partial).** Linux debug `702a33a70846…`:
 11 CLI and 15 history store/publication cases. `checkpoint lookup`
 distinguished released Beginning, pinned, protected, unknown, expired and

@@ -2902,6 +2902,69 @@ fn trash_purge_accounts_for_unexported_repair_copies() {
 }
 
 #[test]
+fn purge_review_counts_conversation_loss_undo_and_shared_blocks() {
+    use std::os::unix::fs::MetadataExt;
+    let f = Fixture::in_dir(tempfile::tempdir_in("/tmp").unwrap());
+    let (id, _, journal, _) = managed_pi(&f);
+    let ws = f.root.join("workspaces").join(&id);
+    let project = ws.join("project");
+    f.ok(&["checkpoint"]);
+    fs::write(&journal, "{").unwrap();
+    f.ok(&["checkpoint"]);
+    fs::write(project.join("hello"), "edited").unwrap();
+    let plan = f.json(&["restore", "origin", "-n"]);
+    f.ok(&[
+        "restore",
+        "origin",
+        "--confirm",
+        plan["plan_id"].as_str().unwrap(),
+    ]);
+    let file = project.join("cache");
+    fs::write(&file, vec![7; 65536]).unwrap();
+    let alias = project.join("alias");
+    fs::hard_link(&file, &alias).unwrap();
+    let outside = f._dir.path().join("independent");
+    let review = || f.json(&["trash", "put", &id, "-n"]);
+    let initial = review();
+    fs::hard_link(&file, &outside).unwrap();
+    let linked = review();
+    let bytes = file.metadata().unwrap().blocks() * 512;
+    let info = |v: &Value, field: &str| v["review"]["workspace"][field].as_u64().unwrap();
+    assert!(bytes > 0);
+    assert_eq!(
+        info(&linked, "linked_elsewhere_bytes"),
+        info(&initial, "linked_elsewhere_bytes") + bytes
+    );
+    assert!(info(&linked, "allocated_bytes") >= info(&linked, "unique_allocated_bytes") + bytes);
+    f.bad(&[
+        "trash",
+        "put",
+        &id,
+        "--confirm",
+        initial["plan_id"].as_str().unwrap(),
+    ]);
+    f.ok(&[
+        "trash",
+        "put",
+        &id,
+        "--confirm",
+        linked["plan_id"].as_str().unwrap(),
+    ]);
+    let purge = f.json(&["trash", "purge", &id, "-n"]);
+    assert_eq!(info(&purge, "session_points"), 1);
+    assert!(info(&purge, "incomplete_sessions") >= 1);
+    assert_eq!(info(&purge, "restore_receipts"), 1);
+    assert!(
+        purge["review"]["history_effect"]
+            .as_str()
+            .unwrap()
+            .contains("Undo")
+    );
+    assert!(!purge.to_string().contains("private transcript"));
+    assert_eq!(fs::read(outside).unwrap(), vec![7; 65536]);
+}
+
+#[test]
 fn trash_keeps_private_history_and_never_changes_the_host() {
     let f = Fixture::new();
     let ws = f.enroll();
@@ -11715,6 +11778,51 @@ fn encrypted_conversation_is_separate_from_files_and_never_replaces_the_selectio
     let fork_status = f.json(&["entry", "status", "--id", &new_ws]);
     assert_eq!(fork_status["entry"]["kind"], "shell");
     assert!(fork_status["pi"].is_null());
+    let put = f.json(&["trash", "put", &new_ws, "-n"]);
+    f.ok(&[
+        "trash",
+        "put",
+        &new_ws,
+        "--confirm",
+        put["plan_id"].as_str().unwrap(),
+    ]);
+    let purge = f.json(&["trash", "purge", &new_ws, "-n"]);
+    let loss = &purge["review"]["workspace"];
+    assert_eq!(loss["session_points"], 0);
+    assert_eq!(loss["restore_receipts"], 0);
+    assert_eq!(loss["ancestry"]["session_points"], 1);
+    assert!(loss["ancestry"]["restore_receipts"].as_u64().unwrap() >= 2);
+    let marker = f
+        .root
+        .join("trash")
+        .join(&new_ws)
+        .join("ancestry")
+        .join(list[0]["workspace"].as_str().unwrap())
+        .join("history/capture");
+    fs::write(&marker, "1").unwrap();
+    assert_eq!(
+        f.json(&["trash", "list"])[0]["ancestry"]["unavailable"],
+        true
+    );
+    f.bad(&["trash", "purge", &new_ws, "-n"]);
+    f.bad(&[
+        "trash",
+        "purge",
+        &new_ws,
+        "--confirm",
+        purge["plan_id"].as_str().unwrap(),
+    ]);
+    assert_eq!(read(&marker), "1");
+    fs::remove_file(marker).unwrap();
+    let back = f.json(&["trash", "restore", &new_ws, "-n"]);
+    f.ok(&[
+        "trash",
+        "restore",
+        &new_ws,
+        "--confirm",
+        back["plan_id"].as_str().unwrap(),
+    ]);
+    assert_eq!(f.json(&inherited_review), journal);
     let next = f.json(&save);
     fs::copy(wrong, key).unwrap();
     f.bad(&[&save[..], &["--confirm", next["plan_id"].as_str().unwrap()]].concat());

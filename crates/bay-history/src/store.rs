@@ -385,6 +385,45 @@ pub fn page(
     })
 }
 
+/// Quarantine covers the committed timeline, including retired Undo trees.
+/// Do not repair legacy interrupted histories or wait on a writer here.
+#[derive(Default, Serialize)]
+pub struct RecoveryCounts {
+    pub checkpoints: usize,
+    pub pinned: usize,
+    pub protected: usize,
+    pub session_points: usize,
+    pub incomplete_sessions: usize,
+    pub restore_receipts: usize,
+}
+
+pub fn recovery_counts(ws: &Path) -> Result<RecoveryCounts> {
+    Store::try_read(ws)?.recovery_counts()
+}
+
+pub fn inherited_recovery_counts(ws: &Path) -> Result<RecoveryCounts> {
+    crate::cold_history(ws)?.recovery_counts()
+}
+
+impl Store {
+    fn recovery_counts(&self) -> Result<RecoveryCounts> {
+        let mut counts = RecoveryCounts {
+            restore_receipts: self.state.receipts.len(),
+            ..Default::default()
+        };
+        for (index, _) in self.retained() {
+            let point = self.load(index)?;
+            point.logical_bytes()?;
+            counts.checkpoints += 1;
+            counts.pinned += usize::from(self.state.pins.contains(&point.id));
+            counts.protected += usize::from(self.state.protected == point.id);
+            counts.session_points += usize::from(point.session.is_some());
+            counts.incomplete_sessions += usize::from(point.session_issue.is_some());
+        }
+        Ok(counts)
+    }
+}
+
 /// A retention decision, not evidence that the files are readable. Expiry
 /// drops the manifest; its digest and event position stay in the index.
 #[derive(Serialize)]

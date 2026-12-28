@@ -70,6 +70,10 @@ fn mount(path: &Path) -> Result<u64> {
 struct Inventory {
     allocated: u64,
     logical: u64,
+    unique_allocated: u64,
+    // Only multiply linked files need bookkeeping. Directories have
+    // synthetic link counts from their children, not additional copies.
+    links: std::collections::HashMap<(u64, u64), (u64, u64)>,
     stamp: Sha256,
 }
 
@@ -88,9 +92,25 @@ impl Inventory {
         self.stamp.update(m.ctime().to_le_bytes());
         self.stamp.update(m.ctime_nsec().to_le_bytes());
         self.stamp.update(m.len().to_le_bytes());
-        self.allocated = self
-            .allocated
-            .saturating_add(m.blocks().saturating_mul(512));
+        self.stamp.update(m.nlink().to_le_bytes());
+        let bytes = m.blocks().saturating_mul(512);
+        self.allocated = self.allocated.saturating_add(bytes);
+        if !m.is_dir() && m.nlink() > 1 {
+            use std::collections::hash_map::Entry;
+            match self.links.entry((m.dev(), m.ino())) {
+                Entry::Vacant(entry) => {
+                    entry.insert((m.nlink() - 1, bytes));
+                }
+                Entry::Occupied(mut entry) => {
+                    let (remaining, _) = entry.get_mut();
+                    require!(*remaining > 0, "link inventory changed; preview again");
+                    *remaining -= 1;
+                    self.logical = self.logical.saturating_add(m.len());
+                    return Ok(());
+                }
+            }
+        }
+        self.unique_allocated = self.unique_allocated.saturating_add(bytes);
         if m.is_dir() {
             let mut entries = fs::read_dir(path)?.collect::<std::io::Result<Vec<_>>>()?;
             entries.sort_by_key(fs::DirEntry::file_name);
@@ -111,18 +131,47 @@ fn inventory(ws: &Path) -> Result<Inventory> {
     Ok(inventory)
 }
 
+fn inherited(ws: &Path) -> Result<bay_history::RecoveryCounts> {
+    let source = crate::fork::ancestor(ws)?;
+    let mut entries = fs::read_dir(ws.join("ancestry"))?;
+    require!(
+        entries
+            .next()
+            .transpose()?
+            .is_some_and(|entry| entry.path() == source)
+            && entries.next().is_none()
+            && !exists(&source.join("ancestry"))?
+            && !exists(&source.join("fork.json"))?,
+        "unexpected inherited history layout"
+    );
+    Ok(bay_history::inherited_recovery_counts(&source)?)
+}
+
 fn describe(root: &Path, ws: &Path, cfg: &config::Config) -> Result<Value> {
     store::private(ws)?;
     let inv = inventory(ws)?;
-    let points = bay_history::try_list(ws)?;
+    let points = bay_history::recovery_counts(ws)?;
+    let linked_elsewhere = inv
+        .links
+        .values()
+        .filter(|(remaining, _)| *remaining > 0)
+        .fold(0_u64, |sum, (_, bytes)| sum.saturating_add(*bytes));
     let sealed = crate::sealed::inventory(root, cfg.id)?;
     let mut info = json!({"id":cfg.id,"owner":cfg.owner,"name":cfg.name,"mode":cfg.workspace.label(),
-        "generation":cfg.generation,"checkpoints":points.len(),
+        "generation":cfg.generation,"checkpoints":points.checkpoints,
         "sealed_revisions_retained_outside_trash":sealed.len(),
-        "pinned":points.iter().filter(|p|p.pinned).count(),
-        "protected":points.iter().filter(|p|p.protected).count(),
+        "pinned":points.pinned,"protected":points.protected,
+        "session_points":points.session_points,"incomplete_sessions":points.incomplete_sessions,
+        "restore_receipts":points.restore_receipts,
+        "unique_allocated_bytes":inv.unique_allocated,"linked_elsewhere_bytes":linked_elsewhere,
         "logical_bytes":inv.logical,"allocated_bytes":inv.allocated,
         "inventory":format!("{:x}",inv.stamp.finalize())});
+    if exists(&ws.join("ancestry"))? || exists(&ws.join("fork.json"))? {
+        info["ancestry"] = match inherited(ws) {
+            Ok(counts) => serde_json::to_value(counts)?,
+            Err(_) => json!({"unavailable":true}),
+        };
+    }
     let shelf = root.join("wip");
     if exists(&shelf)? {
         store::private(&shelf)?;
@@ -491,8 +540,16 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
     if details["workspace"]["wip_shelf_retained_outside_trash"] == true {
         details["wip_effect"]="Private Git recovery data stays outside trash, even after purge. Purging removes access through bay wip and bay clone. Preserve needed bundles separately.".into();
     }
-    let copies = &details["workspace"]["profile_recovery"];
     if action == "purge" {
+        details["history_effect"] = "Permanently deletes this private workspace, its home, protected and pinned checkpoints, encrypted conversation snapshots and Undo data. Independent backups not checked. Allocated bytes are not guaranteed free space.".into();
+        if let Some(ancestry) = details["workspace"].get("ancestry") {
+            require!(
+                ancestry["unavailable"] != true,
+                "Cannot inspect inherited history. Restore the Bay and check bay ancestry --verify before purging."
+            );
+            details["ancestry_effect"] = "Also deletes the inherited checkpoints, conversations and Undo data counted separately under ancestry.".into();
+        }
+        let copies = &details["workspace"]["profile_recovery"];
         require!(
             copies["unavailable"] != true,
             "Cannot inspect private repair copies. Restore the Bay and inspect profile-recovery before purging."

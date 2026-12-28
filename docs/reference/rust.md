@@ -1149,6 +1149,22 @@ bay trash restore UUID -n
 bay trash restore UUID --confirm RESTORE_PLAN
 ```
 
+**What will Purge lose?** In `trash list` and the reviewed workspace,
+`session_points` counts checkpoints carrying an encrypted conversation,
+not distinct chats. `incomplete_sessions` counts recorded omissions;
+`restore_receipts` includes Undo data from earlier histories. These
+counts do not verify a backup. Purge removes the private home too.
+For a recovered fork, add the separate `ancestry` counts: its fresh
+Beginning does not include the inherited history. If this inventory
+is unavailable, Bay refuses Purge. Restore the quarantined workspace
+and inspect `bay ancestry --verify --id UUID` before proceeding.
+
+`logical_bytes` and `allocated_bytes` count entries by name.
+`unique_allocated_bytes` counts hard-linked blocks once per inode;
+`linked_elsewhere_bytes` is the subset with other names outside this
+private tree. Purge does not remove those names. Clones, filesystem
+snapshots and open files can keep other blocks allocated too.
+
 **Stop recurring Git uploads separately.** A ready or paused WIP
 policy blocks quarantine. Check `bay wip status --id UUID`, then use
 `bay wip unschedule --id UUID --policy POLICY_UUID`. Remove any external
