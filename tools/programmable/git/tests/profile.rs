@@ -119,6 +119,63 @@ fn selected_history_and_dirty_state() {
 }
 
 #[test]
+fn fixed_inventories_match_independent_reader_and_recover_without_source() {
+    for (format, clean, dirty) in [
+        ("sha1", "f749cd59b4ce9a99ec345cd4284c99d8c44d602de440d6ffd069ac5fa90db3e6", "431076ba8e7959265a2c69c8b3a6966f8a5c03464f2b6b7751b88e56227dda94"),
+        ("sha256", "d4da92bb6cc26c2821b07e722a68b3070d0498b08ab43bc316cc8a2d9af0be8d", "c87629c0c2f7cf5e9bad9166eeb0f5d54441f8ce3ec5135221ba23dc653b387e"),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let src = root.join("src");
+        let name = OsStr::from_bytes(b"note-\xff");
+        fs::create_dir(&src).unwrap();
+        git(&src, &["init", "--template=", "-q", "-b", "main", &format!("--object-format={format}")]);
+        let file = src.join(name);
+        fs::write(&file, b"base\n").unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
+        git(&src, &["add", "-A"]);
+        git(&src, &["commit", "-qm", "root"]);
+        git(&src, &["tag", "-a", "v1", "-m", "one"]);
+        fs::write(&file, b"\0\xffstage").unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
+        git(&src, &["add", "-A"]);
+        let staged = git(&src, &["ls-files", "-sz"]);
+        fs::write(&file, b"\0\xffwork").unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o640)).unwrap();
+        let profiles = [("repository", clean), ("workspace", dirty)];
+        for (profile, pin) in profiles {
+            let bytes = ok(tool(root, &["capture", profile, "src", profile, "--ref", "refs/tags/v1"]));
+            assert_eq!(bytes, format!("{pin}\n").as_bytes());
+        }
+        fs::remove_dir_all(src).unwrap();
+        for (profile, pin) in profiles {
+            let reader = |path: &str| Command::new("/usr/bin/python3")
+                .arg("-I").arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/vectors.py"))
+                .args([format, profile, path]).current_dir(root).output().unwrap();
+            assert_eq!(ok(reader(profile)), format!("{pin}\n").as_bytes());
+            let target = format!("restored-{profile}");
+            ok(tool(root, &["restore", profile, pin, &target]));
+            let repo = root.join(target);
+            if profile == "workspace" {
+                assert_eq!(git(&repo, &["ls-files", "-sz"]), staged);
+                assert_eq!(fs::read(repo.join(name)).unwrap(), b"\0\xffwork");
+                assert_eq!(fs::metadata(repo.join(name)).unwrap().permissions().mode() & 0o777, 0o640);
+            } else {
+                assert_eq!(fs::read(repo.join(name)).unwrap(), b"base\n");
+                assert!(git(&repo, &["status", "--porcelain"]).is_empty());
+            }
+            let mut noncanonical = fs::read(root.join(profile)).unwrap();
+            noncanonical.push(b'\n');
+            let changed_pin = hex::encode(Sha256::digest(&noncanonical));
+            fs::write(root.join("changed"), noncanonical).unwrap();
+            assert!(!reader("changed").status.success());
+            assert!(!tool(root, &["restore", "changed", &changed_pin, "bad"]).status.success());
+            assert!(!root.join("bad").exists());
+        }
+    }
+}
+
+#[test]
 fn fail_closed_before_publication() {
     let temp = tempfile::tempdir().unwrap();
     let d = temp.path();

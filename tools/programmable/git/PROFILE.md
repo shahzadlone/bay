@@ -19,10 +19,34 @@ bay-git-profile restore dirty.json "$pin" NEW_DIRTY
 - **Review** the entire inventory before transfer: old blobs, authors and tag metadata travel too. The JSON contains plaintext in hex, **not encryption**. Keep the 64-character lowercase SHA-256 of all file bytes separately; use an independently trusted channel. The pin checks bytes, not origin, authorization or the destination. Inspect and restore take the same pin and an explicit **absent** destination. Both read the inventory once, check the pin before parsing, reconstruct only from those bytes, validate Git identity, closure, paths, modes and index, and run strict Git integrity checks. Inspect uses temporary Git storage and ignore files in the destination parent, not a full checkout. It prints JSON with destination bytes in hex, profile, revision, refs, inventory size, object IDs/types/sizes/digests and index-only flags, selected working states, exclusions and missing Git objects. Missing required objects fail the command. No application dependency assessment.
 - **Restore** stages a private new repository in the destination parent and publishes by no-replace rename. Even an existing empty directory is refused. No source repository is needed. Git runs in fresh repositories with empty templates and isolated config, no hooks, remote protocols or lazy fetch. No source Git configuration, hooks, reflogs, unselected refs, unreachable objects, host credentials or grants are copied as administrative state. Explicit file and history selection is **not redaction**. No concurrent-writer, crash recovery or durability guarantee.
 
+## Fixed interoperability vectors
+
+Run `cargo test --locked --test profile` here with Python 3 and Git on Linux.
+The [Python reader](tests/vectors.py) independently builds the expected Git
+objects and canonical inventory using only the standard library. It accepts
+**only these four fixtures**, not general transfers. The [Rust tests](tests/profile.rs)
+create the source with Git, capture both inventories, remove the source,
+check exact bytes with the second reader, restore with Rust and compare the
+index and working file. Python rejects a trailing LF by exact comparison.
+Rust rejects it even when given the recomputed pin.
+
+`main` contains one file (`6e6f74652dff` in hex), mode `100644`, bytes
+`base\n`, with an annotated tag `v1`. The Workspace vector adds a staged
+executable blob (`00ff7374616765`) and separate working bytes (`00ff776f726b`,
+mode `0640`). Repository carries neither. Pins are SHA-256 of the whole
+envelope regardless of Git object format.
+
+| Git | Profile | Bytes | SHA-256 |
+|---|---|---:|---|
+| SHA-1 | Repository | 1189 | `f749cd59b4ce9a99ec345cd4284c99d8c44d602de440d6ffd069ac5fa90db3e6` |
+| SHA-1 | Workspace | 1463 | `431076ba8e7959265a2c69c8b3a6966f8a5c03464f2b6b7751b88e56227dda94` |
+| SHA-256 | Repository | 1455 | `d4da92bb6cc26c2821b07e722a68b3070d0498b08ab43bc316cc8a2d9af0be8d` |
+| SHA-256 | Workspace | 1777 | `c87629c0c2f7cf5e9bad9166eeb0f5d54441f8ce3ec5135221ba23dc653b387e` |
+
 ## Experimental inventory
 
 Compact UTF-8 JSON in the field order below, as emitted by the pinned Rust serializer. Reject unknown, missing, duplicate, reordered or noncanonical fields and trailing bytes. All byte strings use lowercase hex. Maximum 32 MiB inventory and Git command output, 128 refs and 8,192 records in each of objects/index/work.
 
 `version`, `profile` (`repository` or `workspace`), `format` (`sha1` or `sha256`), `head` (full branch name), `refs` (sorted name → Git ID), `objects` (sorted by ID: `oid`, `kind`, `data` raw Git object body), `index` (raw path order: `path`, `mode` Git mode string, `oid`), `work` (raw path order: `path`, `scope` tracked/untracked/ignored, `state`). State has `kind` deleted, file (`mode` decimal permission bits, `data`) or symlink (`target`). Repository leaves index and work empty. Workspace requires exactly one tracked state per index entry. Inspect historical bodies by decoding object `data`, including raw commit and tag headers; inspection summaries intentionally omit bodies.
 
-Use ordinary complete local repositories with files-based refs, default Git mode and ignore semantics and a regular `.git` directory. No detached/unborn HEAD, shallow/alternate/promisor object storage, submodules, Git LFS pointers or payload transport, split/sparse/flagged or conflicted index, directory replacements, local ignore overrides, special files, hard-linked working files, absolute links or link targets containing `..` or `.git`. No ACLs, xattrs, ownership, timestamps, empty directories, filters, machine-local settings or other platform metadata. Do not select this profile if those are required. The source object store and Git metadata must be trusted, not adversarial inputs. The synthetic fixture tests compare parent order, tags, committed tree, index, status, staged and unstaged binary diffs, and independently enumerated path bytes, modes and bodies. No independent reader or stable-wire claim.
+Use ordinary complete local repositories with files-based refs, default Git mode and ignore semantics and a regular `.git` directory. No detached/unborn HEAD, shallow/alternate/promisor object storage, submodules, Git LFS pointers or payload transport, split/sparse/flagged or conflicted index, directory replacements, local ignore overrides, special files, hard-linked working files, absolute links or link targets containing `..` or `.git`. No ACLs, xattrs, ownership, timestamps, empty directories, filters, machine-local settings or other platform metadata. Do not select this profile if those are required. The source object store and Git metadata must be trusted, not adversarial inputs. The synthetic fixture tests compare parent order, tags, committed tree, index, status, staged and unstaged binary diffs, and independently enumerated path bytes, modes and bodies. Fixed-vector agreement is not a general independent implementation or a stable-wire claim.
