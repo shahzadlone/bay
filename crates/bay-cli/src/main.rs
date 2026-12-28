@@ -104,6 +104,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay zellij new|focus|inspect --socket PATH --id UUID --expect OWNER GENERATION [--bin ABSOLUTE_ZELLIJ]
   bay start | stop | emergency-stop ID   supervise or end a run
   bay stop [ID] --checkpoint             save once before stopping, even under Manual
+  bay stop [ID] --notify [--checkpoint]  request a generic desktop completion alert
   bay emergency-stop --all               stop owned terminals, batches and Trials (not VMs)
   bay emergency-stop ID|--all --revoke   also withdraw saved Process routes, even if inactive
   bay exec ID -- COMMAND ...             batch command on stopped workspace
@@ -144,7 +145,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay wip schedule --account SLOT --prefix daily- --interval-seconds 300 (-n | --confirm PLAN)
   bay wip tick --policy UUID | unschedule [--policy UUID | --if-match SHA256]   no timer installed
   bay wip unschedule --account SLOT UUID... {-n | --confirm PLAN}  disable selected upload schedules
-  bay checkpoint [--save-anyway] [--label TEXT]   save a recovery point
+  bay checkpoint [--notify] [--save-anyway] [--label TEXT]   save a recovery point
   bay checkpoint create --scope workspace|host|paired [--quiesced] [--files-only] [--name TEXT] [-n | --confirm PLAN]
   bay checkpoint create --include-session --key KEY [--scope workspace|paired] [--quiesced] [--sealed REVISION] [-n | --confirm PLAN]
   bay checkpoint browse ID [--host] [--text FILE]   list saved paths or show escaped text
@@ -718,6 +719,55 @@ fn dispatch(root: &Path, mut args: Vec<String>, bare: bool) -> Result<()> {
             }
         }
     }
+    // Only a leading option can request a notification. In particular a
+    // label, agent argument or profile value is never a desktop permission.
+    if matches!(args[0].as_str(), "checkpoint" | "stop")
+        && args.get(1).is_some_and(|a| a == "--notify")
+    {
+        args.remove(1);
+        let stop = args[0] == "stop";
+        if stop {
+            require!(
+                args.len() == 1 || args[1..] == ["--checkpoint"],
+                "stop --notify [--checkpoint]"
+            );
+        } else {
+            let flags = match &args[1..] {
+                [flag, rest @ ..] if flag == "--save-anyway" => rest,
+                flags => flags,
+            };
+            require!(
+                flags.is_empty() || matches!(flags,[flag,_] if flag=="--label"),
+                "checkpoint --notify [--save-anyway] [--label TEXT]"
+            );
+        }
+        let result = selected_action(root, ws, cfg, args, session);
+        use bay_profiles::DesktopAlert;
+        let alert = match (stop, result.is_ok()) {
+            (false, true) => DesktopAlert::SaveCompleted,
+            (false, false) => DesktopAlert::SaveReview,
+            (true, true) => DesktopAlert::StopCompleted,
+            (true, false) => DesktopAlert::StopReview,
+        };
+        if !alert.send() {
+            use std::io::Write;
+            let _ = writeln!(
+                io::stderr().lock(),
+                "Desktop alert unavailable. Command result unchanged."
+            );
+        }
+        return result;
+    }
+    selected_action(root, ws, cfg, args, session)
+}
+
+fn selected_action(
+    root: &Path,
+    ws: std::path::PathBuf,
+    cfg: config::Config,
+    mut args: Vec<String>,
+    session: Option<sealed::session::Operation>,
+) -> Result<()> {
     let cmd = args[0].as_str();
     let rest = &args[1..];
     if cmd == "entry" && rest == ["list"] {

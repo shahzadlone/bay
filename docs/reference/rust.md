@@ -3843,6 +3843,22 @@ goes to the desktop; it can be visible on a lock screen. As for profile
 alerts, a local session bus and `/usr/bin/gdbus` are required for delivery.
 A partial scan or failed delivery exits nonzero. Neither changes the Bay.
 
+**Notify me when this command returns.** On a host-managed workspace:
+
+```sh
+bay checkpoint --notify --label "before refactoring"
+bay stop --notify --checkpoint
+```
+
+Put `--notify` before `--save-anyway`, `--label` or `--checkpoint`.
+These are per-command notifications, not a watcher. After selection,
+the host reports completion or asks you to inspect the result. A failed
+reply can follow a committed save, so check History before retrying.
+Success does not promise a conversation was captured or that Stop made
+a new checkpoint. Unlike an explicit alert scan, the operation's exit
+status and receipt are preserved even when desktop delivery fails.
+No alert is sent on selection failure or for automatic checkpoints.
+
 ## Inspect a desktop view
 
 `bay desktop snapshot` reads the Rust registry once. Add `--git` for a local Git check, not a fetch. Pipe the result directly to **one** inspector. These experimental clients are separate from the CLI and the preview kit. Neither is required for `bay -i`.

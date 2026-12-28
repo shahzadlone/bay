@@ -305,6 +305,10 @@ pub enum DesktopAlert {
     RecoveryAttention,
     TerminalRequest,
     CheckIncomplete,
+    SaveCompleted,
+    SaveReview,
+    StopCompleted,
+    StopReview,
 }
 
 impl DesktopAlert {
@@ -318,6 +322,22 @@ impl DesktopAlert {
             return false;
         }
         let (title, body) = match self {
+            Self::SaveCompleted => (
+                "Bay checkpoint",
+                "Save command completed. Check coverage in the host terminal.",
+            ),
+            Self::SaveReview => (
+                "Bay checkpoint",
+                "Check the save result in the host terminal before retrying.",
+            ),
+            Self::StopCompleted => (
+                "Bay session",
+                "Stop command completed. Check recovery details in the host terminal.",
+            ),
+            Self::StopReview => (
+                "Bay session",
+                "Check the Stop result in the host terminal before retrying.",
+            ),
             Self::StorageLow => (
                 "Bay storage",
                 "Checkpoint space is low. Review in the host terminal.",

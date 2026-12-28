@@ -253,6 +253,58 @@ fn checkpoint_provenance_follows_approved_deployment_not_unreviewed_edits() {
 }
 
 #[test]
+fn unavailable_completion_notifications_never_change_save_or_stop_outcomes() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let id = ws.file_name().unwrap().to_str().unwrap();
+    let warn = "Desktop alert unavailable";
+    let plain = f.run(&["checkpoint", "--label", "--notify"]);
+    assert!(plain.status.success());
+    assert!(!String::from_utf8_lossy(&plain.stderr).contains(warn));
+    let save = f.run(&[
+        "checkpoint",
+        "--id",
+        id,
+        "--notify",
+        "--save-anyway",
+        "--label",
+        "private-canary",
+    ]);
+    assert!(save.status.success());
+    let message = String::from_utf8(save.stderr).unwrap();
+    assert!(message.contains(warn) && !message.contains("private-canary"));
+    let points = f.json(&["checkpoint", "list"]);
+    assert_eq!(
+        points[0]["id"],
+        String::from_utf8(save.stdout).unwrap().trim()
+    );
+    assert_eq!(points[0]["label"], "private-canary");
+    assert_eq!(points[1]["label"], "--notify");
+    for args in [
+        &["stop", id, "--notify"][..],
+        &["stop", "--notify", "--checkpoint", "--id", id],
+    ] {
+        let stopped = f.run(args);
+        assert!(!stopped.status.success());
+        let text = String::from_utf8(stopped.stderr).unwrap();
+        assert!(
+            text.contains(warn) && text.contains("Already stopped"),
+            "{text}"
+        );
+    }
+    for args in [
+        &["checkpoint", "--notify", "list"][..],
+        &["checkpoint", "--notify", "--notify"],
+        &["stop", "--notify", "--notify"],
+    ] {
+        let invalid = f.run(args);
+        assert!(!invalid.status.success());
+        assert!(!String::from_utf8_lossy(&invalid.stderr).contains(warn));
+    }
+    assert_eq!(f.json(&["checkpoint", "list"]), points);
+}
+
+#[test]
 fn desktop_alerts_report_partial_checks_without_exporting_private_data_or_repairing() {
     let f = Fixture::new();
     let ws = f.enroll();

@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**W4/W5 · Completion notifications (Partial).** Linux debug
+`3ea769e121ef…`: nine Rust cases and a disposable Process workspace
+with a private notification bus. Stopped and active Save, workspace
+contention, committed Save with `/dev/full` output, explicit Stop and
+already-stopped retry each sent one fixed message. The failed receipt
+created exactly one point and asked for review. No change to command
+results without a bus. A separate held-history test blocked in the save
+path; workspace contention is not evidence about a busy history.
+
 **W4/W5 · Host recovery alerts (Partial).** Linux debug `8995642b9bab…`:
 seven Rust cases, including missing history during guest setup, both guest
 journal types, busy locks and a torn conversation. An 8 MiB disposable
