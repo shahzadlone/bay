@@ -854,6 +854,31 @@ fn checkout_identity(
     Ok((meta.dev(), meta.ino(), epoch))
 }
 
+/// Same observation and review rules as the library, without projecting
+/// other row details or scanning unrelated workspaces.
+pub(crate) fn group_git(root: &Path, owner: &str, id: uuid::Uuid) -> Result<Value> {
+    let base = root.join("workspaces");
+    store::private(&base)?;
+    let ws = base.join(id.to_string());
+    store::private(&ws)?;
+    let cfg = config::load(root, &ws)?;
+    require!(cfg.owner == owner, "Registry changed");
+    let mut row = local(&ws, &cfg, true);
+    row["owner"] = owner.into();
+    let result = git_report(root, &row);
+    let review = needs_review(&result);
+    let report = result?;
+    let state = if report.is_some() {
+        "observed"
+    } else {
+        "guest_custody"
+    };
+    Ok(
+        json!({"id":id,"generation":cfg.generation,"git_state":state,
+        "git":report.as_ref().map(local_git).transpose()?,"needs_review":review}),
+    )
+}
+
 fn git_report(root: &Path, row: &Value) -> Result<Option<bay_core::git::Report>> {
     let cfg = current(root, row)?;
     let ws = root.join("workspaces").join(text(row, "id"));

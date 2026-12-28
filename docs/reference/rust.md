@@ -4927,6 +4927,7 @@ bay group list
 bay group show backend
 bay group memberships "$workspace_uuid"
 bay group check backend
+bay group git backend
 bay group writers backend
 bay group observations backend --max-age-ms 60000
 bay group exports backend --max-age-seconds 86400
@@ -4948,6 +4949,17 @@ Review `previous`, `proposed` and `plan_id` before confirming. `show` reports a 
 **Which groups depend on this Bay?** Press **G** in the library, search `:groups` or type `groups` in plain mode. `bay group memberships UUID` lists only matching group names, IDs and revisions, even if the workspace has since been quarantined or purged. An empty array means no selection references that ID. It says nothing about workspace existence or backup health.
 
 Use `bay group check backend` after recovery or before a backup. It reads each stopped Draft separately, without starting a provider or repairing files. **Read the JSON `ok` field**; command success means the report was produced, not that every member passed. A blocked member reports a reason without hiding the other results. `verified_points` and `verified_ancestry` count checked saves; null means verification failed. `image_verified` is null for Process and false for a missing or mismatched image. Check again after installing images. Current tree readability is not equality with a checkpoint. This is not a consistent group snapshot, an application health check or permission to start a writer.
+
+**What needs committing or pushing in this group?** `bay group git backend`
+checks only selected Bays, one local checkout at a time. The top-level
+`needs_review` counts flagged members. Check each member's `git.dirty`,
+`git.ahead`, `git.behind` and `git.tracking`. A clean tracked branch
+even with its local upstream and an observed non-repository need no
+review. Missing upstream, unavailable members and guest custody do.
+No fetch, branch names, filenames, URLs or catalog writes. Local refs
+can be stale. The group revision is checked again after probing; member
+observations are not simultaneous. Use `group observations` instead for
+previously recorded evidence.
 
 **Which Drafts need another export?** `group exports` compares each stopped
 Draft's latest local `export --verify` receipt with its current generation

@@ -90,6 +90,94 @@ impl Host {
 }
 
 #[test]
+fn group_git_reviews_only_selected_checkouts_and_never_treats_missing_as_clean() {
+    let h = Host::new();
+    let repo = h.enroll("first");
+    let plain = h.enroll("second");
+    let outside = h.enroll("outside");
+    let plan = h.group(&["create", "space", &repo, &plain, "-n"]);
+    h.group(&[
+        "create",
+        "space",
+        &repo,
+        &plain,
+        "--confirm",
+        plan["plan_id"].as_str().unwrap(),
+    ]);
+    let project = h.root.join("workspaces").join(&repo).join("project");
+    let git = |args: &[&str]| {
+        assert!(
+            Command::new("/usr/bin/git")
+                .env_clear()
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .current_dir(&project)
+                .args(["-c", "user.name=Test", "-c", "user.email=t@example.invalid"])
+                .args(args)
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+    };
+    let review = || {
+        let report = h.group(&["git", "space"]);
+        assert!(!report.to_string().contains(&outside) && !report.to_string().contains("private-"));
+        assert_eq!(report["revision"], 1);
+        report
+    };
+    let member = |report: &Value, id: &str| {
+        report["members"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == id)
+            .unwrap()
+            .clone()
+    };
+    git(&["init", "-q", "--template=", "-b", "private-ref"]);
+    git(&[
+        "remote",
+        "add",
+        "origin",
+        "https://github.com/example/private-url",
+    ]);
+    git(&["commit", "--allow-empty", "-qm", "base"]);
+    let unknown = review();
+    assert_eq!(unknown["needs_review"], 1);
+    assert_eq!(member(&unknown, &repo)["git"]["tracking"], "no-upstream");
+    assert_eq!(member(&unknown, &plain)["git"]["kind"], "none");
+    git(&["update-ref", "refs/remotes/origin/private-ref", "HEAD"]);
+    git(&["branch", "-u", "origin/private-ref"]);
+    assert_eq!(review()["needs_review"], 0);
+    let marker = h.root.join("workspaces").join(&repo).join("machine.json");
+    fs::write(&marker, "{}").unwrap();
+    let held = review();
+    assert_eq!(held["needs_review"], 1);
+    let withheld = member(&held, &repo);
+    assert_eq!(withheld["git_state"], "guest_custody");
+    assert!(withheld["git"].is_null());
+    assert!(marker.exists());
+    fs::remove_file(marker).unwrap();
+    git(&["commit", "--allow-empty", "-qm", "ahead"]);
+    fs::write(project.join("private-path"), "private-data").unwrap();
+    let changed = member(&review(), &repo);
+    assert_eq!(changed["git"]["kind"], "github");
+    assert_eq!(changed["git"]["ahead"], 1);
+    assert_eq!(changed["git"]["dirty"], 1);
+    fs::rename(
+        h.root.join("workspaces").join(&plain),
+        h.dir.path().join("unavailable"),
+    )
+    .unwrap();
+    let partial = review();
+    assert_eq!(partial["needs_review"], 2);
+    assert_eq!(member(&partial, &plain)["git_state"], "unavailable");
+    assert_eq!(member(&partial, &repo)["git"]["ahead"], 1);
+    assert_eq!(member(&partial, &repo)["git"]["dirty"], 1);
+    assert!(!h.root.join("catalog").exists());
+}
+
+#[test]
 fn observation_coverage_includes_missing_members_and_excludes_other_projects() {
     let h = Host::new();
     let first = h.enroll("first");

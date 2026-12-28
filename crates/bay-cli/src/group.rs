@@ -30,6 +30,10 @@ enum Command {
         #[arg(long)]
         max_age_seconds: u64,
     },
+    /// Inspect local Git counters for this selection only. Never fetch.
+    Git {
+        group: String,
+    },
     /// Show last-observed coverage, not current runtime or Git state.
     Observations {
         group: String,
@@ -139,7 +143,10 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
     store::private(root)?;
     let guard = if matches!(
         command,
-        Command::Memberships { .. } | Command::Observations { .. } | Command::Exports { .. }
+        Command::Memberships { .. }
+            | Command::Observations { .. }
+            | Command::Exports { .. }
+            | Command::Git { .. }
     ) {
         store::DirectoryLock::Shared.acquire(root)?
     } else {
@@ -176,18 +183,38 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
             &check::inspect(root, &registry.groups[registry.find(&group)?])?,
             guard,
         ),
-        Command::Observations {
-            group,
-            max_age_ms,
-            defra,
-        } => {
-            let selected = &registry.groups[registry.find(&group)?];
-            // Do not hold up membership edits during remote verification.
+        Command::Git { ref group } | Command::Observations { ref group, .. } => {
+            let selected = &registry.groups[registry.find(group)?];
+            // Neither sandbox probes nor remote verification should block membership edits.
             drop(guard);
-            let coverage = bay_catalog::coverage(root, &selected.members, max_age_ms, defra)?;
+            let mut response =
+                serde_json::json!({"group":selected.id,"revision":selected.revision});
+            if let Command::Observations {
+                max_age_ms, defra, ..
+            } = command
+            {
+                response["coverage"] = serde_json::to_value(bay_catalog::coverage(
+                    root,
+                    &selected.members,
+                    max_age_ms,
+                    defra,
+                )?)?;
+            } else {
+                let rows: Vec<_> = selected.members.iter().map(|&id| {
+                    crate::dashboard::group_git(root, &registry.owner, id).unwrap_or_else(|_| {
+                        serde_json::json!({"id":id, "git_state":"unavailable","git":null,"needs_review":true})
+                    })
+                }).collect();
+                response["needs_review"] = rows
+                    .iter()
+                    .filter(|row| row["needs_review"] == true)
+                    .count()
+                    .into();
+                response["members"] = rows.into();
+            }
             let guard = store::DirectoryLock::Shared.acquire(root)?;
             let current = Registry::load(root)?;
-            let now = &current.groups[current.find(&group)?];
+            let now = &current.groups[current.find(group)?];
             require!(
                 current.owner == registry.owner
                     && now.id == selected.id
@@ -195,12 +222,7 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
                     && now.members == selected.members,
                 "group changed during observation; retry"
             );
-            report(
-                &serde_json::json!({
-                    "group":selected.id, "revision":selected.revision, "coverage":coverage
-                }),
-                guard,
-            )
+            report(&response, guard)
         }
         Command::Compare {
             group,

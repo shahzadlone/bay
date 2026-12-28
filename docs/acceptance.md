@@ -6,6 +6,13 @@
 
 ## Development checks outside the frozen kit
 
+**W4 · Group Git review (Partial).** Linux debug `e398063d31a5…`.
+Four focused Git and coverage cases plus CLI Clippy and Dylint passed.
+A synthetic GitHub checkout moved from untracked upstream to even, then
+guest custody, dirty and ahead. An unavailable member stayed flagged;
+an unrelated Bay and private ref, URL and filename stayed out. No
+catalog created, remote contacted or guest launched.
+
 **X4 · Lost dispatch replies (Partial).** Linux placement lab
 `d54a60fd236e…`. A missing reservation reply, heartbeat or grade
 each stopped the coordinator at the shared deadline. Only the last
