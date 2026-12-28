@@ -6,6 +6,12 @@
 
 ## Development checks outside the frozen kit
 
+**W2/W5 · Shared tool accounting (Partial).** Debug `e6af475c07fc…`:
+ten targeted Draft tests passed. Prune rejected nine dangling runtime or
+custody markers and an active hold in quarantine. List, preview and
+receipt allocation matched filesystem block accounting, including a
+successful unlink with the executable still open. No free-space claim.
+
 **W4/R2 · Trial comparison custody (Partial).** Debug `445e617914de…`:
 `rust-trials.py` refused a dangling transfer hold on either workspace.
 With a 64 KiB comparison blocked on a 4 KiB pipe, both exclusive locks

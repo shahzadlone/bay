@@ -10,6 +10,13 @@ use std::{
     path::Path,
 };
 
+#[derive(Clone, Copy, PartialEq)]
+enum Scan {
+    List,
+    Prune,
+    VerifyPins,
+}
+
 #[derive(Default)]
 struct Inventory {
     guards: Vec<File>,
@@ -28,18 +35,18 @@ fn present(path: &Path) -> Result<bool> {
 }
 
 impl Inventory {
-    fn scan(root: &Path, repair: bool) -> Result<Self> {
+    fn scan(root: &Path, mode: Scan) -> Result<Self> {
         let mut inventory = Self::default();
         store::private(&root.join("workspaces"))?;
         for ws in store::workspaces(root)? {
-            inventory.record(root, &ws, false, repair)?;
+            inventory.record(root, &ws, false, mode)?;
         }
         let trash = root.join("trash");
         if present(&trash)? {
             for item in fs::read_dir(trash)? {
                 let path = item?.path();
                 store::private(&path)?;
-                inventory.record(root, &path, false, repair)?;
+                inventory.record(root, &path, false, mode)?;
             }
         }
         let trials = root.join("trials");
@@ -47,21 +54,28 @@ impl Inventory {
             for item in fs::read_dir(trials)? {
                 let path = item?.path();
                 store::private(&path)?;
-                inventory.record(root, &path, true, repair)?;
+                inventory.record(root, &path, true, mode)?;
             }
         }
         Ok(inventory)
     }
 
-    fn record(&mut self, root: &Path, ws: &Path, attempt: bool, repair: bool) -> Result<()> {
+    fn record(&mut self, root: &Path, ws: &Path, attempt: bool, mode: Scan) -> Result<()> {
         self.guards.push(store::lock(ws)?);
-        if repair {
-            for marker in ["scope", "control.sock", "machine.json"] {
-                require!(
-                    matches!(ws.join(marker).symlink_metadata(), Err(e) if e.kind() == ErrorKind::NotFound),
-                    "stop and recover all workspaces before verifying or restoring tools"
-                );
-            }
+        if mode != Scan::List {
+            require!(
+                !crate::runtime::endpoints_present(ws)?
+                    && !crate::workspace::present(&ws.join("scope"))?
+                    && !crate::machine::present(ws)?,
+                "stop and recover all workspaces before tool maintenance"
+            );
+        }
+        if mode == Scan::Prune {
+            crate::runtime::require_custody(ws)?;
+            require!(
+                !crate::workspace::present(&ws.join("migrating"))?,
+                "finish migration before pruning tools"
+            );
         }
         let cfg = config::load(root, ws)?;
         let tools = ws.join("tools");
@@ -78,7 +92,7 @@ impl Inventory {
                 .file_name()
                 .into_string()
                 .map_err(|_| Error::Refused("unknown tool pin".into()))?;
-            let digest = if repair {
+            let digest = if mode == Scan::VerifyPins {
                 bay_sandbox::tools::declared_digest(ws, &name)?
             } else {
                 bay_sandbox::tools::shared_digest(ws, &name)?
@@ -129,7 +143,14 @@ pub(crate) fn run(root: &Path, owner: &str, args: &[String]) -> Result<()> {
         }
     };
     let _registry = store::lock(root)?;
-    let inventory = Inventory::scan(root, false)?;
+    let inventory = Inventory::scan(
+        root,
+        if target.is_some() {
+            Scan::Prune
+        } else {
+            Scan::List
+        },
+    )?;
     let objects = root.join("tool-store");
     let exists = present(&objects)?;
     let Some(pin) = target else {
@@ -143,7 +164,11 @@ pub(crate) fn run(root: &Path, owner: &str, args: &[String]) -> Result<()> {
                     "unexpected tool store entry; inspect before pruning"
                 );
                 let pins = inventory.pins.get(&name).map_or(&[][..], Vec::as_slice);
-                rows.insert(name, json!({"bytes":item.metadata()?.len(),"pins":pins}));
+                let meta = item.metadata()?;
+                rows.insert(
+                    name,
+                    json!({"bytes":meta.len(),"allocated_bytes":meta.blocks() * 512,"pins":pins}),
+                );
             }
         }
         drop(inventory);
@@ -173,6 +198,7 @@ pub(crate) fn run(root: &Path, owner: &str, args: &[String]) -> Result<()> {
         "tool-prune",
         owner,
         pin,
+        meta.blocks(),
         stamp(&meta),
         stamp(&dir.metadata()?),
     ))?;
@@ -180,7 +206,8 @@ pub(crate) fn run(root: &Path, owner: &str, args: &[String]) -> Result<()> {
         drop(inventory);
         drop(_registry);
         return actions::output(&json!({"plan_id":plan,"sha256":pin,"bytes":meta.len(),
-            "effect":"Delete this unused executable permanently. External recipes and backups are not pins. Keep independent bytes for rollback."}));
+            "allocated_bytes":meta.blocks() * 512,
+            "effect":"Delete this unused executable permanently. Allocation is not guaranteed free space. External recipes and backups are not pins. Keep independent bytes for rollback."}));
     };
     require!(
         *approval == plan && stamp(&path.symlink_metadata()?) == stamp(&meta),
@@ -193,7 +220,7 @@ pub(crate) fn run(root: &Path, owner: &str, args: &[String]) -> Result<()> {
     drop(inventory);
     drop(_registry);
     actions::committed(
-        &json!({"removed":pin,"bytes":meta.len()}),
+        &json!({"removed":pin,"bytes":meta.len(),"allocated_bytes":meta.blocks() * 512}),
         "Tool pruned but output failed. Check bay tool list; do not repeat confirmation.",
     )
 }
@@ -279,7 +306,7 @@ pub(super) fn staged_summary(root: &Path, ws: &Path, summary: &mut String) -> Re
 
 fn verify(root: &Path, all: bool) -> Result<()> {
     let _registry = store::lock(root)?;
-    let mut inventory = Inventory::scan(root, true)?;
+    let mut inventory = Inventory::scan(root, Scan::VerifyPins)?;
     let objects = root.join("tool-store");
     let store = present(&objects);
     let mut rows = BTreeMap::new();
@@ -333,7 +360,7 @@ fn restore(root: &Path, owner: &str, pin: &str, source: &Path, approval: &[Strin
     let (input, hash) = recipe::inspect(source)?;
     require!(hash == pin, "artifact pin mismatch");
     let _registry = store::lock(root)?;
-    let mut inventory = Inventory::scan(root, true)?;
+    let mut inventory = Inventory::scan(root, Scan::VerifyPins)?;
     let pins = inventory
         .pins
         .get_mut(pin)

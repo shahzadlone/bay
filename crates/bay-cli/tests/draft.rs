@@ -7834,6 +7834,36 @@ fn lost_tool_receipts_leave_verifiable_bundles_restores_and_prunes() {
         &["--confirm", plan["plan_id"].as_str().unwrap()],
     ]
     .concat());
+    use std::os::unix::fs::MetadataExt;
+    let ws = f.root.join("workspaces").join(&id);
+    let allocated = object.metadata().unwrap().blocks() * 512;
+    let preview = f.json(&["tool", "prune", pin, "-n"]);
+    assert_eq!(preview["allocated_bytes"], allocated);
+    for name in [
+        "scope",
+        "control.sock",
+        "broker.sock",
+        "batch.sock",
+        "batch-metrics.sock",
+        "machine.json",
+        "transfer.hold",
+        "updating",
+        "migrating",
+    ] {
+        let marker = ws.join(name);
+        std::os::unix::fs::symlink("unavailable", &marker).unwrap();
+        f.bad(&["tool", "prune", pin, "-n"]);
+        f.bad(&[
+            "tool",
+            "prune",
+            pin,
+            "--confirm",
+            preview["plan_id"].as_str().unwrap(),
+        ]);
+        assert!(object.is_file() && marker.is_symlink());
+        fs::remove_file(marker).unwrap();
+    }
+    assert_eq!(f.json(&["tool", "list"])[pin]["allocated_bytes"], allocated);
     lost(&["tool", "prune", pin], "bay tool list");
     assert!(!object.exists());
     assert_eq!(f.json(&["tool", "list"]), serde_json::json!({}));
@@ -8728,6 +8758,51 @@ fn quarantined_live_restore_rechecks_exclusive_host_ownership() {
     f.bad(&["trash", "restore", &id, "-n"]);
     f.ok(&["plan", &other]);
     assert_eq!(fs::read_to_string(f.src.join("hello")).unwrap(), "original");
+}
+
+#[test]
+fn unpinned_prune_waits_for_quarantined_custody_and_reports_pre_unlink_allocation() {
+    use std::os::unix::fs::MetadataExt;
+    let f = Fixture::new();
+    let id = f.ok(&[
+        "enroll",
+        "unused",
+        "--empty",
+        "--pi-binary",
+        "/usr/bin/true",
+        "--yes",
+    ]);
+    let apply = |args: &[&str]| {
+        let plan = f.json(&[args, &["-n"]].concat());
+        f.ok(&[args, &["--confirm", plan["plan_id"].as_str().unwrap()]].concat());
+    };
+    apply(&["recipe", "--id", &id, "--remove", "pi"]);
+    apply(&["trash", "put", &id]);
+    let tools = f.json(&["tool", "list"]);
+    let pin = tools.as_object().unwrap().keys().next().unwrap();
+    let path = f.root.join("tool-store").join(pin);
+    let open = fs::File::open(&path).unwrap();
+    let preview = f.json(&["tool", "prune", pin, "-n"]);
+    let commit = [
+        "tool",
+        "prune",
+        pin,
+        "--confirm",
+        preview["plan_id"].as_str().unwrap(),
+    ];
+    let hold = f.root.join("trash").join(&id).join("transfer.hold");
+    fs::write(&hold, b"held").unwrap();
+    f.bad(&commit);
+    assert!(path.exists());
+    fs::remove_file(hold).unwrap();
+    let receipt = f.json(&commit);
+    assert_eq!(
+        receipt["allocated_bytes"],
+        open.metadata().unwrap().blocks() * 512
+    );
+    assert_eq!(receipt["bytes"], open.metadata().unwrap().len());
+    assert_eq!(receipt["removed"], *pin);
+    assert!(!path.exists());
 }
 
 #[test]

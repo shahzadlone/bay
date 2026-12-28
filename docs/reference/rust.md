@@ -4538,7 +4538,7 @@ bay tool list
 
 Repeat for each missing digest. Restore checks the staged copy again before publishing it. It never replaces an existing file or link, repairs a damaged pin, or changes the selected version. If the destination is occupied, preserve and investigate it separately. A complete `tool list` requires every referenced executable to be available.
 
-**Free a shared executable.** Stop all workspaces and Trials in this registry first. Make sure all storage is present. `bay tool list` reports logical bytes and the workspace/Trial IDs and command names pinning each digest. Pick one object with an empty `pins` list. Keep an independently verified copy for rollback: external recipes, backups and offline registries do not count as pins.
+**Free a shared executable.** Stop all workspaces and Trials in this registry first. Make sure all storage is present. `bay tool list` reports logical `bytes`, filesystem `allocated_bytes` and the workspace/Trial IDs and command names pinning each digest. Pick one object with an empty `pins` list. Preview and receipt show allocation before unlink, not guaranteed savings: open handles, shared extents and snapshots can retain blocks. Finish pending transfers, migrations and settings changes and recover abandoned runtimes before pruning. Keep an independently verified copy for rollback: external recipes, backups and offline registries do not count as pins.
 
 ```sh
 bay tool list
