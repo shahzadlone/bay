@@ -6,6 +6,16 @@
 
 ## Development checks outside the frozen kit
 
+**W3/D2 · Managed relay retirement (Partial).** Linux debug
+`f1466aa1b5c7…`. The interrupted clone runs below also cut the controller
+under Balanced and Restricted before switching Off. Both emergency
+retirement and ordinary history reconciliation removed abandoned relay
+and control sockets before fresh shell access. The first run exposed
+a stale control socket after emergency cleanup; the fixed CLI retired
+it in the preserved disposable registry. Three emergency and 24 broker
+tests, `rust-restricted.py`, CLI and broker Clippy/Dylint passed. This
+does not discover old `/tmp` listeners or revoke upstream credentials.
+
 **D2/R3 · Folderless clone (Partial).** Linux debug `79086f19d508…`,
 `scripts/bay-delegate python3 -IBu scripts/rust-clone.py --bay target/debug/bay --interrupt`.
 Both SHA-1 and SHA-256 Process clones passed in fresh disposable

@@ -3252,6 +3252,13 @@ granting again. For `unknown_requests`, check the provider before
 retrying: an operation may still be in flight or already delivered.
 Both counts include the entire local journal, not just the current run.
 
+Managed Process listeners live inside the private workspace registry,
+outside the project and home. On controller loss, Bay retires the
+abandoned control and broker sockets only after acquiring exclusive
+workspace ownership and reconciling the workload. Unexpected files
+or links at those names block cleanup. Inspect them on the host;
+don't delete the registry or scan shared temporary directories.
+
 **Stop and withdraw access.** Plain `bay emergency-stop NAME` ends the run without a checkpoint but leaves saved approvals available until revoked or expired. Use `bay emergency-stop NAME --revoke` to also withdraw every saved model and Git route for that Process workspace, even when stopped. `bay emergency-stop --all --revoke` sweeps the selected registry, including inactive Process workspaces. Trials are stopped, not separate grant owners. Neither command stops unrelated host agents, sweeps other registries or revokes credentials at their provider.
 
 In the `bay -i` library, press **A** or search **Broker audit** (`audit` in plain mode). This checks the selected Bay's journal on demand without showing route names. Unknown outcomes include interrupted approvals and in-flight requests. Check current grants before repeating an approval and the provider before repeating a request; inspect `bay policy audit --unknown --id UUID` in a private terminal for individual decisions. Missing or unreadable history is not proof that nothing ran.

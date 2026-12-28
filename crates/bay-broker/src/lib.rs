@@ -55,7 +55,7 @@ pub use policy::{GitFetch, TrialModel};
 use policy::Policy;
 use std::fs::{self, Permissions};
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -131,8 +131,7 @@ impl<F> RouteVisitor for F where F: FnMut(&str, &'static str) {}
 #[must_use = "dropping the broker revokes the run's routes"]
 pub struct Broker {
     policy: Arc<Policy>,
-    _directory: TempDir,
-    path: PathBuf,
+    endpoint: Endpoint,
     stop: Option<oneshot::Sender<()>>,
     worker: Option<JoinHandle<()>>,
 }
@@ -183,7 +182,7 @@ impl Broker {
     }
 
     pub fn socket(&self) -> &Path {
-        &self.path
+        &self.endpoint.path
     }
 }
 
@@ -203,9 +202,37 @@ pub fn start(ws: &Path) -> Result<Broker> {
     launch(Policy::load(ws, None)?)
 }
 
+/// The supervisor holds exclusive workspace ownership through listener drop.
 /// A lost workspace lock must never select the standalone policy format.
 pub fn start_managed(ws: &Path, generation: u64) -> Result<Broker> {
-    launch(Policy::load(ws, Some(generation))?)
+    let policy = Policy::load(ws, Some(generation))?;
+    let meta = ws.symlink_metadata()?;
+    verify(
+        meta.is_dir()
+            && meta.uid() == rustix::process::geteuid().as_raw()
+            && meta.mode() & 0o077 == 0,
+        "expected a private workspace",
+    )?;
+    bind(policy, ws, None)
+}
+
+struct Endpoint {
+    path: PathBuf,
+    identity: (u64, u64),
+    _directory: Option<TempDir>,
+}
+
+impl Drop for Endpoint {
+    fn drop(&mut self) {
+        if self._directory.is_none()
+            && self
+                .path
+                .symlink_metadata()
+                .is_ok_and(|m| m.file_type().is_socket() && (m.dev(), m.ino()) == self.identity)
+        {
+            let _ = fs::remove_file(&self.path);
+        }
+    }
 }
 
 pub fn start_trial(parent: &Path, approved: &TrialModel) -> Result<Broker> {
@@ -221,16 +248,27 @@ fn launch_in(policy: Policy, parent: &Path) -> Result<Broker> {
         .prefix("bay-")
         .permissions(Permissions::from_mode(0o700))
         .tempdir_in(parent)?;
-    let path = directory.path().join("broker.sock");
+    bind(policy, parent, Some(directory))
+}
+
+fn bind(policy: Policy, parent: &Path, directory: Option<TempDir>) -> Result<Broker> {
+    let base = directory.as_ref().map_or(parent, TempDir::path);
+    let path = base.join("broker.sock");
     // A staged path may exceed sockaddr_un.sun_path. Bind through the
     // short pinned directory; the sandbox receives the socket by FD.
     let listener = if parent == Path::new("/tmp") {
         UnixListener::bind(&path)?
     } else {
-        let dir = fs::File::open(directory.path())?;
+        let dir = fs::File::open(base)?;
         UnixListener::bind(format!("/proc/self/fd/{}/broker.sock", dir.as_raw_fd()))?
     };
-    fs::set_permissions(&path, Permissions::from_mode(0o600))?;
+    let meta = path.symlink_metadata()?;
+    let endpoint = Endpoint {
+        path,
+        identity: (meta.dev(), meta.ino()),
+        _directory: directory,
+    };
+    fs::set_permissions(&endpoint.path, Permissions::from_mode(0o600))?;
     listener.set_nonblocking(true)?;
     let runtime = Builder::new_current_thread()
         .enable_io()
@@ -253,8 +291,7 @@ fn launch_in(policy: Policy, parent: &Path) -> Result<Broker> {
         })?;
     Ok(Broker {
         policy: admitted,
-        _directory: directory,
-        path,
+        endpoint,
         stop: Some(stop),
         worker: Some(worker),
     })

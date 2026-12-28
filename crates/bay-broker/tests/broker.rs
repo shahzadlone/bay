@@ -767,6 +767,24 @@ fn clone_listener_is_exactly_one_fetch_and_never_follows_a_replaced_approval() {
 }
 
 #[test]
+fn managed_socket_retirement_is_local_and_preserves_unexpected_entries() {
+    use bay_broker::start_managed;
+    let root = tempdir().unwrap();
+    let ws = locked(root.path(), "balanced");
+    let path = ws.join("broker.sock");
+    let first = start_managed(&ws, 1).unwrap();
+    assert_eq!(first.socket(), path);
+    assert!(start_managed(&ws, 1).is_err());
+    fs::rename(&path, ws.join("prior")).unwrap();
+    let next = start_managed(&ws, 1).unwrap();
+    drop(first);
+    assert!(std::os::unix::net::UnixStream::connect(next.socket()).is_ok());
+    drop(next);
+    assert!(!path.exists());
+    assert!(ws.join("prior").exists());
+}
+
+#[test]
 fn trial_models_cannot_delegate_other_services_or_reactivate_replaced_policy() {
     use bay_broker::{TrialModel, start_trial};
     let root = tempdir().unwrap();

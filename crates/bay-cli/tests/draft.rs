@@ -12641,6 +12641,39 @@ fn emergency_withdrawal_is_explicit_scoped_and_independent_of_shutdown() {
 }
 
 #[test]
+fn emergency_never_unlinks_unexpected_endpoint_entries() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    for name in ["control.sock", "broker.sock"] {
+        let path = ws.join(name);
+        fs::write(&path, "other data").unwrap();
+        f.bad(&["emergency-stop", "--all"]);
+        assert_eq!(read(&path), "other data");
+        fs::remove_file(&path).unwrap();
+        std::os::unix::fs::symlink("absent", &path).unwrap();
+        f.bad(&["emergency-stop", "--all"]);
+        assert!(path.is_symlink());
+        fs::remove_file(&path).unwrap();
+        let dir = fs::File::open(&ws).unwrap();
+        use std::os::fd::AsRawFd;
+        drop(
+            std::os::unix::net::UnixListener::bind(format!(
+                "/proc/self/fd/{}/{name}",
+                dir.as_raw_fd()
+            ))
+            .unwrap(),
+        );
+        let other = ws.join("other");
+        fs::hard_link(&path, &other).unwrap();
+        f.bad(&["emergency-stop", "--all"]);
+        assert!(path.exists());
+        fs::remove_file(other).unwrap();
+        f.ok(&["emergency-stop", "--all"]);
+        assert!(!path.exists());
+    }
+}
+
+#[test]
 fn emergency_retires_only_verified_abandoned_scope_records() {
     let f = Fixture::new();
     let ws = f.enroll();

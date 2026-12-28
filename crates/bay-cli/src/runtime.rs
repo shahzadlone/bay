@@ -315,18 +315,42 @@ pub(crate) fn require_custody(ws: &Path) -> Result<()> {
     Ok(())
 }
 
+// The workspace lock excludes a successor and Scope reconciliation has
+// established that the previous controller's workload is gone.
+fn retire_endpoints(lock: &File) -> Result<()> {
+    use std::os::unix::fs::{FileTypeExt, MetadataExt};
+    let mut path = endpoint(lock);
+    let mut changed = false;
+    for name in ["control.sock", "broker.sock"] {
+        path.set_file_name(name);
+        let meta = match path.symlink_metadata() {
+            Ok(meta) => meta,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error.into()),
+        };
+        require!(
+            meta.file_type().is_socket()
+                && meta.nlink() == 1
+                && meta.uid() == rustix::process::geteuid().as_raw(),
+            "unexpected runtime endpoint; inspect control.sock and broker.sock"
+        );
+        fs::remove_file(&path)?;
+        changed = true;
+    }
+    if changed {
+        lock.sync_all()?;
+    }
+    Ok(())
+}
+
 fn settle_offline(ws: &Path, lock: File, saved_only: bool, reconcile: Reconcile) -> Result<Locks> {
     require!(
         !crate::machine::present(ws)?,
         "VM custody unresolved; finish bay stop before host operations"
     );
     Scope::reconcile(ws)?;
+    retire_endpoints(&lock)?;
     crate::migration::recover(ws)?;
-    // Only a reconciled, exclusively owned workspace may retire a stale socket.
-    let socket = endpoint(&lock);
-    if socket.try_exists()? {
-        fs::remove_file(socket)?;
-    }
     let cfg = offline_config(ws)?;
     let original = cfg.workspace.original();
     if saved_only
@@ -837,11 +861,12 @@ pub(crate) fn stop_and_revoke(ws: &Path, cfg: &Config) -> Result<()> {
 
 fn emergency_one(ws: &Path, owner: &str, id: &str) -> Result<&'static str> {
     require!(!crate::machine::present(ws)?, "VM custody; stop separately");
-    if let Ok(_lock) = store::lock(ws) {
+    if let Ok(lock) = store::lock(ws) {
         // A killed batch controller can release its lock before the sandbox
         // finishes exiting. Never signal a task based on a saved path.
         let abandoned = crate::workspace::present(&ws.join("scope"))?;
         Scope::reconcile_shutdown(ws)?;
+        retire_endpoints(&lock)?;
         return Ok(if abandoned {
             "retired abandoned scope without checkpoint"
         } else {

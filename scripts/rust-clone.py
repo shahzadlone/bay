@@ -41,7 +41,27 @@ def recover_clone(bay, base, env, run, ident, oid):
     assert json.loads(run(bay, 'policy', 'list', '--id', ident)) == []
     plan = json.loads(run(bay, 'plan', ident))
     assert not plan['binding'] and plan['network'] in ('balanced', 'restricted')
-    # No throwaway listeners outside the lab after the supervisor is killed.
+    terminal = dict(env, TERM='xterm-256color')
+    endpoint = ws / 'broker.sock'
+    try:
+        rolling['shell'](bay, ident, base, terminal, '[[ -S /run/bay/broker.sock ]]')
+        assert endpoint.is_socket()
+        rolling['FIXTURE']['interrupt'](ws, bay)
+        assert endpoint.is_socket()
+        run(bay, 'emergency-stop', ident)
+        assert not os.path.lexists(endpoint) and not os.path.lexists(ws / 'control.sock')
+        shell(bay, ident, base, terminal, '[[ -S /run/bay/broker.sock ]]')
+        rolling['FIXTURE']['interrupt'](ws, bay)
+        assert endpoint.is_socket()
+        run(bay, 'checkpoint', 'list', '--id', ident)
+        assert not os.path.lexists(endpoint) and not os.path.lexists(ws / 'control.sock')
+        shell(bay, ident, base, terminal, '[[ -S /run/bay/broker.sock ]]')
+        run(bay, 'emergency-stop', ident)
+        assert not os.path.lexists(endpoint)
+    finally:
+        if (ws / 'scope').exists():
+            run(bay, 'emergency-stop', ident)
+    # Now test recovery with networking disabled as a separate case.
     prefs = ws / 'bay.toml'
     policy = prefs.read_text()
     mode = f'mode = "{plan["network"]}"'
@@ -64,7 +84,6 @@ def recover_clone(bay, base, env, run, ident, oid):
     manual, beginning = json.loads(run(*listing))
     assert beginning == origin and manual['id'] == saved and manual['parent'] == 'origin'
     assert manual['cause'] == 'manual' and manual['sequence'] == origin['sequence'] + 1
-    terminal = dict(env, TERM='xterm-256color')
     try:
         shell(bay, ident, base, terminal,
               '[[ $(<file) = "private clone" ]] && printf working >file && printf local >extra && printf kept >~/marker')
