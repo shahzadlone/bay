@@ -8,6 +8,7 @@ import fcntl
 import os
 from pathlib import Path
 import pty
+import runpy
 import select
 import struct
 import subprocess
@@ -782,6 +783,27 @@ def live_stop(bay, base, env, ident, run):
                     data.extend(chunk)
 
             step(b'', b'Workspaces', ident.encode())
+            step(b'p', b'Next open', b'Extra shells: 1', b'1 attached')
+            step(b'q', b'Workspaces')
+            assert response(connect(b'leaving ' + shell_id)) == b'detach\n'
+            shell.close()
+            command = b'bay attach ' + shell_id + b' --id ' + ident.encode()
+            step(b'p', b'Next open', b'0 attached', command, b'Same writable files and routes')
+            step(b'q', b'Workspaces')
+            Console = runpy.run_path(str(Path(__file__).with_name('rust-palette.py')))['Console']
+            plain = Console(bay, base, env, '--plain', '--id', ident)
+            try:
+                plain.step(None, b'| q > ')
+                frame = plain.step(b'plan\r', command, b'| q > ')
+                assert lease not in frame
+                assert census()['writer'] and not census()['shells'][0]['attached']
+                shell, _ = attach(b'attach ' + shell_id)
+                frame = plain.step(b'plan\r', b'1 attached', b'| q > ')
+                assert shell_id not in frame and lease not in frame
+                plain.send(b'q\r')
+                assert plain.process.wait(timeout=3) == 0
+            finally:
+                plain.abort()
             for key in (b'S', b'C'):
                 step(key + b'd', b'Workspaces', ident.encode())
                 assert census()['writer']

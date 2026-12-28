@@ -848,6 +848,13 @@ workspace without opening it. To resume a detached extra shell, use
 `bay attach SHELL_UUID --id demo`. The shell UUID comes from `shells`
 in the terminal report; it is **not** the workspace UUID.
 
+In `bay -i`, press **p** (or type `plan` in the line console). For a
+running host-managed Bay, Next open shows how many extra shells are
+attached and gives a host `bay attach` command for each detached one.
+Use a private terminal. The shell shares the Bay's writable files and
+routes. Viewing this list does not request control or open a new shell.
+If the run or shell list changes, recheck `bay terminals --id UUID`.
+
 **If a terminal stops reading:** a busy Process, Container or gVisor session can disconnect that terminal without ending the job. Live output shares one 250 ms wait allowance across blocked recipients per supervisor pass. A disconnected viewer loses its scrollback; reconnect to see the current screen. Check `bay terminals` before opening a second shell. Rejoin the primary with `bay` or an existing extra shell with `bay attach SHELL_UUID`. Check what ran before typing a command again.
 
 Hover previews the full consequence without selecting it. Click to focus, then Enter to act. If the pointer previews another row, the first Enter only restores keyboard help. Control and separate-shell help identify the actual writable workspace. Unavailable options explain why. Use Page Down to read each page of long help. Enter can activate a choice only on its last page. Page Up goes back. Resizing, pasting or losing focus resets the choice to Cancel. Escape cancels.
