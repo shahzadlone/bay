@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**R3/W4 · Reviewed guest capture retry (Partial).** Linux debug
+`0f339e99fb10…`: ten focused Rust checks and `rust-console.py --stop-review`
+passed. Synthetic microVM and Full VM custody records under Manual:
+CLI and 110×30 terminal reviews distinguished plain retry from a retained
+explicit save; setup, installation and cleanup refused both new reviews.
+A missing Full VM exercised stale refusal after emergency shutdown and
+repeated capture failure, without changing history. Real guest operations
+and the separate quiet-host same-disk control remain unqualified.
+
 **R3/W5 · Interrupted guest installation (Partial).** Linux debug
 `155eecb42330…`: nine focused cases passed. A validated offline Pi
 microVM configuration resumed after the project directory swap, retained

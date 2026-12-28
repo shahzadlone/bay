@@ -47,21 +47,21 @@ pub(crate) fn command(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> 
         }
     };
     let guest = cfg.barrier.private_kernel() || crate::machine::present(ws)?;
-    let (hash, save, terminals) = if guest {
+    let (hash, save, terminals, retry) = if guest {
         let _lock = store::DirectoryLock::Shared.acquire(ws)?;
         require!(
             crate::config::load(root, ws)? == *cfg,
             "settings changed; review again"
         );
-        let (hash, save) = crate::machine::stop_review(ws, cfg, op)?;
-        (hash, save, None)
+        let review = crate::machine::stop_review(ws, cfg, op)?;
+        (review.plan_id, review.impact, None, review.retry)
     } else {
         if state(ws) == "stopped" {
             return Err(Error::AlreadyStopped);
         }
         let (mut hash, save) = crate::actions::save_review(ws, cfg, op)?;
         let terminals = census(ws, &mut hash)?;
-        (hash, save, Some(terminals))
+        (hash, save, Some(terminals), None)
     };
     if let Some(id) = approval {
         require!(*id == hash, "Stop review changed; preview again");
@@ -73,7 +73,7 @@ pub(crate) fn command(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> 
     let checkpoint = save.as_ref().map(|impact| impact.details(ws)).transpose()?;
     crate::actions::output(&serde_json::json!({
         "workspace":cfg.id, "action":op, "plan_id":hash, "guest":guest,
-        "checkpoint":checkpoint, "terminals":terminals
+        "checkpoint":checkpoint, "terminals":terminals, "capture_retry":retry
     }))
 }
 

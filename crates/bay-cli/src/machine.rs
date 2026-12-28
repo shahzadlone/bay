@@ -300,7 +300,9 @@ fn finish(
                 guest.quiesce_entry()?;
             }
         }
-        update(ws, r, Phase::Capturing)?;
+        // A retry can fail in Capturing again without a guest reentry.
+        // Consume its approval before replacing the previous capture.
+        invalidate_review(ws, r, Phase::Capturing)?;
         if dir.try_exists()? {
             store::private(&dir)?;
             fs::remove_dir_all(&dir)?;
@@ -372,18 +374,20 @@ fn missing_disk(ws: &Path) -> Result<Error> {
 
 // Rotate before a provider can start new work. A failed admission can
 // cost a preview, never restore the authority of an earlier approval.
-fn invalidate_review(ws: &Path, record: &mut Record) -> Result<()> {
+fn invalidate_review(ws: &Path, record: &mut Record, phase: Phase) -> Result<()> {
     record.admission = Some(Uuid::new_v4());
-    update(ws, record, Phase::Active)
+    update(ws, record, phase)
+}
+
+pub(crate) struct StopReview {
+    pub plan_id: String,
+    pub impact: Option<crate::actions::SaveImpact>,
+    pub retry: Option<&'static str>,
 }
 
 // Both sides hold the workspace lock. History alone cannot distinguish
 // two admissions of the same private disk.
-pub(crate) fn stop_review(
-    ws: &Path,
-    cfg: &Config,
-    op: &str,
-) -> Result<(String, Option<crate::actions::SaveImpact>)> {
+pub(crate) fn stop_review(ws: &Path, cfg: &Config, op: &str) -> Result<StopReview> {
     require!(
         matches!(op, "stop" | "checkpoint-stop"),
         "expected guest Stop"
@@ -392,15 +396,39 @@ pub(crate) fn stop_review(
         return Err(missing_disk(ws)?);
     }
     let record = read(ws, cfg)?;
-    require!(
-        record.phase == Phase::Active,
-        "Guest recovery pending. See Next open before retrying Stop"
+    let retry = match record.phase {
+        Phase::Active => None,
+        Phase::Capturing if record.explicit_stop => {
+            Some("Retry guest capture. The earlier explicit Stop checkpoint is still requested.")
+        }
+        Phase::Capturing if op == "checkpoint-stop" => {
+            Some("Retry guest capture and request an explicit Stop checkpoint.")
+        }
+        Phase::Capturing => Some("Retry guest capture from the retained private disk."),
+        _ => {
+            return Err(Error::Refused(
+                "Guest recovery pending. See Next open before retrying Stop".into(),
+            ));
+        }
+    };
+    let effective = if record.explicit_stop {
+        "checkpoint-stop"
+    } else {
+        op
+    };
+    let (history, impact) = crate::actions::save_review(ws, cfg, effective)?;
+    let state = (
+        record.machine,
+        record.admission,
+        record.phase,
+        record.explicit_stop,
+        history,
     );
-    let (history, impact) = crate::actions::save_review(ws, cfg, op)?;
-    Ok((
-        crate::actions::review_id(cfg, op, (record.machine, record.admission, history))?,
+    Ok(StopReview {
+        plan_id: crate::actions::review_id(cfg, op, state)?,
         impact,
-    ))
+        retry,
+    })
 }
 
 pub(crate) fn handle(
@@ -431,7 +459,7 @@ pub(crate) fn handle(
             "checkpoint-stop"
         };
         require!(
-            stop_review(ws, &cfg, op)?.0 == hash,
+            stop_review(ws, &cfg, op)?.plan_id == hash,
             "Guest or save impact changed; review Stop again"
         );
     }
@@ -470,10 +498,10 @@ pub(crate) fn handle(
         if command == "emergency-stop" {
             // Fence before the provider call, but even a full registry
             // must not prevent emergency shutdown or reset recovery phases.
-            let invalidation = if record.phase == Phase::Active {
-                invalidate_review(ws, &mut record)
-            } else {
-                Ok(())
+            let invalidation = match record.phase {
+                Phase::Active => invalidate_review(ws, &mut record, Phase::Active),
+                Phase::Capturing => invalidate_review(ws, &mut record, Phase::Capturing),
+                _ => Ok(()),
             };
             vm.stop()?;
             return invalidation.map_err(|error| Error::Refused(format!(
@@ -489,7 +517,7 @@ pub(crate) fn handle(
             matches!(record.phase, Phase::Active | Phase::Capturing),
             "finish interrupted VM stop before reentry"
         );
-        invalidate_review(ws, &mut record)?;
+        invalidate_review(ws, &mut record, Phase::Active)?;
         vm
     } else {
         require!(cfg.barrier.private_kernel(), "workspace changed; reopen it");
@@ -577,6 +605,7 @@ mod tests {
         let text = format!(
             "id='{id}'\nname='demo'\n[workspace]\nmode='copy'\nseed='empty'\n[network]\nmode='off'\n"
         );
+        let text = format!("{text}[checkpoints]\nfrequency='manual'\n");
         let mut cfg = config::resolve(&root, &text, 1)?;
         let disk = Uuid::new_v4();
         let history = bay_history::verified_index(&ws)?;
@@ -588,17 +617,34 @@ mod tests {
                 "full":kind=="fullvm", "generation":1, "phase":"active"
             });
             store::put(&ws.join("machine.json"), &serde_json::to_vec(&legacy)?)?;
-            let review = || Ok::<_, Error>(stop_review(&ws, &cfg, "checkpoint-stop")?.0);
+            let review = || Ok::<_, Error>(stop_review(&ws, &cfg, "checkpoint-stop")?.plan_id);
             let first = review()?;
             let mut record = read(&ws, &cfg)?;
             assert!(record.admission.is_none());
-            invalidate_review(&ws, &mut record)?;
+            invalidate_review(&ws, &mut record, Phase::Active)?;
             let next = review()?;
             assert_ne!(first, next);
             assert_eq!(next, review()?);
-            invalidate_review(&ws, &mut record)?;
+            invalidate_review(&ws, &mut record, Phase::Active)?;
             assert_ne!(next, review()?);
             assert_eq!(read(&ws, &cfg)?.machine, disk);
+            let active = review()?;
+            update(&ws, &mut record, Phase::Capturing)?;
+            let retry = review()?;
+            assert_ne!(retry, active);
+            assert!(stop_review(&ws, &cfg, "stop")?.impact.is_none());
+            record.explicit_stop = true;
+            update(&ws, &mut record, Phase::Capturing)?;
+            assert_ne!(review()?, retry);
+            let plain = stop_review(&ws, &cfg, "stop")?;
+            assert!(plain.retry.unwrap().contains("earlier explicit"));
+            assert!(plain.impact.is_some());
+            assert_ne!(plain.plan_id, review()?);
+            invalidate_review(&ws, &mut record, Phase::Capturing)?;
+            let after = stop_review(&ws, &cfg, "stop")?;
+            assert_ne!(plain.plan_id, after.plan_id);
+            assert_eq!(plain.retry, after.retry);
+            assert!(after.impact.is_some());
             assert_eq!(bay_history::verified_index(&ws)?, history);
         }
         Ok(())

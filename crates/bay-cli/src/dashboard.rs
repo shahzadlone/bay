@@ -1377,6 +1377,7 @@ fn save_effect(
     let cfg = current(root, row)?;
     let ws = root.join("workspaces").join(text(row, "id"));
     let named = label.map(|label| format!("checkpoint {label}"));
+    let mut retry = None;
     let (mut hash, next) = if op == "checkpoint" {
         actions::manual_review(
             root,
@@ -1387,7 +1388,9 @@ fn save_effect(
         )?
     } else if row["phase"] == "VM custody" {
         let _lock = store::DirectoryLock::Shared.acquire(&ws)?;
-        crate::machine::stop_review(&ws, &cfg, op)?
+        let review = crate::machine::stop_review(&ws, &cfg, op)?;
+        retry = review.retry;
+        (review.plan_id, review.impact)
     } else {
         actions::save_review(&ws, &cfg, op)?
     };
@@ -1400,6 +1403,10 @@ fn save_effect(
         let census = runtime::stop::census(&ws, &mut hash)?;
         occupancy = format!("\n{census}");
         clients = census.other_clients();
+    }
+    if let Some(notice) = retry {
+        occupancy.push('\n');
+        occupancy.push_str(notice);
     }
     let Some(next) = next else {
         return Ok((

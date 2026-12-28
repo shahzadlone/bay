@@ -2308,8 +2308,9 @@ the guest. Finish Stop with the same or newer Bay before downgrading;
 older clients may not recognize an active disk's admission field.
 Guest shutdown precedes capture:
 a failed save can leave the guest off with its private disk retained.
-During recovery `S` and `C` refuse a new preview. Follow Next open
-instead of authorizing a second save.
+**S** and **C** can preview a capture retry. They refuse a new preview
+during unfinished setup, installation or final cleanup. Follow Next open
+to finish those operations without authorizing a second save.
 
 **Which copy owns my work?** Check `bay plan`, `bay status` or Next open
 in `bay -i`. These read the custody record without booting a guest.
@@ -2321,6 +2322,13 @@ in `bay -i`. These read the custody record without booting a guest.
   use `bay stop --checkpoint` again, especially under Manual policy.
 - `retry_guest_capture`: the guest disk is authoritative. Retry `bay stop`;
   reopen only if a guest file needs repair before capture can finish.
+  For either capture retry, use `bay stop -n` or **S** to review the
+  effect first. `capture_retry` explains what carries over. An explicit
+  checkpoint requested before the failure is still included even under
+  Manual. **C** or `bay stop --checkpoint -n` can request one if needed.
+  Confirm with the same command and `--confirm PLAN_ID` instead of `-n`.
+  Starting another capture or reopening the disk invalidates this review.
+  After the directory swaps begin, use the finish instructions below.
 - `finish_guest_stop`: the host may have installed only part of the tree.
   Use plain `bay stop`, not `--checkpoint`. Bay finishes the prior decision
   without making a second save. Opening is blocked until it finishes.
