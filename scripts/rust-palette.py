@@ -1403,6 +1403,8 @@ def returned_guest(bay, base, env, run):
         command = b'bay entry verify --expect-id \\\n ' + first.encode() + b'\\\n   --id \\\n ' + ident
         assert command in frame.replace(b'\r', b'')
         assert b'Will resume' not in frame and b'private-canary' not in frame
+        hit = ui.step(b'/--expect-id\r', b'Match', BACK)
+        assert command in hit.replace(b'\r', b'')
         report = ui.step(b'J', b'Returned by guest:', first.encode(), b'Selection unchanged', BACK)
         assert b'Will resume' not in report and b'private-canary' not in report
         ui.step(ESC, b'J journal', BACK)
@@ -2598,6 +2600,24 @@ def profile_settings(bay, base, env, run):
         assert frame.index(published) < frame.index(new)
         pinned = inspect(fixed, b'pinned', published, plain=plain)
         assert new not in pinned and b'bay absorb --profile' not in pinned
+    ui = Console(bay, base, dict(env, NO_COLOR='1'), '--id', follower, size=(70, 44))
+    try:
+        ui.step(None, QUIT)
+        ui.step(b'i', b'BAY / Settings', BACK)
+        frame = ui.step(b'/bay absorb\r', b'Match', follower, BACK).replace(b'\r', b'')
+        copied = frame.split(b'\n bay absorb ', 1)[1].replace(b'\\\n', b'').split(b'\n', 1)[0]
+        assert copied.split() == scoped.split()[2:]
+        assert run('absorb', *copied.split()) == run(*scoped.split()[1:])
+        ui.resize(70, 100)
+        ui.step(b'\x0e', b'bay absorb', b'bay config refresh', BACK)
+        first = ui.step(b'/--id\r', b'Match', b'row ', b'bay absorb', b'bay config refresh', BACK)
+        second = ui.step(b'n', b'Match', b'row ', b'bay absorb', b'bay config refresh', BACK)
+        previous = ui.step(b'N', b'Match', b'row ', b'bay absorb', b'bay config refresh', BACK)
+        def hit_row(frame):
+            return int(frame.split(b'row ', 1)[1].split()[0])
+        assert hit_row(first) != hit_row(second) and hit_row(first) == hit_row(previous)
+    finally:
+        ui.abort()
     run('checkpoint', '--id', fixed)
     for stage in ('unchanged', 'stale', 'renamed'):
         ui = Console(bay, base, dict(env, NO_COLOR='1'), '--id', fixed)

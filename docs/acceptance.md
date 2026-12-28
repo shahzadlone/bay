@@ -6,6 +6,13 @@
 
 ## Development checks outside the frozen kit
 
+**W4 · Copying panel commands (Partial).** Linux debug `b4949b1a21ef…`.
+Six dashboard tests and CLI Clippy/Dylint passed. A 64-character profile
+kept its argument boundaries at every supported width through one-line
+fit. Isolated Settings, returned guest and History PTYs checked a
+70-column preview replay, matching row changes on next/previous,
+journal checks, resize and prose markers. No live agent or VM.
+
 **R1/R3 · Sparse staging (Partial).** Two history, five portable,
 four encrypted recovery and two microVM staging tests passed. The
 portable reader returned at most 1,023 bytes per call; the receiver

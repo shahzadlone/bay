@@ -1115,6 +1115,61 @@ impl Find {
     }
 }
 
+// Keep search offsets in the original text. Add shell continuations only
+// when painting standalone command hints, never inside the searchable data.
+fn paint_row(out: &mut dyn Write, content: &str, line: &str, hit: bool) -> io::Result<()> {
+    let start = line.as_ptr().addr() - content.as_ptr().addr();
+    let end = start + line.len();
+    let before = &content[..start];
+    let row_start = before.rfind('\n').map_or(0, |n| n + 1);
+    let mut command_start = row_start;
+    while content[..command_start].ends_with("\\\n") {
+        command_start = content[..command_start - 2]
+            .rfind('\n')
+            .map_or(0, |n| n + 1);
+    }
+    if content[command_start..].starts_with("bay ") {
+        // A 64-character channel may itself span two rows. A gutter in
+        // the middle of that word would turn one argument into two.
+        let gutter = if start == row_start || before.ends_with(' ') {
+            " "
+        } else {
+            ""
+        };
+        let more = end < content.len() && !content[end..].starts_with('\n');
+        let suffix = if more { "\\" } else { "" };
+        writeln!(out, "{gutter}{line}{suffix}\r")
+    } else {
+        let mark = if hit { '>' } else { ' ' };
+        writeln!(out, "{mark}{line}\r")
+    }
+}
+
+#[test]
+fn narrow_command_search_preserves_long_names_and_exact_arguments() {
+    let command = format!(
+        "bay absorb --profile {} --id 7fe52cde-0919-45e6-9220-3c1c38a7d122 -n",
+        "daily".repeat(12) + "test"
+    );
+    let text = format!("Review:\n{command}\nAfter");
+    for width in 37..=command.len() {
+        let mut lines = Vec::new();
+        wrap(&mut lines, &text, width);
+        let mut copied = Vec::new();
+        for line in &lines[1..lines.len() - 1] {
+            paint_row(&mut copied, &text, line, true).unwrap();
+        }
+        let output = String::from_utf8(copied).unwrap();
+        let joined = output.replace("\\\r\n", "");
+        assert_eq!(joined.lines().count(), 1);
+        assert!(
+            joined
+                .split_ascii_whitespace()
+                .eq(command.split_ascii_whitespace())
+        );
+    }
+}
+
 pub(super) fn page(title: &str, content: &str, action: Option<(char, &str)>) -> Result<bool> {
     let mut offset = 0usize;
     let mut lines = Vec::new();
@@ -1158,10 +1213,13 @@ pub(super) fn page(title: &str, content: &str, action: Option<(char, &str)>) -> 
             } else {
                 search.notice
             };
-            writeln!(out, " BAY / {title}\r\n {notice}\r")?;
+            if let Some(hit) = search.hit {
+                writeln!(out, " BAY / {title}\r\n {notice} · row {}\r", hit + 1)?;
+            } else {
+                writeln!(out, " BAY / {title}\r\n {notice}\r")?;
+            }
             for (row, line) in lines.iter().enumerate().skip(offset).take(page) {
-                let mark = if search.hit == Some(row) { '>' } else { ' ' };
-                writeln!(out, "{mark}{line}\r")?;
+                paint_row(&mut out, content, line, search.hit == Some(row))?;
             }
             let hint = action.map_or("j/k scroll", |(_, hint)| hint);
             write!(out, " {hint} · Esc back · {}/{}", offset + 1, end + 1)?;
