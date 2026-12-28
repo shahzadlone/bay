@@ -154,7 +154,7 @@ impl Inspector {
         ]
         .spacing(12)
         .align_y(Center);
-        let search = text_input("Search by name or UUID", &self.query)
+        let search = text_input("Name, UUID or ! for attention", &self.query)
             .id(SEARCH)
             .on_input(Message::Filter)
             .size(15)

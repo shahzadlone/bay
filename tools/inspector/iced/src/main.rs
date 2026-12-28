@@ -184,14 +184,18 @@ impl Inspector {
                 if !refreshing {
                     self.missing = false;
                 }
-                let needle = query.trim().to_lowercase();
                 self.query = query;
+                let search = self.query.trim().to_lowercase();
+                let attention = search.strip_prefix('!');
+                let needle = attention.unwrap_or(&search).trim_start();
+                let had_selection = self.position < self.visible.len();
                 self.visible.clear();
                 self.position = 0;
                 for (i, row) in self.snapshot.rows.iter().enumerate() {
-                    if needle.is_empty()
-                        || contains(&row.name, &needle)
-                        || contains(&row.id, &needle)
+                    if attention.is_some() && !row.attention {
+                        continue;
+                    }
+                    if needle.is_empty() || contains(&row.name, needle) || contains(&row.id, needle)
                     {
                         if Some(i) == self.selected {
                             self.position = self.visible.len();
@@ -200,11 +204,12 @@ impl Inspector {
                     }
                 }
                 if refreshing
-                    && !self.visible.is_empty()
+                    && (had_selection || !self.visible.is_empty())
                     && self.selected.is_some_and(|id| !self.visible.contains(&id))
                 {
                     self.missing = true;
                     self.selected = None;
+                    self.guide = None;
                 }
                 if self.missing {
                     self.position = self.visible.len();

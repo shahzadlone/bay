@@ -4594,6 +4594,13 @@ bay desktop watch | tools/inspector/target/debug/bay-inspector-tauri --watch
 
 Linux tests use X11 and software rendering. Iced needs the X11 and font libraries; Tauri also needs GTK 3 and WebKitGTK 4.1 with development files and `pkg-config` at build time. Neither needs a web server. **Ctrl+F** searches by name or UUID. Use **↑/↓** or click to select; **Esc** clears the filter. **Page Up/Down** scroll through the selected workspace. Read the capture time before acting. Close and run the pipe again to refresh.
 
+**Find work needing attention.** Type `!` in either inspector's search
+field to see only flagged workspaces. Add a name or UUID fragment, for
+example `! api`. This filters the supplied observations; it never runs
+additional checks. If a watch update clears the selected flag, the
+command guide closes. Select again even if the flag later returns.
+Press **Esc** in search to show all rows.
+
 **Watch** sends a newline-delimited observation, then waits five seconds after each delivery. It does not run Git, managed-file comparisons, route checks, exchange checks or checkpoint inventory on a loop. Use a one-shot snapshot for these. **Limited checks** is not a clean bill of health. The inspector samples the newest complete frame once a second. It follows the selected UUID through reordering; if the workspace disappears, select another row. A registry replacement ends the producer instead of switching owners.
 
 **Selection no longer available** stays visible even if the same UUID returns after an empty update. Press **↓** for the first visible workspace or **↑** for the last. Once selected, the arrows stop at the ends. Changing the search also lets you choose a new match.

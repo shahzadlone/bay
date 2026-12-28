@@ -168,13 +168,15 @@ function inspect({ captured, rows }) {
   function filter(refresh = false) {
     if (!refresh) missing = false;
     const value = query.value.trim().toLowerCase();
+    const attention = value.startsWith("!");
+    const needle = attention ? value.slice(1).trimStart() : value;
     visible = entries.filter(({ name, row, button }) => {
-      const match = name.includes(value) || row.id.includes(value);
+      const match = (!attention || row.attention) && (name.includes(needle) || row.id.includes(needle));
       button.hidden = !match;
       return match;
     });
     byId("count").textContent = value ? `${visible.length} / ${entries.length}` : entries.length;
-    if (refresh && picked && visible.length && !visible.some(entry => entry.row.id === picked)) {
+    if (refresh && picked && (!details.hidden || visible.length) && !visible.some(entry => entry.row.id === picked)) {
       missing = true;
       picked = null;
     }
