@@ -37,6 +37,7 @@ fn audit_sample(ws: &Path, cfg: &Config, monotonic_ms: u64) -> Option<api::audit
 
 pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
     let mut meter = None;
+    let mut required_run = None;
     let mut group_reader = None;
     let mut writer_closure = false;
     let mut repair = None;
@@ -72,6 +73,14 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
                 ("history", [flag]) if flag == "--savings" => api::history::SAVINGS,
                 ("wip", []) => api::wip::FEATURE,
                 ("requirements", []) => api::requirements::FEATURE,
+                ("requirements", [flag, epoch]) if flag == "--run" => {
+                    let id = Uuid::try_parse(epoch)
+                        .ok()
+                        .filter(|id| api::resources::valid_epoch(*id))
+                        .ok_or_else(|| crate::Error::Refused("expected a run UUID".into()))?;
+                    required_run = Some(id);
+                    api::requirements::RUNTIME
+                }
                 ("tools", []) => api::tools::FEATURE,
                 ("deadlines", []) => api::deadlines::FEATURE,
                 ("audit", []) => api::audit::FEATURE,
@@ -89,6 +98,12 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
             store::private(&ws)?;
             let directory = std::fs::File::open(&ws)?;
             let cfg = config::load(root, &ws)?;
+            if let Some(epoch) = required_run {
+                require!(
+                    crate::scope::Scope::recorded_epoch(&ws).ok() == Some(epoch),
+                    "Requested run unavailable"
+                );
+            }
             meter = Some((ws, directory, cfg, [feature]));
             (None, None)
         }
@@ -228,7 +243,10 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
                 let pinned = directory.metadata()?;
                 let named = ws.symlink_metadata()?;
                 Ok((pinned.dev(), pinned.ino()) == (named.dev(), named.ino())
-                    && config::load(root, ws)? == *cfg)
+                    && config::load(root, ws)? == *cfg
+                    && required_run.is_none_or(|epoch| {
+                        crate::scope::Scope::recorded_epoch(ws).ok() == Some(epoch)
+                    }))
             };
             response.meta.state = match (*feature, req.action) {
                 _ if !valid().unwrap_or(false) => {
@@ -262,6 +280,14 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
                 | (
                     api::tools::FEATURE,
                     Action::Tools {
+                        owner,
+                        workspace,
+                        generation,
+                    },
+                )
+                | (
+                    api::requirements::RUNTIME,
+                    Action::RuntimeRequirements {
                         owner,
                         workspace,
                         generation,
@@ -405,6 +431,27 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
                                                 rustix::io::Errno::AGAIN,
                                             )),
                                         ) => break 'sample State::Capacity,
+                                        Err(_) => break 'sample State::SetupFailed,
+                                    }
+                                }
+                                api::requirements::RUNTIME => {
+                                    match runtime::routes::Reading::read(ws, cfg) {
+                                        Ok(reading) => {
+                                            let sample = reading.counts(cfg);
+                                            if Some(sample.run_epoch) != required_run {
+                                                stale = true;
+                                                break 'sample State::Stale;
+                                            }
+                                            started = Some(sample.monotonic_ms);
+                                            Some(serde_json::to_vec(&sample)?)
+                                        }
+                                        Err(_)
+                                            if !valid().unwrap_or(false)
+                                                || !current().unwrap_or(false) =>
+                                        {
+                                            stale = true;
+                                            break 'sample State::Stale;
+                                        }
                                         Err(_) => break 'sample State::SetupFailed,
                                     }
                                 }
@@ -1048,6 +1095,7 @@ fn dispatch(root: &Path, action: Action, input: &[u8], response: &mut Response) 
         | Action::HistoryStorage { .. }
         | Action::Wip { .. }
         | Action::Requirements { .. }
+        | Action::RuntimeRequirements { .. }
         | Action::Tools { .. }
         | Action::Deadlines { .. }
         | Action::Audit { .. }

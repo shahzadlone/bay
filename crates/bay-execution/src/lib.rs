@@ -58,6 +58,8 @@ pub enum Error {
     Wip(State),
     #[error("saved route requirements unavailable: {0:?}")]
     Requirements(State),
+    #[error("run-local route requirements unavailable: {0:?}")]
+    RuntimeRequirements(State),
     #[error("staged tool inspection unavailable: {0:?}")]
     Tools(State),
     #[error("broker journal observation unavailable: {0:?}")]
@@ -179,6 +181,11 @@ pub enum Action {
         generation: u64,
     },
     Requirements {
+        owner: String,
+        workspace: Uuid,
+        generation: u64,
+    },
+    RuntimeRequirements {
         owner: String,
         workspace: Uuid,
         generation: u64,

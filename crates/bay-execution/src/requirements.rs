@@ -1,9 +1,37 @@
-//! Saved launch requirements only. No grant names, operations, or live access.
+//! Separate saved and run-bound dependency counts. No names or operations.
 use crate::{Action, Client, Error, Result, resources};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 pub const FEATURE: &str = "route_requirements_v1";
+pub const RUNTIME: &str = "runtime_requirements_v1";
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Runtime {
+    pub workspace: Uuid,
+    pub generation: u64,
+    pub run_epoch: Uuid,
+    pub monotonic_ms: u64,
+    pub total: u8,
+    pub unavailable: u8,
+}
+
+impl Runtime {
+    fn valid_for(&self, workspace: Uuid, generation: u64, run_epoch: Uuid, now: u64) -> bool {
+        !workspace.is_nil()
+            && self.workspace == workspace
+            && generation > 0
+            && self.generation == generation
+            && resources::valid_epoch(run_epoch)
+            && self.run_epoch == run_epoch
+            && now
+                .checked_sub(self.monotonic_ms)
+                .is_some_and(|age| age < crate::status::MAX_AGE_MS)
+            && self.total <= 32
+            && self.unavailable <= self.total
+    }
+}
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -48,6 +76,30 @@ where
     R: std::io::Read,
     W: std::io::Write,
 {
+    /// Metadata checks for the supervisor selected by the host at pipe creation.
+    pub fn runtime_requirements(
+        &mut self,
+        owner: &str,
+        workspace: Uuid,
+        generation: u64,
+        run_epoch: Uuid,
+    ) -> Result<Runtime> {
+        let sample: Runtime = self.observation(
+            RUNTIME,
+            owner,
+            Action::RuntimeRequirements {
+                owner: owner.into(),
+                workspace,
+                generation,
+            },
+            Error::RuntimeRequirements,
+        )?;
+        if !sample.valid_for(workspace, generation, run_epoch, resources::now_ms()) {
+            return Err(Error::Frame);
+        }
+        Ok(sample)
+    }
+
     pub fn requirements(
         &mut self,
         owner: &str,
@@ -74,6 +126,29 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn live_counts_bind_the_exact_epoch_and_reject_impossible_samples() {
+        let workspace = Uuid::new_v4();
+        let epoch = Uuid::new_v4();
+        let mut report = Runtime {
+            workspace,
+            generation: 1,
+            run_epoch: epoch,
+            monotonic_ms: 5,
+            total: 32,
+            unavailable: 32,
+        };
+        assert!(report.valid_for(workspace, 1, epoch, 2004));
+        assert!(!report.valid_for(workspace, 1, epoch, 2005));
+        assert!(!report.valid_for(workspace, 1, epoch, 4));
+        assert!(!report.valid_for(workspace, 2, epoch, 5));
+        assert!(!report.valid_for(workspace, 1, Uuid::new_v4(), 5));
+        report.total = 31;
+        assert!(!report.valid_for(workspace, 1, epoch, 5));
+        report.total = 33;
+        assert!(!report.valid_for(workspace, 1, epoch, 5));
+    }
+
     #[test]
     fn reject_stale_or_inconsistent_totals() {
         let ws = Uuid::new_v4();

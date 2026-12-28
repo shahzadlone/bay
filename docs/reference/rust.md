@@ -4872,6 +4872,17 @@ Discard it after two seconds. Retry `capacity` after the lock is released.
 Reconnect after `stale`. No requests to change access or start a run are
 accepted on this pipe.
 
+**One running Bay.** Start `bay adapter requirements UUID --run RUN_UUID`
+with the epoch from `bay policy runtime`. Require `runtime_requirements_v1`
+and call `client.runtime_requirements(&owner, uuid, generation, run_epoch)`.
+The `runtime_requirements` request carries owner, workspace and generation
+with empty input. The pipe is bound to that run, not just the workspace.
+It returns only these identities (without owner), `run_epoch`,
+`monotonic_ms`, `total` and `unavailable` counts. No route names, operations,
+account details or optional lease counts. A missing reading is not zero.
+Discard after two seconds. After Stop or restart, select a new run and
+reconnect; a stale pipe cannot follow a replacement. No upstream probes.
+
 ### Staged tool health
 
 Start `bay adapter tools UUID`, negotiate `staged_tools_v1` and call

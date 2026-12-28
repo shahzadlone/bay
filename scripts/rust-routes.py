@@ -394,6 +394,26 @@ def runtime(bay, base, private):
         assert data['workspace_id'] == ident
         return data
 
+    api = runpy.run_path(str(Path(__file__).with_name('rust-adapter.py')))
+
+    def observe(ident, sample):
+        return api['connect'](bay, env, ['runtime_requirements_v1'],
+                              ['requirements', ident, '--run', sample['run_epoch']])
+
+    def counts(client, sample, total, unavailable):
+        request = dict(op='runtime_requirements', workspace=sample['workspace_id'],
+                       generation=sample['generation'], owner=run('owner').strip())
+        inspect = dict(op='inspect', workspace=sample['workspace_id'])
+        for action, payload in [(inspect, b''), (dict(request, op='requirements'), b''), (request, b'input')]:
+            reply, data, err = api['call'](client, action, payload)
+            assert reply['state'] == 'policy_denied' and not data and not err
+        reply, data, err = api['call'](client, request)
+        assert reply['state'] == 'ready' and not err
+        value = json.loads(data)
+        assert value.pop('monotonic_ms') > 0
+        assert value == dict(workspace=sample['workspace_id'], generation=sample['generation'],
+                             run_epoch=sample['run_epoch'], total=total, unavailable=unavailable)
+
     def require_run(ident, epoch, *, refused=False):
         assert not run('policy','runtime','--check',epoch,'--id',ident,refused=refused)
 
@@ -407,6 +427,8 @@ def runtime(bay, base, private):
             assert reading['enabled'] == (network != 'off') and reading['loaded'] == 0
             assert not reading['eligible'] and not reading['missing_required']
             require_run(ident, reading['run_epoch'])
+            with observe(ident, reading) as client:
+                counts(client, reading, 0, 0)
             require_run(ident, 'not-a-run', refused=True)
             run('policy','runtime','--check','--id',ident,refused=True)
         finally:
@@ -446,6 +468,8 @@ def runtime(bay, base, private):
             first = check(ident)
             assert first['eligible'] == {'model.chat':1} and first['missing_required'] == []
             require_run(ident, first['run_epoch'])
+            with observe(ident, first) as client:
+                counts(client, first, 1, 0)
             show(b'1 of 1 leases eligible',b'model.chat: 1')
             assert not select.select([watch],[],[],0)[0], 'header read during observation'
             header.read_bytes()
@@ -464,9 +488,22 @@ def runtime(bay, base, private):
         reading = check(ident)
         assert not reading['eligible'] and reading['run_epoch'] == first['run_epoch']
         show(b'0 of 1 leases eligible',b'Missing now: local:model.chat',b'eligible for launch check')
-        run('stop',ident)
-        run('start',ident)
+        with observe(ident, first) as client:
+            counts(client, first, 1, 1)
+            run('stop',ident)
+            run('start',ident)
+            request = dict(op='runtime_requirements', workspace=ident, generation=first['generation'],
+                           owner=run('owner').strip())
+            for _ in range(2):
+                result, data, err = api['call'](client, request)
+                assert result['state'] == 'stale' and not data and not err
         current = check(ident)
+        stale = subprocess.run([bay, 'adapter', 'requirements', ident, '--run', first['run_epoch']],
+                               env=env, cwd=base, timeout=5, capture_output=True,
+                               input=api['frame'](1, dict(major=1, required=['runtime_requirements_v1'])))
+        assert stale.returncode != 0 and not stale.stdout
+        with observe(ident, current) as client:
+            counts(client, current, 1, 0)
         assert current['eligible'] == first['eligible'] and current['run_epoch'] != first['run_epoch']
         require_run(ident, first['run_epoch'], refused=True)
         require_run(ident, current['run_epoch'])

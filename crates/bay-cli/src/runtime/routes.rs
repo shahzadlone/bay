@@ -354,6 +354,21 @@ impl Reading {
         Ok(reading)
     }
 
+    pub(crate) fn counts(&self, cfg: &Config) -> bay_execution::requirements::Runtime {
+        bay_execution::requirements::Runtime {
+            workspace: self.workspace_id,
+            generation: self.generation,
+            run_epoch: self.run_epoch,
+            monotonic_ms: self.monotonic_ms,
+            total: cfg
+                .network
+                .required
+                .as_ref()
+                .map_or(0, |routes| routes.len() as u8),
+            unavailable: self.missing_required.len() as u8,
+        }
+    }
+
     pub(crate) fn check(&self, expected: Uuid) -> Result<()> {
         require!(
             self.run_epoch == expected,
