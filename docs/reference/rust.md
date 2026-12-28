@@ -2710,8 +2710,20 @@ Bay authenticates the input and checks the new encrypted inventory before publis
 the published ciphertext against the verified readback before printing
 the receipt. Store that pin separately as `rotated_sha256`.
 Without `--receipt` you get only the inventory. If output fails after
-publication, keep both keys and run `bay verify --receipt --key NEW_KEY
-ARCHIVE` on the new file. Do not rotate again just to recover a receipt.
+publication, keep both archives and keys. A matching list of projects
+could describe an older snapshot. Use the original's separately saved pin:
+
+```sh
+bay verify --receipt --key "$keys/next" --rekeyed-from "$disk/original.bay" \
+  --source-key "$keys/old" --source-sha256 "$backup_sha256" "$disk/rotated.bay"
+```
+
+This reads both archives without staging files or opening a registry.
+It returns the new receipt only if both inventories authenticate and the
+entire archived payload matches, including metadata. Add `--sha256`
+to check an existing **new** pin too. This proves equivalent contents,
+not which invocation wrote them or whether they survived a power loss.
+Do not rotate again just to recover a receipt.
 
 **Resume a local copy of a full encrypted backup.** Use an absolute, new output path in a private directory. Each invocation verifies the source; only missing ciphertext is copied. Use the returned `transfer_id` to resume with the same source, key and destination.
 

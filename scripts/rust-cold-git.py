@@ -169,7 +169,29 @@ def drill(bay, base, live, incremental):
     lost = disk / 'lost-rotation.bay'
     with open('/dev/full', 'wb') as blocked:
         cli(*rotate, lost, stdout=blocked, refuse='Rotated archive published but output failed')
-    assert json.loads(cli('verify', '--receipt', '--key', new_key, lost))['verified'] == json.loads(line)['verified']
+    compare_rotation = ('verify', '--receipt', '--key', new_key, '--rekeyed-from', archive,
+                        '--source-key', key, '--source-sha256', digest)
+    before = set(disk.iterdir())
+    assert cli(*compare_rotation, lost) == cli('verify', '--receipt', '--key', new_key, lost)
+    assert cli(*compare_rotation, '--sha256', pin, rotated) == line
+    cli(*compare_rotation, '--sha256', pin, lost, refuse='SHA-256')
+    cli(*compare_rotation[:-1], '0' * 64, lost, refuse='SHA-256')
+    cli(*compare_rotation[:-2], lost, refuse='--source-sha256')
+    cli(*compare_rotation[:6], '--source-sha256', digest, lost, refuse='--source-key')
+    cli(*compare_rotation[:3], key, *compare_rotation[4:], archive, refuse='different recovery key')
+    for path in (archive, lost):
+        alias = disk / 'rotation-alias'
+        alias.hardlink_to(path)
+        try:
+            cli(*compare_rotation, lost, refuse='retry with stable keys and archives')
+        finally:
+            alias.unlink()
+    if incremental:
+        earlier = disk / 'older-rotation.bay'
+        cli('rekey', '--key', key, '--new-key', new_key, '--out', earlier, baseline)
+        cli(*compare_rotation, earlier, refuse='contents differ')
+        earlier.unlink()
+    assert set(disk.iterdir()) == before
     archive.unlink()
     key.unlink()
     archive, key, digest = rotated, new_key, pin

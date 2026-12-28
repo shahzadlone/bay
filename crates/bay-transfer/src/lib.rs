@@ -81,7 +81,7 @@ pub enum Error {
     #[error("supply a different recovery key for the new backup")]
     UnchangedKey,
     #[error(
-        "Rotated archive published but output failed. Recover its digest with `bay verify --receipt --key NEW_KEY ARCHIVE`."
+        "Rotated archive published but output failed. Keep both keys and archives. Use bay verify --receipt --key NEW_KEY --rekeyed-from ORIGINAL --source-key OLD_KEY --source-sha256 ORIGINAL_PIN ARCHIVE to match the contents."
     )]
     RotationOutput,
     #[error(
@@ -100,6 +100,12 @@ pub enum Error {
         "backup rotation inputs or destination changed before publication; verify both keys and paths"
     )]
     RotationChanged,
+    #[error("rotated archive contents differ from the pinned original")]
+    RotationMismatch,
+    #[error(
+        "rotation comparison inputs changed or became unavailable; retry with stable keys and archives"
+    )]
+    RotationComparisonChanged,
     #[error("not a supported encrypted Bay archive")]
     Unsupported,
     #[error("materialize this incremental archive with its exact full base first")]
@@ -195,7 +201,10 @@ pub fn rollback_digest(key: &Path, path: &Path, id: Uuid) -> Result<String> {
 }
 
 fn verify_stream(input: &mut dyn io::Read, key: &[u8; 32]) -> Result<Inventory> {
-    let reader = Reader::new(input, key)?;
+    verify_reader(Reader::new(input, key)?)
+}
+
+fn verify_reader(reader: Reader<'_>) -> Result<Inventory> {
     match reader.version {
         Version::Legacy => legacy::verify(reader),
         Version::Workspace => workspace::receive(reader, None),
@@ -478,6 +487,71 @@ impl Wire {
     }
 }
 
+fn rotation_version(version: Version) -> Result<()> {
+    match version {
+        Version::Workspace | Version::Group => Ok(()),
+        Version::Incremental => Err(Error::Incremental),
+        _ => Err(Error::Unsupported),
+    }
+}
+
+// Compare the entire authenticated payload, not just the project IDs. Framing
+// and ciphertext differ after rotation. Never return a plaintext fingerprint.
+fn verify_rotation(
+    original: &Path,
+    old_key: &Path,
+    original_pin: &str,
+    archive: &Path,
+    new_key: &Path,
+    expected: Option<&str>,
+) -> Result<BackupReceipt> {
+    let old = storage::key(old_key)?;
+    let new = storage::key(new_key)?;
+    if *old == *new {
+        return Err(Error::UnchangedKey);
+    }
+    let mut source = pinned_wire(original, original_pin)?;
+    let before = source.file.metadata()?;
+    let mut original_hash = Sha256::new();
+    let mut reader = Reader::new(&mut source, &old)?;
+    let version = reader.version;
+    rotation_version(version)?;
+    reader.track_payload(&mut original_hash);
+    verify_reader(reader)?;
+    source.check_digest(original_pin)?;
+
+    let mut output = Wire {
+        file: storage::archive(archive)?,
+        hash: Sha256::new(),
+    };
+    let after = output.file.metadata()?;
+    let mut rotated_hash = Sha256::new();
+    let mut reader = Reader::new(&mut output, &new)?;
+    if reader.version != version {
+        return Err(Error::RotationMismatch);
+    }
+    reader.track_payload(&mut rotated_hash);
+    let verified = verify_reader(reader)?;
+    if rotated_hash.finalize() != original_hash.finalize() {
+        return Err(Error::RotationMismatch);
+    }
+    let backup_sha256 = format!("{:x}", output.hash.finalize());
+    if expected.is_some_and(|pin| pin != backup_sha256) {
+        return Err(Error::WrongDigest);
+    }
+    if !storage::key(old_key).is_ok_and(|current| *current == *old)
+        || !storage::key(new_key).is_ok_and(|current| *current == *new)
+        || PublishedBackup::check_revision(&before, original).is_err()
+        || PublishedBackup::check_revision(&after, archive).is_err()
+    {
+        return Err(Error::RotationComparisonChanged);
+    }
+    Ok(BackupReceipt {
+        verified,
+        backup_sha256,
+    })
+}
+
 /// Rotate an independent workspace or group backup, not a live workspace,
 /// an ownership receipt, or one side of a base/delta relationship.
 fn rekey(
@@ -506,11 +580,7 @@ fn rekey(
         (plain.metadata()?, &mut plain)
     };
     let source = Reader::new(input, &old)?;
-    match source.version {
-        Version::Workspace | Version::Group => (),
-        Version::Incremental => return Err(Error::Incremental),
-        _ => return Err(Error::Unsupported),
-    }
+    rotation_version(source.version)?;
     output.check_space(before.len())?;
     let mut pending = output.temporary()?;
     let tmp = &mut pending.temp;
@@ -625,6 +695,12 @@ enum Command {
         /// Include the SHA-256 of the exact authenticated ciphertext.
         #[arg(long)]
         receipt: bool,
+        #[arg(long, requires_all = ["source_key", "source_sha256", "receipt"])]
+        rekeyed_from: Option<PathBuf>,
+        #[arg(long, requires = "rekeyed_from")]
+        source_key: Option<PathBuf>,
+        #[arg(long, requires = "rekeyed_from")]
+        source_sha256: Option<String>,
         #[arg(long)]
         sha256: Option<String>,
         archive: PathBuf,
@@ -658,7 +734,22 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
             archive,
             sha256,
             receipt,
+            rekeyed_from,
+            source_key,
+            source_sha256,
         } => {
+            if let (Some(original), Some(old), Some(pin)) =
+                (rekeyed_from, source_key, source_sha256)
+            {
+                return report(&verify_rotation(
+                    &original,
+                    &old,
+                    &pin,
+                    &archive,
+                    &key,
+                    sha256.as_deref(),
+                )?);
+            }
             if !receipt && sha256.is_none() {
                 return report(&verify(&key, &archive)?);
             }

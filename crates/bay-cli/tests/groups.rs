@@ -1605,6 +1605,30 @@ fn group_rekey_retains_membership_and_private_state() {
     assert_eq!(issued, receipt("new", "another"));
     assert_eq!(issued["verified"], initial["verified"]);
     assert_ne!(issued["backup_sha256"], rotated["backup_sha256"]);
+    let compare = [
+        "verify",
+        "--receipt",
+        "--key",
+        "new",
+        "--rekeyed-from",
+        "kit",
+        "--source-key",
+        "old",
+        "--source-sha256",
+        pin,
+    ];
+    assert_eq!(
+        serde_json::from_str::<Value>(&h.ok(&[&compare[..], &["another"]].concat())).unwrap(),
+        issued
+    );
+    fs::write(
+        h.root.join("workspaces").join(&id).join("home/note"),
+        "changed!",
+    )
+    .unwrap();
+    h.backup("new", "different");
+    assert_eq!(receipt("new", "different")["verified"], initial["verified"]);
+    h.reject(&[&compare[..], &["different"]].concat());
     h.ok(&[
         "import",
         "--key",

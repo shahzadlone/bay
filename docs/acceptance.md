@@ -6,6 +6,16 @@
 
 ## Development checks outside the frozen kit
 
+**R1 · Match a rotated backup after receipt loss (Partial).** Linux
+debug `e11cd4c481b5…`: `scripts/rust-cold-git.py` passed all four
+source-free full/incremental Draft and Live cases. After `/dev/full`
+lost the receipt, `verify --rekeyed-from` matched independent readback.
+An older rotation, incorrect source or destination pin, reused key,
+missing source options and extra hard links to either archive refused.
+`group_rekey` rejected changed private home bytes despite matching
+inventory. Focused transfer tests, Clippy and Dylint passed. Local
+files only; not an independent-media recovery or key retirement test.
+
 **X2 · Historical checkpoint verification (Partial).** Linux debug
 `e2709b1876bc…`: focused catalog and Draft tests, Clippy, Dylint and
 the opt-in `private_defra_scoped_projection` passed. `catalog checkpoint

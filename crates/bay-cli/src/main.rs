@@ -309,6 +309,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay catalog rebuild --defra -n --json --by-workspace [--limit 1..100]   separate previews for Bays with gaps
   bay keygen FILE
   bay verify --key KEY [--sha256 DIGEST] [--receipt] ARCHIVE
+  bay verify --receipt --key NEW --rekeyed-from ORIGINAL --source-key OLD --source-sha256 PIN [--sha256 NEW_PIN] ARCHIVE
   bay rekey --key OLD --new-key NEW --out NEW_ARCHIVE [--sha256 DIGEST] [--receipt] ARCHIVE
   bay export --key KEY --base ARCHIVE [--base-sha256 BASE_PIN] --out DELTA
   bay combine --key KEY --base ARCHIVE --delta DELTA [--sha256 DELTA_PIN] --out NEW_ARCHIVE [-n | --receipt]
