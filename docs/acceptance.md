@@ -6,6 +6,12 @@
 
 ## Development checks outside the frozen kit
 
+**W4/W6 · Private WIP deadline display (Partial).** Linux debug
+`605900b61453…`. A 100×20 PTY showed the original expiry in UTC on
+**W** and after a pause in plain `wip`. Without a recorded deadline
+the view said so. The private server saw no inspection request, and
+the scoped Git shelf pipe still omitted the deadline.
+
 **W3/W6 · Scheduled Git account deadlines (Partial).** Linux debug
 `0ad8bb1ced08…`. `rust-wip-publish.py` checked the original deadline
 after removing the private binding and replacing it with an expired one.

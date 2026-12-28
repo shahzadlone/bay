@@ -498,41 +498,46 @@ fn missing_baseline(dir: &Path, prior: Option<&Save>) -> Result<bool> {
 /// repository path, Git message or private diagnostic to a shared terminal.
 pub(crate) fn snapshot(root: &Path, cfg: &Config) -> Result<Shelf> {
     let _registry = store::DirectoryLock::Shared.acquire(root)?;
-    snapshot_locked(root, cfg)
+    // The host-only account deadline is not part of the observer contract.
+    Ok(snapshot_locked(root, cfg)?.0)
 }
 
-fn snapshot_locked(root: &Path, cfg: &Config) -> Result<Shelf> {
+fn snapshot_locked(root: &Path, cfg: &Config) -> Result<(Shelf, Option<u64>)> {
     let shelf = root.join("wip");
     let dir = shelf.join(cfg.id.to_string());
     for path in [&shelf, &dir] {
         if !workspace::present(path)? {
-            return Ok(Shelf::Empty {});
+            return Ok((Shelf::Empty {}, None));
         }
         store::private(path)?;
     }
     let _guard = store::DirectoryLock::Shared.acquire(&dir)?;
     let prior = previous(&dir, cfg)?;
     if missing_baseline(&dir, prior.as_ref())? {
-        return Ok(Shelf::MissingBaseline {});
+        return Ok((Shelf::MissingBaseline {}, None));
     }
     let Some(save) = prior else {
-        return Ok(Shelf::Empty {});
+        return Ok((Shelf::Empty {}, None));
     };
     let (publication, last_confirmed) =
         publish::observation(&dir, &save).unwrap_or((Publication::Unavailable, None));
-    Ok(Shelf::Verified {
-        sequence: save.sequence,
-        bytes: save.bytes,
-        publication,
-        schedule: recurring::overview(&dir, cfg.id),
-        last_confirmed,
-    })
+    let (schedule, deadline) = recurring::overview(&dir, cfg.id);
+    Ok((
+        Shelf::Verified {
+            sequence: save.sequence,
+            bytes: save.bytes,
+            publication,
+            schedule,
+            last_confirmed,
+        },
+        deadline,
+    ))
 }
 
 pub(crate) fn overview(root: &Path, cfg: &Config) -> Result<String> {
     // The console holds the registry lock across both selection checks.
-    let (sequence, bytes, publication, schedule, last_confirmed) = match snapshot_locked(root, cfg)?
-    {
+    let (shelf, deadline) = snapshot_locked(root, cfg)?;
+    let (sequence, bytes, publication, schedule, last_confirmed) = match shelf {
         Shelf::Empty {} => return Ok("No recorded Git WIP save. Checkpoints are separate.".into()),
         Shelf::MissingBaseline {} => {
             return Ok("Missing baseline. Restore the verified shelf. Do not resend.".into());
@@ -551,6 +556,7 @@ pub(crate) fn overview(root: &Path, cfg: &Config) -> Result<String> {
         Publication::NotAttempted => "No recorded attempt for this save.",
         Publication::Unavailable => "Unavailable. Reconcile records before any upload.",
     };
+    let show_deadline = matches!(schedule, Schedule::Authorized | Schedule::Paused);
     let schedule = match schedule {
         Schedule::None => "none",
         Schedule::Authorized => "authorized; readiness not checked",
@@ -561,6 +567,23 @@ pub(crate) fn overview(root: &Path, cfg: &Config) -> Result<String> {
     let mut report = format!(
         "Local save #{sequence} verified ({bytes} bytes)\nUpload: {sent}\nRecurring policy: {schedule}\n"
     );
+    if show_deadline {
+        use std::fmt::Write;
+        use time::{OffsetDateTime, format_description::well_known::Rfc3339};
+        let date = match deadline {
+            Some(seconds) => i64::try_from(seconds)
+                .ok()
+                .and_then(|ts| OffsetDateTime::from_unix_timestamp(ts).ok())
+                .and_then(|ts| ts.format(&Rfc3339).ok())
+                .unwrap_or_else(|| "unavailable".into()),
+            None => "not recorded".into(),
+        };
+        writeln!(
+            report,
+            "Account deadline at approval: {date} (not rechecked)"
+        )
+        .unwrap();
+    }
     if let Some(number) = last_confirmed {
         use std::fmt::Write;
         writeln!(report, "Last acknowledged save: #{number}").unwrap();

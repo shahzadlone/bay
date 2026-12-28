@@ -223,16 +223,16 @@ pub(crate) fn cancel_quarantined(
     Ok(disabled(cfg))
 }
 
-pub(super) fn overview(dir: &Path, workspace: Uuid) -> bay_execution::wip::Schedule {
+pub(super) fn overview(dir: &Path, workspace: Uuid) -> (bay_execution::wip::Schedule, Option<u64>) {
     use bay_execution::wip::Schedule as View;
     match read(dir) {
-        Ok(None) => View::None,
+        Ok(None) => (View::None, None),
         Ok(Some(policy)) if policy.workspace == workspace => match policy.state {
-            State::Ready => View::Authorized,
-            State::Paused => View::Paused,
-            State::Disabled => View::Disabled,
+            State::Ready => (View::Authorized, policy.account_expires_unix_seconds),
+            State::Paused => (View::Paused, policy.account_expires_unix_seconds),
+            State::Disabled => (View::Disabled, None),
         },
-        _ => View::Unavailable,
+        _ => (View::Unavailable, None),
     }
 }
 

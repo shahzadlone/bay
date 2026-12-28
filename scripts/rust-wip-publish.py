@@ -393,9 +393,12 @@ max_ttl_seconds = 600
         tick = authorize()
         inventory('ready', expiry=None)
         assert wip('status')['schedule']['account_expires_unix_seconds'] is None
+        inspect(b'Account deadline at approval: not recorded (not rechecked)')
         slot.write_text(bounded)
         tick = authorize()
         original_pin = inventory('ready')
+        displayed = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(deadline)).encode()
+        inspect(b'Account deadline at approval: ' + displayed + b' (not rechecked)')
         wip('tick', '--policy', original_pin, denied=True)
         wip('unschedule', '--if-match', tick[-1], denied=True)
         wip('unschedule', '--if-match', original_pin, '--policy', tick[-1], denied=True)
@@ -488,6 +491,7 @@ max_ttl_seconds = 600
         wip(*tick, denied=True)
         assert wip('status')['schedule']['state'] == 'paused' and len(server.requests) == before
         assert inventory('paused') == original_pin
+        inspect(b'Recurring policy: paused', b'Account deadline at approval: ' + displayed, plain=True)
         assert wip('status')['schedule']['account_expires_unix_seconds'] == deadline
         run(bay, 'trash', 'put', wid, '-n', denied=True)
         paused_schedule = schedule_path.read_bytes()
