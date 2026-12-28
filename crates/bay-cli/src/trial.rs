@@ -679,6 +679,26 @@ fn status(root: &Path, id: Uuid) -> Result<Value> {
     )
 }
 
+fn operation_ids(ws: &Path) -> Result<impl Iterator<Item = Result<Uuid>>> {
+    let dir = ws.join("operations");
+    let entries = if workspace::present(&dir)? {
+        store::private(&dir)?;
+        Some(fs::read_dir(dir)?)
+    } else {
+        None
+    };
+    Ok(entries.into_iter().flatten().map(|item| {
+        let name = item?.file_name();
+        let op = Uuid::try_parse_ascii(name.as_encoded_bytes())
+            .map_err(|_| Error::Refused("invalid Trial operation directory".into()))?;
+        require!(
+            name == op.to_string().as_str(),
+            "noncanonical Trial operation"
+        );
+        Ok(op)
+    }))
+}
+
 // Active writers create random IDs. Retain one extra key for pagination
 // rather than collecting every receipt or implying chronological order.
 fn operations(root: &Path, id: Uuid, after: Option<Uuid>, limit: usize) -> Result<()> {
@@ -686,25 +706,15 @@ fn operations(root: &Path, id: Uuid, after: Option<Uuid>, limit: usize) -> Resul
     store::private(&ws)?;
     let cfg = config::load(root, &ws)?;
     load(&ws, &cfg)?;
-    let dir = ws.join("operations");
     let mut ids = std::collections::BTreeSet::new();
-    if workspace::present(&dir)? {
-        store::private(&dir)?;
-        for item in fs::read_dir(dir)? {
-            let name = item?.file_name();
-            let op = Uuid::try_parse_ascii(name.as_encoded_bytes())
-                .map_err(|_| Error::Refused("invalid Trial operation directory".into()))?;
-            require!(
-                name == op.to_string().as_str(),
-                "noncanonical Trial operation"
-            );
-            if after.is_some_and(|cursor| op <= cursor) {
-                continue;
-            }
-            ids.insert(op);
-            if ids.len() > limit + 1 {
-                ids.pop_last();
-            }
+    for op in operation_ids(&ws)? {
+        let op = op?;
+        if after.is_some_and(|cursor| op <= cursor) {
+            continue;
+        }
+        ids.insert(op);
+        if ids.len() > limit + 1 {
+            ids.pop_last();
         }
     }
     let next = if ids.len() > limit {
@@ -808,6 +818,43 @@ fn retained(root: &Path, observed: u64) -> Result<Vec<Summary>> {
     Ok(entries)
 }
 
+// Never scan a large journal or present an arbitrary subset as recent.
+fn result_lines(root: &Path, ws: &Path, out: &mut String) -> Result<()> {
+    use std::fmt::Write;
+    let mut ids = operation_ids(ws)?.take(5).collect::<Result<Vec<_>>>()?;
+    if ids.is_empty() {
+        out.push_str("No recorded operations.\n");
+        return Ok(());
+    }
+    let cfg = config::load(root, ws)?;
+    if ids.len() > 4 {
+        writeln!(out, "5+ operations: bay trial operations {}", cfg.id).unwrap();
+        return Ok(());
+    }
+    ids.sort_unstable();
+    out.push_str("Operations (UUID order, not time):\n");
+    for op in ids {
+        write!(out, "{op} · ").unwrap();
+        match adapter::trial_receipt(ws, &cfg, op) {
+            Ok(r) => {
+                write!(out, "{:?}", r.state).unwrap();
+                if let Some(code) = r.code {
+                    write!(out, " · exit {code}").unwrap();
+                }
+                if let Some(signal) = r.signal {
+                    write!(out, " · signal {signal}").unwrap();
+                }
+                if r.stdout_truncated || r.stderr_truncated {
+                    out.push_str(" · output truncated");
+                }
+                out.push('\n');
+            }
+            Err(_) => out.push_str("unavailable\n"),
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn overview(root: &Path, parent: Uuid) -> Result<String> {
     use std::fmt::Write;
     let _guard = store::DirectoryLock::Shared.acquire(root)?;
@@ -852,6 +899,9 @@ pub(crate) fn overview(root: &Path, parent: Uuid) -> Result<String> {
                 "Promotion fence: {id} (check Draft availability separately)"
             )
             .unwrap();
+        }
+        if result_lines(root, &ws, &mut out).is_err() {
+            out.push_str("Operation inventory unavailable.\n");
         }
     }
     if found {

@@ -3535,6 +3535,9 @@ identify unambiguously. The list includes adapter operations too.
 **Interrupted Trial execution?** Read `bay trial receipt UUID RUN_ID`
 for the interrupted operation, not a later blocked submission.
 In `bay -i`, select the parent and press **t** (`trials` in plain mode).
+For up to four operations per child the view shows IDs and outcomes,
+including exit codes, signals and truncation. Larger sets show the
+child's `bay trial operations` command rather than guessing which ran last.
 **Recovery pending** includes the host command for just that child.
 **Busy or unknown** does not suggest interrupting a possibly active run.
 `trial inspect` and `trial list` show a `recovery` command for abandoned

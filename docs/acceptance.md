@@ -6,6 +6,12 @@
 
 ## Development checks outside the frozen kit
 
+**W4 · Interactive Trial results (Partial).** Debug `87f67c9bdcc6…`:
+`rust-palette.py` Trial review and `rust-trials.py` exercised both PTYs
+with empty, single, four and five-operation inventories. They showed
+exit and truncation without command or output markers. At five, both
+views offered the child-specific command and omitted every run ID.
+
 **W4/R2 · Trial results (Partial).** Debug `1c817369606c…`:
 `rust-trials.py` found an automatically assigned ID across two pages,
 reported running, cancelled, truncated and lost outcomes, kept sibling

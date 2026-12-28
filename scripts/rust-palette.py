@@ -2303,6 +2303,7 @@ def trial_review(bay, base, env, run):
                 finally:
                     lock.chmod(original)
             assert other not in frame and private.encode() not in frame and b'trial-secret-data' not in frame
+            assert b'No recorded operations.' in frame
             size = json.loads(run('trial', 'storage', child))['size']
             for count in size.values():
                 assert str(count).encode() + b' B' in usage

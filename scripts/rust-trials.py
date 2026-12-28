@@ -262,6 +262,22 @@ def relay_recovery(bay, base):
     print('Delegated Trial: sibling isolation, controller loss, abandoned listener recovery and withdrawal passed')
 
 
+def result_view(bay, base, env, parent, child, sibling, *needles, hidden=()):
+    palette = runpy.run_path(str(Path(__file__).with_name('rust-palette.py')))
+    for flags in ([], ['--plain']):
+        ui = palette['Console'](bay, base, dict(env, TERM='xterm-256color', NO_COLOR='1'), *flags, '--id', parent)
+        try:
+            end = b'| q > ' if flags else palette['QUIT']
+            ui.resize(120, 42)
+            ui.step(None, end, parent.encode())
+            command, tail = (b'trials\r', end) if flags else (b't', palette['BACK'])
+            frame = ui.step(command, tail, child.encode(), sibling.encode(), *needles)
+            assert b'~/proof' not in frame and b'printf' not in frame
+            assert all(item not in frame for item in hidden)
+        finally:
+            ui.abort()
+
+
 def exercise(bay, base):
     state = base / 'state'
     source = base / 'source'
@@ -398,6 +414,7 @@ def exercise(bay, base):
     assert 'once' not in json.dumps(receipt)
     expected = dict(operation=operation, state='exited', code=0, signal=None, truncated=False)
     assert json.loads(run(*inventory))['operations'] == [expected]
+    result_view(bay, base, env, parent, left, right, operation.encode(), b'Exited', b'exit 0')
     assert not json.loads(run('trial', 'operations', right))['operations']
     run('trial', 'receipt', right, operation, ok=False)
     run('trial', 'receipt', parent, operation, ok=False)
@@ -410,7 +427,7 @@ def exercise(bay, base):
         assert json.loads(run(*inventory))['operations'] == [dict(operation=operation, state='unavailable')]
     finally:
         (base / 'withheld').rename(record)
-    assert execute(left, 'cat ~/proof; test ! -e wrong') == 'once'
+    assert execute(left, 'cat ~/proof; printf "stream-%s" private; test ! -e wrong') == 'once\nstream-private'
     first = json.loads(run(*inventory, '--limit', '1'))
     cursor = first['next_after']
     assert cursor == first['operations'][0]['operation']
@@ -420,7 +437,7 @@ def exercise(bay, base):
     assert rows == json.loads(run(*inventory))['operations'] and expected in rows
     assert rows[0]['operation'] < rows[1]['operation']
     auto = next(row['operation'] for row in rows if row != expected)
-    assert json.loads(run('trial', 'receipt', left, auto))['usage']['stdout_bytes'] == 5
+    assert json.loads(run('trial', 'receipt', left, auto))['usage']['stdout_bytes'] == len(b'once\nstream-private')
     with tempfile.TemporaryDirectory(dir=record.parent.parent, prefix='', suffix='') as malformed:
         run(*inventory, ok=False)
     wrong = record.parent.parent / str(uuid.uuid4())
@@ -442,9 +459,15 @@ def exercise(bay, base):
         assert row['usage']['stdout_bytes'] == limit
         visible = json.loads(run(*inventory))['operations']
         assert next(item for item in visible if item['operation'] == op)['truncated']
+    result_view(bay, base, env, parent, left, right, b'output truncated', operation.encode(), auto.encode(),
+                hidden=[b'stream-private'])
     op = str(uuid.uuid4())
     run('trial', 'exec', left, '--operation', op, '--timeout-ms', '200', '--', 'sleep', '30', ok=False)
     assert json.loads(run('trial', 'receipt', left, op))['state'] == 'timed_out'
+    hidden = [row['operation'].encode() for row in json.loads(run(*inventory))['operations']]
+    assert len(hidden) == 5
+    result_view(bay, base, env, parent, left, right, b'5+ operations: bay trial operations ' + left.encode(),
+                hidden=hidden)
     assert execute(left, 'test ! -e wrong; echo ready') == 'ready'
     run_recovery(bay, env, source, state, run, left, right, operation)
     assert len(json.loads(run('trial', 'list'))) == 2
