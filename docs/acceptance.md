@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**X4 · One dispatch per epoch (Partial).** Linux placement lab
+`0cea61a4fb88…`: 14 tests, Clippy, Dylint and build passed. The
+coordinator fenced unsolicited grades before and after retirement,
+refused duplicate dispatch and recognized an exact replay after expiry.
+The replacement reader rejected short, wrong or extra input; a helper
+returning an extra reply byte failed even with a successful exit.
+Local tests only; no new two-kernel or physical-device qualification.
+
 **W2 · Scoped executable check (Partial).** Linux debug `98fa0de758dc…`:
 six focused Rust tests and both `tool_review` consoles passed. A stopped
 Bay with two tool names sharing one digest verified by name and UUID

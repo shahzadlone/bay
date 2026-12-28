@@ -74,6 +74,17 @@ impl Helper {
 
     pub(super) async fn finish(mut self) -> Result<()> {
         self.input.take();
+        // A clean exit alone does not prove the helper returned exactly
+        // the expected reply. Refuse a trailing byte before waiting for exit.
+        loop {
+            self.output.readable().await?;
+            match self.output.try_read(&mut [0]) {
+                Ok(0) => break,
+                Ok(_) => return Err(Error::Protocol),
+                Err(e) if e.kind() == ErrorKind::WouldBlock => continue,
+                Err(e) => return Err(e.into()),
+            }
+        }
         while self.child.try_wait()?.is_none() {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
@@ -137,6 +148,10 @@ mod tests {
             let closed = Helper::start(Command::new("sh").args(["-c", "printf x"])).unwrap();
             assert!(matches!(closed.receive(&mut body).await, Err(Error::Io(e)) if e.kind() == ErrorKind::UnexpectedEof));
             closed.finish().await.unwrap();
+            let extra = Helper::start(Command::new("sh").args(["-c", "printf 'ok!'"])).unwrap();
+            extra.receive(&mut body).await.unwrap();
+            assert_eq!(&body, b"ok");
+            assert!(matches!(extra.finish().await, Err(Error::Protocol)));
         });
     }
 }

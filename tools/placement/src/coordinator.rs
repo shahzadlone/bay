@@ -17,6 +17,7 @@ enum Decision {
 struct Assignment {
     lease: Lease,
     until: Instant,
+    dispatched: bool,
     result: Option<Grade>,
 }
 
@@ -25,6 +26,7 @@ impl Assignment {
         Self {
             lease: Lease { job, epoch: 1 },
             until: now + LEASE,
+            dispatched: false,
             result: None,
         }
     }
@@ -38,19 +40,25 @@ impl Assignment {
             return Err(Error::Protocol);
         }
         self.lease.epoch += 1;
+        self.dispatched = false;
         self.until = now + LEASE;
         Ok(())
     }
 
-    fn dispatch(&self, heartbeat: Reply, now: Instant) -> Result<Request> {
-        if heartbeat != Reply::Reserved(self.lease) || now >= self.until || self.result.is_some() {
+    fn dispatch(&mut self, heartbeat: Reply, now: Instant) -> Result<Request> {
+        if heartbeat != Reply::Reserved(self.lease) || now >= self.until || self.dispatched {
             return Err(Error::Protocol);
         }
+        // Consume the dispatch before I/O. A lost reply cannot reopen the lease.
+        self.dispatched = true;
         Ok(Request::Assign(self.lease))
     }
 
     fn accept(&mut self, grade: Grade, now: Instant) -> Decision {
-        if grade.lease != self.lease || grade.passed != [true, true, false, true] {
+        if !self.dispatched
+            || grade.lease != self.lease
+            || grade.passed != [true, true, false, true]
+        {
             return Decision::Fenced;
         }
         if self.result == Some(grade) {
@@ -184,10 +192,18 @@ mod tests {
         assert!(active.dispatch(Reply::Reserved(first), deadline).is_err());
         assert!(active.dispatch(Reply::Interrupted(first), start).is_err());
         assert!(active.reissue(Reply::Retired(first), start).is_err());
+        assert_eq!(active.accept(grade, start), Decision::Fenced);
+        active.dispatch(Reply::Reserved(first), start).unwrap();
+        assert!(active.dispatch(Reply::Reserved(first), start).is_err());
         assert_eq!(active.accept(grade, deadline), Decision::Fenced);
         assert!(active.reissue(Reply::Interrupted(first), deadline).is_err());
         active.reissue(Reply::Retired(first), deadline).unwrap();
         assert!(active.dispatch(Reply::Reserved(first), deadline).is_err());
+        let next = Grade {
+            lease: active.lease,
+            ..grade
+        };
+        assert_eq!(active.accept(next, deadline), Decision::Fenced);
         assert!(matches!(
             active.dispatch(Reply::Reserved(active.lease), deadline),
             Ok(Request::Assign(id)) if id == active.lease
@@ -204,6 +220,7 @@ mod tests {
                 .is_err()
         );
         let original = grade;
+        assert_eq!(active.accept(original, active.until), Decision::Duplicate);
         grade.passed[2] = true;
         assert_eq!(active.accept(grade, deadline), Decision::Fenced);
         assert_eq!(active.result, Some(original));

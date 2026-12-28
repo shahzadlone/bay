@@ -6209,6 +6209,9 @@ the decision writer, the supervisor starts a new verifier with just the
 job pin. The writer requires the supervisor's original job pin and one
 complete bounded result frame before saving a decision. Truncation,
 a second frame or a different job prevents publication.
+The verifier requires exactly one job pin followed by end of input.
+The supervisor rejects trailing output, even after a valid result and
+a successful helper exit.
 The verifier reads the private journal, checks the job and
 second epoch, and computes the expected outcomes independently. The
 supervisor compares the returned record with the accepted result. This
@@ -6222,6 +6225,10 @@ original start window is open. A delayed reply cannot extend either
 side's deadline. A heartbeat does not prove that memory is still available;
 the worker checks again at dispatch. This is a pre-start check, not
 continuous monitoring of long jobs.
+The coordinator accepts a new grade only after dispatching that exact
+epoch once. An unsolicited grade cannot win even if all answers match.
+A second heartbeat cannot authorize another dispatch. Repeating the
+request to check a cached result never assigns a new epoch.
 
 The supervisor allows two seconds for a local worker exchange or
 decision-writer acknowledgment, including partial replies. Missing that

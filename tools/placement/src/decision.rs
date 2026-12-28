@@ -60,10 +60,17 @@ pub(super) fn writer() -> Result<()> {
     Err(Error::Protocol)
 }
 
-pub(super) fn reader() -> Result<()> {
+fn read_decision(root: &Path, mut input: impl Read) -> Result<Grade> {
     let mut job = [0; 32];
-    io::stdin().lock().read_exact(&mut job)?;
-    let grade = recover(Path::new("."), job)?;
+    input.read_exact(&mut job)?;
+    if input.read(&mut [0])? != 0 {
+        return Err(Error::Protocol);
+    }
+    recover(root, job)
+}
+
+pub(super) fn reader() -> Result<()> {
+    let grade = read_decision(Path::new("."), io::stdin().lock())?;
     let mut frame = [0; MAX_FRAME];
     let len = link::encode(&grade, &mut frame)?;
     let mut out = io::stdout().lock();
@@ -89,9 +96,10 @@ pub(super) async fn interrupt(job: Job, grade: Grade) -> Result<Grade> {
         return Err(Error::Protocol);
     }
     // The replacement sees the job pin, not a copy of the original result.
-    let reader = crate::child::Helper::spawn("verify")?;
+    let mut reader = crate::child::Helper::spawn("verify")?;
     tokio::time::timeout(crate::LEASE, async {
         reader.send(&job).await?;
+        reader.close_input();
         let mut header = [0; 2];
         reader.receive(&mut header).await?;
         let mut frame = [0; MAX_FRAME];
@@ -145,7 +153,12 @@ mod tests {
         assert!(!root.join("decision").exists());
         write_decision(root, &input[..]).unwrap();
         assert!(write_decision(root, &input[..]).is_err());
-        assert_eq!(recover(root, job).unwrap(), grade);
+        for n in 0..job.len() {
+            assert!(read_decision(root, &job[..n]).is_err());
+        }
+        assert!(read_decision(root, &input[..]).is_err());
+        assert!(read_decision(root, &[1; 32][..]).is_err());
+        assert_eq!(read_decision(root, &job[..]).unwrap(), grade);
     }
 
     #[test]
