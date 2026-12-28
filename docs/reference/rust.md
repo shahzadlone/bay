@@ -797,6 +797,12 @@ one was saved. Missing data, later edits or a reused source ID refuse the
 match. Preserve both copies. Equality does not prove who wrote the files,
 whether a project restore succeeded or which session will open.
 
+A leftover recovered note reserves its conversation UUID even when the
+save contains no note. Bay checks the path without reading its contents.
+It refuses the import rather than associating an unrelated note with a
+new conversation. An unexpected note also prevents a match after import.
+Preserve the existing data and use a fresh fork for separate recovery.
+
 In History, choose **J** on the occupied-ID warning, then **M** on the
 existing journal to compare against the selected save. This second step
 also checks the recovered note if one was saved. **Match not established**

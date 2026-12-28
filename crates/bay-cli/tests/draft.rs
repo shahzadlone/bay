@@ -1861,6 +1861,55 @@ fn mixed_harness_verification_checks_pi_and_omp_in_one_history() {
 }
 
 #[test]
+fn note_free_restore_does_not_adopt_an_orphaned_recovery_note() {
+    let f = Fixture::in_dir(tempfile::tempdir_in("/tmp").unwrap());
+    let (uuid, original, journal, bytes) = managed_pi(&f);
+    let home = f.root.join("workspaces").join(uuid).join("home");
+    fs::remove_file(home.join("private-note")).unwrap();
+    let point = f.ok(&["checkpoint"]);
+    let restore = ["restore", &point, "--session-only"];
+    let preview = [&restore[..], &["-n"]].concat();
+    let plan = f.json(&preview);
+    assert!(plan["inventory"].get("private_note_bytes").is_none());
+    let imported = plan["new_id"].as_str().unwrap();
+    let confirm = [
+        &restore[..],
+        &["--confirm", plan["plan_id"].as_str().unwrap()],
+    ]
+    .concat();
+    let notes = home.join(".bay/recovered-notes");
+    fs::create_dir_all(&notes).unwrap();
+    let note = notes.join(imported);
+    fs::write(&note, "private orphan").unwrap();
+    for args in [&preview, &confirm] {
+        let result = f.run(args);
+        assert!(!result.status.success() && result.stdout.is_empty());
+        assert!(!String::from_utf8_lossy(&result.stderr).contains("private orphan"));
+    }
+    assert_eq!(read(&note), "private orphan");
+    f.bad(&["entry", "inspect", imported]);
+    fs::rename(&note, home.join("preserved")).unwrap();
+    assert_eq!(f.json(&confirm)["imported"], imported);
+    let compare = [
+        "checkpoint",
+        "browse",
+        &point,
+        "--conversation",
+        "--compare-import",
+        imported,
+    ];
+    assert_eq!(f.json(&compare)["matching_import"], imported);
+    fs::rename(home.join("preserved"), &note).unwrap();
+    f.bad(&compare);
+    assert_eq!(read(&note), "private orphan");
+    assert_eq!(read(&journal), bytes);
+    assert_eq!(
+        f.json(&["entry", "status"])["conversation"]["will_resume"],
+        original
+    );
+}
+
+#[test]
 fn managed_verification_after_live_loss_authenticates_only_saved_bytes() {
     let mut f = Fixture::in_dir(tempfile::tempdir_in("/tmp").unwrap());
     fs::set_permissions(&f.src, fs::Permissions::from_mode(0o700)).unwrap();

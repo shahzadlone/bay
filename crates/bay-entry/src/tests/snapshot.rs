@@ -360,6 +360,15 @@ fn pi_private_note_is_explicit_bounded_and_never_overwrites_current_state() -> R
     fs::write(target.join(NOTE), "current")?;
     fs::write(&recovered, "another recovery")?;
     assert!(matches!(
+        preview_import(target, &plain, "pi", CWD, NEW),
+        Err(Error::Collision)
+    ));
+    assert!(matches!(
+        import_snapshot(target, &plain, "pi", CWD, NEW),
+        Err(Error::Collision)
+    ));
+    assert!(!target.join(PI).exists());
+    assert!(matches!(
         preview_import(target, &data, "pi", CWD, NEW),
         Err(Error::Collision)
     ));
@@ -371,6 +380,8 @@ fn pi_private_note_is_explicit_bounded_and_never_overwrites_current_state() -> R
     fs::remove_file(&recovered)?;
     fs::remove_dir(target.join(RECOVERED))?;
     symlink(ws, target.join(RECOVERED))?;
+    assert!(preview_import(target, &plain, "pi", CWD, NEW).is_err());
+    assert!(import_snapshot(target, &plain, "pi", CWD, NEW).is_err());
     assert!(import_snapshot(target, &data, "pi", CWD, NEW).is_err());
     assert!(!ws.join(NEW).exists());
     fs::remove_file(target.join(RECOVERED))?;

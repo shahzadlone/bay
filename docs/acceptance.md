@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**D2 · BAY-23 · Orphaned recovery notes (Partial).** Linux debug
+`dc66ab935fd9…`. Put an unrelated recovered note at the proposed
+conversation ID after a note-free preview. Both another preview and
+confirmation refused. Preserving it elsewhere allowed the import.
+Putting it back invalidated comparison without altering the note,
+source journal or selection. Symlinked parents refused. Passed 19
+snapshot tests, 13 CLI tests including parallel imports, Clippy and
+Dylint. This does not remove or reconstruct interrupted imports.
+
 **D4 · BAY-20 · Sibling branches (Partial).** Linux debug `7dcde356bf36…`.
 `cargo test --locked -p bay-cli --test draft mixed_harness_verification`
 passed with synthetic Pi and OMP records. A prediction on an aborted

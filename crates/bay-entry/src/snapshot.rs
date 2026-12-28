@@ -442,6 +442,9 @@ pub fn compare_import(
     if !valid_id(imported) || imported == package.journal.id {
         return Err(Error::Id);
     }
+    if package.note.is_none() && note_occupied(&history::workspace(ws)?, imported)? {
+        return Ok(ImportComparison::Different);
+    }
     let note = package
         .note
         .map(|_| Path::new(RECOVERED_NOTES).join(imported));
@@ -633,6 +636,12 @@ impl Package<'_> {
     }
 }
 
+// An interrupted import can leave the UUID occupied before the journal
+// appears. Check presence without opening the note for reading.
+fn note_occupied(root: &File, id: &str) -> Result<bool> {
+    Ok(history::below(root, &Path::new(RECOVERED_NOTES).join(id), OFlags::PATH)?.is_some())
+}
+
 fn destination(
     root: &File,
     sessions: Sessions,
@@ -651,9 +660,7 @@ fn destination(
     if new_id == package.journal.id || reserved {
         return Err(Error::Collision);
     }
-    if package.note.is_some()
-        && history::below(root, &Path::new(RECOVERED_NOTES).join(new_id), OFlags::PATH)?.is_some()
-    {
+    if note_occupied(root, new_id)? {
         return Err(Error::Collision);
     }
     let bucket;
