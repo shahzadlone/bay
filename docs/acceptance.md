@@ -6,6 +6,13 @@
 
 ## Development checks outside the frozen kit
 
+**W2 · Tool publication diagnostics (Partial).** Debug `7bddac232842…`:
+after a Pi slot removal in a disposable registry, returning EIO from
+the directory sync under GDB reported visible but unconfirmed storage
+and the exact workspace UUID. Repeating the confirmation failed.
+`/dev/full` after Add and Remove instead reported committed changes;
+inspection matched each proposed pin set. Not a power-loss test.
+
 **W2/W5 · Shared tool accounting (Partial).** Debug `e6af475c07fc…`:
 ten targeted Draft tests passed. Prune rejected nine dangling runtime or
 custody markers and an active hold in quarantine. List, preview and

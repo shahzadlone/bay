@@ -7828,12 +7828,30 @@ fn lost_tool_receipts_leave_verifiable_bundles_restores_and_prunes() {
     );
     assert_eq!(f.json(&["tool", "verify"])[pin]["state"], "verified");
     let remove = ["recipe", "--id", &id, "--remove", "pi"];
-    let plan = f.json(&[&remove[..], &["-n"]].concat());
-    f.ok(&[
-        &remove[..],
-        &["--confirm", plan["plan_id"].as_str().unwrap()],
-    ]
-    .concat());
+    let recovery = format!("Tool change committed but output failed. Check bay recipe --id {id}");
+    let plan = lost(&remove, &recovery);
+    assert!(!f.ok(&["recipe", "--id", &id]).contains(pin));
+    f.bad(
+        &[
+            &remove[..],
+            &["--confirm", plan["plan_id"].as_str().unwrap()],
+        ]
+        .concat(),
+    );
+    let add = [
+        "recipe",
+        "--id",
+        &id,
+        "--add",
+        "pi",
+        "--from",
+        "/usr/bin/true",
+        "--sha256",
+        pin,
+    ];
+    lost(&add, &recovery);
+    assert!(f.ok(&["recipe", "--id", &id]).contains(pin));
+    lost(&remove, &recovery);
     use std::os::unix::fs::MetadataExt;
     let ws = f.root.join("workspaces").join(&id);
     let allocated = object.metadata().unwrap().blocks() * 512;

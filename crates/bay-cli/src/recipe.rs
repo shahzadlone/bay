@@ -344,15 +344,28 @@ pub(crate) fn run(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
             "Installed tools changed; preview again"
         );
     }
-    let receipt_error = "Tool change committed but output failed. Check bay recipe --id UUID; do not repeat confirmation.";
+    let sync_change = |dir: &Path| {
+        File::open(dir).and_then(|file| file.sync_all()).map_err(|_| {
+            crate::Error::Refused(format!(
+                "Tool change visible but storage sync failed. Keep stopped. Check bay recipe --id {} and storage before a fresh review; do not repeat confirmation.",
+                cfg.id
+            ))
+        })
+    };
+    let report = || {
+        actions::output(&next).map_err(|_| crate::Error::Refused(format!(
+        "Tool change committed but output failed. Check bay recipe --id {}; do not repeat confirmation.",
+        cfg.id
+    )))
+    };
     let policy = bay_broker::require_ungranted(ws).map_err(withdrawal)?;
     if let Some(name) = removal {
         let target = ws.join("tools");
         advance_revision(ws, &prior)?;
         fs::remove_file(target.join(name))?;
-        File::open(target)?.sync_all()?;
+        sync_change(&target)?;
         drop(policy);
-        return actions::committed(&next, receipt_error);
+        return report();
     }
     let stage = tempfile::Builder::new()
         .prefix(".tools-")
@@ -389,14 +402,14 @@ pub(crate) fn run(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
             RenameFlags::EXCHANGE
         };
         renameat_with(CWD, stage.path().join(name), CWD, target.join(name), action)?;
-        File::open(&target)?.sync_all()?;
-        File::open(stage.path())?.sync_all()?;
+        sync_change(&target)?;
+        sync_change(stage.path())?;
     } else {
         renameat_with(CWD, stage.path(), CWD, target, flags)?;
     }
-    File::open(ws)?.sync_all()?;
+    sync_change(ws)?;
     drop(policy);
-    actions::committed(&next, receipt_error)
+    report()
 }
 
 fn read_recipe(path: &Path, expected: Option<&str>) -> Result<Recipe> {

@@ -253,6 +253,10 @@ grants first. Changing a key invalidates a pending tool review, even
 when removing the signature requirement. Inspecting or bundling the
 existing tools does not activate new code and needs no signature.
 After a lost reply compare `bay recipe --id UUID` with the proposed pins.
+If Bay reports a **visible** change but failed storage sync, keep that Bay
+stopped. Check the filesystem before relying on the new pins: visibility
+does not prove durability. A **committed** change with failed output needs
+inspection, not another confirmation. Both messages give the exact UUID.
 
 The Settings key also covers `sealed capture`, `sealed export` and
 `kit export` (including kits with no sealed inputs). Check
