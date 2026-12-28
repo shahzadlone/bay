@@ -823,7 +823,7 @@ fn transitions(root: &Path, row: &Value, action: &str, plain: bool) -> Result<St
     })
 }
 
-fn groups(root: &Path, row: &Value) -> Result<String> {
+fn groups(root: &Path, row: &Value, plain: bool) -> Result<String> {
     use std::fmt::Write as _;
     let unavailable =
         |_| crate::Error::Refused("Cannot inspect groups. Refresh and reselect.".into());
@@ -839,11 +839,12 @@ fn groups(root: &Path, row: &Value) -> Result<String> {
     if memberships.is_empty() {
         summary.push_str("\nNo local group memberships.");
     }
+    let join = if plain { "" } else { "\\\n" };
     for group in memberships {
         write!(
             summary,
-            "\n{} · revision {}\n{}",
-            group.name, group.revision, group.id
+            "\n{} · revision {}\nLocal Git review, no fetch:\nbay group git {join}{}{join}  --revision {}",
+            group.name, group.revision, group.id, group.revision
         )
         .unwrap();
     }
@@ -997,7 +998,7 @@ pub(super) fn show(root: &Path, selected: Option<&Value>, action: &str) -> Resul
             ("Group observations", summary.as_str())
         }
         ("groups", Some(row)) => {
-            summary = groups(root, row)?;
+            summary = groups(root, row, false)?;
             ("Group memberships", summary.as_str())
         }
         ("channels", Some(row)) => loop {

@@ -186,7 +186,7 @@ pub(in crate::dashboard) fn browse(
                     "trials storage" => {
                         super::trial_storage(root, row, false).map(Option::unwrap_or_default)
                     }
-                    "groups" => super::groups(root, row),
+                    "groups" => super::groups(root, row, true),
                     "coverage" => super::coverage(root, row),
                     "channels" => super::channels(root, row).map(|(body, _)| body),
                     "channels verify" => super::verify_pause(root, row),

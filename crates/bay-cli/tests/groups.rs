@@ -144,6 +144,13 @@ fn group_git_reviews_only_selected_checkouts_and_never_treats_missing_as_clean()
     git(&["commit", "--allow-empty", "-qm", "base"]);
     let unknown = review();
     assert_eq!(unknown["needs_review"], 1);
+    let group = unknown["group"].as_str().unwrap();
+    assert_eq!(
+        h.group(&["git", group, "--revision", "1"])["needs_review"],
+        1
+    );
+    h.reject(&["group", "git", "space", "--revision", "1"]);
+    h.reject(&["group", "git", group, "--revision", "0"]);
     assert_eq!(member(&unknown, &repo)["git"]["tracking"], "no-upstream");
     assert_eq!(member(&unknown, &plain)["git"]["kind"], "none");
     git(&["update-ref", "refs/remotes/origin/private-ref", "HEAD"]);
@@ -175,6 +182,18 @@ fn group_git_reviews_only_selected_checkouts_and_never_treats_missing_as_clean()
     assert_eq!(member(&partial, &repo)["git"]["ahead"], 1);
     assert_eq!(member(&partial, &repo)["git"]["dirty"], 1);
     assert!(!h.root.join("catalog").exists());
+    let update = h.group(&["update", group, &repo, "-n"]);
+    h.group(&[
+        "update",
+        group,
+        &repo,
+        "--confirm",
+        update["plan_id"].as_str().unwrap(),
+    ]);
+    h.reject(&["group", "git", group, "--revision", "1"]);
+    let narrowed = h.group(&["git", group, "--revision", "2"]);
+    assert_eq!(narrowed["needs_review"], 1);
+    assert!(!narrowed.to_string().contains(&plain));
 }
 
 #[test]

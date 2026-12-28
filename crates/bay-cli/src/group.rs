@@ -33,6 +33,9 @@ enum Command {
     /// Inspect local Git counters for this selection only. Never fetch.
     Git {
         group: String,
+        /// With a group UUID, refuse a changed selection before inspecting any checkout.
+        #[arg(long)]
+        revision: Option<u64>,
     },
     /// Show last-observed coverage, not current runtime or Git state.
     Observations {
@@ -183,8 +186,19 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
             &check::inspect(root, &registry.groups[registry.find(&group)?])?,
             guard,
         ),
-        Command::Git { ref group } | Command::Observations { ref group, .. } => {
+        Command::Git { ref group, .. } | Command::Observations { ref group, .. } => {
             let selected = &registry.groups[registry.find(group)?];
+            if let Command::Git {
+                revision: Some(revision),
+                ..
+            } = command
+            {
+                require!(
+                    Uuid::try_parse(group).ok() == Some(selected.id)
+                        && selected.revision == revision,
+                    "Expected group UUID and current revision; review membership again"
+                );
+            }
             // Neither sandbox probes nor remote verification should block membership edits.
             drop(guard);
             let mut response =

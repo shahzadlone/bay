@@ -4961,6 +4961,12 @@ can be stale. The group revision is checked again after probing; member
 observations are not simultaneous. Use `group observations` instead for
 previously recorded evidence.
 
+For an exact selection, **G** in `bay -i` or `groups` in plain mode
+prints `bay group git UUID --revision N` for each membership. The view
+itself does not probe other members. Copy the command to check the
+reviewed selection. With `--revision`, Bay requires the UUID, not a
+reusable group name, and refuses a stale revision before probing.
+
 **Which Drafts need another export?** `group exports` compares each stopped
 Draft's latest local `export --verify` receipt with its current generation
 and checkpoint index. `recent_matching` counts only rows where all three

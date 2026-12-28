@@ -6,6 +6,13 @@
 
 ## Development checks outside the frozen kit
 
+**W4 · Pinned group selection (Partial).** Linux debug `1f20832771ad…`.
+The command copied from the membership pager returned both selected
+UUIDs. Plain mode retained independent pins for overlapping groups.
+After shrinking the selection, the old revision refused and the new
+one omitted the removed member. Four Git/coverage tests, the group
+PTY and CLI Clippy and Dylint passed.
+
 **W4 · Group Git review (Partial).** Linux debug `e398063d31a5…`.
 Four focused Git and coverage cases plus CLI Clippy and Dylint passed.
 A synthetic GitHub checkout moved from untracked upstream to even, then
