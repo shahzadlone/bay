@@ -329,6 +329,98 @@ def manual_migration(lab, key, image):
     lab.note('manual-migration', project=ident)
 
 
+def rolling(lab, key, image, guest):
+    """Cold guest capture, not a live host mount. Keep the oracle outside the registry."""
+    sys.path.insert(0, str(ROOT / 'scripts'))
+    from rust_routes import inventory
+
+    def tree(path):
+        return inventory(path, ('.',))
+
+    src = lab.root / 'checkout'
+    src.mkdir()
+    lab.cmd(['/bin/sh', '-ec', '''git init -q -b main --template=
+        printf committed >tracked; printf 'ignored\\n' >.gitignore
+        git add .; git -c user.name=Lab -c user.email=lab@example.invalid commit -qm initial
+        printf staged >tracked; git add tracked; printf unstaged >tracked
+        printf note >untracked; printf 'a\\000b' >ignored
+        mkdir empty; printf tool >run; chmod 755 run; ln -s run link'''], cwd=src)
+    original = tree(src)
+    ident = lab.bay('enroll', lab.prefix + '-draft', '--from', src, '--quiesced',
+                    '--network', 'off', '--yes').stdout.strip()
+    ws = lab.stores['s'] / 'workspaces' / ident
+    move = ['migrate', '--id', ident, '--barrier', guest, '--image', image,
+            '--key', key, '--out', lab.root / 'before.bay']
+    review = json.loads(lab.bay(*move, '-n').stdout)
+    startup = review['transition']['startup_review']
+    lab.bay(*move, '--confirm', review['plan_id'], '--approve-startup', startup['review_id'])
+    plan = json.loads(lab.bay('plan', ident).stdout)
+    require(plan['id'] == ident and plan['barrier'] == guest and plan['image'] == image
+            and plan['network'] == 'off' and plan['mode'] == 'copy', 'wrong guest pin or access')
+
+    def points():
+        return json.loads(lab.bay('checkpoint', 'list', '--id', ident).stdout)
+
+    origin, = points()
+    require(origin['protected'] and origin['id'] == 'origin', 'missing protected Beginning')
+    retained = [origin]
+    expected = {'origin': original}
+    boots = set()
+
+    def check_boot():
+        boot = uuid.UUID(lab.guest(ident, 'cat', '/proc/sys/kernel/random/boot_id').strip())
+        require(boot.int and boot not in boots, 'guest did not cold boot')
+        boots.add(boot)
+    (src / 'untracked').write_text('independent host edit')
+    untouched = tree(src)
+    for n in range(1, 5):
+        lab.admit()
+        prior = 'unstaged' if n == 1 else str(n - 1)
+        script = f'test "$(cat tracked)" = {prior}; '
+        if n > 1:
+            script += f'test "$(cat ~/private-note)" = note-{n-1}; '
+        script += f'printf {n} >tracked; printf note-{n} >~/private-note'
+        if n == 4:
+            script += '; sync'
+        lab.guest(ident, 'sh', '-ec', script)
+        check_boot()
+        require((ws / 'machine.json').is_file(), 'guest did not take disk custody')
+        if n == 4:
+            lab.bay('emergency-stop', ident)
+            require((ws / 'machine.json').is_file(), 'disk authority lost after emergency stop')
+            require(lab.bay('checkpoint', 'list', '--id', ident, expect=False).returncode,
+                    'stale history during disk custody')
+            lab.admit()
+            require(lab.guest(ident, 'sh', '-ec', 'cat tracked ~/private-note') == '4note-4',
+                    'newer guest edits lost after restart')
+            check_boot()
+        lab.admit()
+        lab.stop(ident)
+        require(not (ws / 'machine.json').exists(), 'disk custody not released')
+        for tail in [[], ['--checkpoint']]:
+            retry = lab.bay('stop', ident, *tail, expect=False)
+            require(retry.returncode and 'Already stopped' in retry.stderr, 'duplicate guest Stop acknowledged')
+        current = points()
+        latest = current[0]
+        require(latest['cause'] == 'stop' and latest['reason'] == 'operator' and not latest['explicit_stop']
+                and not latest['protected'] and latest['id'] not in expected
+                and latest['parent'] == retained[0]['id'] and latest['sequence'] == origin['sequence'] + n,
+                'missing or duplicate Stop point')
+        retained = [latest, *retained[:-1][:2], origin]
+        require(current == retained, 'rolling history or protected Beginning changed')
+        snapshot = dict(original, tracked=(original['tracked'][0], hashlib.sha256(str(n).encode()).hexdigest()))
+        expected[latest['id']] = snapshot
+        require(tree(src) == untouched and tree(ws / 'project') == snapshot
+                and (ws / 'home/private-note').read_text() == f'note-{n}', 'cold state mismatch')
+        lab.bay('checkpoint', 'verify', '--all', '--id', ident)
+        for index, row in enumerate(retained):
+            dest = lab.root / f'cycle-{n}-{index}'
+            lab.bay('checkpoint', 'extract', row['id'], '--id', ident, '--out', dest)
+            require(tree(dest) == expected[row['id']], 'extracted guest checkpoint mismatch')
+        lab.note('rolling-stop', provider=guest, cycle=n, verified=len(retained),
+                 distinct_boots=len(boots), interrupted=n == 4)
+
+
 def migration(lab, key, image, guest='microvm'):
     name = lab.prefix + '-draft'
     src = lab.root / 'seed'
@@ -882,13 +974,15 @@ def exercise(lab, scenario, legacy):
     if scenario == 'historical':
         historical(lab, legacy, alpha, key, archive, image)
         return
-    if scenario in ('qemu', 'routes', 'group'):
+    if scenario in ('qemu', 'routes', 'group', 'rolling-fullvm'):
         for name in ('BAY_QEMU', 'BAY_QEMU_LIB'):
             if os.getenv(name):
                 lab.env[name] = os.environ[name]
         boot = Path(os.environ['BAY_QEMU_BOOT']).resolve(strict=True)
         pinned = lab.bay('image', 'add', '--qemu', boot).stdout.strip()
-        if scenario == 'group':
+        if scenario == 'rolling-fullvm':
+            rolling(lab, key, pinned, 'fullvm')
+        elif scenario == 'group':
             private_group(lab, key, image, pinned, boot)
         elif scenario == 'routes':
             sys.path.insert(0, str(ROOT / 'scripts'))
@@ -898,6 +992,9 @@ def exercise(lab, scenario, legacy):
             migration(lab, key, pinned, 'fullvm')
         return
     lab.bay('image', 'add', '--sha256', image, lab.image)
+    if scenario == 'rolling-microvm':
+        rolling(lab, key, image, 'microvm')
+        return
     if scenario == 'verdict':
         ident = lab.bay('enroll', lab.prefix + '-draft', '--empty', '--network', 'off', '--yes').stdout.strip()
         cmd = ['migrate', '--id', ident, '--barrier', 'microvm', '--image', image,
@@ -1083,6 +1180,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bay', type=Path, default=ROOT / 'target/debug/bay')
     parser.add_argument('--case', choices=['all', 'backup', 'migration', 'manual-migration', 'upgrade', 'historical',
+                                           'rolling-microvm', 'rolling-fullvm',
                                            'omp', 'pi', 'draft-omp', 'draft-pi', 'qemu', 'routes', 'group', 'verdict'],
                         default='all')
     parser.add_argument('--legacy', type=Path, help='also round-trip a library through this Go CLI')

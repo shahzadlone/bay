@@ -21,6 +21,10 @@ pub(crate) enum Error {
     )]
     StopUnconfirmed,
     #[error(
+        "Already stopped. This request created no checkpoint; check History for an earlier Stop."
+    )]
+    AlreadyStopped,
+    #[error(
         "Published {id}; {issue}. Do not repeat. Check bay status --id {id} and bay registry backfill -n."
     )]
     WorkspacePublished { id: uuid::Uuid, issue: &'static str },

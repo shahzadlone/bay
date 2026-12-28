@@ -356,11 +356,14 @@ pub(crate) fn handle(
         vm
     } else {
         require!(cfg.barrier.private_kernel(), "workspace changed; reopen it");
-        require!(
-            command != "stop" || rest.is_empty(),
-            "VM already stopped; use bay checkpoint"
-        );
-        if matches!(command, "stop" | "emergency-stop") {
+        if command == "stop" {
+            return Err(if crate::workspace::present(&ws.join("scope"))? {
+                Error::StopUnconfirmed
+            } else {
+                Error::AlreadyStopped
+            });
+        }
+        if command == "emergency-stop" {
             return Ok(());
         }
         require!(

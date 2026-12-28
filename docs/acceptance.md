@@ -6,6 +6,17 @@
 
 ## Development checks outside the frozen kit
 
+**D2/R3 · Cold guest Stop (Partial).** Linux debug `330d4a2bbea5…`,
+`python3 -IB scripts/rust-vm.py --bay target/debug/bay --case rolling-microvm`,
+then `--case rolling-fullvm` with the paired Q35 boot directory. Both
+guarded runs passed four normal Stops and five distinct guest boots.
+Cycle four synced newer work before emergency shutdown. Reentry recovered
+the project and home marker; no extra Stop appeared. Both duplicate Stop
+forms refused and every retained extraction matched the dirty Git oracle.
+Both temporary homes removed. The three host-supervised rolling cases,
+targeted Draft custody tests, Clippy and Dylint also passed. No claim
+about unsynced data, real power failure or a separate physical machine.
+
 **D2/R3 · Default rolling history (Partial).** Linux debug `9745d70e0172…`,
 runsc `22d81b723a1b…`. Run `scripts/bay-delegate python3 -IBu scripts/rust-rolling.py --bay target/debug/bay --runsc "$BAY_RUNSC"`.
 Process, Container and gVisor each passed four detached PTY edits, four

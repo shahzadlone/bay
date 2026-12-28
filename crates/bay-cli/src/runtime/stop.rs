@@ -121,7 +121,7 @@ pub(super) fn send(ws: &Path, cfg: &Config, op: &str) -> Result<String> {
     let epoch = match Scope::recorded_epoch(ws) {
         Err(Error::Io(e)) if e.kind() == io::ErrorKind::NotFound => {
             if state(ws) == "stopped" {
-                return Err(Error::Refused("Already stopped. This request created no checkpoint; check History for an earlier Stop.".into()));
+                return Err(Error::AlreadyStopped);
             }
             return Err(Error::StopUnconfirmed);
         }

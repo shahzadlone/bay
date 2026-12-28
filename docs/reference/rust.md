@@ -1988,6 +1988,12 @@ From the host, use `bay stop --checkpoint` or **C** in `bay -i` to request one s
 
 **Did Stop finish?** For Process, Container and gVisor, Bay sends Stop once to the selected run. If the connection breaks, Bay checks for that request’s completion receipt, a retired workload and the matching latest checkpoint when required. It never replays the save. **Already stopped by empty** means the last shell exited first: the ID shown belongs to automatic Stop, not your explicit request. **Stop unconfirmed** means Bay lacks proof. Check `bay status` and `bay checkpoint list --latest` before doing anything else. A checkpoint error with a still-running workspace is different: fix the cause and review a fresh Stop. A receipt describes a past operation, not edits made afterward.
 
+On a cold microVM or Full VM Draft, both `bay stop` and `bay stop --checkpoint`
+report **Already stopped** and exit nonzero without creating a point.
+Use `bay checkpoint` to save stopped work. A retained guest disk after
+emergency shutdown is different: it still owns the latest files. Finish
+the guest Stop before trusting the host copy.
+
 In `bay -i`, **S** previews the configured Stop behavior, **C** requests one Stop checkpoint and **c** saves without stopping. The confirmation estimates which rolling checkpoint would expire by count, or shows the number and oldest ID when several would expire. Protected and pinned points do not count. A byte budget may expire more points. If a timer or another terminal changes the rolling history while you review it, Bay refuses the stale save or checkpointed Stop. Review again, or pin important points in History first.
 
 ### Actions and Resources

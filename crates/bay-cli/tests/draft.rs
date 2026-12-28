@@ -3289,7 +3289,19 @@ fn policy_audit_distinguishes_interrupted_intents_and_rejects_untrusted_rows() {
                     .contains("pending settings updates and transfers")
             );
             assert!(!ws.join("machine.json").exists());
-            f.ok(&["stop"]);
+            for args in [&["stop"][..], &["stop", "--checkpoint"]] {
+                let retry = f.run(args);
+                assert!(!retry.status.success());
+                assert!(String::from_utf8_lossy(&retry.stderr).contains("Already stopped"));
+            }
+            let scope = ws.join("scope");
+            std::os::unix::fs::symlink("unresolved", &scope).unwrap();
+            let uncertain = f.run(&["stop"]);
+            assert!(!uncertain.status.success());
+            assert!(String::from_utf8_lossy(&uncertain.stderr).contains("Stop unconfirmed"));
+            assert!(scope.is_symlink());
+            fs::remove_file(scope).unwrap();
+            f.ok(&["emergency-stop"]);
             assert!(hold.is_symlink());
             fs::remove_file(hold).unwrap();
         }
