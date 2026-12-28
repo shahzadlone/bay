@@ -207,23 +207,36 @@ impl Record {
     }
 }
 
+fn publication(record: &Record, save: &Save) -> super::Publication {
+    use super::Publication as Outcome;
+    match &record.latest {
+        Some(attempt)
+            if attempt.sequence == save.sequence && attempt.bundle_sha256 == save.bundle_sha256 =>
+        {
+            if record.confirmed.as_ref() == Some(attempt) {
+                Outcome::Confirmed
+            } else {
+                Outcome::AttemptedUnconfirmed
+            }
+        }
+        _ => Outcome::NotAttempted,
+    }
+}
+
+pub(super) fn observation(dir: &Path, save: &Save) -> Result<(super::Publication, Option<u64>)> {
+    let record = read(dir, save)?;
+    Ok((
+        publication(&record, save),
+        record.confirmed.map(|a| a.sequence),
+    ))
+}
+
 pub(super) fn status(dir: &Path, save: Option<&Save>) -> Result<Value> {
     let Some(save) = save else {
         return Ok(json!({"publication":"not-attempted"}));
     };
     let record = read(dir, save)?;
-    let state = match &record.latest {
-        Some(attempt)
-            if attempt.sequence == save.sequence && attempt.bundle_sha256 == save.bundle_sha256 =>
-        {
-            if record.confirmed.as_ref() == Some(attempt) {
-                "confirmed"
-            } else {
-                "attempted-unconfirmed"
-            }
-        }
-        _ => "not-attempted",
-    };
+    let state = publication(&record, save);
     Ok(json!({"publication":state,"last_attempt":record.latest,"last_confirmed":record.confirmed}))
 }
 

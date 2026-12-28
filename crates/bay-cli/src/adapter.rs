@@ -32,6 +32,7 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
                     | "status"
                     | "trials"
                     | "history"
+                    | "wip"
                     | "requirements"
                     | "deadlines"
             ) =>
@@ -43,6 +44,7 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
                 ("trials", []) => api::trials::FEATURE,
                 ("trials", [flag]) if flag == "--recovery" => api::trials::RECOVERY,
                 ("history", []) => api::history::FEATURE,
+                ("wip", []) => api::wip::FEATURE,
                 ("requirements", []) => api::requirements::FEATURE,
                 ("deadlines", []) => api::deadlines::FEATURE,
                 ("status", []) => api::status::FEATURE,
@@ -76,7 +78,7 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
         }
         _ => {
             return Err(crate::Error::Refused(
-                "expected adapter, adapter group UUID --revision N, adapter resources UUID, adapter traffic UUID, adapter terminals UUID, adapter trials UUID, adapter history UUID, adapter requirements UUID, adapter deadlines UUID, adapter status UUID [--git], adapter transfer or adapter advance"
+                "expected adapter, adapter group UUID --revision N, adapter resources UUID, adapter traffic UUID, adapter terminals UUID, adapter trials UUID, adapter history UUID, adapter wip UUID, adapter requirements UUID, adapter deadlines UUID, adapter status UUID [--git], adapter transfer or adapter advance"
                     .into(),
             ));
         }
@@ -203,6 +205,14 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
                     },
                 )
                 | (
+                    api::wip::FEATURE,
+                    Action::Wip {
+                        owner,
+                        workspace,
+                        generation,
+                    },
+                )
+                | (
                     api::history::FEATURE,
                     Action::History {
                         owner,
@@ -263,6 +273,7 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
                                     | api::trials::FEATURE
                                     | api::trials::RECOVERY
                                     | api::history::FEATURE
+                                    | api::wip::FEATURE
                                     | api::requirements::FEATURE
                                     | api::deadlines::FEATURE
                             )
@@ -297,6 +308,21 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
                                         ) => break 'sample State::Capacity,
                                         Err(_) => break 'sample State::SetupFailed,
                                     }
+                                }
+                                api::wip::FEATURE => {
+                                    let shelf = match crate::wip::snapshot(root, cfg) {
+                                        Ok(shelf) => shelf,
+                                        Err(crate::Error::Busy(_)) => {
+                                            break 'sample State::Capacity;
+                                        }
+                                        Err(_) => break 'sample State::SetupFailed,
+                                    };
+                                    Some(serde_json::to_vec(&api::wip::Observation {
+                                        workspace,
+                                        generation,
+                                        monotonic_ms: started.unwrap(),
+                                        shelf,
+                                    })?)
                                 }
                                 api::history::FEATURE => match recent(ws, cfg, started.unwrap()) {
                                     Ok(value) => Some(serde_json::to_vec(&value)?),
@@ -804,6 +830,7 @@ fn dispatch(root: &Path, action: Action, input: &[u8], response: &mut Response) 
         | Action::Terminals { .. }
         | Action::Trials { .. }
         | Action::History { .. }
+        | Action::Wip { .. }
         | Action::Requirements { .. }
         | Action::Deadlines { .. }
         | Action::Status { .. }

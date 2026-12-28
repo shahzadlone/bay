@@ -3921,6 +3921,23 @@ Discard it after two seconds. Retry `capacity` after the lock is released.
 Reconnect after `stale`. No requests to change access or start a run are
 accepted on this pipe.
 
+### Git recovery shelf
+
+For one on-demand local verification, launch `bay adapter wip UUID`,
+require `git_shelf_v1` and call `client.wip(&owner, uuid, generation)`.
+The `wip` action accepts no input bytes. `empty` means no recorded save;
+`missing_baseline` means there is other evidence but no latest receipt.
+`verified` reports the sequence and bundle size, upload state for that
+save, last acknowledged sequence if known, and local schedule state.
+An authorized schedule does not prove a timer is installed. A confirmed
+upload is historical, not a fresh check of the remote or working tree.
+
+This reads the bundle, so avoid frequent polling. Discard observations
+after two seconds. `capacity` means busy, `setup_failed` can mean damage,
+and `timed_out` means verification took too long for a fresh reading.
+None mean empty. The pipe returns no account, URL, path, ref, commit or
+cancellation handle. It cannot save, schedule, upload or cancel.
+
 ### Recent checkpoint events
 
 For a trusted host display launch `bay adapter history UUID`, require `checkpoint_history_v1` and call `client.history(&owner, uuid, generation)`. The `history` action carries `owner`, `workspace` and `generation` with empty input. It returns the retained count and up to five newest retained events: sequence, cause, protected and pinned flags, and saved or incomplete conversation coverage. No labels, paths, conversation IDs or contents. Protection can be outside this window. Sequence numbers restart after Reset; replace the display on refresh, never use them as restore IDs.

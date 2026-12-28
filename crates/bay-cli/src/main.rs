@@ -117,6 +117,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay adapter trials UUID [--recovery]   read-only inventory or recovery states for one parent
   bay adapter group UUID --revision N    read-only reports for a pinned selection
   bay adapter history UUID               recent checkpoint events, no labels or contents
+  bay adapter wip UUID                   local Git shelf only; no remote check or upload
   bay adapter requirements UUID          stopped: dependency counts, no service names
   bay adapter deadlines UUID             saved grant counts: expired and next hour
   bay adapter status UUID [--git]        read-only compact status; Git opt-in at launch

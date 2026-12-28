@@ -108,6 +108,23 @@ def exercise(base, private, bay, fmt):
 
     console = runpy.run_path(str(Path(__file__).with_name('rust-palette.py')))['Console']
 
+    def observe(publication, schedule):
+        adapter = runpy.run_path(str(Path(__file__).with_name('rust-adapter.py')))
+        requests = len(server.requests)
+        action = dict(op='wip', workspace=wid, owner=run(bay, 'owner'), generation=1)
+        with adapter['connect'](bay, env, ('git_shelf_v1',), ('wip', wid)) as pipe:
+            reply, data, err = adapter['call'](pipe, action)
+        assert not err and reply['state'] == 'ready' and len(server.requests) == requests
+        view = json.loads(data)
+        assert set(view) == {'workspace', 'generation', 'monotonic_ms', 'shelf'}
+        assert view['workspace'] == wid and view['generation'] == 1
+        shelf = view['shelf']
+        assert set(shelf) == {'state', 'sequence', 'bytes', 'publication', 'schedule', 'last_confirmed'}
+        assert shelf['state'] == 'verified' and shelf['publication'] == publication
+        assert shelf['schedule'] == schedule
+        assert all(secret.encode() not in data for secret in (url, marker, 'backup', str(root), 'refs/heads/'))
+        return shelf
+
     def inspect(*expected, plain=False, busy=False):
         flags = ['--plain'] if plain else []
         ui = console(bay, base, dict(env, TERM='xterm', NO_COLOR='1'), '--id', wid, *flags)
@@ -203,6 +220,7 @@ max_ttl_seconds = 600
         result = wip(*confirm)
         assert result['publication'] == 'confirmed' and result['last_confirmed']['git_commit'] == saved['git_commit']
         inspect(b'Confirmed at send time', b'Last acknowledged save: #2', plain=True)
+        assert observe('confirmed', 'none')['last_confirmed'] == 2
         assert git('show', ref + ':data', cwd=remote) == 'approved'
         assert git('for-each-ref', '--format=%(refname)', cwd=remote) == ref
         git('fsck', '--strict', cwd=remote)
@@ -561,6 +579,7 @@ max_ttl_seconds = 600
         assert wip('status')['schedule']['state'] == 'paused'
         assert wip('status')['publication'] == 'attempted-unconfirmed'
         inspect(b'Upload: Unconfirmed', b'Recurring policy: paused', plain=True)
+        observe('attempted-unconfirmed', 'paused')
         previous = tick[-1]
         tick = authorize()
         wip('unschedule', '--policy', previous, denied=True)
@@ -594,6 +613,7 @@ max_ttl_seconds = 600
         result = wip('save')
         assert result['publication'] == 'unavailable' and result['latest']['sequence'] > second['sequence']
         inspect(b'Upload: Unavailable', b'Recurring policy: disabled')
+        observe('unavailable', 'disabled')
         assert wip('save', '--if-changed')['outcome'] == 'unchanged'
         wip(*publish, 'unavailable', '-n', denied=True)
         assert not (root / 'workspaces' / wid / 'broker.json').exists()

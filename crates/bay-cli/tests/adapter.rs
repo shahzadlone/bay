@@ -545,6 +545,70 @@ fn requirements_observer_counts_only_required_routes_and_never_discloses_names()
 }
 
 #[test]
+fn wip_observer_does_not_grant_git_access_or_hide_missing_evidence() {
+    use bay_execution::wip::{FEATURE, Shelf};
+    use std::os::unix::fs::PermissionsExt;
+    let host = Host::new();
+    let id = host.id.to_string();
+    let owner = host.cli(&["owner"]);
+    let mut pipe = host.pipe(&["wip", &id], FEATURE);
+    let query = || Action::Wip {
+        owner: owner.clone(),
+        workspace: host.id,
+        generation: 1,
+    };
+    assert!(matches!(
+        pipe.client.wip(&owner, host.id, 1).unwrap().shelf,
+        Shelf::Empty {}
+    ));
+    assert!(matches!(
+        pipe.client.wip(&owner, host.id, 2),
+        Err(bay_execution::Error::Wip(State::Stale))
+    ));
+    assert!(matches!(
+        pipe.client.wip("other", host.id, 1),
+        Err(bay_execution::Error::Wip(State::Stale))
+    ));
+    assert!(matches!(
+        pipe.client.wip(&owner, Uuid::new_v4(), 1),
+        Err(bay_execution::Error::Wip(State::Stale))
+    ));
+    assert_eq!(pipe.call(query(), b"data").0.state, State::PolicyDenied);
+    assert_eq!(
+        pipe.call(Action::Inspect { workspace: host.id }, &[])
+            .0
+            .state,
+        State::PolicyDenied
+    );
+    assert_eq!(
+        host.connect().call(query(), &[]).0.state,
+        State::Unsupported
+    );
+    let shelf = host.dir.path().join("state/wip");
+    assert!(!shelf.exists());
+    fs::create_dir(&shelf).unwrap();
+    fs::set_permissions(&shelf, fs::Permissions::from_mode(0o700)).unwrap();
+    let dir = shelf.join(&id);
+    fs::create_dir(&dir).unwrap();
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+    let lock = fs::File::open(&dir).unwrap();
+    rustix::fs::flock(&lock, rustix::fs::FlockOperation::NonBlockingLockExclusive).unwrap();
+    assert_eq!(pipe.call(query(), &[]).0.state, State::Capacity);
+    drop(lock);
+    fs::write(dir.join("publication.json"), "private host data").unwrap();
+    assert!(matches!(
+        pipe.client.wip(&owner, host.id, 1).unwrap().shelf,
+        Shelf::MissingBaseline {}
+    ));
+    fs::write(dir.join("latest.json"), "private host data").unwrap();
+    let (reply, out, err) = pipe.call(query(), &[]);
+    assert_eq!(reply.state, State::SetupFailed);
+    assert!(out.is_empty() && err.is_empty());
+    host.cli(&["rename", "new-name", "--id", &id]);
+    assert_eq!(pipe.call(query(), &[]).0.state, State::Stale);
+}
+
+#[test]
 fn history_observer_is_bounded_and_never_repairs_or_exposes_labels() {
     let host = Host::new();
     let target = host.connect().inspect(host.id);

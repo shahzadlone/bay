@@ -7,6 +7,7 @@ use crate::{
     runtime, store, workspace,
 };
 use bay_execution::terminals::Occupancy;
+use bay_execution::wip::{MAX_BUNDLE_BYTES as MAX, Publication, Schedule, Shelf};
 use clap::Parser;
 pub(crate) use recurring::{
     account_schedule, cancel_account, cancel_quarantined, coverage, pending_schedule,
@@ -23,8 +24,6 @@ use std::{
     process::{Command, Stdio},
 };
 use uuid::Uuid;
-
-const MAX: u64 = 512 * 1024 * 1024;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -497,45 +496,74 @@ fn missing_baseline(dir: &Path, prior: Option<&Save>) -> Result<bool> {
 
 /// Explicit local inspection only. Never forward a URL, label, account,
 /// repository path, Git message or private diagnostic to a shared terminal.
-pub(crate) fn overview(root: &Path, cfg: &Config) -> Result<String> {
+pub(crate) fn snapshot(root: &Path, cfg: &Config) -> Result<Shelf> {
+    let _registry = store::DirectoryLock::Shared.acquire(root)?;
+    snapshot_locked(root, cfg)
+}
+
+fn snapshot_locked(root: &Path, cfg: &Config) -> Result<Shelf> {
     let shelf = root.join("wip");
     let dir = shelf.join(cfg.id.to_string());
-    let empty = "No recorded Git WIP save. Checkpoints are separate.";
     for path in [&shelf, &dir] {
         if !workspace::present(path)? {
-            return Ok(empty.into());
+            return Ok(Shelf::Empty {});
         }
         store::private(path)?;
     }
     let _guard = store::DirectoryLock::Shared.acquire(&dir)?;
     let prior = previous(&dir, cfg)?;
     if missing_baseline(&dir, prior.as_ref())? {
-        return Ok("Missing baseline. Restore the verified shelf. Do not resend.".into());
+        return Ok(Shelf::MissingBaseline {});
     }
     let Some(save) = prior else {
-        return Ok(empty.into());
+        return Ok(Shelf::Empty {});
     };
-    let publication = publish::status(&dir, Some(&save));
-    let sent = match publication
-        .as_ref()
-        .ok()
-        .and_then(|p| p["publication"].as_str())
+    let (publication, last_confirmed) =
+        publish::observation(&dir, &save).unwrap_or((Publication::Unavailable, None));
+    Ok(Shelf::Verified {
+        sequence: save.sequence,
+        bytes: save.bytes,
+        publication,
+        schedule: recurring::overview(&dir, cfg.id),
+        last_confirmed,
+    })
+}
+
+pub(crate) fn overview(root: &Path, cfg: &Config) -> Result<String> {
+    // The console holds the registry lock across both selection checks.
+    let (sequence, bytes, publication, schedule, last_confirmed) = match snapshot_locked(root, cfg)?
     {
-        Some("confirmed") => "Confirmed at send time. Remote not rechecked.",
-        Some("attempted-unconfirmed") => "Unconfirmed. Check the remote before another upload.",
-        Some("not-attempted") => "No recorded attempt for this save.",
-        _ => "Unavailable. Reconcile records before any upload.",
-    };
-    let schedule = recurring::overview(&dir, cfg.id);
-    let mut report = format!(
-        "Local save #{} verified ({} bytes)\nUpload: {sent}\nRecurring policy: {schedule}\n",
-        save.sequence, save.bytes
-    );
-    if let Ok(status) = &publication {
-        if let Some(number) = status["last_confirmed"]["sequence"].as_u64() {
-            use std::fmt::Write;
-            writeln!(report, "Last acknowledged save: #{number}").unwrap();
+        Shelf::Empty {} => return Ok("No recorded Git WIP save. Checkpoints are separate.".into()),
+        Shelf::MissingBaseline {} => {
+            return Ok("Missing baseline. Restore the verified shelf. Do not resend.".into());
         }
+        Shelf::Verified {
+            sequence,
+            bytes,
+            publication,
+            schedule,
+            last_confirmed,
+        } => (sequence, bytes, publication, schedule, last_confirmed),
+    };
+    let sent = match publication {
+        Publication::Confirmed => "Confirmed at send time. Remote not rechecked.",
+        Publication::AttemptedUnconfirmed => "Unconfirmed. Check the remote before another upload.",
+        Publication::NotAttempted => "No recorded attempt for this save.",
+        Publication::Unavailable => "Unavailable. Reconcile records before any upload.",
+    };
+    let schedule = match schedule {
+        Schedule::None => "none",
+        Schedule::Authorized => "authorized; readiness not checked",
+        Schedule::Paused => "paused",
+        Schedule::Disabled => "disabled",
+        Schedule::Unavailable => "unavailable",
+    };
+    let mut report = format!(
+        "Local save #{sequence} verified ({bytes} bytes)\nUpload: {sent}\nRecurring policy: {schedule}\n"
+    );
+    if let Some(number) = last_confirmed {
+        use std::fmt::Write;
+        writeln!(report, "Last acknowledged save: #{number}").unwrap();
     }
     report.push_str(
         "Not a checkpoint or a check of current edits.\nNo remote query. No timer check.\n",
@@ -544,8 +572,8 @@ pub(crate) fn overview(root: &Path, cfg: &Config) -> Result<String> {
         use std::fmt::Write;
         writeln!(
             report,
-            "Compare edits: bay wip compare {} --id {}",
-            save.sequence, cfg.id
+            "Compare edits: bay wip compare {sequence} --id {}",
+            cfg.id
         )
         .unwrap();
     }

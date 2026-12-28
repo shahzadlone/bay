@@ -15,6 +15,7 @@ pub mod status;
 pub mod terminals;
 pub mod traffic;
 pub mod trials;
+pub mod wip;
 pub use progress::{
     TRANSFER_ADVANCE, TRANSFER_INSPECT, TRANSFER_LIMITS, TRANSFER_PUBLISH, TRANSFER_STAGE,
     TransferLimits, TransferPhase, TransferProgress,
@@ -50,6 +51,8 @@ pub enum Error {
     Trials(State),
     #[error("checkpoint history unavailable: {0:?}")]
     History(State),
+    #[error("Git shelf unavailable: {0:?}")]
+    Wip(State),
     #[error("saved route requirements unavailable: {0:?}")]
     Requirements(State),
     #[error("saved grant deadlines unavailable: {0:?}")]
@@ -143,6 +146,11 @@ pub struct Provision {
 #[derive(Deserialize, Serialize, Debug)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Action {
+    Wip {
+        owner: String,
+        workspace: Uuid,
+        generation: u64,
+    },
     Traffic {
         owner: String,
         workspace: Uuid,

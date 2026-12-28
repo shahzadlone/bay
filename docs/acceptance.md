@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**W6/W7 · Git shelf observer (Partial).** Linux debug `f9086072e450…`:
+typed validation covered freshness, acknowledgement consistency and
+0/512 MiB/limit+1 sizes. Three adapter tests covered scope, busy and
+damaged shelves, identity and replacement. Local SHA-1 and SHA-256
+smart HTTP drills checked confirmed, unconfirmed/paused and unavailable
+publication with no observer network requests or private fields.
+`rust-wip.py --cuts` passed. No remote freshness or timer-readiness claim.
+
 **D0 · Guided enrollment choices (Partial).** Linux debug `c53e9e40ebb3…`:
 seven Rust cases, `rust-workspaces.py --enrollment` and the palette
 `guided_options` rehearsal passed. Checked Process overrides, unmodified
