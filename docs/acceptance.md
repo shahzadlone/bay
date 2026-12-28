@@ -6,6 +6,43 @@
 
 ## Development checks outside the frozen kit
 
+**W5 · Destination-aware extraction (Partial).** Linux debug
+`d109e76c1456`, binary `f258e39e0b4a…`. The `history_extract` and
+`narrow_recovery` drills in `scripts/rust-palette.py` passed. At 100×18
+the paired byte estimate matched the CLI dry run. One host file required
+six inodes with reserve; extracting both one-file trees required nine.
+Changing Beginning before preview suppressed both the forecast and the
+confirmation. Changing it after preview refused publication. At 60×12
+focus loss and queued approval cancelled. Nine CLI tests passed.
+At `9dbaa9f326cb`, local and inherited previews refused unsettled
+history without consuming recovery markers. At `84daf9396f2c`, five
+disk tests, fourteen capture tests and three CLI tests passed. Exact
+byte and inode boundaries used synthetic capacity, not a full host disk.
+
+**W4d · Check a registered pane (Partial).** Linux debug `716d8e1477ad`,
+binary `57458b427cb3…`. Private `scripts/rust-herdr.py`,
+`scripts/rust-tmux.py` and `scripts/rust-zellij.py` runs passed.
+After a lost Herdr reply, `@` showed the new registration while the
+original pane stayed focused. The two external servers kept their
+active window or tab through palette inspection, then changed focus
+on explicit confirmation. A Zellij registration does not prove the
+presenter's current tab. No personal server or Gentrix session used.
+
+**R2 · Promotion forecast (Partial).** Linux debug `4977a0fda56e`.
+The `trial_marker_failure` and `trial_discard_requires` cases in
+`bay-cli`'s `draft` test passed. Two independent copies and a hard-link
+alias counted as two working files and one Beginning object. The prior
+approval refused the changed tree. Not a physical allocation measurement.
+
+**X1 · Local inbox (Partial).** Linux debug `b1314e16f93a`.
+The 106×24 `peer_queue` drill in `scripts/rust-palette.py` checked
+cancellation before and after disclosure, escaped controls, confirmed
+receipt and unchanged sender status. Thirty-two peer tests and two
+CLI file tests passed. The extra `private_pair_requires_real_vera_and_pinc`
+test refused local inbox access to a bridged message without Vera,
+then received through the normal path after restoring the helper.
+Not a distributed delivery or remote authorization qualification.
+
 **D2 · BAY-23 · Orphaned recovery notes (Partial).** Linux debug
 `dc66ab935fd9…`. Put an unrelated recovered note at the proposed
 conversation ID after a note-free preview. Both another preview and
