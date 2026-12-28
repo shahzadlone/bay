@@ -2028,6 +2028,7 @@ pub(crate) fn stopped_at(
     let mut restore_receipt = None;
     let mut observe_policy = false;
     let mut staged_exchange = None;
+    let mut observe_identity = false;
     if args[0] == "observe" {
         let mut flags = args[1..].iter();
         while let Some(flag) = flags.next() {
@@ -2037,6 +2038,7 @@ pub(crate) fn stopped_at(
                 "--recovery" if !observe_recovery => observe_recovery = true,
                 "--profiles" if !observe_profiles => observe_profiles = true,
                 "--policy" if !observe_policy => observe_policy = true,
+                "--peer-identity" if args.len() == 2 => observe_identity = true,
                 "--staged" if args.len() == 3 => {
                     staged_exchange =
                         Some(flags.next().ok_or_else(|| {
@@ -2069,7 +2071,7 @@ pub(crate) fn stopped_at(
                 }
                 _ => {
                     return Err(Error::Refused(
-                        "usage: bay observe [--git] [--barrier] [--recovery] [--profiles] [--profile-revision SHA256] [--checkpoint HISTORY_UUID POINT] [--restore-receipt UUID] [--policy] | bay observe --staged EXCHANGE_UUID".into(),
+                        "usage: bay observe [--git] [--barrier] [--recovery] [--profiles] [--profile-revision SHA256] [--checkpoint HISTORY_UUID POINT] [--restore-receipt UUID] [--policy] | bay observe --staged EXCHANGE_UUID | bay observe --peer-identity".into(),
                     ));
                 }
             }
@@ -2083,7 +2085,8 @@ pub(crate) fn stopped_at(
         || checkpoint_selection.is_some()
         || restore_receipt.is_some()
         || observe_policy
-        || staged_exchange.is_some();
+        || staged_exchange.is_some()
+        || observe_identity;
     let managed = inventory
         || args == ["profile", "status", "--files"]
         || matches!(args, [cmd, op, ..] if cmd == "profile" && op == "repair");
@@ -2442,6 +2445,18 @@ pub(crate) fn stopped_at(
                     &cfg.id.to_string(),
                     changed,
                     bay_catalog::Samples {
+                        peer_identity: if observe_identity {
+                            Some(bay_catalog::PeerIdentity {
+                                generation: cfg.generation,
+                                peer_key_sha256: bay_peers::identity_fingerprint(
+                                    root,
+                                    cfg.id,
+                                    cfg.generation,
+                                )?,
+                            })
+                        } else {
+                            None
+                        },
                         staged: staged_exchange
                             .map(|exchange| {
                                 bay_peers::verified_staging(root, &cfg.id.to_string(), exchange)

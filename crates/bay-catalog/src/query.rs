@@ -79,6 +79,8 @@ struct Row {
     policy: Option<journal::Policy>,
     #[serde(skip_serializing_if = "Option::is_none")]
     staged: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    peer_identity: Option<journal::PeerIdentity>,
 }
 
 #[derive(Serialize)]
@@ -166,6 +168,7 @@ fn report(snapshot: Snapshot, options: &Options, after: u64, now: u64) -> Report
                 verified_receipt: observation.verified_receipt,
                 policy: observation.policy,
                 staged: observation.staged,
+                peer_identity: observation.peer_identity,
             })
         })
         .collect();
@@ -631,6 +634,12 @@ pub(crate) fn run(root: &Path, options: Options) -> Result<()> {
                 "{} {:?} unapplied paths: {dirty} | observed {} (Unix ms), age {age}",
                 row.id, row.phase, row.observed_at_ms
             );
+            if let Some(binding) = row.peer_identity {
+                println!(
+                    "  Peer key SHA-256 {} · settings generation {} · not proof of pairing",
+                    binding.peer_key_sha256, binding.generation
+                );
+            }
             if let Some(exchange) = row.staged {
                 println!(
                     "  Outgoing exchange {exchange} · staging verified, recipient decision private"

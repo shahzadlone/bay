@@ -220,6 +220,7 @@ pub struct Policy {
 
 #[derive(Default)]
 pub struct Samples {
+    pub peer_identity: Option<PeerIdentity>,
     pub staged: Option<String>,
     pub policy: Option<Policy>,
     pub verified_receipt: Option<VerifiedReceipt>,
@@ -236,6 +237,14 @@ where
     T: Deserialize<'de>,
 {
     T::deserialize(de).map(Some)
+}
+
+/// Existing local status key at observation, not authorization to pair.
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PeerIdentity {
+    pub generation: u64,
+    pub peer_key_sha256: String,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -295,6 +304,12 @@ pub(crate) struct Observation {
         skip_serializing_if = "Option::is_none"
     )]
     pub staged: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub peer_identity: Option<PeerIdentity>,
 }
 
 impl Observation {
@@ -307,7 +322,9 @@ impl Observation {
             || self.verified_point.is_some()
             || self.verified_receipt.is_some()
             || self.policy.is_some();
-        if (detailed || self.staged.is_some()) && !matches!(self.phase, Phase::Stopped) {
+        if (detailed || self.staged.is_some() || self.peer_identity.is_some())
+            && !matches!(self.phase, Phase::Stopped)
+        {
             return Err(Error::Integrity);
         }
         if let Some(recovery) = &self.recovery {
@@ -344,7 +361,16 @@ impl Observation {
                 return Err(Error::Integrity);
             }
         }
-        if let Some(exchange) = &self.staged {
+        if let Some(binding) = &self.peer_identity {
+            if detailed
+                || self.staged.is_some()
+                || binding.generation == 0
+                || !valid_digest(&binding.peer_key_sha256)
+            {
+                return Err(Error::Integrity);
+            }
+            digest.update(b"bay:operator:workspace-observation:v11\0");
+        } else if let Some(exchange) = &self.staged {
             if detailed || parse_id(exchange).is_err() {
                 return Err(Error::Integrity);
             }
@@ -547,6 +573,7 @@ fn append_with_clock(
     clock: impl Clock,
 ) -> Result<()> {
     let Samples {
+        peer_identity,
         staged,
         git,
         barrier,
@@ -564,7 +591,8 @@ fn append_with_clock(
         "unknown" => Phase::Unknown,
         _ => return Err(Error::Observation),
     };
-    if (staged.is_some()
+    if (peer_identity.is_some()
+        || staged.is_some()
         || git.is_some()
         || barrier.is_some()
         || recovery.is_some()
@@ -597,6 +625,7 @@ fn append_with_clock(
         dirty,
         observed_at_ms: clock()?,
         predecessor,
+        peer_identity,
         staged,
         git,
         barrier,
@@ -645,6 +674,7 @@ pub(crate) enum Sample {
     RestoreReceipt = 11,
     Policy = 12,
     Staged = 13,
+    PeerIdentity = 14,
 }
 
 impl Sample {
@@ -658,6 +688,7 @@ impl Sample {
             Self::RestoreReceipt => event.verified_receipt.is_some(),
             Self::Policy => event.policy.is_some(),
             Self::Staged => event.staged.is_some(),
+            Self::PeerIdentity => event.peer_identity.is_some(),
         }
     }
 }

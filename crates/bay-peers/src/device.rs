@@ -23,6 +23,31 @@ pub(crate) use wire::verify_key;
 use wire::{Challenge, Grant, Response};
 use zeroize::Zeroizing;
 
+/// Host-only read under the caller's stopped workspace lock. Never issue a
+/// key, advance a device clock, or acknowledge a pending message here.
+pub fn identity_fingerprint(root: &Path, id: Uuid, generation: u64) -> Result<String> {
+    use sha2::{Digest, Sha256};
+    let _registry = store::lock(root)?;
+    let owner = store::owner(root)?;
+    let endpoint = Endpoint::load(&root.join("workspaces").join(id.to_string()), id, &owner)?;
+    if endpoint.original.is_some() || endpoint.revision.generation != generation {
+        return Err(Error::Approval);
+    }
+    if !store::exists(&root.join("peers"))? {
+        return Err(Error::MissingDevice);
+    }
+    let (state, _) = Store::load(root, &owner)?;
+    state.journal.revision_advances(&endpoint.revision)?;
+    let seed = state
+        .journal
+        .devices
+        .keys
+        .get(&id)
+        .ok_or(Error::MissingDevice)?;
+    let public = SigningKey::from_bytes(&seed.0).verifying_key();
+    Ok(hex::encode(Sha256::digest(public.as_bytes())))
+}
+
 #[derive(Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Devices {

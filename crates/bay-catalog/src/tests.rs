@@ -82,6 +82,50 @@ fn mixed_git_history_rejects_unsigned_changes_and_downgrades() -> Result<()> {
 }
 
 #[test]
+fn signed_device_identity_is_standalone_and_generation_bound() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let id = Uuid::new_v4().to_string();
+    let record = |generation, peer_key_sha256, staged| {
+        observe_draft(
+            root,
+            &id,
+            None,
+            Samples {
+                peer_identity: Some(PeerIdentity {
+                    generation,
+                    peer_key_sha256,
+                }),
+                staged,
+                ..Default::default()
+            },
+        )
+    };
+    assert!(matches!(
+        record(1, "private".into(), None),
+        Err(Error::Integrity)
+    ));
+    assert!(matches!(
+        record(0, "a".repeat(64), None),
+        Err(Error::Integrity)
+    ));
+    assert!(matches!(
+        record(1, "a".repeat(64), Some(Uuid::new_v4().to_string())),
+        Err(Error::Integrity)
+    ));
+    record(1, "a".repeat(64), None)?;
+    let path = root.join("catalog/00000000000000000001");
+    let mut event: Value = serde_json::from_slice(&fs::read(&path)?)?;
+    event["observation"]["peer_identity"]["generation"] = Value::from(2);
+    fs::write(path, serde_json::to_vec(&event)?)?;
+    assert!(matches!(
+        journal::read(root, false, None),
+        Err(Error::Integrity)
+    ));
+    Ok(())
+}
+
+#[test]
 fn signed_staging_rejects_private_labels_and_replaced_exchange_ids() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let root = dir.path();

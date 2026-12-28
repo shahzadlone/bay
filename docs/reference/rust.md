@@ -5145,8 +5145,32 @@ first. Plain observation checks the original folder's identity for Live;
 all additional samples require a stopped Draft. The highest selected
 format wins: plain v1, Git v2, barrier v3, recovery v4, profile counts v5,
 one profile revision v6, verified checkpoint v7, Restore receipt v8 and
-approved policy v9. Standalone local staging uses v10. Upgrade readers first;
+approved policy v9. Standalone local staging uses v10 and peer identity
+uses v11. Upgrade readers first;
 older readers cannot replay journals that contain newer records.
+
+**Which local key was present before a pairing change?** For a stopped
+Draft that already has a peer identity, explicitly sample the SHA-256
+fingerprint of the raw public status key and the approved settings
+generation. No remote peer, PINC connection or key creation is involved.
+
+```sh
+bay observe --id "$id" --peer-identity
+bay catalog query --id "$id" --timeline --sample peer-identity --json
+bay catalog rebuild --defra --id "$id" -n
+```
+
+Use this flag alone. Missing identity, paused communication and pending
+peer configuration block sampling. Bay also refuses settings older than
+the peer journal's recorded revision or a different lock at the same
+generation. An observation does not advance peer custody. The signed observation adds
+`peer_identity.generation` and `peer_identity.peer_key_sha256` to
+ordinary Draft metadata. Group summaries omit the fingerprint. The
+private projection includes it: check `missing_peer_identities` before
+replay. A fingerprint can link observations across devices. It is **not**
+a PINC key, operator signing key, pairing approval, ownership claim or
+proof that a device can still answer. Settings generation is not a key
+rotation counter.
 
 **Did I release the offer?** From a stopped sender Draft, use the exchange
 UUID from the local `peer release` review. This verifies the sealed local
@@ -5459,7 +5483,7 @@ keys, service grants or permission to run.
 `bay catalog query --timeline --id "$id" --sample policy --json`.
 Compare the recorded generation and digest with the sequence of the
 incident. Other choices: `git`, `barrier`, `recovery`, `profiles`,
-`checkpoint`, `restore-receipt` and `staged`. Only events containing the selected
+`checkpoint`, `restore-receipt`, `staged` and `peer-identity`. Only events containing the selected
 sample count toward the page limit. An explicit unknown is still a sample.
 You get the entire matching observation, not a redacted subset. Keep the
 same `--sample` when resuming. This filter never limits verification.

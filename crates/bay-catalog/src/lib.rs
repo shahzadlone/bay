@@ -192,7 +192,7 @@ pub enum Error {
     RebuildOutput,
     #[error(
         "usage: catalog query [--id UUID] [--unapplied | --git-review | --recovery-review | --profile-review] [--at SEQUENCE | --at-ms UNIX_MS | --after SEQUENCE | --since TOKEN] [--max-age-ms MS] [--defra] [--json] \
-        | catalog query --timeline --id UUID [--sample git|barrier|recovery|profiles|checkpoint|restore-receipt|policy|staged] [--limit 1..100] [--since TOKEN] [--defra] [--json] \
+        | catalog query --timeline --id UUID [--sample git|barrier|recovery|profiles|checkpoint|restore-receipt|policy|staged|peer-identity] [--limit 1..100] [--since TOKEN] [--defra] [--json] \
         | catalog profile APPROVED_SHA256 --id UUID [--at SEQUENCE] [--defra] \
         | catalog policy GENERATION --id WORKSPACE_UUID [--defra] \
         | catalog checkpoint HISTORY_UUID POINT --id WORKSPACE_UUID [--defra] \
@@ -294,8 +294,8 @@ fn now_ms() -> Result<u64> {
 }
 
 pub use journal::{
-    Barrier, Export, Git, Policy, ProfileHead, ProfileRevision, Profiles, ReceiptSource, Recovery,
-    Samples, Tracking, VerifiedPoint, VerifiedReceipt,
+    Barrier, Export, Git, PeerIdentity, Policy, ProfileHead, ProfileRevision, Profiles,
+    ReceiptSource, Recovery, Samples, Tracking, VerifiedPoint, VerifiedReceipt,
 };
 pub use query::{Counts, Coverage, coverage};
 
@@ -438,6 +438,11 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
                         preview.missing_verified_receipts,
                         preview.missing_policy,
                         preview.missing_staged
+                    )?;
+                    writeln!(
+                        out,
+                        "{} include peer identity fingerprints",
+                        preview.missing_peer_identities
                     )?;
                     writeln!(
                         out,

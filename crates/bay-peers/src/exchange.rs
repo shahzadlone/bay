@@ -303,6 +303,15 @@ impl Journal {
         Ok(())
     }
 
+    pub(crate) fn revision_advances(&self, new: &Revision) -> Result<bool> {
+        match self.revisions.get(&new.id) {
+            Some(old) if new == old => Ok(false),
+            Some(old) if new.generation <= old.generation => Err(Error::Rollback),
+            None if self.revisions.len() >= 4096 => Err(Error::Quota),
+            _ => Ok(true),
+        }
+    }
+
     pub fn observe(&mut self, id: Uuid, endpoint: &Result<Endpoint>) -> Result<()> {
         let current = endpoint.as_ref().ok().map(|ep| &ep.revision);
         self.devices.observe(id, current);
@@ -315,17 +324,9 @@ impl Journal {
             }
         }
         if let Some(new) = current {
-            if let Some(old) = self.revisions.get(&id) {
-                if new == old {
-                    return Ok(());
-                }
-                if new.generation <= old.generation {
-                    return Err(Error::Rollback);
-                }
-            } else if self.revisions.len() >= 4096 {
-                return Err(Error::Quota);
+            if self.revision_advances(new)? {
+                self.revisions.insert(id, new.clone());
             }
-            self.revisions.insert(id, new.clone());
         }
         Ok(())
     }

@@ -147,6 +147,7 @@ fn dense_sample() -> crate::Samples {
     let protected = uuid();
     let created_at = 1_700_000_000;
     crate::Samples {
+        peer_identity: None,
         staged: None,
         policy: Some(crate::Policy {
             generation: u64::MAX,
@@ -276,6 +277,7 @@ fn private_defra_scoped_projection() -> Result<()> {
             &id.to_string(),
             Some(2),
             crate::Samples {
+                peer_identity: None,
                 staged: None,
                 git: Some(crate::Git::Repo {
                     dirty_paths: 3,
@@ -501,6 +503,20 @@ fn private_defra_scoped_projection() -> Result<()> {
             &sender.to_string(),
             None,
             crate::Samples {
+                peer_identity: Some(crate::PeerIdentity {
+                    generation: 7,
+                    peer_key_sha256: "d".repeat(64),
+                }),
+                ..Default::default()
+            },
+        )?;
+        let local = serde_json::to_value(crate::coverage(root, &[sender], u64::MAX, false)?)?;
+        assert!(local["members"][0].get("peer_identity").is_none());
+        crate::observe_draft(
+            root,
+            &sender.to_string(),
+            None,
+            crate::Samples {
                 staged: Some(staged.clone()),
                 ..Default::default()
             },
@@ -513,17 +529,33 @@ fn private_defra_scoped_projection() -> Result<()> {
                 preview.missing_policy,
                 preview.missing_staged
             ),
-            (2, 1, 1)
+            (3, 1, 1)
         );
+        assert_eq!(preview.missing_peer_identities, 1);
         let find = |project| crate::query::staged(root, &sender.to_string(), &staged, project);
         let policy = |project| crate::query::policy(root, &sender.to_string(), 7, project);
         assert!(matches!(find(true), Err(Error::Stale)));
         assert!(matches!(policy(true), Err(Error::Stale)));
-        assert_eq!(rebuild(root, &one, Some(&preview.plan_id))?, 2);
+        assert_eq!(rebuild(root, &one, Some(&preview.plan_id))?, 3);
         assert_eq!(find(false)?, find(true)?);
         assert_eq!(policy(false)?, policy(true)?);
         let report = serde_json::to_value(crate::coverage(root, &[sender], u64::MAX, true)?)?;
         assert_eq!(report["members"][0]["staged"], staged);
+        crate::run(
+            root,
+            &[
+                "catalog",
+                "query",
+                "--timeline",
+                "--id",
+                &sender.to_string(),
+                "--sample",
+                "peer-identity",
+                "--defra",
+                "--json",
+            ]
+            .map(String::from),
+        )?;
         crate::query::check_unprojected_tail(root, id)?;
         assert!(matches!(
             crate::coverage(root, &[sender], u64::MAX, true),

@@ -268,10 +268,11 @@ const HELP: &str = "Bay · Rust Linux preview
   bay observe --checkpoint HISTORY_UUID POINT   verify and record one retained checkpoint (v7)
   bay observe --restore-receipt UUID   verify one recorded Undo preimage (v8)
   bay observe --policy   record the approved generation and exact lock SHA-256 (v9)
+  bay observe --peer-identity   existing peer key fingerprint and settings generation only (v11)
   bay observe --staged EXCHANGE_UUID   sender's local staging proof only, not receipt by a peer
   bay catalog query [--git-review | --recovery-review | --profile-review | --unapplied] [--defra] [--json]   last observations, not live status
   bay catalog query (--at SEQUENCE | --at-ms UNIX_MS) [--id UUID]   historical observations through this point
-  bay catalog query --timeline --id UUID [--sample git|barrier|recovery|profiles|checkpoint|restore-receipt|policy|staged]
+  bay catalog query --timeline --id UUID [--sample git|barrier|recovery|profiles|checkpoint|restore-receipt|policy|staged|peer-identity]
       [--limit 1..100] [--since TOKEN] [--defra] [--json]
   bay catalog anchor [--at SEQUENCE | --check] [--defra]   save a signed head or compare one from stdin
   bay catalog profile APPROVED_SHA256 --id UUID [--at SEQUENCE] [--defra]   last observed profile head

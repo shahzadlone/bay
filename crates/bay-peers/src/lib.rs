@@ -1,6 +1,6 @@
 //! Host-only exchanges: local sealed notes and signed cross-device status.
 mod device;
-pub use device::{Status, device};
+pub use device::{Status, device, identity_fingerprint};
 mod bridge;
 mod change;
 mod exchange;
@@ -45,6 +45,10 @@ pub enum Error {
         exchange: Uuid,
         actor: Uuid,
     },
+    #[error(
+        "No existing peer identity for this workspace. Check peer custody before creating an identity."
+    )]
+    MissingDevice,
     #[error("peer requires distinct, canonical local workspace UUIDs")]
     Identity,
     #[error("expected a canonical exchange UUID")]

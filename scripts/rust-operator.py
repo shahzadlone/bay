@@ -474,13 +474,30 @@ def pairing(bay, base, env, interactive, public):
         gate = Path(host['BAY_HOME']) / 'operator-settings.pem'
         gate.write_bytes(public)
         ident = device(host, 'enroll', 'pair', '--empty', '--network', 'off', '--yes').decode()
-        return json.loads(device(host, 'peer', 'identity', '--id', ident))
+        observe = ['observe', '--id', ident, '--peer-identity']
+        device(host, *observe, denied=True)
+        registry = Path(host['BAY_HOME'])
+        assert not (registry / 'peers').exists()
+        selected = json.loads(device(host, 'peer', 'identity', '--id', ident))
+        def custody():
+            return {p.name: p.read_bytes() for p in (registry / 'peers').iterdir() if p.is_file()}
+        before = custody()
+        device(host, *observe, '--policy', denied=True)
+        device(host, *observe)
+        assert before == custody()
+        raw = device(host, 'catalog', 'query', '--id', ident, '--timeline', '--sample', 'peer-identity', '--json')
+        assert selected['peer_key'].encode() not in raw and selected['pinc_key'].encode() not in raw
+        sample, = json.loads(raw)['observations']
+        digest = hashlib.sha256(bytes.fromhex(selected['peer_key'])).hexdigest()
+        assert sample['peer_identity'] == {'generation': 1, 'peer_key_sha256': digest}
+        return selected
 
     left, right = enroll(sender), enroll(receiver)
     for host, me, peer, direction in [(sender, left, right, 'out'), (receiver, right, left, 'in')]:
         ws = Path(host['BAY_HOME']) / 'workspaces' / me['workspace']
         candidate = ws / 'bay.toml'
         original = (ws / 'bay.lock').read_bytes()
+        prior = candidate.read_bytes()
         proposed = candidate.read_text() + f'''
 [peers]
 direction = "{direction}"
@@ -505,6 +522,26 @@ ttl_seconds = 120
         assert (ws / 'bay.lock').read_bytes() == original
         candidate.write_text(proposed)
         interactive(command, 'ok', host)
+        device(host, 'peer', 'identity', '--id', me['workspace'])
+        lock = ws / 'bay.lock'
+        current = lock.read_bytes()
+        registry = Path(host['BAY_HOME'])
+        def snapshot():
+            return {p: p.read_bytes() for folder in ('catalog', 'peers')
+                    for p in (registry / folder).iterdir() if p.is_file()}
+        unchanged = snapshot()
+        for source, approved in [(prior, original), (proposed.encode(), current + b'\n')]:
+            candidate.write_bytes(source)
+            lock.write_bytes(approved)
+            denial = subprocess.run([bay, 'observe', '--peer-identity', '--id', me['workspace']],
+                                    env=host, cwd=base, capture_output=True, timeout=5)
+            assert denial.returncode == 1 and b'revision moved backwards' in denial.stderr, denial.stderr
+            assert unchanged == snapshot()
+        lock.write_bytes(current)
+        device(host, 'observe', '--peer-identity', '--id', me['workspace'])
+        samples = json.loads(device(host, 'catalog', 'query', '--id', me['workspace'],
+                                    '--timeline', '--sample', 'peer-identity', '--json'))
+        assert [row['peer_identity']['generation'] for row in samples['observations']] == [1, 2]
 
     question = ['peer', 'request', left['workspace'], 'work', '--id', right['workspace']]
     packet = device(receiver, *question)
@@ -516,6 +553,7 @@ ttl_seconds = 120
     device(receiver, *accept, packet=response, denied=True)
     (Path(sender['BAY_HOME']) / 'operator-settings.pem').write_bytes(b'invalid')
     device(sender, 'peer', 'pause', '--id', left['workspace'])
+    device(sender, 'observe', '--peer-identity', '--id', left['workspace'], denied=True)
     device(sender, *answer, packet=packet, denied=True)
     device(sender, 'peer', 'unpause', '--id', left['workspace'], denied=True)
     print('Signed pairing: both pin substitutions denied, status accepted once, pause blocks cached answer')

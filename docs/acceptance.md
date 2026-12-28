@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**X2 · Peer identity observations (Partial).** Linux debug
+`59760ac4cdaa1474960ba49c8a622398dc56f5b8c770ec010fc3c0415c8904de`.
+Three catalog, 22 peer and nine Draft tests passed. The signed pairing
+drill compared both fingerprints with the local public keys. Missing
+identity, paused access, lower generations and same-generation replacement
+failed; rollback refusals preserved catalog entries and peer custody files.
+Both native private DefraDB stages passed, including a v11 timeline
+returning only sequence 28 of 29. Not a succession or pairing protocol.
+
 **X2 · Profile head before an incident (Partial).** Linux debug
 `55063c5c122cf62ab3e4cb2da3d0fb6671ee26ec00f97a668ccc2a85953f06a1`.
 Seven selected catalog tests and both private DefraDB stages passed.

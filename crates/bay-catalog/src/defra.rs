@@ -146,6 +146,7 @@ pub(crate) struct Preview {
     pub missing_verified_receipts: usize,
     pub missing_policy: usize,
     pub missing_staged: usize,
+    pub missing_peer_identities: usize,
 }
 
 fn plan_id(snapshot: &Snapshot, pending: &[&Document]) -> Result<String> {
@@ -251,6 +252,7 @@ fn summarize(
         verified_receipt: Option<serde::de::IgnoredAny>,
         policy: Option<serde::de::IgnoredAny>,
         staged: Option<serde::de::IgnoredAny>,
+        peer_identity: Option<serde::de::IgnoredAny>,
     }
     #[derive(Deserialize)]
     struct ProfileSample {
@@ -267,6 +269,7 @@ fn summarize(
     let mut missing_verified_receipts = 0;
     let mut missing_policy = 0;
     let mut missing_staged = 0;
+    let mut missing_peer_identities = 0;
     for document in pending {
         // Count the actual historical records, not just the latest per workspace.
         let record: Saved = serde_json::from_str(&document.record)?;
@@ -279,6 +282,7 @@ fn summarize(
         missing_verified_receipts += usize::from(record.observation.verified_receipt.is_some());
         missing_policy += usize::from(record.observation.policy.is_some());
         missing_staged += usize::from(record.observation.staged.is_some());
+        missing_peer_identities += usize::from(record.observation.peer_identity.is_some());
         missing_profile_revisions += usize::from(
             record
                 .observation
@@ -302,6 +306,7 @@ fn summarize(
         missing_verified_receipts,
         missing_policy,
         missing_staged,
+        missing_peer_identities,
     })
 }
 
