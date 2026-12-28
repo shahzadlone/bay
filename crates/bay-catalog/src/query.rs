@@ -396,6 +396,7 @@ fn lookup(
         journal::Lookup::Receipt(_) => Error::ReceiptMissing,
         journal::Lookup::Point(..) => Error::PointMissing,
         journal::Lookup::Staged(_) => Error::StagingMissing,
+        journal::Lookup::Identity(_) => Error::IdentityMissing,
         journal::Lookup::Policy(_) => Error::PolicyMissing,
         journal::Lookup::Profile(..) => Error::ProfileMissing,
     })?;
@@ -438,6 +439,36 @@ pub(crate) fn profile(
             .profiles
             .and_then(|p| p.revision)
             .ok_or(Error::Integrity)?,
+    })
+}
+
+#[derive(Serialize, Debug, PartialEq, Eq)]
+pub(crate) struct IdentityReport {
+    workspace: Uuid,
+    cursor: u64,
+    sequence: u64,
+    observed_at_ms: u64,
+    peer_identity: journal::PeerIdentity,
+}
+
+pub(crate) fn identity(
+    root: &Path,
+    workspace: &str,
+    generation: u64,
+    project: bool,
+) -> Result<IdentityReport> {
+    let (cursor, row) = lookup(
+        root,
+        workspace,
+        journal::Lookup::Identity(generation),
+        project,
+    )?;
+    Ok(IdentityReport {
+        workspace: row.id,
+        cursor,
+        sequence: row.sequence,
+        observed_at_ms: row.observed_at_ms,
+        peer_identity: row.peer_identity.ok_or(Error::Integrity)?,
     })
 }
 
@@ -1046,6 +1077,48 @@ mod tests {
             root,
             &["catalog", "profile", &approved, "--id", &other, "--at", "3"].map(String::from),
         )?;
+        Ok(())
+    }
+
+    #[test]
+    fn identity_lookup_refuses_conflicting_keys_only_for_the_selected_generation() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        let id = Uuid::new_v4().to_string();
+        let other = Uuid::new_v4().to_string();
+        let record = |workspace: &str, generation, byte: &str| {
+            crate::observe_draft(
+                root,
+                workspace,
+                None,
+                crate::Samples {
+                    peer_identity: Some(crate::PeerIdentity {
+                        generation,
+                        peer_key_sha256: byte.repeat(64),
+                    }),
+                    ..Default::default()
+                },
+            )
+        };
+        record(&id, 1, "a")?;
+        record(&other, 1, "b")?;
+        record(&id, 1, "a")?;
+        record(&id, 2, "c")?;
+        let report = identity(root, &id, 1, false)?;
+        assert_eq!((report.sequence, report.cursor), (3, 4));
+        assert_eq!(report.peer_identity.peer_key_sha256, "a".repeat(64));
+        assert!(matches!(
+            identity(root, &other, 2, false),
+            Err(Error::IdentityMissing)
+        ));
+        record(&id, 1, "b")?;
+        record(&id, 1, "a")?;
+        assert!(matches!(
+            identity(root, &id, 1, false),
+            Err(Error::IdentityConflict)
+        ));
+        assert_eq!(identity(root, &other, 1, false)?.sequence, 2);
+        assert_eq!(identity(root, &id, 2, false)?.sequence, 4);
         Ok(())
     }
 

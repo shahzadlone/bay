@@ -534,11 +534,14 @@ fn private_defra_scoped_projection() -> Result<()> {
         assert_eq!(preview.missing_peer_identities, 1);
         let find = |project| crate::query::staged(root, &sender.to_string(), &staged, project);
         let policy = |project| crate::query::policy(root, &sender.to_string(), 7, project);
+        let identity = |project| crate::query::identity(root, &sender.to_string(), 7, project);
+        assert!(matches!(identity(true), Err(Error::Stale)));
         assert!(matches!(find(true), Err(Error::Stale)));
         assert!(matches!(policy(true), Err(Error::Stale)));
         assert_eq!(rebuild(root, &one, Some(&preview.plan_id))?, 3);
         assert_eq!(find(false)?, find(true)?);
         assert_eq!(policy(false)?, policy(true)?);
+        assert_eq!(identity(false)?, identity(true)?);
         let report = serde_json::to_value(crate::coverage(root, &[sender], u64::MAX, true)?)?;
         assert_eq!(report["members"][0]["staged"], staged);
         crate::run(

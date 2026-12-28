@@ -698,6 +698,7 @@ impl Sample {
 #[derive(Clone, Copy)]
 pub(crate) enum Lookup<'a> {
     Profile(&'a str, Option<u64>),
+    Identity(u64),
     Policy(u64),
     Receipt(&'a str),
     Point(&'a str, &'a str),
@@ -869,6 +870,23 @@ pub(crate) fn replay(
                 .and_then(|p| p.revision.as_ref());
             if revision.is_none_or(|r| r.approved != approved) {
                 continue;
+            }
+        }
+        if let Some(Lookup::Identity(generation)) = lookup {
+            let Some(found) = record
+                .observation
+                .peer_identity
+                .as_ref()
+                .filter(|p| p.generation == generation)
+            else {
+                continue;
+            };
+            if snapshot
+                .latest
+                .get(&workspace)
+                .is_some_and(|previous| previous.peer_identity.as_ref() != Some(found))
+            {
+                return Err(Error::IdentityConflict);
             }
         }
         if let Some(Lookup::Policy(generation)) = lookup {

@@ -5187,6 +5187,8 @@ generation. No remote peer, PINC connection or key creation is involved.
 ```sh
 bay observe --id "$id" --peer-identity
 bay catalog query --id "$id" --timeline --sample peer-identity --json
+bay catalog identity 7 --id "$id"
+bay catalog identity 7 --id "$id" --defra
 bay catalog rebuild --defra --id "$id" -n
 ```
 
@@ -5201,6 +5203,14 @@ replay. A fingerprint can link observations across devices. It is **not**
 a PINC key, operator signing key, pairing approval, ownership claim or
 proof that a device can still answer. Settings generation is not a key
 rotation counter.
+
+`catalog identity 7` looks up **settings generation 7**, not journal
+sequence 7. Compare `sequence` and `observed_at_ms` with the current journal
+`cursor`. A missing observation or conflicting fingerprints within that
+generation is an error, even if a later sample repeats the first key. Inspect
+the timeline rather than treating the last key as a winner. `--defra` also
+requires the complete private projection for that workspace to match.
+Neither lookup creates a key, contacts the peer or changes pairing.
 
 **Did I release the offer?** From a stopped sender Draft, use the exchange
 UUID from the local `peer release` review. This verifies the sealed local

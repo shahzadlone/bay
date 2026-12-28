@@ -176,6 +176,12 @@ pub enum Error {
         "no signed observation for this workspace and policy generation; inspect the original host"
     )]
     PolicyMissing,
+    #[error("no signed peer identity for this workspace and generation")]
+    IdentityMissing,
+    #[error(
+        "conflicting peer fingerprints for this generation; inspect the signed peer-identity timeline"
+    )]
+    IdentityConflict,
     #[error("expected a lowercase SHA-256 digest of an approved profile")]
     ProfileDigest,
     #[error(
@@ -194,6 +200,7 @@ pub enum Error {
         "usage: catalog query [--id UUID] [--unapplied | --git-review | --recovery-review | --profile-review] [--at SEQUENCE | --at-ms UNIX_MS | --after SEQUENCE | --since TOKEN] [--max-age-ms MS] [--defra] [--json] \
         | catalog query --timeline --id UUID [--sample git|barrier|recovery|profiles|checkpoint|restore-receipt|policy|staged|peer-identity] [--limit 1..100] [--since TOKEN] [--defra] [--json] \
         | catalog profile APPROVED_SHA256 --id UUID [--at SEQUENCE] [--defra] \
+        | catalog identity GENERATION --id WORKSPACE_UUID [--defra] \
         | catalog policy GENERATION --id WORKSPACE_UUID [--defra] \
         | catalog checkpoint HISTORY_UUID POINT --id WORKSPACE_UUID [--defra] \
         | catalog receipt UUID --id WORKSPACE_UUID [--defra] \
@@ -222,6 +229,15 @@ enum Action {
         approved: String,
         #[arg(long,value_parser=clap::value_parser!(u64).range(1..))]
         at: Option<u64>,
+        #[arg(long)]
+        defra: bool,
+    },
+    /// Last signed peer fingerprint for a generation. Does not verify a live device.
+    Identity {
+        #[arg(long)]
+        id: String,
+        #[arg(value_parser=clap::value_parser!(u64).range(1..))]
+        generation: u64,
         #[arg(long)]
         defra: bool,
     },
@@ -362,6 +378,11 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
             at,
             defra,
         } => print_record(&query::profile(root, &id, &approved, at, defra)?),
+        Action::Identity {
+            id,
+            generation,
+            defra,
+        } => print_record(&query::identity(root, &id, generation, defra)?),
         Action::Policy {
             id,
             generation,

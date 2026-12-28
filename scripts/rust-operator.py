@@ -542,6 +542,14 @@ ttl_seconds = 120
         samples = json.loads(device(host, 'catalog', 'query', '--id', me['workspace'],
                                     '--timeline', '--sample', 'peer-identity', '--json'))
         assert [row['peer_identity']['generation'] for row in samples['observations']] == [1, 2]
+        for generation in ('0', '3'):
+            device(host, 'catalog', 'identity', generation, '--id', me['workspace'], denied=True)
+        for sample in samples['observations']:
+            generation = str(sample['peer_identity']['generation'])
+            report = json.loads(device(host, 'catalog', 'identity', generation, '--id', me['workspace']))
+            assert report == dict(workspace=me['workspace'], cursor=samples['cursor'],
+                                  sequence=sample['sequence'], observed_at_ms=sample['observed_at_ms'],
+                                  peer_identity=sample['peer_identity'])
 
     question = ['peer', 'request', left['workspace'], 'work', '--id', right['workspace']]
     packet = device(receiver, *question)

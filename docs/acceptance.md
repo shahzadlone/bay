@@ -6,6 +6,8 @@
 
 ## Development checks outside the frozen kit
 
+**X2 · Device fingerprint history (Partial).** Debug `b3082ef5a60445c63bf0ab45279a98cd98d2d8c85fccae23b561546c71495bc7`. Signed operator drill queried two generations in each of two registries, refused zero and absent generations, and matched the corresponding timeline rows without disclosing other fields. Focused catalog tests rejected a conflicting key even after the original reappeared. Both native private DefraDB stages, stale rejection, post-replay equality, Clippy and Dylint passed. Not evidence of possession or a live peer.
+
 **X1 · Reviewed verdict-only return (Partial).** Debug `20b29d321c0f620f8df34bda892038997d483b910784a8f86f592a818052d8c8`. `python3 -IB scripts/rust-vm.py --case verdict` passed under the resource guard: cold microVM → Process note, then independent pass, fail and cancelled Trial reports in reverse. No guest boot, remote network, log or Trial identifiers in the result payload. Both streams truncated separately, timeout, in-flight execution, unrelated parent, arbitrary text, premature receipt, replay and new disclosure after discard refused. A sealed historical report survived discard. Five focused peer tests covered all ceiling pairs, expiry at preparation, byte limits, busy guest custody and revocation; registry sweep isolation, Clippy and Dylint passed. The initial fixture used an unrecognized cleanup name; the corrected drill uses the existing Draft allowlist and checks Trial shutdown too. Not attestation of a specific check or a production release.
 
 **X2 · Peer identity observations (Partial).** Linux debug
