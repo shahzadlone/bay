@@ -6316,6 +6316,22 @@ In `bay -i`, **o** inspects policies only. For a stopped Bay, use **O** or **:pe
 
 Each offer shows a **Private preview** command with the selected Bay's `--id`, the other Bay and the exchange ID. For incoming files, the queue distinguishes a private Draft from a Live host write. For Live changes it warns about possible replacement or deletion based on the channel, **not** by opening the payload. Run the preview separately in a private host terminal under the same registry to see the exact operation. The final `-n` asks for review without approval; unlike the queue, this can display sensitive content. Checking the queue never releases or accepts an offer. The plain console remains read-only: use the explicit CLI command for this check.
 
+**Want to decline without seeing the contents?** From a nonempty peer
+queue press **D**. This switches the same snapshot to Cancel previews
+for your private offers and Reject previews for incoming staged offers.
+It does not contact peers or close anything. Copy the command to your
+host terminal with `-n` **before** the IDs so an incomplete copy cannot
+turn into a decision.
+
+```sh
+bay peer --id "$sender" cancel -n "$receiver" "$exchange"
+bay peer --id "$receiver" reject -n "$sender" "$exchange"
+```
+
+The host rechecks the offer and may retire expired or revoked custody.
+Omitting `-n` closes an eligible offer immediately. It cannot recall a
+previous preview or undo an import. Reject does not notify the sender.
+
 ### Pause all peer communication for one Bay
 
 On the trusted host, stop the selected Bay first. Run

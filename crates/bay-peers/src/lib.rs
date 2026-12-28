@@ -321,6 +321,20 @@ where
     if peer != "peer" {
         return Err(Error::Usage);
     }
+    // A copied dashboard preview can be truncated at a line boundary.
+    // Put the dry-run flag before the IDs so no prefix can close an offer.
+    if matches!(verb.as_str(), "cancel" | "reject") && matches!(other.as_str(), "-n" | "--dry-run")
+    {
+        let [peer, id] = rest else {
+            return Err(Error::Usage);
+        };
+        let preview = if verb == "cancel" {
+            Action::PreviewCancel(uuid(id)?)
+        } else {
+            Action::PreviewReject(uuid(id)?)
+        };
+        return Ok((uuid(peer)?, preview));
+    }
     let other = uuid(other)?;
     let action = match (verb.as_str(), rest) {
         ("change", [channel, from, to, options @ ..])

@@ -211,6 +211,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay peer unpause [--id ID]                  only with approved direction none and no channels
   bay peer note|release|receive
   bay peer cancel|reject PEER_UUID EXCHANGE_ID [-n]   preview with -n; otherwise close immediately
+  bay peer cancel|reject -n PEER_UUID EXCHANGE_ID   preview without opening the payload
   bay peer verdict PEER_UUID CHANNEL TRIAL_UUID OPERATION_UUID   review a Trial exit without logs
   bay peer git-review PEER_UUID CHANNEL [--defra]   offer a historical Git review flag
   bay peer recovery-review PEER_UUID CHANNEL [--defra]   offer a historical export review flag

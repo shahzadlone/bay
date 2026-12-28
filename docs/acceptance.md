@@ -6,6 +6,13 @@
 
 ## Development checks outside the frozen kit
 
+**X1 · Decline previews (Partial).** Linux debug `935dc3496634…`.
+Four peer tests exercised role checks, all argument prefixes of both
+flag-first previews, and private closure outcomes. The queue PTY copied
+both directions at 40 columns, including a checkpoint reference and
+change set. No payload or file path appeared. Clippy and Dylint passed.
+Local offers only, not cross-device recall.
+
 **W7 · Staged tool observer (Partial).** Linux debug `54392794dfc6…`.
 The typed reader rejected stale and inconsistent counters. Two adapter
 tests passed, including missing and damaged objects, contention, wrong

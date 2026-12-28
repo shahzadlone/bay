@@ -2198,7 +2198,7 @@ ttl_seconds = 120
         assert b'erase saved device status answers and receipts' in disclosure
         assert secret not in frame and token not in frame
 
-    def snapshot(actor, *tokens, narrow=False):
+    def snapshot(actor, *tokens, narrow=False, decline=None):
         ui = Console(bay, base, dict(env, NO_COLOR='1'), '--id', actor)
         try:
             ui.step(None, QUIT)
@@ -2210,6 +2210,17 @@ ttl_seconds = 120
                 frame = ui.step(b'k', b'BAY / Peer queue', BACK, b'  -n', b'From \r\n ')
                 assert b'From ' + a not in frame
             assert secret not in frame and offer['plan_id'].encode() not in frame
+            if decline:
+                peer, verb, ticket = decline
+                ui.resize(40, 35)
+                ui.step(b'k', b'D decline previews', BACK)
+                close = ui.step(b'D', b'Cancel / Reject previews', verb + b' -n', ticket, BACK)
+                assert not any(x in close for x in (secret, b'share/report', b'plan_id', offer['plan_id'].encode()))
+                command = b'bay peer --id ' + close.split(b'bay peer --id ', 1)[1].split(ticket, 1)[0] + ticket
+                args = command.replace(b'\\\r\n', b'').split()
+                assert args == [b'bay', b'peer', b'--id', actor, verb, b'-n', peer, ticket]
+                raw = run(*args[1:])
+                assert json.loads(raw)['preview'].encode() == verb and secret not in raw
             return frame
         finally:
             ui.abort()
@@ -2239,7 +2250,9 @@ ttl_seconds = 120
     def preview_command(actor, verb, peer, ticket, *tokens):
         lines = [b'bay peer --id \\', actor + b'\\', b'  ' + verb + b' \\', peer + b'\\',
                  b'  \\', ticket + b'\\', b'  -n']
-        frame = snapshot(actor, b'Private preview:', *lines, *tokens, narrow=verb == b'accept-change')
+        close = b'cancel' if verb == b'release' else b'reject'
+        frame = snapshot(actor, b'Private preview:', *lines, *tokens, narrow=verb == b'accept-change',
+                         decline=(peer, close, ticket))
         command = frame.split(b'Private preview:', 1)[1].split(b' -n', 1)[0] + b' -n'
         assert [line.strip() for line in command.splitlines() if line.strip()] == [
             line.strip() for line in lines]

@@ -987,6 +987,34 @@ fn rejection_retires_staged_custody_without_a_reply() {
 }
 
 #[test]
+fn truncated_close_previews_never_turn_into_immediate_decisions() {
+    let peer = Uuid::new_v4();
+    let exchange = Uuid::new_v4();
+    for verb in ["cancel", "reject"] {
+        for flag in ["-n", "--dry-run"] {
+            let args = [
+                "peer".into(),
+                verb.into(),
+                flag.into(),
+                peer.to_string(),
+                exchange.to_string(),
+            ];
+            for end in 0..args.len() {
+                assert!(parse(&args[..end], io::empty()).is_err());
+            }
+            let (other, action) = parse(&args, io::empty()).unwrap();
+            assert_eq!(other, peer);
+            match (verb, action) {
+                ("cancel", Action::PreviewCancel(id)) | ("reject", Action::PreviewReject(id)) => {
+                    assert_eq!(id, exchange)
+                }
+                _ => panic!("expected only a preview"),
+            }
+        }
+    }
+}
+
+#[test]
 fn close_previews_check_roles_and_never_consume_an_offer() -> Result<()> {
     let p = Pair::new();
     let (id, plan) = p.prepare();

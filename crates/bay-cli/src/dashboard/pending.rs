@@ -26,7 +26,7 @@ struct Offer {
 }
 
 impl Queue {
-    fn display(&self, live: bool) -> String {
+    fn display(&self, live: bool, closing: bool) -> String {
         let mut body = format!("Bay: {}\n", self.workspace);
         if !self.unavailable.is_empty() {
             body.push_str("Incomplete. Check busy peers and approvals.\n");
@@ -40,7 +40,13 @@ impl Queue {
             self.pending.len()
         )
         .unwrap();
-        body.push_str("Review separately on the host. No offers accepted or sent.\n");
+        if closing {
+            body.push_str(
+                "Previews only. Keep -n. Without it, the host closes the offer immediately.\n",
+            );
+        } else {
+            body.push_str("Review separately on the host. No offers accepted or sent.\n");
+        }
         for offer in &self.pending {
             let (direction, peer, action) = if offer.source == self.workspace {
                 ("To", offer.target, "release")
@@ -62,6 +68,23 @@ impl Queue {
                 offer.kind.escape_default()
             )
             .unwrap();
+            if closing {
+                let (verb, effect) = if offer.source == self.workspace {
+                    (
+                        "cancel",
+                        "No recall of delivered bytes or earlier previews.",
+                    )
+                } else {
+                    ("reject", "Discard without opening or notifying the sender.")
+                };
+                writeln!(
+                    body,
+                    "{effect}\nbay peer --id \\\n{}\\\n  {verb} -n \\\n{peer}\\\n  \\\n{}",
+                    self.workspace, offer.exchange_id
+                )
+                .unwrap();
+                continue;
+            }
             if matches!(action, "accept-change" | "accept-file") {
                 body.push_str(match (live, action) {
                     (false, _) => "Accept into private Draft only.\n",
@@ -117,9 +140,13 @@ pub(super) fn review(root: &Path, row: &Value) -> Result<String> {
         )),
     };
     let queue: Queue = serde_json::from_value(snapshot)?;
-    pager(
+    let live = cfg.workspace.original().is_some();
+    if super::details::page(
         "Peer queue",
-        &queue.display(cfg.workspace.original().is_some()),
-    )?;
+        &queue.display(live, false),
+        (!queue.pending.is_empty()).then_some(('D', "D decline previews")),
+    )? {
+        pager("Cancel / Reject previews", &queue.display(live, true))?;
+    }
     Ok(String::new())
 }
