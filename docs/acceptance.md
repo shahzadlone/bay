@@ -6,6 +6,13 @@
 
 ## Development checks outside the frozen kit
 
+**W5 · Automatic save review (Partial).** Linux debug `3b071ecd4f22…`.
+Three unit and seven CLI cases passed, including both directions of
+the guest reattachment policy change, overrides masking preset changes
+and timer removal. Interactive and plain Settings plus profile PTYs
+passed, as did CLI Clippy and Dylint. Policy comparisons only; these
+checks did not boot a VM.
+
 **W7 · History savings pipe (Partial).** Linux debug `f66fc2c107a3…`.
 The typed client rejected stale and inconsistent totals, including
 overflow. With a one-byte oversized frame beneath the budget, the older

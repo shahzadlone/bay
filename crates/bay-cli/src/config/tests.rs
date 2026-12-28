@@ -2,6 +2,18 @@ use super::*;
 
 const ID: &str = "11111111-1111-4111-8111-111111111111";
 
+#[test]
+fn unchanged_open_policy_changes_reattach_coverage_across_guest_boundary() -> Result<()> {
+    let policy: Checkpoints = toml::from_str("frequency='minimal'\nretain=3\non_open=true\n")?;
+    let lost = policy.trigger_changes(&policy, false, true);
+    assert_eq!(lost, ["No longer auto-save at: reattach."]);
+    let gained = policy.trigger_changes(&policy, true, false);
+    assert_eq!(gained[0], "New automatic saves at: reattach.");
+    assert!(gained[1].contains("retire older manual saves"));
+    assert!(policy.trigger_changes(&policy, true, true).is_empty());
+    Ok(())
+}
+
 fn registry(dir: &tempfile::TempDir) -> Result<(PathBuf, PathBuf)> {
     let root = dir.path().canonicalize()?.join("bay");
     store::init(&root)?;

@@ -554,6 +554,11 @@ fn settings(root: &Path, row: &Value) -> Result<String> {
     if let Some(impact) = cfg.peer_impact().filter(|_| pending == Some(true)) {
         writeln!(out, "{impact}").unwrap();
     }
+    if let Some(changes) = report["checkpoint_trigger_changes"].as_array() {
+        for line in changes.iter().filter_map(Value::as_str) {
+            writeln!(out, "{line}").unwrap();
+        }
+    }
     named_changes(&mut out, &report);
     if let Some(limit) = report["candidate"]["checkpoints"]["retain"]
         .as_u64()

@@ -193,6 +193,85 @@ impl Checkpoints {
             |list| list.iter().any(|e| e == event),
         )
     }
+    /// Compare effective triggers, including explicit overrides. Changing
+    /// preset names alone need not change a single checkpoint.
+    pub(crate) fn trigger_changes(
+        &self,
+        next: &Self,
+        guest: bool,
+        next_guest: bool,
+    ) -> Vec<String> {
+        let mut added = Vec::new();
+        let mut removed = Vec::new();
+        for (name, before, after) in [
+            ("Stop", self.stop(), next.stop()),
+            ("Cold Open", self.open(), next.open()),
+            (
+                "reattach",
+                self.open() && !guest,
+                next.open() && !next_guest,
+            ),
+            ("Handoff", self.handoff(), next.handoff()),
+        ]
+        .into_iter()
+        .chain(Self::WRITES.map(|event| {
+            let label = match event {
+                "apply" => "before Apply",
+                "absorb" => "before Absorb",
+                "restore" => "before Restore",
+                "migrate" => "before Migrate",
+                "peer-accept" => "before peer acceptance",
+                _ => unreachable!(),
+            };
+            (label, self.before(event), next.before(event))
+        })) {
+            match (before, after) {
+                (true, false) => removed.push(name),
+                (false, true) => added.push(name),
+                _ => (),
+            }
+        }
+        let mut lines = Vec::new();
+        if !removed.is_empty() {
+            lines.push(format!("No longer auto-save at: {}.", removed.join(", ")));
+        }
+        if self.stop() && !next.stop() {
+            lines.push(
+                "Use bay stop --checkpoint for an explicit recovery point. Stop does not Apply."
+                    .into(),
+            );
+        }
+        if !added.is_empty() {
+            lines.push(format!("New automatic saves at: {}.", added.join(", ")));
+        }
+        let old = self.interval_minutes;
+        let new = next.interval_minutes;
+        if old != new {
+            let timer = |n| {
+                if n == 0 {
+                    "off".into()
+                } else {
+                    format!("every {n} min")
+                }
+            };
+            lines.push(format!(
+                "Checkpoint timer: {} -> {}.",
+                timer(old),
+                timer(new)
+            ));
+        }
+        if !added.is_empty() || (new != 0 && (old == 0 || new < old)) {
+            lines.push(
+                if next.limit().is_some() {
+                    "More saves can retire older manual saves. Review rolling history first."
+                } else {
+                    "No count expiry. A byte budget can still retire older saves."
+                }
+                .into(),
+            );
+        }
+        lines
+    }
     pub fn limit(&self) -> Option<usize> {
         match self.retain {
             Retain::Count(n) => Some(n),
@@ -1462,6 +1541,14 @@ pub(crate) fn explain_sources(
     review["candidate"] = settings(&candidate);
     review["candidate_sources"] = display_sources(Some(winners));
     review["candidate_shutdown"] = candidate.shutdown_summary();
+    review["checkpoint_trigger_changes"] = active
+        .checkpoints
+        .trigger_changes(
+            &candidate.checkpoints,
+            active.barrier.private_kernel(),
+            candidate.barrier.private_kernel(),
+        )
+        .into();
     Ok(review)
 }
 

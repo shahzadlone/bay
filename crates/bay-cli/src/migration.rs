@@ -707,6 +707,8 @@ fn run(
     let retention = before_save(ws, cfg)?;
     let receipt = serde_json::json!({
         "before_save":retention.is_some(),"retention":retention,
+        "checkpoint_trigger_changes":cfg.checkpoints.trigger_changes(
+            &updated.checkpoints, cfg.barrier.private_kernel(), updated.barrier.private_kernel()),
         "backup_binding":binding,
         "workspace":cfg.id,"generation":updated.generation,"source":cfg.barrier,
         "target":updated.barrier,"network":"off","exchange":false,"mode":"copy",

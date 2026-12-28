@@ -1221,6 +1221,13 @@ pub(crate) fn preview(
         )?;
     }
     let hash = settings_review(ws, cfg, &next, Some(&mut report))?;
+    for line in cfg.checkpoints.trigger_changes(
+        &next.checkpoints,
+        cfg.barrier.private_kernel(),
+        next.barrier.private_kernel(),
+    ) {
+        writeln!(report, "{line}")?;
+    }
     if let Some(impact) = cfg.peer_impact() {
         writeln!(report, "{impact}")?;
     }

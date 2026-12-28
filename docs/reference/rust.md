@@ -2154,6 +2154,19 @@ comes from the chosen preset. An explicit zero instead names the file or
 profile that supplied it. `network.required: built-in` means no required
 routes; `updates.approval: built-in` means individual review.
 
+**Will changing the preset cost me a recovery point?** In `bay -i` press
+**i**, or run `bay config refresh -n`. Look for automatic saves being
+removed or added and a change of timer. `bay config explain --sources`
+lists the same messages in `checkpoint_trigger_changes`. Bay compares
+effective triggers after overrides, not preset names. If Stop coverage
+is removed, use `bay stop --checkpoint` for an explicit recovery point.
+A guest Open trigger covers cold opens only, not reattachment. A
+migration preview reports that change even if `on_open` stays on. Removing
+the pre-Apply trigger does not disable protection after a matched Apply.
+More frequent saves can push older unpinned manual
+points out of rolling history; `retain = "all"` removes only the count
+limit. Reviewing these changes does not create or retire checkpoints.
+
 **What if I remove just the preset?** Run `bay config explain checkpoints.frequency`
 or `bay config explain lifecycle.empty_preset`. Compare `preset_effects.active`,
 `candidate` and `without_override`. For example, inheriting Frequent can

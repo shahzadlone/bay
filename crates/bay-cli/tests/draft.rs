@@ -8068,6 +8068,16 @@ fn preset_effects_distinguish_guest_custody_from_immediate_empty_stop() {
             ),
         )
         .unwrap();
+        let settings = read(&policy);
+        fs::write(
+            &policy,
+            format!("{settings}\n[checkpoints]\non_open=true\non_stop=false\n"),
+        )
+        .unwrap();
+        let changes =
+            f.json(&["config", "explain", "--sources"])["checkpoint_trigger_changes"].to_string();
+        assert!(changes.contains("Cold Open") && !changes.contains("reattach"));
+        assert!(changes.contains("bay stop --checkpoint"));
         let report = f.json(&["config", "explain", "lifecycle.empty_preset"]);
         assert_eq!(report["migration_required"], true);
         let effects = &report["preset_effects"];
@@ -8126,6 +8136,22 @@ fn checkpoint_review_resolves_presets_and_replaces_write_triggers() {
             assert!(words.contains(expected), "Missing {expected}: {text}");
         }
     };
+    let report = f.json(&["config", "explain", "--sources"]);
+    for warning in [
+        "No longer auto-save at: Stop, Cold Open, reattach, before Apply, before Absorb, before Migrate, before peer acceptance.",
+        "Use bay stop --checkpoint",
+        "Checkpoint timer: off -> every 2 min.",
+        "More saves can retire older manual saves.",
+    ] {
+        assert!(preview.contains(warning), "{preview}");
+        assert!(
+            report["checkpoint_trigger_changes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|line| line.as_str().unwrap().contains(warning))
+        );
+    }
     let (active, proposed) = preview.split_once("Proposed").unwrap();
     assert!(review_words(active).contains("Save on Stop on"));
     check_summary(proposed);
@@ -8147,6 +8173,20 @@ fn checkpoint_review_resolves_presets_and_replaces_write_triggers() {
     assert_eq!(status["checkpoints"]["on_handoff"], true);
     assert_eq!(status["checkpoints"]["interval_minutes"], 2);
     check_summary(&f.ok(&["status"]));
+    fs::write(&candidate, format!("{base}\n[checkpoints]\nfrequency='manual'\non_handoff=true\nbefore_write=['restore']\ninterval_minutes=2\n")).unwrap();
+    assert_eq!(
+        f.json(&["config", "explain", "--sources"])["checkpoint_trigger_changes"],
+        serde_json::json!([])
+    );
+    fs::write(
+        &candidate,
+        format!("{base}\n[checkpoints]\nfrequency='manual'\non_open=true\nretain='all'\n"),
+    )
+    .unwrap();
+    let review = f.ok(&["config", "refresh", "-n"]);
+    assert!(review.contains("New automatic saves at: Cold Open, reattach."));
+    assert!(review.contains("Checkpoint timer: every 2 min -> off."));
+    assert!(review.contains("No count expiry. A byte budget can still retire older saves."));
 }
 
 #[test]
