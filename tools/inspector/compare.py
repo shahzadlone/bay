@@ -119,12 +119,13 @@ def capture(binary, out, scale, data, theme=None, live=False, watch=False):
     def x(*args):
         return subprocess.check_output(['xdotool', *args], text=True, timeout=12).strip()
     if watch:
-        from datetime import datetime, timezone
+        from datetime import datetime, timedelta, timezone
         label += '-watch'
         start = time.monotonic()
         child = subprocess.Popen([binary, '--watch'], env=env, stdin=subprocess.PIPE)
-        def publish(rows):
-            frame = dict(schema=1, captured=datetime.now(timezone.utc).isoformat().replace('+00:00', 'Z'), rows=rows)
+        def publish(rows, age=0):
+            captured = datetime.now(timezone.utc) - timedelta(seconds=age)
+            frame = dict(schema=1, captured=captured.isoformat().replace('+00:00', 'Z'), rows=rows)
             child.stdin.write(json.dumps(frame).encode() + b'\n')
             child.stdin.flush()
     else:
@@ -136,7 +137,7 @@ def capture(binary, out, scale, data, theme=None, live=False, watch=False):
     try:
         if watch:
             rows = json.loads(data)['rows']
-            publish(rows)
+            publish(rows, age=60)
         while True:
             match = subprocess.run(['xdotool', 'search', '--all', '--onlyvisible', '--pid',
                                     str(child.pid), '--name', '^Bay Inspector$'],
@@ -231,6 +232,9 @@ def capture(binary, out, scale, data, theme=None, live=False, watch=False):
 
         size = image('start', ['atlas', '768', 'process'] + (['running', 'no flags'] if theme else []))
         if watch:
+            image('stale', ['stale', 'atlas'])
+            publish(rows)
+            image('fresh', ['watching', 'atlas'])
             x('key', 'Down')
             image('pending', ['birch', 'pending'])
             rows[1].update(name='cedar', history='Reordered')
@@ -275,7 +279,7 @@ def capture(binary, out, scale, data, theme=None, live=False, watch=False):
             image('filtered-again', ['pine', 'reordered'])
             child.stdin.close()
             image('ended', ['disconnected', 'pine'])
-            print(json.dumps(dict(renderer=label, watch='reorder, removal, empty, return, Up/Down, EOF')), flush=True)
+            print(json.dumps(dict(renderer=label, watch='stale, fresh, reorder, removal, empty, return, Up/Down, EOF')), flush=True)
             return
         try:
             pss = tree_kib(child.pid)

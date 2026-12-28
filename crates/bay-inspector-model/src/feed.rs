@@ -42,23 +42,24 @@ impl Latest {
     fn new(frame: Snapshot, status: Status) -> Result<Self> {
         let captured =
             OffsetDateTime::parse(&frame.captured, &Rfc3339).map_err(|_| Error::Invalid)?;
-        Ok(Self {
+        let mut latest = Self {
             frame: Arc::new(frame),
             status,
             received: Instant::now(),
             captured,
-        })
+        };
+        latest.refresh(OffsetDateTime::now_utc());
+        Ok(latest)
     }
 
-    fn status(&self, now: OffsetDateTime) -> Status {
+    // Clock corrections cannot make an already stale observation fresh.
+    fn refresh(&mut self, now: OffsetDateTime) {
         if self.status == Status::Watching
             && (self.received.elapsed() >= Duration::from_secs(10)
                 || now < self.captured
                 || now - self.captured >= time::Duration::seconds(10))
         {
-            Status::Stale
-        } else {
-            self.status
+            self.status = Status::Stale;
         }
     }
 }
@@ -131,11 +132,9 @@ impl Feed {
     }
 
     pub fn latest(&self) -> (Status, Arc<Snapshot>) {
-        let last = self.0.lock().unwrap();
-        (
-            last.status(OffsetDateTime::now_utc()),
-            Arc::clone(&last.frame),
-        )
+        let mut last = self.0.lock().unwrap();
+        last.refresh(OffsetDateTime::now_utc());
+        (last.status, Arc::clone(&last.frame))
     }
 }
 
@@ -146,13 +145,23 @@ mod tests {
     const SECOND: &[u8] = b"{\"schema\":1,\"captured\":\"2026-01-01T00:00:01Z\",\"rows\":[]}\n";
 
     #[test]
+    fn clock_correction_cannot_revalidate_the_same_frame() -> Result<()> {
+        for offset in [-1, 10] {
+            let mut frame = next(&mut &FIRST[..])?.unwrap();
+            frame.status = Status::Watching;
+            frame.refresh(frame.captured);
+            assert_eq!(frame.status, Status::Watching);
+            frame.refresh(frame.captured + time::Duration::seconds(offset));
+            assert_eq!(frame.status, Status::Stale);
+            frame.refresh(frame.captured + time::Duration::seconds(1));
+            assert_eq!(frame.status, Status::Stale);
+        }
+        Ok(())
+    }
+
+    #[test]
     fn retains_only_the_latest_complete_ordered_frame() -> Result<()> {
         let first = next(&mut &FIRST[..])?.unwrap();
-        assert_eq!(first.status(first.captured), Status::Watching);
-        assert_eq!(
-            first.status(first.captured + time::Duration::seconds(10)),
-            Status::Stale
-        );
         let feed = Feed(Arc::new(Mutex::new(first)));
         feed.consume(&mut &SECOND[..]);
         let (status, frame) = feed.latest();

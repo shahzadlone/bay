@@ -6,6 +6,13 @@
 
 ## Development checks outside the frozen kit
 
+**W4e · Clock corrections (Partial).** Linux WebKit `9fe320ac84a1…`
+and Iced `54cd499e2ace…` showed Stale on a minute-old frame, Watching
+on a current update and Disconnected on EOF. Both passed the private
+Xvfb watch drill including reordering, removal, return and keyboard
+selection. Three model tests, Clippy and Dylint passed. Clock reversal
+was simulated in the model; no host clock changes.
+
 **R1 · Paged repair inventory (Partial).** Linux debug `f01be6ee986b…`.
 29 transfer tests and three adapter tests passed, plus Clippy and
 Dylint. Continued past 32 gaps, clipped a partial range and checked

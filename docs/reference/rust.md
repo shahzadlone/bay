@@ -4582,7 +4582,7 @@ for duplicate names, even if a filter hides the other match. In Iced,
 Live appears in amber alongside the runtime state. Check the full UUID
 and workspace mode before using a host command.
 
-**Stale** means at least ten seconds old or a future capture time. **Disconnected** means end of input, including when the producer failed. **Invalid feed** means an incomplete, oversized, invalid or out-of-order update. The last good frame stays visible. Check the producer's terminal and restart the pipe. Never feed a watch stream into a client without `--watch`: the default expects one closed document.
+**Stale** means Bay observed a frame at least ten seconds old or with a future capture time. Only a newer, timely observation can clear that warning. Adjusting the system clock cannot make the same frame fresh again. **Disconnected** means end of input, including when the producer failed. **Invalid feed** means an incomplete, oversized, invalid or out-of-order update. The last good frame stays visible. Check the producer's terminal and restart the pipe. Never feed a watch stream into a client without `--watch`: the default expects one closed document.
 
 In the Linux WebKit view, **Enter** moves from search to the selected row. Orca can announce selection changes and empty results; the native notification path needs ATK 2.50 or later. Identical labels include the UUID. The inspector follows GTK 3 `HighContrast` and `HighContrastInverse` changes while open. The filled row stays selected while the double outline follows keyboard focus. These accessibility checks do not extend to the Iced prototype.
 
