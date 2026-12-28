@@ -125,7 +125,7 @@ impl External {
         if let Some(session) = self.session.as_ref() {
             effect.push_str(&format!("\nSession: {session}"));
         }
-        let focus = if matches!(action, Action::Focus) {
+        let focus = if matches!(action, Action::Focus | Action::Inspect) {
             let (digest, label) = if let Some(session) = self.session.as_ref() {
                 crate::tmux::registered(root, self, session, cfg.id, &binding)?
             } else {

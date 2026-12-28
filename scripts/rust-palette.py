@@ -104,12 +104,19 @@ class Console:
         os.close(self.slave)
 
 
-def mux_review(bay, base, env, ident, provider, flags, *, focus=False, refuse=False):
+def mux_review(bay, base, env, ident, provider, flags, *, focus=False, refuse=False, current=None):
     """Drive a full approval without ever writing to the multiplexer PTY."""
     ui = Console(bay, base, dict(env, NO_COLOR='1'), '--id', ident, *flags)
     try:
         ui.step(None, QUIT)
         ui.resize(100, 24)
+        if focus and not refuse:
+            original = current()
+            ui.palette(b':inspect registered', provider + b' target:')
+            label = b'Current pane location unverified' if provider == b'Zellij' else b'Window:'
+            ui.step(ENTER, b'Registered pane', label, b'Pane:', b'No focus change', ident.encode())
+            assert current() == original
+            ui.step(ESC, QUIT)
         key = b':focus existing' if focus else b':open in ' + provider.lower()
         ui.palette(key, provider + b' target:', b'Draft: private copy')
         prompt = b'Confirm focus-pane' if focus else b'Confirm ' + provider.lower() + b'-new'

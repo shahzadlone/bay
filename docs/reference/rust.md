@@ -2817,6 +2817,7 @@ Select a Bay, press **:** and search `herdr`. Check the displayed name, mode and
 
 - **H · Open in Herdr** creates and focuses a new tab after review. The new tab still requires `open` to enter. Press Enter there to cancel without starting a workspace.
 - **F · Focus existing pane** selects the last matching registered pane. It sends no keys and never creates a replacement. A registration is not proof the pane is still usable; Bay checks the pane on confirmation.
+- **@ · Inspect registered pane** checks the selected server without moving focus or sending input. Use it after a lost reply before opening another tab. It shows the Bay UUID, generation, target and pane. The result is a snapshot, not a guarantee that Focus will succeed. Also available with tmux and Zellij. For Zellij the tab is the one recorded at creation, not a verified current pane location.
 - Review the destination socket, Herdr workspace and, for Focus, tab and pane. Page Down through short reviews; **y** confirms only on the final page. Esc, resizing or losing focus cancels. After a server restart, reopen the dashboard with a newly trusted target.
 
 **Alternative targets.** Choose exactly one private server at dashboard startup. For example, use the session ID `'$0'` literally, not the shell's `$0` or the tmux session name:

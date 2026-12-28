@@ -316,6 +316,12 @@ def exercise(base, bay, herdr, omp=None, pi=None, pi_first_use=False, omp_resume
                 assert json.loads(run(*herd, 'pane', 'get', first['pane_id']))['result']['pane']['focused']
                 ui.step(b'y', b'Herdr not confirmed')
                 assert json.loads(run(*herd, 'pane', 'get', first['pane_id']))['result']['pane']['focused']
+                ui.resize(100, 24)
+                ui.step(b'@', b'Registered pane', active['pane'].encode(), active['tab'].encode(),
+                        b'No focus change', wid.encode())
+                assert json.loads(run(*herd, 'pane', 'get', first['pane_id']))['result']['pane']['focused']
+                ui.step(b'\x1b', b'q quit')
+                ui.resize(60, 12)
                 run(*herd, 'tab', 'rename', active['tab'], 'Review later')
                 run(*herd, 'tab', 'focus', original)
                 see('My notes', 'Review later', 'host-fixture>', absent=('Type open',))

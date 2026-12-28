@@ -243,6 +243,12 @@ const ACTIONS: &[Action] = &[
         "Verify a pinned kit. Review a new offline Draft.",
     ),
     action(
+        "Terminal",
+        "@",
+        "Inspect registered pane",
+        "Check the selected server. No focus change or input.",
+    ),
+    action(
         "Herdr",
         "H",
         "Open in Herdr",
@@ -430,7 +436,7 @@ impl Context<'_> {
             "a" | "b" if row["mode"] == "original" => Some("Drafts only"),
             "a" | "b" if row["exchange"] != true => Some("Exchange disabled"),
             _ if view.compact() => Some("Enlarge to 60x12"),
-            "H" | "F" => self.target.disabled(key),
+            "H" | "F" | "@" => self.target.disabled(key),
             "a" | "b" | "N" | "u" | "O" | "M" if phase != "stopped" => Some("Stop workspace first"),
             "u" if row["settings_review"] == "current" => Some("No pending changes"),
             "u" if row["settings_review"] != "pending" => Some("Check settings first"),
@@ -591,7 +597,7 @@ impl<'a> Picker<'a> {
                     .span(AMBER, format_args!("Disabled: {reason}"));
                 hint = "Up/Down  Type to find  Esc back";
             } else if let Some(context) = match context {
-                Menu::Library(library) if matches!(a.key, "H" | "F") => Some(library),
+                Menu::Library(library) if matches!(a.key, "H" | "F" | "@") => Some(library),
                 _ => None,
             } {
                 let marker = if self.hover.is_some() {

@@ -213,7 +213,7 @@ def exercise(base, bay, tmux, env, strip=False):
         observed = json.loads(run(bay, 'tmux', 'inspect', *options))
         assert observed == dict(workspace=wid, generation=1, window=view['window'], pane=view['pane'])
         assert current() == '@0'
-        review(bay, base, env, wid, b'tmux', flags, focus=True)
+        review(bay, base, env, wid, b'tmux', flags, focus=True, current=current)
         assert current() == view['window'] and action('focus') == view
         assert mux('display-message', '-p', '-t', '$0:', '#{window_name}') == 'mine'
         see(b'Type open')

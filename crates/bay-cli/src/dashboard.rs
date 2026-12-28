@@ -2015,6 +2015,13 @@ fn choose(
                 continue;
             }
             KeyCode::Char('u') if rust && key.modifiers.is_empty() => return Ok("updates"),
+            KeyCode::Char('@')
+                if rust && (key.modifiers - event::KeyModifiers::SHIFT).is_empty() =>
+            {
+                *notice = launch::inspect(destination, root, selected.unwrap())?;
+                view.invalidate();
+                continue;
+            }
             KeyCode::Char(c @ ('H' | 'F'))
                 if rust && (key.modifiers - event::KeyModifiers::SHIFT).is_empty() =>
             {

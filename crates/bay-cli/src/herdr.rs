@@ -220,7 +220,7 @@ impl Target {
         };
         let (selected, binding) = mux::selection(root, cfg.id, &args.expect)?;
         require!(selected == *cfg, "workspace changed");
-        let focus = if matches!(action, Action::Focus) {
+        let focus = if matches!(action, Action::Focus | Action::Inspect) {
             store::private(&root.join("herdr"))?;
             let receipt: Registration =
                 serde_json::from_str(&store::read(&registration(root, &args)?)?)?;

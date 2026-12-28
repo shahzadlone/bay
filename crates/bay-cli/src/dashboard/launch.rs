@@ -119,8 +119,43 @@ impl<'a> Hint<'a> {
 
     pub(super) fn disabled(&self, key: &str) -> Option<&'static str> {
         self.unavailable
-            .or((key == "F" && !self.registered).then_some("No matching registration"))
+            .or((matches!(key, "F" | "@") && !self.registered)
+                .then_some("No matching registration"))
     }
+}
+
+pub(super) fn inspect(destination: &Destination, root: &Path, row: &Value) -> Result<String> {
+    if let Destination::Disabled(_, reason) = destination {
+        return Ok((*reason).into());
+    }
+    let name = destination.name();
+    let observation = current(root, row).and_then(|cfg| {
+        let effect = match destination {
+            Destination::Herdr(target) => {
+                let plan = target.prepare(root, &cfg, Action::Inspect)?;
+                target.apply(root, &plan)?;
+                plan.effect()
+            }
+            Destination::External(target) => {
+                let plan = target.prepare(root, &cfg, Action::Inspect)?;
+                target.apply(root, &plan)?;
+                if target.session.is_none() {
+                    format!("Registered tab only. Current pane location unverified.\n{}", plan.effect)
+                } else {
+                    plan.effect
+                }
+            }
+            Destination::Disabled(..) => unreachable!(),
+        };
+        Ok(format!("{name} / Bay: {}\nGeneration: {}\n{effect}\nSnapshot only. No focus change or input sent.", cfg.id, cfg.generation))
+    });
+    let Ok(body) = observation else {
+        return Ok(format!(
+            "{name} registration unverified. Check target before opening another pane."
+        ));
+    };
+    super::details::page("Registered pane", &body, None)?;
+    Ok(String::new())
 }
 
 pub(super) fn review(

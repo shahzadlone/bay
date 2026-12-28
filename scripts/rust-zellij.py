@@ -172,7 +172,8 @@ os.execv({str(binary)!r}, [{str(binary)!r}, *sys.argv[1:]])
             assert receipt.read_bytes() == b'{}'
             receipt.write_bytes(saved)
             assert json.loads(control('current-tab-info', '--json'))['tab_id'] == original
-            review(bay, base, operator, wid, b'Zellij', flags, focus=True)
+            review(bay, base, operator, wid, b'Zellij', flags, focus=True,
+                   current=lambda: json.loads(control('current-tab-info', '--json'))['tab_id'])
             assert json.loads(control('current-tab-info', '--json'))['tab_id'] == view['tab']
             see('Type open', wid)
             control('go-to-tab-by-id', str(original))
