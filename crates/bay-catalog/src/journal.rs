@@ -697,12 +697,12 @@ impl Sample {
 // This is a continuity check, not a new authority or a freshness guarantee.
 #[derive(Clone, Copy)]
 pub(crate) enum Lookup<'a> {
-    Profile(&'a str, Option<u64>),
+    Profile(&'a str),
     Identity(u64),
     Policy(u64),
     ReviewSignal(u64),
     Receipt(&'a str),
-    Point(&'a str, &'a str, Option<u64>),
+    Point(&'a str, &'a str),
     Staged(&'a str),
 }
 
@@ -864,7 +864,7 @@ pub(crate) fn replay(
             }
             continue;
         }
-        if let Some(Lookup::Profile(approved, _)) = lookup {
+        if let Some(Lookup::Profile(approved)) = lookup {
             let revision = record
                 .observation
                 .profiles
@@ -917,7 +917,7 @@ pub(crate) fn replay(
                 continue;
             }
         }
-        if let Some(Lookup::Point(history, point, _)) = lookup {
+        if let Some(Lookup::Point(history, point)) = lookup {
             let Some(found) = record
                 .observation
                 .verified_point

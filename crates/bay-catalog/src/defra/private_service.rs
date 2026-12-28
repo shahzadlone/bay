@@ -416,7 +416,7 @@ fn private_defra_scoped_projection() -> Result<()> {
             Err(Error::Stale)
         ));
         assert!(matches!(
-            crate::query::receipt(root, &id.to_string(), selected, true),
+            crate::query::receipt(root, &id.to_string(), selected, None, true),
             Err(Error::Stale)
         ));
         assert!(matches!(
@@ -544,7 +544,8 @@ fn private_defra_scoped_projection() -> Result<()> {
         .as_ref()
         .unwrap()
         .id;
-    let lookup = |project| crate::query::receipt(root, &workspace.to_string(), selected, project);
+    let lookup =
+        |project| crate::query::receipt(root, &workspace.to_string(), selected, None, project);
     assert_eq!(lookup(false)?, lookup(true)?);
     let current = preview(root, &projected, None)?;
     assert_eq!(
@@ -643,9 +644,15 @@ fn private_defra_scoped_projection() -> Result<()> {
             (3, 1, 1)
         );
         assert_eq!(preview.missing_peer_identities, 1);
-        let find = |project| crate::query::staged(root, &sender.to_string(), &staged, project);
-        let policy = |project| crate::query::policy(root, &sender.to_string(), 7, project);
-        let identity = |project| crate::query::identity(root, &sender.to_string(), 7, project);
+        let find =
+            |project| crate::query::staged(root, &sender.to_string(), &staged, None, project);
+        let policy = |project| crate::query::policy(root, &sender.to_string(), 7, None, project);
+        let identity =
+            |project| crate::query::identity(root, &sender.to_string(), 7, None, project);
+        let historical = |project| {
+            crate::query::identity(root, &sender.to_string(), 7, Some(one.cursor - 1), project)
+        };
+        assert!(matches!(historical(true), Err(Error::Stale)));
         assert!(matches!(identity(true), Err(Error::Stale)));
         assert!(matches!(find(true), Err(Error::Stale)));
         assert!(matches!(policy(true), Err(Error::Stale)));
@@ -658,6 +665,17 @@ fn private_defra_scoped_projection() -> Result<()> {
         );
         assert_eq!(find(false)?, find(true)?);
         assert_eq!(policy(false)?, policy(true)?);
+        assert_eq!(historical(false)?, historical(true)?);
+        assert!(matches!(
+            crate::query::staged(
+                root,
+                &sender.to_string(),
+                &staged,
+                Some(one.cursor - 1),
+                true
+            ),
+            Err(Error::StagingMissing)
+        ));
         assert_eq!(identity(false)?, identity(true)?);
         let report = serde_json::to_value(crate::coverage(root, &[sender], u64::MAX, true)?)?;
         assert_eq!(report["members"][0]["staged"], staged);
@@ -684,6 +702,7 @@ fn private_defra_scoped_projection() -> Result<()> {
         assert_eq!(identity(false)?, identity(true)?);
         observe(root, &sender.to_string(), "running", None)?;
         assert!(matches!(identity(true), Err(Error::Stale)));
+        assert!(matches!(historical(true), Err(Error::Stale)));
     }
     let denied_read = outsider.post(READ_PROBE, true)?;
     assert!(denial(&denied_read, READ_PROBE, NO_READ));

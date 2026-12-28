@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**X2 · Historical evidence by sequence (Partial).** Linux debug
+`3c79706ec7a6…`. Twelve catalog tests and four CLI tests covered
+cutoffs, absent evidence, later conflicts and unbounded replies.
+The isolated native DefraDB projection agreed on an earlier identity
+after replay, refused a later staging observation at that cutoff and
+refused the historical lookup after a newer local-only observation.
+Clippy and Dylint passed. One host, no distributed ownership proof.
+
 **X1 · Decline previews (Partial).** Linux debug `935dc3496634…`.
 Four peer tests exercised role checks, all argument prefixes of both
 flag-first previews, and private closure outcomes. The queue PTY copied

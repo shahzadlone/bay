@@ -200,11 +200,11 @@ pub enum Error {
         "usage: catalog query [--id UUID] [--unapplied | --git-review | --recovery-review | --profile-review] [--at SEQUENCE | --at-ms UNIX_MS | --after SEQUENCE | --since TOKEN] [--max-age-ms MS] [--defra] [--json] \
         | catalog query --timeline --id UUID [--sample git|barrier|recovery|profiles|checkpoint|restore-receipt|policy|staged|peer-identity] [--limit 1..100] [--since TOKEN] [--defra] [--json] \
         | catalog profile APPROVED_SHA256 --id UUID [--at SEQUENCE] [--defra] \
-        | catalog identity GENERATION --id WORKSPACE_UUID [--defra] \
-        | catalog policy GENERATION --id WORKSPACE_UUID [--defra] \
+        | catalog identity GENERATION --id WORKSPACE_UUID [--at SEQUENCE] [--defra] \
+        | catalog policy GENERATION --id WORKSPACE_UUID [--at SEQUENCE] [--defra] \
         | catalog checkpoint HISTORY_UUID POINT --id WORKSPACE_UUID [--at SEQUENCE] [--defra] \
-        | catalog receipt UUID --id WORKSPACE_UUID [--defra] \
-        | catalog staged EXCHANGE_UUID --id SENDER_UUID [--defra] \
+        | catalog receipt UUID --id WORKSPACE_UUID [--at SEQUENCE] [--defra] \
+        | catalog staged EXCHANGE_UUID --id SENDER_UUID [--at SEQUENCE] [--defra] \
         | catalog anchor [--at SEQUENCE | --check] [--defra] \
         | catalog rebuild --defra [--id UUID] [--limit 1..100] (--dry-run | --confirm PLAN) [--json] \
         | catalog rebuild --defra -n --json --by-workspace [--limit 1..100]"
@@ -236,6 +236,8 @@ enum Action {
     Identity {
         #[arg(long)]
         id: String,
+        #[arg(long,value_parser=clap::value_parser!(u64).range(1..))]
+        at: Option<u64>,
         #[arg(value_parser=clap::value_parser!(u64).range(1..))]
         generation: u64,
         #[arg(long)]
@@ -245,6 +247,8 @@ enum Action {
     Policy {
         #[arg(long)]
         id: String,
+        #[arg(long,value_parser=clap::value_parser!(u64).range(1..))]
+        at: Option<u64>,
         #[arg(value_parser=clap::value_parser!(u64).range(1..))]
         generation: u64,
         #[arg(long)]
@@ -265,6 +269,8 @@ enum Action {
     Receipt {
         #[arg(long)]
         id: String,
+        #[arg(long,value_parser=clap::value_parser!(u64).range(1..))]
+        at: Option<u64>,
         receipt: String,
         #[arg(long)]
         defra: bool,
@@ -273,6 +279,8 @@ enum Action {
     Staged {
         #[arg(long)]
         id: String,
+        #[arg(long,value_parser=clap::value_parser!(u64).range(1..))]
+        at: Option<u64>,
         exchange: String,
         #[arg(long)]
         defra: bool,
@@ -396,21 +404,27 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
         Action::Identity {
             id,
             generation,
+            at,
             defra,
-        } => print_record(&query::identity(root, &id, generation, defra)?),
+        } => print_record(&query::identity(root, &id, generation, at, defra)?),
         Action::Policy {
             id,
             generation,
+            at,
             defra,
-        } => print_record(&query::policy(root, &id, generation, defra)?),
+        } => print_record(&query::policy(root, &id, generation, at, defra)?),
         Action::Staged {
             id,
             exchange,
+            at,
             defra,
-        } => print_record(&query::staged(root, &id, &exchange, defra)?),
-        Action::Receipt { id, receipt, defra } => {
-            print_record(&query::receipt(root, &id, &receipt, defra)?)
-        }
+        } => print_record(&query::staged(root, &id, &exchange, at, defra)?),
+        Action::Receipt {
+            id,
+            receipt,
+            at,
+            defra,
+        } => print_record(&query::receipt(root, &id, &receipt, at, defra)?),
         Action::Checkpoint {
             id,
             history,

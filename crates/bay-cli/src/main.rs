@@ -314,11 +314,11 @@ const HELP: &str = "Bay · Rust Linux preview
       [--limit 1..100] [--since TOKEN] [--defra] [--json]
   bay catalog anchor [--at SEQUENCE | --check] [--defra]   save a signed head or compare one from stdin
   bay catalog profile APPROVED_SHA256 --id UUID [--at SEQUENCE] [--defra]   last observed profile head
-  bay catalog identity GENERATION --id WORKSPACE_UUID [--defra]   historical peer fingerprint
-  bay catalog policy GENERATION --id WORKSPACE_UUID [--defra]   last signed lock digest
+  bay catalog identity GENERATION --id WORKSPACE_UUID [--at SEQUENCE] [--defra]   historical peer fingerprint
+  bay catalog policy GENERATION --id WORKSPACE_UUID [--at SEQUENCE] [--defra]   last signed lock digest
   bay catalog checkpoint HISTORY_UUID POINT --id WORKSPACE_UUID [--at SEQUENCE] [--defra]   last checkpoint verification
-  bay catalog receipt UUID --id WORKSPACE_UUID [--defra]   last verified Restore observation
-  bay catalog staged EXCHANGE_UUID --id SENDER_UUID [--defra]   last observed staging, not delivery
+  bay catalog receipt UUID --id WORKSPACE_UUID [--at SEQUENCE] [--defra]   last verified Restore observation
+  bay catalog staged EXCHANGE_UUID --id SENDER_UUID [--at SEQUENCE] [--defra]   last observed staging, not delivery
   bay catalog rebuild --defra [--id UUID] [--limit 1..100] (-n | --confirm PLAN)   preview or submit oldest gaps
   bay catalog rebuild --defra -n --json --by-workspace [--limit 1..100]   separate previews for Bays with gaps
   bay keygen FILE

@@ -6902,6 +6902,24 @@ approved policy v9. Standalone local staging uses v10 and peer identity
 uses v11. Upgrade readers first;
 older readers cannot replay journals that contain newer records.
 
+**What evidence had Bay recorded by a particular event?** Add `--at`
+with a positive journal sequence to `catalog identity`, `policy`,
+`staged`, `receipt`, `checkpoint` or `profile`. For example:
+
+```sh
+bay catalog policy 7 --id "$id" --at 42
+bay catalog identity 7 --id "$id" --at 42 --defra
+bay catalog staged "$exchange" --id "$sender" --at 42
+bay catalog receipt "$receipt" --id "$id" --at 42
+```
+
+`sequence` identifies the last matching observation at or before
+`through` (42). `cursor` is the full journal position verified. Future
+positions and missing evidence fail. Later conflicting claims about the
+same recorded identity, policy or receipt still block the lookup.
+`--defra` checks the entire selected workspace projection, including
+newer observations. No historical result can authorize a peer action.
+
 **Which local key was present before a pairing change?** For a stopped
 Draft that already has a peer identity, explicitly sample the SHA-256
 fingerprint of the raw public status key and the approved settings

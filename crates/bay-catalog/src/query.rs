@@ -134,6 +134,7 @@ pub fn review_signal(
         root,
         workspace,
         journal::Lookup::ReviewSignal(generation),
+        None,
         project,
     )?;
     let flag = match kind {
@@ -400,6 +401,8 @@ fn require_recent(snapshot: &Snapshot, now: u64, limit: u64) -> Result<()> {
 pub(crate) struct ReceiptReport {
     workspace: Uuid,
     cursor: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    through: Option<u64>,
     sequence: u64,
     observed_at_ms: u64,
     verified_receipt: journal::VerifiedReceipt,
@@ -419,6 +422,7 @@ fn lookup(
     root: &Path,
     workspace: &str,
     target: journal::Lookup<'_>,
+    at: Option<u64>,
     project: bool,
 ) -> Result<(u64, journal::Observation)> {
     let id = journal::parse_id(workspace)?;
@@ -428,10 +432,7 @@ fn lookup(
         Some(id),
         Some(journal::Selection {
             lookup: Some(target),
-            at: match target {
-                journal::Lookup::Profile(_, at) | journal::Lookup::Point(_, _, at) => at,
-                _ => None,
-            },
+            at,
             ..Default::default()
         }),
     )?;
@@ -473,7 +474,8 @@ pub(crate) fn profile(
     let (cursor, row) = lookup(
         root,
         workspace,
-        journal::Lookup::Profile(approved, at),
+        journal::Lookup::Profile(approved),
+        at,
         project,
     )?;
     Ok(ProfileReport {
@@ -493,6 +495,8 @@ pub(crate) fn profile(
 pub(crate) struct IdentityReport {
     workspace: Uuid,
     cursor: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    through: Option<u64>,
     sequence: u64,
     observed_at_ms: u64,
     peer_identity: journal::PeerIdentity,
@@ -502,15 +506,18 @@ pub(crate) fn identity(
     root: &Path,
     workspace: &str,
     generation: u64,
+    at: Option<u64>,
     project: bool,
 ) -> Result<IdentityReport> {
     let (cursor, row) = lookup(
         root,
         workspace,
         journal::Lookup::Identity(generation),
+        at,
         project,
     )?;
     Ok(IdentityReport {
+        through: at,
         workspace: row.id,
         cursor,
         sequence: row.sequence,
@@ -523,6 +530,8 @@ pub(crate) fn identity(
 pub(crate) struct PolicyReport {
     workspace: Uuid,
     cursor: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    through: Option<u64>,
     sequence: u64,
     observed_at_ms: u64,
     policy: journal::Policy,
@@ -532,15 +541,18 @@ pub(crate) fn policy(
     root: &Path,
     workspace: &str,
     generation: u64,
+    at: Option<u64>,
     project: bool,
 ) -> Result<PolicyReport> {
     let (cursor, row) = lookup(
         root,
         workspace,
         journal::Lookup::Policy(generation),
+        at,
         project,
     )?;
     Ok(PolicyReport {
+        through: at,
         workspace: row.id,
         cursor,
         sequence: row.sequence,
@@ -553,6 +565,8 @@ pub(crate) fn policy(
 pub(crate) struct StagedReport {
     workspace: Uuid,
     cursor: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    through: Option<u64>,
     sequence: u64,
     observed_at_ms: u64,
     staged: String,
@@ -562,11 +576,19 @@ pub(crate) fn staged(
     root: &Path,
     workspace: &str,
     exchange: &str,
+    at: Option<u64>,
     project: bool,
 ) -> Result<StagedReport> {
     journal::parse_id(exchange)?;
-    let (cursor, row) = lookup(root, workspace, journal::Lookup::Staged(exchange), project)?;
+    let (cursor, row) = lookup(
+        root,
+        workspace,
+        journal::Lookup::Staged(exchange),
+        at,
+        project,
+    )?;
     Ok(StagedReport {
+        through: at,
         workspace: row.id,
         cursor,
         sequence: row.sequence,
@@ -590,7 +612,8 @@ pub(crate) fn checkpoint(
     let (cursor, row) = lookup(
         root,
         workspace,
-        journal::Lookup::Point(history, point, at),
+        journal::Lookup::Point(history, point),
+        at,
         project,
     )?;
     Ok(PointReport {
@@ -607,11 +630,19 @@ pub(crate) fn receipt(
     root: &Path,
     workspace: &str,
     receipt: &str,
+    at: Option<u64>,
     project: bool,
 ) -> Result<ReceiptReport> {
     journal::parse_id(receipt)?;
-    let (cursor, row) = lookup(root, workspace, journal::Lookup::Receipt(receipt), project)?;
+    let (cursor, row) = lookup(
+        root,
+        workspace,
+        journal::Lookup::Receipt(receipt),
+        at,
+        project,
+    )?;
     Ok(ReceiptReport {
+        through: at,
         workspace: row.id,
         cursor,
         sequence: row.sequence,
@@ -1153,21 +1184,34 @@ mod tests {
         record(&other, 1, "b")?;
         record(&id, 1, "a")?;
         record(&id, 2, "c")?;
-        let report = identity(root, &id, 1, false)?;
+        let report = identity(root, &id, 1, None, false)?;
         assert_eq!((report.sequence, report.cursor), (3, 4));
         assert_eq!(report.peer_identity.peer_key_sha256, "a".repeat(64));
+        let previous = identity(root, &id, 1, Some(2), false)?;
+        assert_eq!(
+            (previous.sequence, previous.through, previous.cursor),
+            (1, Some(2), 4)
+        );
         assert!(matches!(
-            identity(root, &other, 2, false),
+            identity(root, &id, 2, Some(3), false),
+            Err(Error::IdentityMissing)
+        ));
+        assert!(matches!(
+            identity(root, &other, 2, None, false),
             Err(Error::IdentityMissing)
         ));
         record(&id, 1, "b")?;
         record(&id, 1, "a")?;
         assert!(matches!(
-            identity(root, &id, 1, false),
+            identity(root, &id, 1, Some(1), false),
             Err(Error::IdentityConflict)
         ));
-        assert_eq!(identity(root, &other, 1, false)?.sequence, 2);
-        assert_eq!(identity(root, &id, 2, false)?.sequence, 4);
+        assert!(matches!(
+            identity(root, &id, 1, None, false),
+            Err(Error::IdentityConflict)
+        ));
+        assert_eq!(identity(root, &other, 1, None, false)?.sequence, 2);
+        assert_eq!(identity(root, &id, 2, None, false)?.sequence, 4);
         Ok(())
     }
 
@@ -1196,16 +1240,20 @@ mod tests {
         record(&id, 1, "a")?;
         record(&other, 1, "b")?;
         record(&id, u64::MAX, "c")?;
-        let report = policy(root, &id, 1, false)?;
+        let report = policy(root, &id, 1, None, false)?;
         assert_eq!((report.sequence, report.cursor), (2, 4));
         assert!(serde_json::to_value(report)?.get("barrier").is_none());
         record(&id, 1, "b")?;
         assert!(matches!(
-            policy(root, &id, 1, false),
+            policy(root, &id, 1, Some(1), false),
             Err(Error::PolicyConflict)
         ));
-        assert_eq!(policy(root, &other, 1, false)?.sequence, 3);
-        assert_eq!(policy(root, &id, u64::MAX, false)?.sequence, 4);
+        assert!(matches!(
+            policy(root, &id, 1, None, false),
+            Err(Error::PolicyConflict)
+        ));
+        assert_eq!(policy(root, &other, 1, None, false)?.sequence, 3);
+        assert_eq!(policy(root, &id, u64::MAX, None, false)?.sequence, 4);
         Ok(())
     }
 
@@ -1290,12 +1338,17 @@ mod tests {
         sample(1)?;
         sample(1)?;
         observe(root, &id, "stopped", None)?;
-        let result = receipt(root, &id, &receipt_id, false)?;
+        let result = receipt(root, &id, &receipt_id, None, false)?;
         assert_eq!((result.sequence, result.cursor), (2, 3));
         assert!(!serde_json::to_string(&result)?.contains("barrier"));
+        assert_eq!(receipt(root, &id, &receipt_id, Some(1), false)?.sequence, 1);
         sample(2)?;
         assert!(matches!(
-            receipt(root, &id, &receipt_id, false),
+            receipt(root, &id, &receipt_id, Some(1), false),
+            Err(Error::ReceiptConflict)
+        ));
+        assert!(matches!(
+            receipt(root, &id, &receipt_id, None, false),
             Err(Error::ReceiptConflict)
         ));
         Ok(())

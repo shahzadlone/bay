@@ -880,6 +880,30 @@ fn policy_observation_uses_the_approved_lock_not_pending_preferences() {
     assert_eq!(previous["policy"], before);
     assert_eq!(previous["sequence"], 2);
     assert_eq!(previous["cursor"], 4);
+    let generation = before["generation"].to_string();
+    let historical = ["catalog", "policy", &generation, "--id", id, "--at"];
+    let old = f.json(&[&historical[..], &["1"]].concat());
+    assert_eq!(
+        (
+            old["sequence"].as_u64(),
+            old["through"].as_u64(),
+            old["cursor"].as_u64()
+        ),
+        (Some(1), Some(1), Some(4))
+    );
+    assert_eq!(old["policy"], before);
+    for pos in ["0", "5", "-1", "invalid"] {
+        f.bad(&[&historical[..], &[pos]].concat());
+    }
+    f.bad(&[
+        "catalog",
+        "policy",
+        &after["generation"].to_string(),
+        "--id",
+        id,
+        "--at",
+        "2",
+    ]);
     assert_eq!(
         f.json(&[
             "catalog",
@@ -3136,6 +3160,10 @@ ttl_seconds = 300
     let history = f.json(&timeline);
     assert_eq!(history["observations"][0]["staged"], exchange);
     let first = f.json(&find_stage);
+    assert_eq!(
+        f.json(&[&find_stage[..], &["--at", "1"]].concat())["through"],
+        1
+    );
     assert_eq!(
         first,
         serde_json::json!({"staged":exchange,"workspace":a,"sequence":1,"cursor":1,"observed_at_ms":history["observations"][0]["observed_at_ms"]})
@@ -11410,6 +11438,10 @@ fn full_checks_cover_data_reachable_only_from_restore_receipts() {
     f.ok(&["observe", "--barrier"]);
     let found = f.json(&find);
     assert_eq!(found["verified_receipt"], *evidence);
+    let bounded = f.json(&[&find[..], &["--at", "1"]].concat());
+    assert_eq!(bounded["verified_receipt"], *evidence);
+    assert_eq!(bounded["through"], 1);
+    assert_eq!(bounded["cursor"], 2);
     assert_eq!(found["sequence"], 1);
     assert_eq!(found["cursor"], 2);
     assert!(found.get("barrier").is_none());
