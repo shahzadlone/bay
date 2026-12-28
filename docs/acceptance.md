@@ -3913,6 +3913,34 @@ partial_apply_allows saved_apply_stages protection_moves_without fork_approval_c
 verified_export_records compare_export_checks extraction_publishes_only
 ```
 
+**BAY-18/19/23 · Partial.** Use the same per-test executable mapping and
+open checks for [parallel_readers](../crates/bay-cli/tests/parallel_readers.rs)
+and [shared_exchange](../crates/bay-cli/tests/shared_exchange.rs).
+Five plus eight further cases passed on the first extraction.
+
+- Amber and Birch shared an original; Cobalt used another. Under one
+  registry reader, three synchronized full checks verified two points
+  and one encrypted session each. Three synchronized Pi-format imports
+  returned distinct identities from their source selections, preserving
+  each selected journal and its bytes. Replay and repeat preview reported
+  the occupied ID without another import. Registry and workspace
+  contention remained distinguishable from integrity failure.
+- A separate three-way Apply race committed one shared edit and the
+  independent edit. The other shared writer got busy or stale with no
+  receipt. Undo restored both originals. The separate shared-destination
+  exclusion test checked all three private edits **after both Undos**.
+  Other controls covered overlapping roots, unrelated siblings, missing
+  evidence, protection failure and lost replies. These are synthetic
+  stopped-workspace cases, not three active agents.
+
+**BAY-12/24 · Partial.** `rust-palette.py --bay "$KIT/bay"` with
+`BAY_TEST_AGE_DIR` pointing to the fixture tools passed. The console
+exercised marked changes, conflict, deletion, review drift, cancellation,
+Undo and a 60×12 exchange receipt. Recovery checked `1 receipt` and
+`2 receipts`. The same run covered the offline import picker, trash,
+sealed input selection, Trial and managed repair. No provider or
+independent operator was involved.
+
 **Recovery and rollback · Partial.** [Rehearse an upgrade and rollback](reference/rust.md#rehearse-an-upgrade-and-rollback)
 with historical `2673bf59` solely as the old version and `73996b78`
 as the successor. Four disposable registry owners, no shared writer.
