@@ -445,6 +445,92 @@ fn deadlines_include_optional_saved_routes_but_never_disclose_service_details() 
 }
 
 #[test]
+fn staged_tools_observer_rechecks_custody_and_returns_only_counts() {
+    let host = Host::new();
+    let id = host.cli(&[
+        "enroll",
+        "private-fixture",
+        "--empty",
+        "--pi-binary",
+        "/usr/bin/true",
+        "--entry",
+        "pi",
+        "--yes",
+    ]);
+    let workspace = Uuid::parse_str(&id).unwrap();
+    let root = host.dir.path().join("state");
+    let ws = root.join("workspaces").join(&id);
+    let pin: serde_json::Value =
+        serde_json::from_slice(&fs::read(ws.join("tools/pi")).unwrap()).unwrap();
+    let digest = pin["sha256"].as_str().unwrap();
+    let owner = host.cli(&["owner"]);
+    let mut pipe = host.pipe(&["tools", &id], bay_execution::tools::FEATURE);
+    let read = |p: &mut Pipe| p.client.tools(&owner, workspace, 1);
+    let sample = read(&mut pipe).unwrap();
+    assert_eq!(
+        (sample.total, sample.verified, sample.standalone),
+        (1, 1, 0)
+    );
+    let query = || Action::Tools {
+        owner: owner.clone(),
+        workspace,
+        generation: 1,
+    };
+    let raw = String::from_utf8(pipe.call(query(), &[]).1).unwrap();
+    for private in ["private-fixture", "pi", digest, "/usr/bin", "tool-store"] {
+        assert!(!raw.contains(private));
+    }
+    assert_eq!(
+        pipe.call(query(), b"unexpected").0.state,
+        State::PolicyDenied
+    );
+    assert_eq!(
+        pipe.call(
+            Action::Requirements {
+                owner: owner.clone(),
+                workspace,
+                generation: 1
+            },
+            &[]
+        )
+        .0
+        .state,
+        State::PolicyDenied
+    );
+    for (identity, target, generation) in [
+        ("wrong", workspace, 1),
+        (owner.as_str(), host.id, 1),
+        (owner.as_str(), workspace, 2),
+    ] {
+        assert!(matches!(
+            pipe.client.tools(identity, target, generation),
+            Err(bay_execution::Error::Tools(State::Stale))
+        ));
+    }
+    let lock = fs::File::open(&ws).unwrap();
+    rustix::fs::flock(&lock, rustix::fs::FlockOperation::NonBlockingLockExclusive).unwrap();
+    assert!(matches!(
+        read(&mut pipe),
+        Err(bay_execution::Error::Tools(State::Capacity))
+    ));
+    drop(lock);
+    let object = root.join("tool-store").join(digest);
+    fs::rename(&object, host.dir.path().join("saved")).unwrap();
+    assert_eq!(read(&mut pipe).unwrap().missing, 1);
+    fs::write(&object, b"invalid").unwrap();
+    assert_eq!(read(&mut pipe).unwrap().unverified, 1);
+    assert_eq!(
+        host.connect().call(query(), &[]).0.state,
+        State::Unsupported
+    );
+    fs::write(ws.join("transfer.hold"), b"held").unwrap();
+    let (reply, out, err) = pipe.call(query(), &[]);
+    assert_eq!(reply.state, State::SetupFailed);
+    assert!(out.is_empty() && err.is_empty());
+    assert!(!ws.join("scope").exists());
+}
+
+#[test]
 fn requirements_observer_counts_only_required_routes_and_never_discloses_names() {
     let host = Host::new();
     let defaults = host.dir.path().join("state/defaults.toml");

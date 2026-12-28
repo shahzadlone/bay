@@ -6,6 +6,13 @@
 
 ## Development checks outside the frozen kit
 
+**W7 · Staged tool observer (Partial).** Linux debug `54392794dfc6…`.
+The typed reader rejected stale and inconsistent counters. Two adapter
+tests passed, including missing and damaged objects, contention, wrong
+identity, unexpected input, unsupported calls and empty refusal frames
+during a transfer hold. Clippy and Dylint passed for both crates.
+No tool launched. A digest match does not establish publisher trust.
+
 **W4 · Membership commands (Partial).** Linux debug `c1df8577b275…`.
 The group PTY checked plain output and copied the tool command from a
 40-column pager. Both Git and tool commands resolved to the reviewed

@@ -34,6 +34,7 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
                     | "history"
                     | "wip"
                     | "requirements"
+                    | "tools"
                     | "deadlines"
             ) =>
         {
@@ -49,6 +50,7 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
                 ("history", [flag]) if flag == "--savings" => api::history::SAVINGS,
                 ("wip", []) => api::wip::FEATURE,
                 ("requirements", []) => api::requirements::FEATURE,
+                ("tools", []) => api::tools::FEATURE,
                 ("deadlines", []) => api::deadlines::FEATURE,
                 ("status", []) => api::status::FEATURE,
                 ("status", [flag]) if flag == "--git" => api::status::GIT_FEATURE,
@@ -81,7 +83,7 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
         }
         _ => {
             return Err(crate::Error::Refused(
-                "expected adapter, adapter group UUID --revision N, adapter resources UUID, adapter traffic UUID, adapter terminals UUID, adapter trials UUID, adapter history UUID [--retention|--storage|--savings], adapter wip UUID, adapter requirements UUID, adapter deadlines UUID, adapter status UUID [--git], adapter transfer or adapter advance"
+                "expected adapter, adapter group UUID --revision N, adapter resources UUID, adapter traffic UUID, adapter terminals UUID, adapter trials UUID, adapter history UUID [--retention|--storage|--savings], adapter wip UUID, adapter requirements UUID, adapter tools UUID, adapter deadlines UUID, adapter status UUID [--git], adapter transfer or adapter advance"
                     .into(),
             ));
         }
@@ -200,6 +202,14 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
                     },
                 )
                 | (
+                    api::tools::FEATURE,
+                    Action::Tools {
+                        owner,
+                        workspace,
+                        generation,
+                    },
+                )
+                | (
                     api::requirements::FEATURE,
                     Action::Requirements {
                         owner,
@@ -297,6 +307,7 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
                                     | api::history::SAVINGS
                                     | api::wip::FEATURE
                                     | api::requirements::FEATURE
+                                    | api::tools::FEATURE
                                     | api::deadlines::FEATURE
                             )
                             .then(api::resources::now_ms);
@@ -316,6 +327,18 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
                                         started.unwrap(),
                                     ) {
                                         Ok(sample) => Some(serde_json::to_vec(&sample)?),
+                                        Err(_) => break 'sample State::SetupFailed,
+                                    }
+                                }
+                                api::tools::FEATURE => {
+                                    match crate::tools::counts(root, ws, cfg, started.unwrap()) {
+                                        Ok(sample) => Some(serde_json::to_vec(&sample)?),
+                                        Err(
+                                            crate::Error::Busy(_)
+                                            | crate::Error::History(bay_history::Error::Filesystem(
+                                                rustix::io::Errno::AGAIN,
+                                            )),
+                                        ) => break 'sample State::Capacity,
                                         Err(_) => break 'sample State::SetupFailed,
                                     }
                                 }
@@ -924,6 +947,7 @@ fn dispatch(root: &Path, action: Action, input: &[u8], response: &mut Response) 
         | Action::HistoryStorage { .. }
         | Action::Wip { .. }
         | Action::Requirements { .. }
+        | Action::Tools { .. }
         | Action::Deadlines { .. }
         | Action::Status { .. }
         | Action::TransferInspect { .. }

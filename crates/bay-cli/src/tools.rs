@@ -353,6 +353,44 @@ pub(crate) fn group_staged(
         .collect()
 }
 
+pub(crate) fn counts(
+    root: &Path,
+    ws: &Path,
+    cfg: &config::Config,
+    monotonic_ms: u64,
+) -> Result<bay_execution::tools::Observation> {
+    let _guard = crate::runtime::inspect_stopped(ws)?;
+    crate::runtime::require_custody(ws)?;
+    require!(
+        !cfg.barrier.private_kernel() && config::load(root, ws)? == *cfg,
+        "Cannot inspect staged tools"
+    );
+    let slots = staged(root, ws, &mut BTreeMap::new())?;
+    let mut sample = bay_execution::tools::Observation {
+        workspace: cfg.id,
+        generation: cfg.generation,
+        monotonic_ms,
+        total: slots.len() as u8,
+        verified: 0,
+        missing: 0,
+        standalone: 0,
+        unverified: 0,
+    };
+    for slot in slots.values() {
+        match slot {
+            Slot::Shared {
+                state: "verified", ..
+            } => sample.verified += 1,
+            Slot::Shared {
+                state: "missing", ..
+            } => sample.missing += 1,
+            Slot::Standalone { sha256: Some(_) } => sample.standalone += 1,
+            _ => sample.unverified += 1,
+        }
+    }
+    Ok(sample)
+}
+
 fn verify_selected(root: &Path, owner: &str, id: &str) -> Result<()> {
     let (ws, cfg) = crate::workspace::select(root, Some(id), false)?
         .ok_or_else(|| Error::Refused("unknown Bay; select a registered name or UUID".into()))?;

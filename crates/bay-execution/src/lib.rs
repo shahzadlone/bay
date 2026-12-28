@@ -13,6 +13,7 @@ pub mod requirements;
 pub mod resources;
 pub mod status;
 pub mod terminals;
+pub mod tools;
 pub mod traffic;
 pub mod trials;
 pub mod wip;
@@ -55,6 +56,8 @@ pub enum Error {
     Wip(State),
     #[error("saved route requirements unavailable: {0:?}")]
     Requirements(State),
+    #[error("staged tool inspection unavailable: {0:?}")]
+    Tools(State),
     #[error("saved grant deadlines unavailable: {0:?}")]
     Deadlines(State),
 }
@@ -172,6 +175,11 @@ pub enum Action {
         generation: u64,
     },
     Requirements {
+        owner: String,
+        workspace: Uuid,
+        generation: u64,
+    },
+    Tools {
         owner: String,
         workspace: Uuid,
         generation: u64,

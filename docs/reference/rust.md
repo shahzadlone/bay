@@ -4629,6 +4629,22 @@ Discard it after two seconds. Retry `capacity` after the lock is released.
 Reconnect after `stale`. No requests to change access or start a run are
 accepted on this pipe.
 
+### Staged tool health
+
+Start `bay adapter tools UUID`, negotiate `staged_tools_v1` and call
+`client.tools(&owner, uuid, generation)` with the pinned identity.
+The `tools` action accepts empty input only. It counts staged slots,
+not distinct binaries: `verified` matches local shared pins, `missing`
+means absent shared objects, `standalone` counts measured private
+binaries with no trusted comparison and `unverified` counts the rest.
+No slot names, paths or digests. No execution, repair or launch approval.
+
+Zero staged slots says nothing about system tools. Guest images are
+unsupported, not empty. Discard samples after two seconds. Retry
+`capacity` after contention; on `stale` reselect. A timeout or setup
+failure is not a healthy result. Use `bay tool verify --id UUID` on
+the trusted host to investigate.
+
 ### Git recovery shelf
 
 For one on-demand local verification, launch `bay adapter wip UUID`,
