@@ -6,6 +6,14 @@
 
 ## Development checks outside the frozen kit
 
+**D4 · Warm terminal input modes (Partial).** Linux debug `04f9fcdbbba9…`.
+`rust-entry-exit.py` observed focus reporting and xterm modified keys
+level 2 on reattachment after extended detach. Terminal tests covered
+fragmentation, resets, query omission and invalidating level 2 on an
+unsupported level 3 update. `rust-console.py --stop-review`, private
+Herdr shell, offline OMP, Pi first and returning views, `rust-tmux.py
+--strip`, Clippy and Dylint passed. Not full keyboard protocol emulation.
+
 **D4 · Extended detach approval boundary (Partial).** Linux debug
 `03a4d012529f…`: `scripts/rust-console.py --bay target/debug/bay --stop-review`
 passed on private Process PTYs. Queuing `y` and Return with each of three

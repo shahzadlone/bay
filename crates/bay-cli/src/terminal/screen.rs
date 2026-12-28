@@ -13,6 +13,8 @@ pub(crate) struct Screen {
     osc: [u8; 20],
     used: usize,
     activity: Option<char>,
+    modes: super::InputModes,
+    modified_keys: u8,
     discard_csi: bool,
 }
 
@@ -104,6 +106,30 @@ impl Screen {
                     }
                 }
                 ([0x1b, ..], _) => {
+                    // vt100's formatted display omits focus and xterm key
+                    // reporting. Retain only completed mode changes, never
+                    // an arbitrary CSI body or a terminal query.
+                    if !self.discard_csi {
+                        match (self.partial.as_slice(), byte) {
+                            (b"\x1b", b'c') => {
+                                self.modes = super::InputModes::default();
+                                self.modified_keys = 0;
+                            }
+                            ([0x1b, b'[', b'?', params @ ..], b'h' | b'l')
+                                if params.iter().all(|b| b.is_ascii_digit() || *b == b';') =>
+                            {
+                                self.modes.update(params, byte == b'h');
+                            }
+                            (b"\x1b[>4;1", b'm') => self.modified_keys = 1,
+                            (b"\x1b[>4;2", b'm') => self.modified_keys = 2,
+                            // Unsupported levels supersede a saved setting
+                            // too; do not re-enable an obsolete level.
+                            ([0x1b, b'[', b'>', b'4', b';', ..], b'm')
+                            | (b"\x1b[>4" | b"\x1b[>", b'm')
+                            | (b"\x1b[>4", b'n') => self.modified_keys = 0,
+                            _ => (),
+                        }
+                    }
                     self.partial.clear();
                     self.discard_csi = false;
                 }
@@ -144,6 +170,12 @@ impl Screen {
             out.write_all(b"\x1b[?1049h")?;
         }
         out.write_all(&screen.state_formatted())?;
+        if self.modes.focus {
+            out.write_all(b"\x1b[?1004h")?;
+        }
+        if self.modified_keys != 0 {
+            write!(out, "\x1b[>4;{}m", self.modified_keys)?;
+        }
         match self.string {
             // An inert OSC consumes the remaining bytes through BEL or ST;
             // other strings terminate on ST only. Never replay a title/query.
@@ -254,6 +286,38 @@ mod tests {
         screen.repaint(&mut frame).unwrap();
         assert!(frame.starts_with("\x1b]2;π ⠹ \x07".as_bytes()));
         assert!(!String::from_utf8_lossy(&frame).contains("private"));
+    }
+
+    #[test]
+    fn warm_input_modes_are_canonical_and_reset_without_replaying_queries() {
+        let enabled = b"\x1b[?25;01004;2004h\x1b[>4;1m\x1b[>4;2m\x1b[?1004$p\x1b[?4m";
+        for split in 0..=enabled.len() {
+            let mut screen = Screen::default();
+            screen.process(&enabled[..split]);
+            screen.process(&enabled[split..]);
+            let mut frame = Vec::new();
+            screen.repaint(&mut frame).unwrap();
+            assert!(frame.ends_with(b"\x1b[?1004h\x1b[>4;2m"));
+            assert!(!frame.windows(2).any(|w| w == b"$p"));
+            screen.process(b"\x1b[?1004l\x1b[>4;1m");
+            frame.clear();
+            screen.repaint(&mut frame).unwrap();
+            assert!(frame.ends_with(b"\x1b[>4;1m"));
+            assert!(!frame.windows(5).any(|w| w == b"1004h"));
+            for reset in [
+                &b"\x1b[>4;0m"[..],
+                b"\x1b[>4;3m",
+                b"\x1b[>4m",
+                b"\x1b[>4n",
+                b"\x1bc",
+            ] {
+                screen.process(b"\x1b[>4;2m");
+                screen.process(reset);
+                frame.clear();
+                screen.repaint(&mut frame).unwrap();
+                assert!(!frame.windows(4).any(|w| w == b"\x1b[>4"));
+            }
+        }
     }
 
     #[test]

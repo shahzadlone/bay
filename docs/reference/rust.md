@@ -775,7 +775,9 @@ A connection menu ignores input while the terminal reports it is unfocused. To a
 **Ctrl-] in Pi and other full-screen programs.** Bay recognizes the
 ordinary control byte, xterm `modifyOtherKeys` and CSI-u press forms.
 It waits up to 30 ms for an incomplete key while continuing to display
-output. A reported bracketed paste is not a detach command. If a terminal
+output. A warm attachment restores the application's focus reporting
+and xterm `modifyOtherKeys` levels 1 and 2. Other levels aren't replayed.
+A reported bracketed paste is not a detach command. If a terminal
 doesn't send the shortcut, inspect `bay status --compact --id UUID` in
 a host pane before deciding whether to close the view.
 

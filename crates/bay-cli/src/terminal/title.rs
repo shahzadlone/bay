@@ -20,7 +20,7 @@ pub(crate) struct InputModes {
 }
 
 impl InputModes {
-    fn update(&mut self, params: &[u8], enabled: bool) {
+    pub(super) fn update(&mut self, params: &[u8], enabled: bool) {
         for param in params.split(|&b| b == b';') {
             match param
                 .split_at(param.iter().take_while(|&&b| b == b'0').count())
