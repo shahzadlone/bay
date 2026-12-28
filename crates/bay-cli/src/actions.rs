@@ -2818,8 +2818,19 @@ pub(crate) fn stopped_at(
             drop(_guard);
             return output(&report);
         }
-        "entry" if matches!(rest, [op] if op == "verify") => {
-            let report = verify_entry(ws, &cfg, None)?;
+        "entry" if matches!(rest, [op, ..] if op == "verify") => {
+            let expected = match rest {
+                [_] => None,
+                [_, flag, id] if flag == "--expect-id" => {
+                    require!(
+                        bay_entry::valid_id(id),
+                        "Expected a lowercase conversation UUID."
+                    );
+                    Some(id.as_str())
+                }
+                _ => return Err(Error::Refused("entry verify [--expect-id UUID]".into())),
+            };
+            let report = verify_entry(ws, &cfg, expected)?;
             drop(_guard);
             return output(&report);
         }
@@ -2874,7 +2885,7 @@ pub(crate) fn stopped_at(
             }
             _ => {
                 return Err(Error::Refused(
-                    "entry status | verify | inspect UUID | reset | select UUID (OMP or Pi)".into(),
+                    "entry status | verify [--expect-id UUID] | inspect UUID | reset | select UUID (OMP or Pi)".into(),
                 ));
             }
         },

@@ -84,7 +84,8 @@ pub enum Error {
     File(#[from] Errno),
 }
 
-fn valid_id(id: &str) -> bool {
+/// Native OMP and Pi conversation identifiers use lowercase hyphenated UUIDs.
+pub fn valid_id(id: &str) -> bool {
     id.len() == 36 && !id.bytes().any(|b| b.is_ascii_uppercase()) && Uuid::try_parse(id).is_ok()
 }
 

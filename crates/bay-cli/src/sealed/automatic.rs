@@ -82,7 +82,7 @@ pub(crate) fn selected_snapshot(
     };
     require!(
         expected.is_none() || expected == selected.as_deref(),
-        "Conversation changed; reopen Next open"
+        "Conversation changed; review bay entry status or reopen Next open"
     );
     let Some(id) = selected else { return Ok(None) };
     let bytes = bay_entry::snapshot_with_options(

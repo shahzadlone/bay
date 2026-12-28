@@ -757,6 +757,15 @@ is not evidence that a save was lost. Preview does not repair it.
 
 `"saved": false` is deliberate. This does not scan the project, test an encryption key, save a checkpoint or promise the harness will resume. To check an **existing encrypted save**, use `bay checkpoint verify POINT --include-session` instead.
 
+**Verify the conversation you just reviewed.** Next open shows the
+command with `--expect-id` when a selection is known. In a private host
+terminal, use `bay entry verify --id demo --expect-id "$conversation_id"`.
+`--id` selects the Bay; `--expect-id` requires the exact lowercase
+conversation UUID. A changed or cleared selection fails without printing
+a replacement ID. Unlike `entry inspect`, this never chooses an arbitrary
+journal. It checks identity, not unchanged contents: a new turn in the
+same conversation is included in the current verification.
+
 **After microVM Stop**, `bay entry status` reports `returned_selection`
 for native OMP and Pi. `recorded` identifies the conversation returned by
 the guest, even if the journal is now missing. `none` means no saved

@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**W4 · Expected conversation identity (Partial).** Linux debug `75afe3764a96…`.
+Six native CLI cases and six dashboard tests passed, plus the isolated
+`returned_guest` (plain command replay and 70 columns) and `mixed_history`
+PTYs. Verified matching
+and changed IDs, cleared selection, incorrect UUID syntax, duplicate
+options and disabled capture. Next open keeps the expected-ID check
+when the command spans lines. Clippy and Dylint passed. Synthetic OMP/Pi
+journals; no agent execution or model request.
+
 **R3 · Group cold directory preflight (Partial).** Linux debug `0df5d666a9c8…`.
 A stopped synthetic microVM with a missing or linked saved directory, or
 malformed terminal record, reported `cwd_unavailable` without the path.

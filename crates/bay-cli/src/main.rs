@@ -182,7 +182,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay entry list                         list approved presets without arguments
   bay entry list --receipts              stopped: named command outcomes and cold replay policy
   bay entry status|reset --entry NAME     inspect a stopped preset or clear its exec claim
-  bay entry verify                        check selected OMP/Pi package without saving
+  bay entry verify [--expect-id UUID]     check the selected OMP/Pi package without saving
   bay entry inspect UUID                  check one journal without selecting it
   bay entry --preset KIND [--cwd DIR] [--resume-id UUID] VM_ID [-- args...]
   bay policy list | revoke NAME|--account SLOT|--expired|--all

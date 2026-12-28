@@ -1422,6 +1422,13 @@ fn strict_guest_checkpoint_uses_only_the_stopped_native_selection() {
             .contains(&format!("Returned by guest · {guest_id}"))
     );
     let verified = f.json(&check);
+    assert_eq!(
+        f.json(&["entry", "verify", "--expect-id", guest_id]),
+        verified
+    );
+    let switched = f.run(&["entry", "verify", "--expect-id", host_id]);
+    assert!(!switched.status.success() && switched.stdout.is_empty());
+    assert!(!String::from_utf8_lossy(&switched.stderr).contains(guest_id));
     assert_eq!(verified["id"], guest_id);
     assert_eq!(verified["saved"], false);
     assert!(!verified.to_string().contains("private transcript"));
@@ -1513,6 +1520,8 @@ fn strict_guest_reset_replaces_a_source_free_beginning_with_the_reviewed_omp_ses
         &uuid,
     ];
     assert_eq!(f.json(&["entry", "verify", "--id", &uuid])["id"], a);
+    let pinned = ["entry", "verify", "--id", &uuid, "--expect-id", a];
+    assert_eq!(f.json(&pinned)["id"], a);
     let plan = f.json(&reset);
     assert_eq!(plan["session"]["id"], a);
     let confirm = [
@@ -1521,6 +1530,7 @@ fn strict_guest_reset_replaces_a_source_free_beginning_with_the_reviewed_omp_ses
     ]
     .concat();
     select("00000000-0000-4000-8000-000000000004");
+    f.bad(&pinned);
     f.bad(&confirm);
     select(a);
     assert_eq!(f.ok(&confirm), "origin");
@@ -1848,6 +1858,24 @@ fn entry_verification_reads_the_private_journal_without_touching_project_or_hist
     let verify = ["entry", "verify"];
     symlink("/outside", ws.join("project/private")).unwrap();
     let summary = f.json(&verify);
+    let pinned = ["entry", "verify", "--expect-id", id];
+    assert_eq!(f.json(&pinned), summary);
+    f.bad(&["entry", "verify", "--expect-id"]);
+    f.bad(&["entry", "verify", "--expect-id", id, "--expect-id", id]);
+    for invalid in ["../other", "AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA"] {
+        let error = f.run(&["entry", "verify", "--expect-id", invalid]);
+        assert!(!error.status.success() && error.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&error.stderr).contains("lowercase conversation UUID"));
+    }
+    let wrong = f.run(&[
+        "entry",
+        "verify",
+        "--expect-id",
+        "00000000-0000-4000-8000-000000000098",
+    ]);
+    assert!(!wrong.status.success() && wrong.stdout.is_empty());
+    let reason = String::from_utf8_lossy(&wrong.stderr);
+    assert!(reason.contains("Conversation changed") && !reason.contains(id));
     assert_eq!(summary["id"], id);
     assert_eq!(summary["workspace"], uuid);
     assert_eq!(summary["saved"], false);
@@ -1898,6 +1926,7 @@ fn entry_verification_reads_the_private_journal_without_touching_project_or_hist
     assert_eq!(status, f.json(&["entry", "status"]));
     f.ok(&["entry", "reset"]);
     f.bad(&verify);
+    f.bad(&pinned);
 }
 
 #[test]

@@ -114,6 +114,7 @@ fn conversation(
     cfg: &crate::config::Config,
     phase: &str,
     entry: &super::ColdEntry,
+    plain: bool,
 ) -> Result<(String, Option<String>)> {
     use bay_entry::{Conversation, OneShot};
     if cfg.entry.kind == "exec" && !cfg.barrier.private_kernel() {
@@ -175,12 +176,20 @@ fn conversation(
     } else {
         "Not checked. Confirm Stop and recovery before inspecting.".into()
     };
-    let inspect =
-        if (entry.journal.is_some() || journal.is_some()) && cfg.checkpoints.include_session {
+    let inspect = match &journal {
+        Some(id) if plain => format!(
+            "Inspect before retrying:\nbay entry verify --expect-id {id} --id {}",
+            cfg.id
+        ),
+        Some(id) => format!(
+            "Inspect before retrying:\nbay entry verify --expect-id \\\n{id}\\\n  --id \\\n{}",
+            cfg.id
+        ),
+        None if entry.journal.is_some() && cfg.checkpoints.include_session => {
             format!("Inspect before retrying:\nbay entry verify --id {}", cfg.id)
-        } else {
-            "Check the journal before retrying.".to_owned()
-        };
+        }
+        None => "Check the journal before retrying.".to_owned(),
+    };
     Ok((
         format!(
             "\nConversation: {summary}\nLast turn: outcome unknown. {inspect}\nChanged files: not verified by a saved reply. Inspect the workspace."
@@ -189,7 +198,7 @@ fn conversation(
     ))
 }
 
-fn plan(root: &Path, row: &Value, route_help: &str) -> Result<(String, Option<String>)> {
+fn plan(root: &Path, row: &Value, plain: bool) -> Result<(String, Option<String>)> {
     use std::fmt::Write;
     require!(
         row["version"] == 2,
@@ -240,7 +249,12 @@ fn plan(root: &Path, row: &Value, route_help: &str) -> Result<(String, Option<St
                 );
                 &guidance
             }
-            "inspect_routes_before_open" => route_help,
+            "inspect_routes_before_open" if plain => {
+                "Cold open blocked. Type routes to review service routes."
+            }
+            "inspect_routes_before_open" => {
+                "Cold open blocked. Esc, then r to review service routes."
+            }
             "verify_before_cold_open" => "Verify before a cold open.",
             "attach_or_start_entry" => {
                 "Rejoin the terminal if present; otherwise use the configured entry."
@@ -275,7 +289,7 @@ fn plan(root: &Path, row: &Value, route_help: &str) -> Result<(String, Option<St
             .take()
             .unwrap_or_else(|| bay_history::index_summary(&ws)),
     );
-    let (conversation, journal) = conversation(&ws, &cfg, &phase, &entry)?;
+    let (conversation, journal) = conversation(&ws, &cfg, &phase, &entry, plain)?;
     current(root, row)?;
     let policy = &cfg.lifecycle;
     let empty = if cfg.barrier.private_kernel() {
@@ -956,11 +970,7 @@ pub(super) fn show(root: &Path, selected: Option<&Value>, action: &str) -> Resul
             return crate::resource_view::show(&ws, &cfg);
         }
         ("plan", Some(row)) => loop {
-            let (body, journal) = plan(
-                root,
-                row,
-                "Cold open blocked. Esc, then r to review service routes.",
-            )?;
+            let (body, journal) = plan(root, row, false)?;
             let Some(id) = journal else {
                 return pager("Next open", &body);
             };

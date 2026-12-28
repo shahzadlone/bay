@@ -1387,10 +1387,21 @@ def returned_guest(bay, base, env, run):
     first = '00000000-0000-4000-8000-000000000001'
     second = '00000000-0000-4000-8000-000000000002'
     select(first)
-    ui = Console(bay, base, env, '--id', ident, size=(116, 44))
+    ui = Console(bay, base, env, '--plain', '--id', ident)
+    try:
+        ui.step(None, b'| q > ')
+        line = b'bay entry verify --expect-id ' + first.encode() + b' --id ' + ident
+        frame = ui.step(b'plan\r', line, b'| q > ')
+        assert b'private-canary' not in frame
+        assert json.loads(run(*line.split()[1:]))['id'] == first
+    finally:
+        ui.abort()
+    ui = Console(bay, base, env, '--id', ident, size=(70, 55))
     try:
         ui.step(None, QUIT)
         frame = ui.step(b'p', b'Returned by guest', first.encode(), b'J journal', BACK)
+        command = b'bay entry verify --expect-id \\\n ' + first.encode() + b'\\\n   --id \\\n ' + ident
+        assert command in frame.replace(b'\r', b'')
         assert b'Will resume' not in frame and b'private-canary' not in frame
         report = ui.step(b'J', b'Returned by guest:', first.encode(), b'Selection unchanged', BACK)
         assert b'Will resume' not in report and b'private-canary' not in report
@@ -1434,7 +1445,7 @@ def mixed_history(bay, base, env, run):
     try:
         panel.step(None, QUIT)
         panel.resize(116, 44)
-        frame = panel.step(b'p', b'bay entry verify --id ' + ident, b'Last turn: outcome unknown',
+        frame = panel.step(b'p', b'bay entry verify --expect-id ', ident, sid.encode(), b'Last turn: outcome unknown',
                            b'Pi staged', b'network off. No brokered model access.', BACK)
         assert json.loads(run('plan', ident))['agent_readiness'] == 'offline'
         assert neighbor not in frame and b'private-prefix' not in frame and b'private-503' not in frame
