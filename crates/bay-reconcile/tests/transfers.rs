@@ -393,7 +393,17 @@ fn apply_preserves_host_only_edits_and_refuses_stale_undo() -> Result<()> {
     assert_eq!(fs::read(p.host.join("src/b"))?, b"host only");
     assert_eq!(changed(&p.ws)?, 0);
     let undo = p.preview(&["undo", &receipt, "--dry-run"])?;
+    let review = bay_reconcile::review_undo(&p.ws, &p.host, &receipt, Some(&p))?;
+    let plans = p.plans()?;
+    let text = review.diff(&p.ws, &p.host, &p)?;
+    assert!(text.contains("-draft only") && text.contains("+initial"));
+    assert!(!text.contains("host only"));
     fs::write(p.host.join("src/a"), b"new work")?;
+    assert!(matches!(
+        review.diff(&p.ws, &p.host, &p),
+        Err(Error::LaterEdit(_))
+    ));
+    assert_eq!(p.plans()?, plans);
     assert!(p.command(&["undo", "--confirm", &undo]).is_err());
     assert_eq!(fs::read(p.host.join("src/a"))?, b"new work");
     ensure_ready(&p.ws)

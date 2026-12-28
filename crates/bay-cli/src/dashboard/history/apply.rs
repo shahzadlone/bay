@@ -23,7 +23,12 @@ enum Decision {
     Cancel,
 }
 
-fn show_diff(size: (u16, u16), absorb: bool, merged: bool, text: &str) -> Result<bool> {
+pub(in crate::dashboard) fn show_diff(
+    size: (u16, u16),
+    absorb: bool,
+    proposed: &str,
+    text: &str,
+) -> Result<bool> {
     let (width, height) = size;
     require!(text.is_ascii(), "Cannot render diff safely");
     let rows: Vec<_> = text
@@ -54,7 +59,6 @@ fn show_diff(size: (u16, u16), absorb: bool, merged: bool, text: &str) -> Result
         } else {
             "HOST (original folder)"
         };
-        let proposed = if merged { "merge result" } else { "incoming" };
         writeln!(out, " - destination: {destination} / + {proposed}\r")?;
         for &(part, line) in pages.clone().nth(page).unwrap() {
             let gutter = if part == 0 { "|" } else { ">" };
@@ -185,7 +189,8 @@ fn approve(
             }
             Some(KeyCode::Char('d')) if diff.is_some() => {
                 let merged = matches!(stage, Stage::Single(plan) if plan.merged.is_some());
-                if !show_diff(size, absorb, merged, &diff.unwrap()()?)? {
+                let proposed = if merged { "merge result" } else { "incoming" };
+                if !show_diff(size, absorb, proposed, &diff.unwrap()()?)? {
                     return Ok(Decision::Cancel);
                 }
             }

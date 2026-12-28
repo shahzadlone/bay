@@ -6,6 +6,17 @@
 
 ## Development checks outside the frozen kit
 
+**D5 · Inspect Undo in the console (Partial).** Linux debug `68e6fa51ae7e`.
+`rust-palette.py` and `rust-workspaces.py --exchange-only` exercised
+default content hiding, explicit inspection, cancellation, returning
+without confirming, reversed add/delete pairs and paged confirmation.
+`rust-exchange-crash.py --syscall` checked the sign and count of pending
+replacements after zero, one and two writes in both directions and
+their reversals. Journal-only cleanup offered no diff. Both name-cut
+variants passed. 29 reconciliation tests (including destination drift
+without reissuing approval), eight Draft tests, Clippy and Dylint passed.
+This checks local PTYs, not third-party terminal logging or scrollback.
+
 **D5 · Automation review (Partial).** Linux debug `74a5c7317363`.
 `bay-reconcile` exercised 11 non-executable automation names in both
 directions. Broad previews issued no approval; exact reviews warned and

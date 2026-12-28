@@ -17,7 +17,7 @@ import termios
 import time
 
 
-def inspect_exchange(bay, env, host, plan, *, recovered=False):
+def inspect_exchange(bay, env, host, plan, *, recovered=False, expected=None):
     master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 32, 160, 0, 0))
     process = subprocess.Popen([bay, '-i'], cwd=host, env=env, stdin=slave, stdout=slave, stderr=slave)
@@ -55,6 +55,17 @@ def inspect_exchange(bay, env, host, plan, *, recovered=False):
         assert b'Interrupted' in screen and plan.encode() in screen
         step(b'u', b'U confirm Undo')
         assert b'Recover interrupted transfer' in screen
+        if expected is None:
+            assert b'Clear pending journal only' in screen and b'd Diff' not in screen
+        else:
+            current, restored, count = expected
+            assert b'd Diff' in screen
+            step(b'd', b'Esc cancels')
+            assert b'File: first' in screen and b'+ restored' in screen
+            assert (b'File: second' in screen) == (count == 2)
+            assert screen.count(f'-{current}'.encode()) == count
+            assert screen.count(f'+{restored}'.encode()) == count
+            step(b'\r', b'U confirm Undo')
         step(b'n', b'Cancelled')
         os.write(master, b'q')
         assert process.wait(5) == 0
@@ -215,7 +226,7 @@ def exercise(bay, base, direction, completed, reversing, syscall, counts, *, suc
     status = json.loads(run('plan'))
     assert status['decision'] == 'reconcile_before_open' and plan in status['exchange_block']
     assert 'Open blocked' in run('status')
-    inspect_exchange(bay, env, host, plan)
+    inspect_exchange(bay, env, host, plan, expected=(after, before, completed) if completed else None)
     assert json.loads(run('exchange', 'receipts', plan)) == record
     assert not (ws / 'control.sock').exists()
     run('checkpoint', '--label', 'blocked', refused=True)

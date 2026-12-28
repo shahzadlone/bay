@@ -129,7 +129,12 @@ fn undo(root: &Path, row: &Value, ws: &Path, cfg: &Config, record: &Receipt) -> 
         record.pending == plan.recovery && record.direction == plan.direction,
         "Exchange changed; refresh first"
     );
-    if !approve(cfg, host, record, &plan)? {
+    let diff = || {
+        let _lock = runtime::exchange(ws)?;
+        current(root, row)?;
+        Ok(plan.diff(ws, host, &actions::BeforeWrite::new(ws, cfg))?)
+    };
+    if !approve(cfg, host, record, &plan, diff)? {
         return Ok("Cancelled".into());
     }
     actions::exchange_at(
@@ -166,6 +171,7 @@ fn approve(
     host: &Path,
     record: &Receipt,
     plan: &bay_reconcile::UndoReview,
+    diff: impl Fn() -> Result<String>,
 ) -> Result<bool> {
     let size @ (width, height) = terminal::size()?;
     require!(width >= 60 && height >= 12, "Enlarge terminal before Undo");
@@ -200,6 +206,8 @@ fn approve(
     body.push_str("Review: ");
     body.push_str(&plan.id);
     let lines = wrap(body.lines(), width)?;
+    let inspect = !plan.changes.is_empty();
+    // At most three header rows, the disclosure hint and the prompt.
     let pages = lines.chunks(usize::from(height - 5));
     let mut index = 0;
     let mut out = io::stdout().lock();
@@ -233,11 +241,24 @@ fn approve(
         } else {
             "Page Down to review more"
         };
+        if inspect {
+            writeln!(out, " d Diff (may reveal secrets)\r")?;
+        }
         write!(out, " {prompt} / Esc cancels")?;
         out.flush()?;
         match review_key(size)? {
             Some(KeyCode::PageDown) if !last => index += 1,
             Some(KeyCode::PageUp) if index > 0 => index -= 1,
+            Some(KeyCode::Char('d')) if inspect => {
+                if !super::history::apply::show_diff(
+                    size,
+                    plan.direction == "absorb",
+                    "restored",
+                    &diff()?,
+                )? {
+                    return Ok(false);
+                }
+            }
             Some(KeyCode::Char('U')) if last => return Ok(true),
             _ => return Ok(false),
         }

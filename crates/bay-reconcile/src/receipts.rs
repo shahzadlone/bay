@@ -12,6 +12,40 @@ pub struct UndoReview {
     pub checkpoints: Option<crate::CheckpointImpact>,
 }
 
+impl UndoReview {
+    /// Inspect the existing approval, including pending recovery. The caller
+    /// holds the workspace lock only while loading the bounded comparison.
+    pub fn diff(&self, ws: &Path, host: &Path, policy: &dyn crate::BeforeWrite) -> Result<String> {
+        use std::fmt::Write;
+        let (store, state) = Store::load(ws)?;
+        let plan = store.plan(&self.id)?;
+        if state.host != host || plan.request.undo.is_none() {
+            return Err(Error::Stale);
+        }
+        let pair = crate::Pair::open(ws, host)?;
+        pair.revalidate(&state)?;
+        let mut request = plan.request.clone();
+        request.checkpoints = policy.checkpoints(request.direction.command(), true)?;
+        if plan != crate::review::Plan::build(&pair, &state, &store, request, plan.issued)? {
+            return Err(Error::Stale);
+        }
+        let diff = crate::diff::Diffs::new(&pair, &store, &plan)?;
+        let mut text = String::new();
+        if diff.omitted > 0 {
+            writeln!(
+                text,
+                "[Diff truncated: {} more files not shown]",
+                diff.omitted
+            )
+            .unwrap();
+        }
+        for (entry, file) in plan.entries.iter().zip(diff.files) {
+            writeln!(text, "File: {}\n{}", entry.path.escape_default(), file.text).unwrap();
+        }
+        Ok(text)
+    }
+}
+
 /// Use the same reversal and interrupted-transfer rules as `bay undo -n`.
 /// Never infer the write destination from a user-supplied verb.
 pub fn review_undo(

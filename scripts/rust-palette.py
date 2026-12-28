@@ -800,6 +800,9 @@ def marked_exchange(bay, base, env, run):
             assert (dst / 'new').read_bytes() == b'text' and not (dst / 'old').exists()
             ui.step(b'e', b'Exchange receipts', b'2 planned writes')
             ui.step(b'u', b'Possible rename from: new', b'Possible rename to: old', b'U confirm')
+            ui.step(b'd', b'File: new', b'-text', b'File: old', b'+text', b'+ restored')
+            ui.step(ENTER, b'U confirm Undo')
+            assert (dst / 'new').read_bytes() == b'text' and not (dst / 'old').exists()
             ui.step(b'U', b'Undo committed')
             assert (dst / 'old').read_bytes() == b'text' and not (dst / 'new').exists()
         finally:
@@ -990,6 +993,12 @@ def narrow_exchange(bay, base, env, run):
             resolve(b'D Delete destination')
             ui.step(b'D', b'DELETE independent file', confirm)
             ui.step(key.upper(), message)
+            assert not item.exists()
+            ui.step(b'e', b'Exchange receipts', b'Esc back')
+            closed = ui.step(b'u', b'U confirm', b'd Diff (may reveal secrets)')
+            assert b'independent edit' not in closed
+            ui.step(b'd', b'+independent edit', b'+ restored')
+            ui.step(ESC, b'Cancelled')
             assert not item.exists()
             ui.step(b'e', b'Exchange receipts', b'Esc back')
             ui.step(b'u', b'U confirm')
