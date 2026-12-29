@@ -2803,7 +2803,7 @@ pub(crate) fn stopped_at(
         runtime::settings(ws, recovering_settings)
     } else if changing_entry
         || args == ["observe"]
-        || matches!(args, [cmd, op, ..] if cmd == "checkpoint" && op == "changes")
+        || matches!(args, [cmd, op, ..] if cmd == "checkpoint" && matches!(op.as_str(), "changes" | "diff"))
     {
         runtime::inspect_offline(ws)
     } else if inspecting
@@ -2819,7 +2819,7 @@ pub(crate) fn stopped_at(
         runtime::inspect_stopped(ws)
     } else if saved_only {
         runtime::offline_history(ws)
-    } else if matches!(args, [cmd, op, ..] if cmd == "checkpoint" && matches!(op.as_str(), "usage" | "diff"))
+    } else if matches!(args, [cmd, op, ..] if cmd == "checkpoint" && op == "usage")
         || matches!(args, [cmd, op, ..] if cmd == "migrate" && op == "receipts")
     {
         runtime::inspect_current(ws)

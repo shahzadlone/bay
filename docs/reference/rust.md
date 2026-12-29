@@ -2104,7 +2104,13 @@ bay checkpoint diff A B             # saved workspace A -> saved workspace B
 bay checkpoint diff A B --host      # saved host A -> saved host B
 ```
 
-Only the first form compares current content. The saved-only comparisons require a stopped Bay but not its current original folder; pass `--id UUID` from elsewhere. An interrupted capture blocks inspection without running cleanup. A missing host component is an error, never a request to read the current host instead.
+Only `changes POINT` and `diff POINT` scan the current workspace. Both
+require stopped, settled custody. Neither finishes an interrupted save,
+clears a hold or repairs a Restore. Complete the pending operation first.
+Saved-only comparisons require a stopped Bay but not its current original
+folder; pass `--id UUID` from elsewhere. An interrupted capture blocks
+inspection without running cleanup. A missing host component is an error,
+never a request to read the current host instead.
 
 **Which sealed inputs did I record?** Workspace-to-workspace comparisons
 (`A B` or `POINT --parent`) show `sealed_refs_added` and

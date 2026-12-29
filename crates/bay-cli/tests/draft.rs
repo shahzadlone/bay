@@ -13556,6 +13556,10 @@ fn held_exchanges_preserve_recovery_markers_and_inspection() {
             f.bad(&args);
         }
         f.bad(&confirm);
+        for op in ["changes", "diff"] {
+            f.bad(&["checkpoint", op, "origin"]);
+            assert!(path.is_symlink(), "{op} retired {marker}");
+        }
         assert_eq!(read(&f.src.join("hello")), "original");
         assert!(path.is_symlink());
         fs::remove_file(path).unwrap();
@@ -14620,10 +14624,16 @@ fn saved_changes_since_point_are_forward_and_preserve_pending_recovery() {
     assert_eq!(delta["after_sha256"], reverse["before_sha256"]);
     assert_eq!(delta["manifest_sha256"], reverse["manifest_sha256"]);
     assert_ne!(delta["logical_bytes"], reverse["logical_bytes"]);
-    for path in ["history/capture", "transfer.hold", "updating"] {
+    for path in [
+        "history/capture",
+        "transfer.hold",
+        "updating",
+        "machine.json",
+    ] {
         let marker = ws.join(path);
         fs::write(&marker, "pending").unwrap();
         f.bad(&args);
+        f.bad(&["checkpoint", "diff", "origin"]);
         assert_eq!(read(&marker), "pending");
         fs::remove_file(marker).unwrap();
     }

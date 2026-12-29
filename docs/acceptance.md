@@ -145,6 +145,13 @@ alone did not establish the outcome in any control.
 
 ### Development checks by feature
 
+**D2 · Read-only comparison custody (Partial).** Linux debug `b789e707a0e0`.
+Both CLI directions refused regular pending records and dangling markers
+for transfers, settings, guest custody, checkpoint capture, Restore,
+migration or a running scope. The tests checked marker preservation,
+current-file direction and saved comparisons without a Live folder.
+Six Draft tests, one dispatch regression, Clippy and Dylint passed.
+
 **BAY-20 · Changes since a save (Partial).** Linux debug `5e9bc73fb56d`.
 A selected save compared forward to stopped files in 60×12 Live and
 78×12 Draft History. CLI checks matched inverse digests and changed
