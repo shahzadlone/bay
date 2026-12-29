@@ -491,6 +491,13 @@ custody.
 
 #### Additional local controls
 
+- **D2/W5 · Partial — quiet timer race.** Linux `bay-history` unit
+  `unchanged_timer_refuses_a_late_edit_without_a_watch_event` discards
+  notifications after hashing a matching tree, then changes an existing
+  file. Final verification rejects reuse. Beginning still verifies alone
+  and the next timer captures the edit. Also check same and changed
+  storage layouts and session coverage. Not a live timer or power cut.
+
 - **D3/W6 · Partial — absolute socket cutoff.** Offline Linux
   `bay-broker` unit `publication_cannot_resume_a_pending_socket_write_after_expiry`.
   Fill an unnamed Unix socket, drain it, then try scalar and vectored

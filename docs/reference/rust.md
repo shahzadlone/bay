@@ -1893,7 +1893,13 @@ In `bay -i`, press **h**, select a checkpoint, then press **a** and type one exa
 
 **When will Bay save?** `bay status` and the `checkpoints` object in `bay plan` show the approved triggers after overrides. `bay config refresh -n` shows both active and proposed triggers. `retain` counts rolling points, not protected or pinned saves. The [preset table](../design/checkpoints.md#what-is-saved-and-when) describes the events. A configured trigger does not grant an operation: for example, receiving a note never edits the project or triggers `peer-accept`.
 
-`interval_minutes` defaults to zero (off). A running terminal with a timer skips unchanged trees and coalesces missed intervals. A waiting Stop takes priority. If a timer fails, `bay terminals` reports `error`; fix the cause and make a successful manual checkpoint or wait for the next successful timer. Until then empty or idle shutdown is suspended. A failed Stop does not silently fall back to an unsaved exit.
+`interval_minutes` defaults to zero (off). A running terminal coalesces
+missed intervals. Before skipping an unchanged tree, Bay verifies the
+prior checkpoint and rechecks the current files, even without filesystem
+notifications. A late edit detected during that check fails the save
+rather than reporting the previous point as current.
+
+A waiting Stop takes priority. If a timer fails, `bay terminals` reports `error`; fix the cause and make a successful manual checkpoint or wait for the next successful timer. Until then empty or idle shutdown is suspended. A failed Stop does not silently fall back to an unsaved exit.
 
 If a running supervisor attempts a manual checkpoint and it fails, the
 same warning and shutdown hold apply. A failed **operator Stop** leaves

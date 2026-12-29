@@ -79,6 +79,37 @@ fn inherited_description_does_not_extend_history_custody() -> Result<()> {
 }
 
 #[cfg(test)]
+thread_local! {
+    static LATE_TIMER_EDIT: std::cell::Cell<Option<PathBuf>> = const { std::cell::Cell::new(None) };
+}
+
+#[test]
+fn unchanged_timer_refuses_a_late_edit_without_a_watch_event() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let ws = tmp.path().join(Uuid::new_v4().to_string());
+    disk::mkdir(&ws)?;
+    let project = ws.join("project");
+    disk::mkdir(&project)?;
+    let file = project.join("note");
+    fs::write(&file, "initial")?;
+    let origin = crate::save(&ws, "origin", None, None)?;
+    LATE_TIMER_EDIT.set(Some(file.clone()));
+    assert!(matches!(
+        crate::save(&ws, "timer", None, Some(1)),
+        Err(Error::Invalid("project entry changed during checkpoint"))
+    ));
+    assert_eq!(fs::read(&file)?, b"edited after hashing");
+    assert!(crate::index_summary(&ws)?.interrupted);
+    crate::reconcile(&ws)?;
+    assert!(!crate::index_summary(&ws)?.interrupted);
+    crate::verify(&ws, &origin)?;
+    assert_eq!(crate::list(&ws)?.len(), 1);
+    let saved = crate::save(&ws, "timer", None, Some(1))?;
+    assert_ne!(saved, origin);
+    crate::verify(&ws, &saved)
+}
+
+#[cfg(test)]
 #[test]
 fn changed_chunk_order_is_not_covered_by_a_matching_file_digest() -> Result<()> {
     let tmp = tempfile::tempdir()?;
@@ -1702,9 +1733,7 @@ impl Store {
                 let mut watch = ChangeWatch::new();
                 let (tree, scan) = self.scan_workspace(None, &mut watch)?;
                 if previous.tree_sha256.as_ref() == Some(&tree.digest()?) {
-                    Self::check_trees(previous)?;
-                    self.check_objects(previous, std::io::sink())?;
-                    scan.recheck(&crate::original::project(&self.ws)?, &tree)?;
+                    self.verify_unchanged_timer(previous, &tree, scan)?;
                     watch.check()?;
                     return Ok(previous.id.clone());
                 }
@@ -1726,8 +1755,18 @@ impl Store {
                     last.workspace_tree()?.deduplication == encoding.deduplication,
                     "workspace changed during timer comparison",
                 )?;
-                Self::check_trees(&last)?;
-                self.check_objects(&last, std::io::sink())?;
+                #[cfg(test)]
+                if let Some(path) = LATE_TIMER_EDIT.take() {
+                    // Simulate a change in an unwatched directory after hashing.
+                    drop(watch);
+                    fs::write(path, "edited after hashing")?;
+                    watch = ChangeWatch::new();
+                }
+                self.verify_unchanged_timer(
+                    &last,
+                    tree.as_ref().ok_or(Error::Invalid("missing timer tree"))?,
+                    workspace_scan.ok_or(Error::Invalid("missing timer inventory"))?,
+                )?;
                 watch.check()?;
                 self.finish_capture()?;
                 return Ok(last.id);
@@ -1841,6 +1880,18 @@ impl Store {
         self.finish_capture()
             .map_err(|e| Error::Cleanup(Box::new(e)))?;
         Ok(id)
+    }
+
+    fn verify_unchanged_timer(
+        &self,
+        previous: &Manifest,
+        tree: &Tree,
+        scan: Inventory,
+    ) -> Result<()> {
+        Self::check_trees(previous)?;
+        self.check_objects(previous, std::io::sink())?;
+        // Verify the current scan, not the old manifest's inode identities.
+        scan.recheck(&crate::original::project(&self.ws)?, tree)
     }
 
     fn scan_workspace(
