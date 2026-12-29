@@ -926,8 +926,8 @@ impl Response {
             err: vec![],
         }
     }
-    fn collect(&mut self, bundle: api::Bundle, data: Vec<u8>, deadline_ms: Option<u64>) {
-        if deadline_ms.is_some_and(|end| api::resources::now_ms() >= end) {
+    fn collect(&mut self, bundle: api::Bundle, data: Vec<u8>, deadline: Option<api::Deadline>) {
+        if deadline.is_some_and(api::Deadline::expired) {
             self.meta.state = State::PolicyDenied;
             return;
         }
@@ -953,7 +953,14 @@ fn expired_trial_download_withholds_manifest_and_contents() {
             sha256: format!("{:x}", Sha256::digest(b"trial")),
         }],
     };
-    reply.collect(bundle, b"trial".to_vec(), Some(0));
+    reply.collect(
+        bundle,
+        b"trial".to_vec(),
+        Some(api::Deadline {
+            boot_ms: u64::MAX,
+            unix_ms: Some(1),
+        }),
+    );
     assert_eq!(reply.meta.state, State::PolicyDenied);
     assert!(reply.meta.bundle.is_none() && reply.out.is_empty());
 }
@@ -1416,7 +1423,11 @@ fn dispatch(root: &Path, action: Action, input: &[u8], response: &mut Response) 
                 }
             }
             let (bundle, data) = api::download(&ws.join("project"), &path)?;
-            response.collect(bundle, data, access.as_ref().map(|lease| lease.deadline_ms));
+            response.collect(
+                bundle,
+                data,
+                access.as_ref().map(crate::trial::Access::deadline),
+            );
         }
         Action::Run {
             target,
@@ -1636,7 +1647,7 @@ impl Job<'_> {
                 record.state = State::Collected;
             }
             Task::Upload { bundle } => {
-                let deadline = self.access.map(|lease| lease.deadline_ms);
+                let deadline = self.access.map(crate::trial::Access::deadline);
                 record.state = if api::upload(&self.ws.join("project"), &bundle, input, deadline)? {
                     State::Collected
                 } else {
@@ -1655,14 +1666,19 @@ impl Job<'_> {
                     record.state = State::PolicyDenied;
                     return Ok(());
                 }
-                let deadline = start + timeout_ms;
-                if api::resources::now_ms() >= deadline {
+                let mut deadline = api::Deadline {
+                    boot_ms: start + timeout_ms,
+                    unix_ms: None,
+                };
+                if let Some(access) = self.access {
+                    let lease = access.deadline();
+                    deadline.boot_ms = deadline.boot_ms.min(lease.boot_ms);
+                    deadline.unix_ms = lease.unix_ms;
+                }
+                if deadline.expired() {
                     record.state = State::TimedOut;
                     return Ok(());
                 }
-                let deadline = self
-                    .access
-                    .map_or(deadline, |lease| lease.deadline_ms.min(deadline));
                 let exec = Batch {
                     argv,
                     input,
@@ -1724,7 +1740,7 @@ impl Job<'_> {
         let emergency = std::cell::Cell::new(false);
         let control = api::Control {
             spawn_guard,
-            deadline_ms: exec.deadline,
+            deadline: exec.deadline,
             limit: exec.limit,
             cancelled: &|| {
                 emergency.set(stop.requested(&scope).unwrap_or(true));
@@ -1732,7 +1748,7 @@ impl Job<'_> {
             },
             clear: &|| scope.clear().map_err(io::Error::other),
         };
-        let output = if api::resources::now_ms() >= exec.deadline {
+        let output = if exec.deadline.expired() {
             drop(control);
             record.state = State::TimedOut;
             None
@@ -1803,6 +1819,6 @@ impl Job<'_> {
 struct Batch<'a> {
     argv: Vec<String>,
     input: &'a [u8],
-    deadline: u64,
+    deadline: api::Deadline,
     limit: usize,
 }

@@ -226,7 +226,7 @@ pub(crate) fn verdict(root: &Path, parent: &Path, cfg: &Config, args: &[String])
     require!(!access.expired(), "Trial expired");
     let expiry = bay_peers::TrialDeadline {
         unix_seconds: trial.expires / 1000,
-        boot_ms: access.deadline_ms,
+        boot_ms: access.deadline().boot_ms,
     };
     Ok(bay_peers::trial_verdict(
         root,
@@ -245,13 +245,17 @@ pub(crate) fn verify_custody(root: &Path, ws: &Path) -> Result<()> {
 }
 
 pub(crate) struct Access {
-    pub deadline_ms: u64,
+    window: lease::Window,
     pub model: Option<bay_broker::TrialModel>,
     parent: Uuid,
 }
 impl Access {
     pub(crate) fn expired(&self) -> bool {
-        api::resources::now_ms() >= self.deadline_ms
+        self.deadline().expired()
+    }
+
+    pub(crate) fn deadline(&self) -> api::Deadline {
+        self.window.deadline()
     }
 
     pub(crate) fn permits_start(&self, root: &Path) -> bool {
@@ -287,7 +291,7 @@ pub(crate) fn access(ws: &Path, cfg: &Config) -> Result<Access> {
         "Trial policy changed or promoted"
     );
     Ok(Access {
-        deadline_ms: trial.window()?.deadline(),
+        window: trial.window()?,
         model: trial.model,
         parent: trial.parent,
     })
@@ -1117,6 +1121,7 @@ fn import(
     ws: &Path,
     trial: &Trial,
     child: runtime::Locks,
+    lease: lease::Window,
     options: ImportOptions,
 ) -> Result<()> {
     let ImportOptions {
@@ -1199,7 +1204,6 @@ fn import(
     } else {
         json!({"action":"import","trial":trial.id,"parent":cfg.id,"before":before,"base":base,"result":bundle,"effect":"Write selected file to private Draft only; never Apply or push."})
     };
-    let lease = trial.window()?;
     lease.check()?;
     let Some((_, guards)) = review(&approval, details, (child, _guard))? else {
         return Ok(());
@@ -1540,8 +1544,9 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
         Command::Discard { review, .. } => discard(root, &ws, &trial, _guard, review),
         Command::Promote { name, review, .. } => promote(root, &ws, &trial, _guard, name, review),
         Command::Import { options, .. } => {
-            require!(!access(&ws, &cfg)?.expired(), "expired Trial");
-            import(root, &ws, &trial, _guard, options)
+            let lease = access(&ws, &cfg)?.window;
+            lease.check()?;
+            import(root, &ws, &trial, _guard, lease, options)
         }
         _ => unreachable!(),
     }

@@ -512,9 +512,18 @@ mod tests {
         })?;
         assert!(!published);
         assert!(root.read_dir()?.next().is_none());
-        assert!(!crate::upload(root, &bundle, b"trial", Some(0))?);
+        let upload = |boot_ms, unix_ms| {
+            crate::upload(
+                root,
+                &bundle,
+                b"trial",
+                Some(crate::Deadline { boot_ms, unix_ms }),
+            )
+        };
+        assert!(!upload(0, None)?);
+        assert!(!upload(u64::MAX, Some(1))?);
         assert!(root.read_dir()?.next().is_none());
-        assert!(crate::upload(root, &bundle, b"trial", Some(u64::MAX))?);
+        assert!(upload(u64::MAX, Some(u64::MAX))?);
         assert_eq!(fs::read(root.join("output/note"))?, b"trial");
         Ok(())
     }

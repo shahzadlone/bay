@@ -77,6 +77,7 @@ fn current(ws: &Path, path: &str, text: bool, shared: bool) -> Result<Value> {
 struct Attempt {
     ws: PathBuf,
     trial: Trial,
+    lease: super::lease::Window,
     _guard: runtime::Locks,
 }
 
@@ -87,13 +88,15 @@ fn inspect(root: &Path, id: Uuid) -> Result<Attempt> {
     runtime::require_custody(&ws)?;
     let cfg = config::load(root, &ws)?;
     let trial = super::load(&ws, &cfg)?;
+    let access = access(&ws, &cfg)?;
     require!(
-        trial.id == id && !access(&ws, &cfg)?.expired(),
+        trial.id == id && !access.expired(),
         "expired or misplaced Trial"
     );
     Ok(Attempt {
         ws,
         trial,
+        lease: access.window,
         _guard: guard,
     })
 }
@@ -119,11 +122,6 @@ pub(super) fn run(
     let child = inspect(root, id)?;
     let trial = &child.trial;
     let other = sibling.map(|other| inspect(root, other)).transpose()?;
-    let lease = trial.window()?;
-    let sibling_lease = other
-        .as_ref()
-        .map(|attempt| attempt.trial.window())
-        .transpose()?;
     if let Some(second) = &other {
         let second = &second.trial;
         require!(
@@ -135,9 +133,9 @@ pub(super) fn run(
         );
     }
     let check = || -> Result<()> {
-        lease.check()?;
-        if let Some(limit) = sibling_lease {
-            limit.check()?;
+        child.lease.check()?;
+        if let Some(second) = &other {
+            second.lease.check()?;
         }
         Ok(())
     };

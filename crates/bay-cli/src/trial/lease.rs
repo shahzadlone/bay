@@ -59,8 +59,11 @@ impl Window {
         Ok(())
     }
 
-    pub(super) fn deadline(self) -> u64 {
-        self.deadline
+    pub(super) fn deadline(self) -> bay_execution::Deadline {
+        bay_execution::Deadline {
+            boot_ms: self.deadline,
+            unix_ms: Some(self.wall),
+        }
     }
 }
 
@@ -98,7 +101,17 @@ impl Trial {
 #[test]
 fn rollback_cannot_renew_the_original_boot_window() {
     let expiry = 5000;
-    assert_eq!(Window::new(expiry, Some(3000), 2000, 1000).deadline(), 3000);
-    assert_eq!(Window::new(expiry, Some(3000), 2000, 4500).deadline(), 2500);
-    assert_eq!(Window::new(expiry, None, 2000, 1000).deadline(), 6000);
+    let earlier = Window::new(expiry, Some(3000), 2000, 4500).deadline();
+    assert_eq!(earlier.unix_ms, Some(expiry));
+    assert_eq!(earlier.boot_ms, 2500);
+    assert_eq!(
+        Window::new(expiry, Some(3000), 2000, 1000)
+            .deadline()
+            .boot_ms,
+        3000
+    );
+    assert_eq!(
+        Window::new(expiry, None, 2000, 1000).deadline().boot_ms,
+        6000
+    );
 }

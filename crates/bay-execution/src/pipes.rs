@@ -14,12 +14,34 @@ use std::{
 pub type CancellationCheck<'scope> = &'scope dyn Fn() -> bool;
 pub type ClearScope<'scope> = &'scope dyn Fn() -> io::Result<()>;
 
+/// The monotonic bound includes suspend. A durable Trial may also
+/// expire sooner if the host corrects its wall clock forward.
+#[derive(Clone, Copy)]
+pub struct Deadline {
+    pub boot_ms: u64,
+    pub unix_ms: Option<u64>,
+}
+
+impl Deadline {
+    pub fn expired(self) -> bool {
+        self.expired_at(now_ms())
+    }
+
+    fn expired_at(self, boot_ms: u64) -> bool {
+        boot_ms >= self.boot_ms
+            || self.unix_ms.is_some_and(|wall| {
+                std::time::UNIX_EPOCH
+                    .elapsed()
+                    .map_or(true, |age| age.as_millis() >= u128::from(wall))
+            })
+    }
+}
+
 pub struct Control<'scope> {
     /// Serialize admission with policy changes through spawn, not for the
     /// lifetime of an already authorized command.
     pub spawn_guard: Option<std::fs::File>,
-    /// Absolute Linux boot time in milliseconds, including suspend.
-    pub deadline_ms: u64,
+    pub deadline: Deadline,
     /// Maximum retained bytes on each output, not a limit on bytes drained.
     pub limit: usize,
     pub cancelled: CancellationCheck<'scope>,
@@ -153,14 +175,14 @@ fn pump(
             child.stdin = None;
         }
         let now = now_ms();
-        if now >= control.deadline_ms {
+        if control.deadline.expired_at(now) {
             return Ok(End::TimedOut);
         }
         if now >= check {
             if (control.cancelled)() {
                 return Ok(End::Cancelled);
             }
-            check = (now + 10).min(control.deadline_ms);
+            check = (now + 10).min(control.deadline.boot_ms);
         }
         let mut fds = [
             watch(Some(&exit), libc::POLLIN),
@@ -173,7 +195,7 @@ fn pump(
         }
         // A readable descriptor can wake us after suspend. Never send
         // another input block or accept a late exit as on time.
-        if now_ms() >= control.deadline_ms {
+        if control.deadline.expired() {
             return Ok(End::TimedOut);
         }
         // A descendant may outlive the leader while retaining every pipe.
@@ -247,7 +269,10 @@ mod tests {
     fn control(limit: usize) -> Control<'static> {
         Control {
             spawn_guard: None,
-            deadline_ms: now_ms() + 3000,
+            deadline: Deadline {
+                boot_ms: now_ms() + 3000,
+                unix_ms: None,
+            },
             limit,
             cancelled: &|| false,
             clear: &|| Ok(()),
@@ -304,7 +329,10 @@ mod tests {
     fn expired_control_never_launches_the_prepared_program() {
         let mut cmd = Command::new("/usr/bin/true");
         let control = Control {
-            deadline_ms: now_ms(),
+            deadline: Deadline {
+                boot_ms: now_ms(),
+                unix_ms: None,
+            },
             clear: &|| panic!("no scope should have been started"),
             ..control(0)
         };
@@ -315,9 +343,33 @@ mod tests {
     }
 
     #[test]
+    fn elapsed_wall_lease_blocks_spawn_and_ends_a_running_command() {
+        let expired = || Control {
+            deadline: Deadline {
+                boot_ms: now_ms() + 3000,
+                unix_ms: Some(1),
+            },
+            ..control(0)
+        };
+        let mut cmd = Command::new("/usr/bin/sleep");
+        cmd.arg("5");
+        assert!(matches!(
+            crate::run(&mut cmd, &[], expired()),
+            Err(crate::Error::Expired)
+        ));
+        // Direct pump entry models a correction after the admission check.
+        let output = run(&mut cmd, &[], expired()).unwrap();
+        assert!(output.timed_out && !output.cancelled);
+        assert_eq!(output.status.signal(), Some(libc::SIGKILL));
+    }
+
+    #[test]
     fn blocked_input_times_out_and_reports_the_signal() {
         let control = Control {
-            deadline_ms: now_ms() + 60,
+            deadline: Deadline {
+                boot_ms: now_ms() + 60,
+                unix_ms: None,
+            },
             ..control(0)
         };
         let output = run(

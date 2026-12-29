@@ -5299,7 +5299,10 @@ to check the rest of the history.
 **How long does a stopped Trial last?** Stopping does not pause its
 lease. New Trials record both a Unix deadline and a Linux boot-time
 limit. On the creating boot, the earlier limit wins across separate
-commands, including after suspend or a wall-clock correction. Inspect,
+commands, including after suspend or a wall-clock correction. Running
+adapter commands also check the wall deadline on wake. A forward clock
+correction can shorten a run; a rollback cannot extend the deadline
+already admitted for a command, transfer, Import or Compare. Inspect,
 List and the parent inventory show the effective Unix expiry at observation
 time; it can move earlier as the clock changes. The private boot binding
 is not part of these reports. After reboot, or for an older Trial without

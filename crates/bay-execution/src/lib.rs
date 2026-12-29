@@ -26,7 +26,7 @@ pub use progress::{
 };
 mod pipes;
 mod transfer;
-pub use pipes::{Control, Output};
+pub use pipes::{Control, Deadline, Output};
 pub use transfer::{Bundle, Entry, project_matches};
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 #[derive(Debug, thiserror::Error)]
@@ -75,21 +75,21 @@ pub fn run(
     input: &[u8],
     control: Control<'_>,
 ) -> Result<Output> {
-    if resources::now_ms() >= control.deadline_ms {
+    if control.deadline.expired() {
         return Err(Error::Expired);
     }
     Ok(pipes::run(command, input, control)?)
 }
-/// Return false if the boot-time deadline elapsed before publication.
+/// Return false if either deadline elapsed before publication.
 #[must_use = "an expired upload does not publish its staged tree"]
 pub fn upload(
     root: &std::path::Path,
     bundle: &Bundle,
     data: &[u8],
-    deadline_ms: Option<u64>,
+    deadline: Option<Deadline>,
 ) -> Result<bool> {
     Ok(transfer::upload(root, bundle, data, &|| {
-        deadline_ms.is_none_or(|end| resources::now_ms() < end)
+        !deadline.is_some_and(Deadline::expired)
     })?)
 }
 pub fn download(root: &std::path::Path, path: &str) -> Result<(Bundle, Vec<u8>)> {

@@ -293,6 +293,14 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+- **R2 · Partial — dual-clock operation bounds.** Linux debug
+  `789360dd34bf`, 16 pipe and transfer, two clock and download, 15
+  adapter tests, `rust-trials.py`, execution and CLI Clippy/Dylint passed.
+  Exercised elapsed wall time with boot time remaining at spawn, in a
+  running pipe, at upload publication and download collection. Compared
+  siblings and imported results with the original admission windows.
+  Synthetic deadlines; did not change the host clock or suspend the laptop.
+
 - **W4/W6 · Partial — opt-in Git WIP alerts.** Linux debug `ae37944a77aa`,
   three Draft alert tests, desktop and adapter observer tests, CLI Clippy
   and Dylint and `rust-wip-publish.py` passed. SHA-1 and SHA-256 fixtures
