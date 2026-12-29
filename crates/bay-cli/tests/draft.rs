@@ -6257,6 +6257,71 @@ fn review_words(text: &str) -> String {
 }
 
 #[test]
+fn conversation_override_removal_reports_effective_coverage_without_reading_a_journal() {
+    let f = Fixture::new();
+    let (uuid, _, journal, _) = managed_pi(&f);
+    let ws = f.root.join("workspaces").join(uuid);
+    let policy = ws.join("bay.toml");
+    let lock = read(&ws.join("bay.lock"));
+    let base = read(&policy);
+    fs::remove_file(&journal).unwrap();
+    let propose = |settings: &str| {
+        fs::write(&policy, format!("{base}\n[checkpoints]\n{settings}\n")).unwrap()
+    };
+    let effects = |field: &str| {
+        let mut value = f.json(&["config", "explain", &format!("checkpoints.{field}")]);
+        assert!(!value.to_string().contains("private note"));
+        value["session_effects"].take()
+    };
+    propose("include_session=false\ninclude_private_notes=false");
+    let session = effects("include_session");
+    assert_eq!(session["active"]["entry"], "pi");
+    assert_eq!(session["active"]["capture_if_selected"], true);
+    assert_eq!(session["candidate"]["capture_if_selected"], false);
+    assert_eq!(session["candidate"]["attachments"], false);
+    assert_eq!(session["without_override"]["encrypted"], true);
+    assert_eq!(session["without_override"]["attachments"], true);
+    assert_eq!(session["without_override"]["private_notes"], false);
+    assert_eq!(
+        effects("include_private_notes")["without_override"]["private_notes"],
+        false
+    );
+    propose("include_attachments=false\ninclude_private_notes=false");
+    let notes = effects("include_private_notes");
+    assert_eq!(notes["without_override"]["private_notes"], true);
+    assert_eq!(notes["without_override"]["attachments"], false);
+    assert_eq!(
+        effects("include_attachments")["without_override"]["attachments"],
+        true
+    );
+    propose("include_session=false\nencrypt_session=false");
+    assert!(effects("include_session")["without_override"]["error"].is_string());
+    assert_eq!(
+        effects("encrypt_session")["without_override"]["capture_if_selected"],
+        false
+    );
+    let defaults = f.root.join("defaults.toml");
+    fs::write(&defaults, "[checkpoints]\ninclude_private_notes=false\n").unwrap();
+    fs::set_permissions(&defaults, fs::Permissions::from_mode(0o600)).unwrap();
+    propose("include_private_notes=true");
+    let lower = effects("include_private_notes");
+    assert_eq!(lower["candidate"]["private_notes"], true);
+    assert_eq!(lower["without_override"]["private_notes"], false);
+    let mut shell = base.parse::<toml::Table>().unwrap();
+    shell.insert(
+        "entry".into(),
+        toml::Value::Table(toml::toml! {kind="shell"}),
+    );
+    fs::write(&policy, toml::to_string(&shell).unwrap()).unwrap();
+    let manual = effects("include_session");
+    assert_eq!(manual["candidate"]["entry"], "shell");
+    assert_eq!(manual["candidate"]["capture_if_selected"], false);
+    assert!(manual["without_override"].is_null());
+    assert_eq!(read(&ws.join("bay.lock")), lock);
+    assert!(!journal.exists());
+}
+
+#[test]
 fn enrollment_discloses_inherited_and_default_conversation_policy_once() {
     let f = Fixture::new();
     let defaults = f.root.join("defaults.toml");

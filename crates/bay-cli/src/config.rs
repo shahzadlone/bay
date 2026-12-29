@@ -521,6 +521,21 @@ impl Barrier {
     }
 }
 impl Config {
+    pub(crate) fn managed_capture(&self) -> bool {
+        self.checkpoints.include_session && matches!(self.entry.kind.as_str(), "omp" | "pi")
+    }
+
+    fn session_effects(&self) -> serde_json::Value {
+        let capture = self.managed_capture();
+        serde_json::json!({
+            "entry": self.entry.kind,
+            "capture_if_selected": capture,
+            "attachments": capture && self.checkpoints.include_attachments,
+            "private_notes": capture && self.checkpoints.include_private_notes,
+            "encrypted": capture && self.checkpoints.encrypt_session,
+        })
+    }
+
     pub(crate) fn shutdown_summary(&self) -> serde_json::Value {
         let mut policy = self.lifecycle.summary();
         if self.barrier.private_kernel() {
@@ -1439,6 +1454,7 @@ fn override_effects(
 ) -> serde_json::Value {
     let view = |config: &Config| match field {
         "checkpoints.frequency" => config.checkpoints.effective(),
+        key if Checkpoints::SESSION_FIELDS.contains(&key) => config.session_effects(),
         key if key.starts_with("lifecycle.") => config.shutdown_summary(),
         _ => network_effects(active, config),
     };
@@ -1475,6 +1491,19 @@ fn override_effects(
                     return invalid();
                 };
                 candidate.lifecycle.idle_shutdown_minutes = minutes;
+            }
+            (key, _) if Checkpoints::SESSION_FIELDS.contains(&key) => {
+                let Some(enabled) = value.as_bool() else {
+                    return invalid();
+                };
+                let policy = &mut candidate.checkpoints;
+                match key {
+                    "checkpoints.include_session" => policy.include_session = enabled,
+                    "checkpoints.include_attachments" => policy.include_attachments = enabled,
+                    "checkpoints.include_private_notes" => policy.include_private_notes = enabled,
+                    "checkpoints.encrypt_session" => policy.encrypt_session = enabled,
+                    _ => unreachable!(),
+                }
             }
             ("network.mode", Some(mode)) => mode.clone_into(&mut candidate.network.mode),
             ("network.required", _) => {
@@ -1587,6 +1616,8 @@ pub(crate) fn explain_sources(
         ) {
             report["shutdown_effects"] =
                 override_effects(active, candidate, key, &without_override);
+        } else if Checkpoints::SESSION_FIELDS.contains(&key) {
+            report["session_effects"] = override_effects(active, candidate, key, &without_override);
         } else if matches!(key, "network.mode" | "network.required") {
             report["network_effects"] = override_effects(active, candidate, key, &without_override);
         }

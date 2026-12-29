@@ -64,7 +64,7 @@ pub(crate) fn selected_snapshot(
 ) -> Result<Option<(String, Vec<u8>)>> {
     let policy = &cfg.checkpoints;
     let kind = cfg.entry.kind.as_str();
-    if !policy.include_session || !matches!(kind, "omp" | "pi") {
+    if !cfg.managed_capture() {
         return Ok(None);
     }
     require!(

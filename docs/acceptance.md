@@ -293,6 +293,14 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+**W1/W5 · Partial · Conversation privacy overrides.** Linux debug
+`3a18e70d7da1`, 12 configuration and nine CLI tests passed. A Pi
+proposal with a missing journal distinguished configured capture from
+actual saved content. Inherited note exclusions, disabled capture,
+shell entry and a fallback requiring plaintext were checked without
+changing the active lock. Mixed OMP/Pi verification and encrypted
+session recovery passed on local fixtures, not a model-backed run.
+
 **W1 · Partial · Individual shutdown overrides.** Linux debug
 `181e7a7c7458`, 12 configuration and four Draft CLI tests passed.
 Removing a 90-second override exposed an inherited explicit zero, not

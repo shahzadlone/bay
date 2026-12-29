@@ -2248,6 +2248,17 @@ encrypt_session = true       # no plaintext session mode
 
 Set these in the host-owned workspace preferences or defaults, or under `[settings.checkpoints]` in a profile. Review and adopt settings before use. An unsupported media layout, incomplete journal, oversized snapshot, inaccessible key or insufficient checkpoint budget can leave a **files-only** save. Check `session_issue` in `bay checkpoint list` or the warning in History. `session: true` means an encrypted component exists, not that you still have its key. A failed explicit session request or destructive reset does not silently downgrade.
 
+**Would removing a local override start saving private notes?** Run
+`bay config explain checkpoints.include_private_notes`. Compare
+`session_effects.active`, `candidate` and `without_override`. The same
+preview works for `include_session`, `include_attachments` and
+`encrypt_session` under `checkpoints`. With ordinary conversation
+capture off, the effective note and attachment flags stay false even
+when their individual settings are true. An invalid fallback, such as
+enabling capture without encryption, shows an error. `capture_if_selected`
+describes the configured entry and policy only. It does not open the
+journal, verify a key or promise that a conversation will be saved.
+
 **Space as you keep talking.** The timer detects conversation changes without project edits. Identical consecutive managed snapshots reuse the same ciphertext. For packages of at least 128 KiB, Bay groups short native records and separates large notes, attachments and journal entries. It can reuse unchanged encrypted blocks from the previous compatible snapshot, not across Bays. Each point authenticates its entire sequence and holds its own references: expiring the prior point does not break recovery. This reveals repeated blocks and approximate sizes within the same history. There is no shared plaintext index. Older readers may not understand the new format; keep a verified backup and a compatible reader.
 
 **Back up the key separately.** Bay creates a private key on first managed capture at `$BAY_HOME/session-keys/UUID/key`, outside the project and portable archive. Stop the Bay. Choose a new absolute path in a private directory outside Bay storage and all project trees. Keep it separate from the archive and archive key. Losing both the local key and its recovery copy makes these encrypted conversations unrecoverable. An exported copy can read any matching point, including older ones.
