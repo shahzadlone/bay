@@ -1576,7 +1576,31 @@ fn group_writers_report_nested_access_without_disclosing_other_projects() {
         "--min-remaining",
         "60",
     ][..];
+    let model_args = &[
+        "group",
+        &group_id,
+        "--revision",
+        "1",
+        "--require-model",
+        "--min-remaining",
+        "60",
+    ][..];
     for (args, required) in [
+        (model_args, vec![bay_execution::GROUP_READER.into()]),
+        (
+            model_args,
+            vec![
+                bay_execution::GROUP_READER.into(),
+                bay_execution::GROUP_CHECK_WINDOW.into(),
+            ],
+        ),
+        (
+            window_args,
+            vec![
+                bay_execution::GROUP_READER.into(),
+                bay_execution::GROUP_CHECK_MODEL.into(),
+            ],
+        ),
         (closure_args, vec![bay_execution::GROUP_READER.into()]),
         (window_args, vec![bay_execution::GROUP_READER.into()]),
         (
@@ -1707,6 +1731,40 @@ fn group_writers_report_nested_access_without_disclosing_other_projects() {
         ],
     );
     let selected = fixed.client.group_inventory(&owner, id, 1).unwrap();
+    let mut models = h.negotiated(
+        model_args,
+        vec![
+            bay_execution::GROUP_READER.into(),
+            bay_execution::GROUP_CHECK_MODEL.into(),
+        ],
+    );
+    let model = |seconds| Action::GroupCheckModel {
+        owner: owner.clone(),
+        group: id,
+        revision: 1,
+        minimum_remaining_seconds: seconds,
+    };
+    assert_eq!(fixed.call(model(60), &[]).0.state, State::PolicyDenied);
+    assert_eq!(models.call(window(60), &[]).0.state, State::PolicyDenied);
+    assert_eq!(pinned.call(model(60), &[]).0.state, State::PolicyDenied);
+    assert_eq!(pipe.call(model(60), &[]).0.state, State::Unsupported);
+    assert_eq!(
+        models.call(model(60), b"payload").0.state,
+        State::PolicyDenied
+    );
+    for seconds in [0, 59, 61, 86400] {
+        assert_eq!(
+            models.call(model(seconds), &[]).0.state,
+            State::PolicyDenied
+        );
+    }
+    let inventory = models.client.group_inventory(&owner, id, 1).unwrap();
+    let observed = models
+        .client
+        .group_check_model(&owner, &inventory, 60)
+        .unwrap();
+    assert!(!observed.ok);
+    assert_eq!(observed.schema, "bay.group.check-model.v1");
     assert_eq!(
         fixed.call(window(60), b"payload").0.state,
         State::PolicyDenied
@@ -1810,6 +1868,10 @@ fn group_writers_report_nested_access_without_disclosing_other_projects() {
     assert!(!format!("{report:?}").contains(&second));
     assert_eq!(select("update", "private-neighbor"), id);
     assert!(matches!(
+        models.client.group_check_model(&owner, &inventory, 60),
+        Err(bay_execution::Error::Group(State::Stale))
+    ));
+    assert!(matches!(
         closure.client.group_writer_closure(&owner, &expected),
         Err(bay_execution::Error::Group(State::Stale))
     ));
@@ -1826,6 +1888,10 @@ fn group_writers_report_nested_access_without_disclosing_other_projects() {
         Err(bay_execution::Error::Group(State::Stale))
     ));
     fs::write(&registry, saved).unwrap();
+    assert!(matches!(
+        models.client.group_check_model(&owner, &inventory, 60),
+        Err(bay_execution::Error::Group(State::Stale))
+    ));
     assert!(matches!(
         pinned.client.group_inventory(&owner, id, 1),
         Err(bay_execution::Error::Group(State::Stale))
@@ -2067,6 +2133,28 @@ fn cold_group_and_adapter_require_the_same_named_operation_without_starting() {
             .output()
             .unwrap()
     };
+    let mut model_reader = h.negotiated(
+        &[
+            "group",
+            graph["id"].as_str().unwrap(),
+            "--revision",
+            "1",
+            "--require-model",
+            "--min-remaining",
+            "60",
+        ],
+        vec![
+            bay_execution::GROUP_READER.into(),
+            bay_execution::GROUP_CHECK_MODEL.into(),
+        ],
+    );
+    assert!(
+        model_reader
+            .client
+            .group_check_model(&owner, &inventory, 60)
+            .unwrap()
+            .ok
+    );
     let mut reader = h.pipe(&[], bay_execution::GROUP_CHECK_WINDOW);
     for (seconds, ok) in [(0, true), (60, true), (3600, false), (86400, false)] {
         let received = reader
@@ -2123,6 +2211,13 @@ fn cold_group_and_adapter_require_the_same_named_operation_without_starting() {
     assert_eq!(needs_named()["ok"], false);
     h.cli(&["policy", "revoke", "service", "--id", &id]);
     assert_eq!(needs_named()["ok"], false);
+    assert!(
+        !model_reader
+            .client
+            .group_check_model(&owner, &inventory, 60)
+            .unwrap()
+            .ok
+    );
     check(false);
 }
 

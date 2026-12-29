@@ -129,7 +129,17 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
                 [] => false,
                 [opt] if opt == "--closure" => true,
                 [opt, seconds] if opt == "--min-remaining" => {
-                    group_window = Some(runtime::routes::minimum_seconds(seconds)?);
+                    group_window = Some((
+                        runtime::routes::minimum_seconds(seconds)?,
+                        api::GROUP_CHECK_WINDOW,
+                    ));
+                    false
+                }
+                [model, opt, seconds] if model == "--require-model" && opt == "--min-remaining" => {
+                    group_window = Some((
+                        runtime::routes::minimum_seconds(seconds)?,
+                        api::GROUP_CHECK_MODEL,
+                    ));
                     false
                 }
                 _ => {
@@ -168,12 +178,8 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
             api::GROUP_INVENTORY,
             api::GROUP_WRITER_CLOSURE,
         ]
-    } else if group_window.is_some() {
-        &[
-            api::GROUP_READER,
-            api::GROUP_INVENTORY,
-            api::GROUP_CHECK_WINDOW,
-        ]
+    } else if let Some((_, feature)) = group_window {
+        &[api::GROUP_READER, api::GROUP_INVENTORY, feature]
     } else if group_reader.is_some() {
         &[
             api::GROUP_READER,
@@ -235,8 +241,7 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
             && (meter.is_none() || hello.required.iter().any(|s| s == features[0]))
             && (repair.is_none() || hello.required.iter().any(|s| s == api::repair::FEATURE))
             && (group_reader.is_none() || hello.required.iter().any(|s| s == api::GROUP_READER))
-            && (group_window.is_none()
-                || hello.required.iter().any(|s| s == api::GROUP_CHECK_WINDOW))
+            && group_window.is_none_or(|(_, feature)| hello.required.iter().any(|s| s == feature))
             && (!writer_closure
                 || hello
                     .required
@@ -695,6 +700,12 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
                     revision,
                     ..
                 }
+                | Action::GroupCheckModel {
+                    owner: who,
+                    group,
+                    revision,
+                    ..
+                }
                 | Action::GroupExports {
                     owner: who,
                     group,
@@ -709,7 +720,17 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
                         Action::GroupCheckWindow {
                             minimum_remaining_seconds,
                             ..
-                        } => group_window == Some(*minimum_remaining_seconds),
+                        } => {
+                            group_window
+                                == Some((*minimum_remaining_seconds, api::GROUP_CHECK_WINDOW))
+                        }
+                        Action::GroupCheckModel {
+                            minimum_remaining_seconds,
+                            ..
+                        } => {
+                            group_window
+                                == Some((*minimum_remaining_seconds, api::GROUP_CHECK_MODEL))
+                        }
                         _ => !writer_closure && group_window.is_none(),
                     }
                     && bytes.is_empty() =>
@@ -1130,6 +1151,17 @@ fn group_request(
             revision,
             Observation::Check(Some(minimum_remaining_seconds)),
         ),
+        Action::GroupCheckModel {
+            owner,
+            group,
+            revision,
+            minimum_remaining_seconds,
+        } if minimum_remaining_seconds <= 86400 => (
+            owner,
+            group,
+            revision,
+            Observation::Model(minimum_remaining_seconds),
+        ),
         Action::GroupExports {
             owner,
             group,
@@ -1172,6 +1204,7 @@ fn dispatch(root: &Path, action: Action, input: &[u8], response: &mut Response) 
         | Action::TransferInspect { .. }
         | Action::TransferRepairPreview { .. }
         | Action::GroupWriterClosure { .. }
+        | Action::GroupCheckModel { .. }
         | Action::TransferLimits { .. }
         | Action::TransferStage { .. }
         | Action::TransferPublish { .. }

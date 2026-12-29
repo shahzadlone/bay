@@ -293,6 +293,14 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+- **W7 · Partial — dedicated model reader.** Linux debug `eda1049b801f`,
+  six execution group tests, six adapter cases, Clippy and Dylint for
+  both packages passed. Fixed 60-second Process check passed, then failed
+  on named revocation. Wrong capabilities, payloads, durations, ordinary
+  reports and checked non-Process model rows were rejected. After changed
+  membership, restoring the old registry did not revive a stale reader.
+  No real account, provider evaluation or transfer authority.
+
 - **W3/W7 · Partial — group model window.** Linux debug `b59aeabe3d05`,
   five group adapter tests, three route and deadline unit tests,
   `rust-routes.py --runtime`, CLI Clippy and Dylint passed. Two stopped

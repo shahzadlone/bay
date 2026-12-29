@@ -6326,6 +6326,17 @@ and pass the same inventory checks. Inspect `ok` and member blockers.
 An unsupported feature is not permission to fall back to a shorter check.
 No route names, individual deadlines or credentials are returned.
 
+To include a model requirement, launch `bay adapter group UUID
+--revision N --require-model --min-remaining 1800`. Require
+`group_reader_v1` and `group_check_model_v1`, fetch the inventory and
+call `Client::group_check_model(&owner, &inventory, 1800)`. This is
+a separate host-selected reader, not a general adapter feature.
+The client rejects an ordinary window report even at the same duration.
+Only Process Drafts can pass: Container, gVisor and both VM providers
+require offline networking. They must return a blocker, not a checked row.
+The dedicated reader cannot substitute a shorter check or inspect
+individual routes. Pass `0` explicitly for a check at observation time.
+
 For export reminders negotiate `group_exports_v1` and call
 `Client::group_exports(owner, &inventory, max_age_seconds)` on the same
 host. The reader checks sample time, requested age limit, membership,

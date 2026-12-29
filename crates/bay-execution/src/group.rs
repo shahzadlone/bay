@@ -8,6 +8,7 @@ use uuid::Uuid;
 pub const GROUP_INVENTORY: &str = "group_inventory_v1";
 pub const GROUP_CHECK: &str = "group_check_v1";
 pub const GROUP_CHECK_WINDOW: &str = "group_check_window_v1";
+pub const GROUP_CHECK_MODEL: &str = "group_check_model_v1";
 pub const GROUP_EXPORTS: &str = "group_exports_v1";
 pub const GROUP_WRITERS: &str = "group_writers_v1";
 pub const GROUP_WRITER_CLOSURE: &str = "group_writer_closure_v1";
@@ -424,8 +425,13 @@ impl GroupCheck {
 }
 
 impl GroupCheckWindow {
-    fn matches(&self, expected: &GroupInventory, seconds: u64) -> bool {
-        self.schema == "bay.group.check-window.v1"
+    fn matches(&self, expected: &GroupInventory, seconds: u64, schema: &str) -> bool {
+        self.schema == schema
+            && (schema != "bay.group.check-model.v1"
+                || self.members.iter().all(|member| match member {
+                    MemberCheck::Blocked { .. } => true,
+                    MemberCheck::Checked { barrier, .. } => barrier == "process",
+                }))
             && seconds <= 86400
             && self.minimum_remaining_seconds == seconds
             && self.id == expected.id
@@ -758,7 +764,42 @@ where
                 minimum_remaining_seconds,
             },
         )?;
-        if !result.matches(expected, minimum_remaining_seconds) {
+        if !result.matches(
+            expected,
+            minimum_remaining_seconds,
+            "bay.group.check-window.v1",
+        ) {
+            return Err(Error::Frame);
+        }
+        Ok(result)
+    }
+
+    /// A separate host-selected reader checks all named requirements plus
+    /// one model lease per member. Never substitute ordinary readiness.
+    pub fn group_check_model(
+        &mut self,
+        owner: &str,
+        expected: &GroupInventory,
+        minimum_remaining_seconds: u64,
+    ) -> Result<GroupCheckWindow> {
+        if minimum_remaining_seconds > 86400 {
+            return Err(Error::Frame);
+        }
+        let result: GroupCheckWindow = self.group_report(
+            owner,
+            GROUP_CHECK_MODEL,
+            Action::GroupCheckModel {
+                owner: owner.to_owned(),
+                group: expected.id,
+                revision: expected.revision,
+                minimum_remaining_seconds,
+            },
+        )?;
+        if !result.matches(
+            expected,
+            minimum_remaining_seconds,
+            "bay.group.check-model.v1",
+        ) {
             return Err(Error::Frame);
         }
         Ok(result)
@@ -1088,12 +1129,15 @@ mod tests {
     fn inconsistent_health_cannot_be_reported_as_verified() -> Result<()> {
         let id = Uuid::new_v4();
         let group = Uuid::new_v4();
-        let inventory: GroupInventory = serde_json::from_value(json!({
-            "schema":"bay.group.inventory.v1","id":group,"name":"team","revision":1,
-            "writer_closure":"unknown","move_supported":false,"unknown":[],
-            "members":[{"id":id,"status":"registered","name":"demo","mode":"copy",
-                "config_generation":1,"barrier":"container","entry":"shell","dependencies":[]}]
-        }))?;
+        let fixture = |provider: &str| {
+            serde_json::from_value::<GroupInventory>(json!({
+                "schema":"bay.group.inventory.v1","id":group,"name":"team","revision":1,
+                "writer_closure":"unknown","move_supported":false,"unknown":[],
+                "members":[{"id":id,"status":"registered","name":"demo","mode":"copy",
+                    "config_generation":1,"barrier":provider,"entry":"shell","dependencies":[]}]
+            }))
+        };
+        let inventory = fixture("container")?;
         let reply = json!({"schema":"bay.group.check.v1","id":group,"revision":1,"ok":true,
             "runtime_probed":false,"writer_transfer":false,
             "members":[{"id":id,"generation":1,"barrier":"container","ok":true,"settings_current":true,
@@ -1104,12 +1148,34 @@ mod tests {
         window["schema"] = json!("bay.group.check-window.v1");
         window["minimum_remaining_seconds"] = json!(300);
         let report: GroupCheckWindow = serde_json::from_value(window.clone())?;
-        assert!(report.matches(&inventory, 300));
-        assert!(!report.matches(&inventory, 301));
+        let ordinary = "bay.group.check-window.v1";
+        let model = "bay.group.check-model.v1";
+        assert!(report.matches(&inventory, 300, ordinary));
+        assert!(!report.matches(&inventory, 301, ordinary));
+        assert!(!report.matches(&inventory, 300, model));
+        let mut model_report = report;
+        model_report.schema = model.into();
+        assert!(!model_report.matches(&inventory, 300, model));
+        let process = fixture("process")?;
+        let MemberCheck::Checked {
+            barrier,
+            image_verified,
+            ..
+        } = &mut model_report.members[0]
+        else {
+            unreachable!()
+        };
+        *barrier = "process".into();
+        *image_verified = None;
+        assert!(model_report.matches(&process, 300, model));
+        assert!(!model_report.matches(&process, 300, ordinary));
+        assert!(!model_report.matches(&process, 301, model));
         assert!(serde_json::from_value::<GroupCheckWindow>(reply.clone()).is_err());
         assert!(serde_json::from_value::<GroupCheck>(window.clone()).is_err());
         window["members"][0]["generation"] = json!(2);
-        assert!(!serde_json::from_value::<GroupCheckWindow>(window)?.matches(&inventory, 300));
+        assert!(
+            !serde_json::from_value::<GroupCheckWindow>(window)?.matches(&inventory, 300, ordinary)
+        );
         for (path, value) in [
             ("/ok", json!(false)),
             ("/runtime_probed", json!(true)),
