@@ -1493,6 +1493,20 @@ impl Run<'_> {
         }
     }
 
+    fn check_primary(&self, entry: &config::Entry, shell: bool) -> Result<()> {
+        let cwd = entry.path()?;
+        if !shell && entry.kind == "exec" {
+            bay_entry::one_shot(self.ws, &entry.argv, &cwd)?
+                .require_available(entry.cold_exec())?;
+        }
+        check_entry_directory(self.ws, &self.cfg, entry)?;
+        crate::tools::check_launch(self.ws, (!shell).then_some(entry))?;
+        // Even a successor shell must retire prior native pointers.
+        let kind = if shell { "shell" } else { &entry.kind };
+        bay_entry::check_launch(self.ws, kind, &cwd)?;
+        Ok(())
+    }
+
     fn entry(&mut self, shell: bool, name: Option<String>) -> Result<()> {
         let entry = self.cfg.entry_for(name.as_deref());
         let interactive = self.cfg.lifecycle.shell();
@@ -1935,13 +1949,7 @@ impl Run<'_> {
                         return Ok(false);
                     }
                     require_routes(&self.cfg, self.broker.as_ref())?;
-                    if op != "shell" && entry.kind == "exec" {
-                        bay_entry::one_shot(self.ws, &entry.argv, &entry.path()?)?
-                            .require_available(entry.cold_exec())?;
-                    }
-                    // Check before the Open capture or claim. The launcher resolves it again.
-                    check_entry_directory(self.ws, &self.cfg, entry)?;
-                    crate::tools::check_launch(self.ws, (op != "shell").then_some(entry))?;
+                    self.check_primary(entry, op == "shell")?;
                     if self.cfg.checkpoints.open() {
                         self.capture("open", None)?;
                     }

@@ -293,6 +293,14 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+**W4/D2 · Partial · Native selection before Open.** Linux debug
+`a0d306af11d5`, `scripts/rust-entry-exit.py` on disposable PTYs, Clippy
+and Dylint. With one rolling slot, a malformed Pi selection blocked
+both command and primary shell without replacing the previous save.
+After repair the command ran once; a second damaged selection blocked
+the successor shell without replacing the Open point or losing the
+successful exit receipt. Not a live provider or guest test.
+
 **W3/W4 · Partial · Group service window.** Linux debug `8739a5b74d17`.
 Eleven focused group, adapter and route tests, Clippy and Dylint. A five-minute
 saved grant passed 0 and 60 seconds but blocked 3600 and 86400. Invalid

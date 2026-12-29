@@ -1403,6 +1403,13 @@ first if a descriptor exists but its object is missing. This does not
 predict whether arbitrary commands, loaders or dependencies will run.
 A failure after the claim still requires checking `bay entry status`.
 
+Bay also checks native session selection before that save. Even an
+explicit primary or successor shell may need to record an OMP or Pi session
+switch. If that record is unreadable, Open refuses without taking the
+rolling checkpoint or claiming a command. Review the saved selection
+before resetting it. Rejoining a running terminal does not select a new
+conversation.
+
 `bay plan` and full `bay status --json` report `entry_tools` for the
 default entry. `available` means required slots and existing mounts
 passed inspection, not that all optional tools are installed. For

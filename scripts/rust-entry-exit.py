@@ -1004,6 +1004,50 @@ def exercise(bay, base, runsc):
             if (ws / 'control.sock').exists():
                 run('emergency-stop', ident)
 
+    def broken_selection():
+        (state / 'defaults.toml').write_text(
+            '[entry]\nkind="exec"\non_exit="shell"\n'
+            'argv=["/bin/bash","-c","echo after-repair; read line"]\n'
+            '[checkpoints]\non_open=true\nretain=1\n[lifecycle]\non_empty="keep"\n')
+        ident = run('enroll', 'selection', '--empty', '--network', 'off', '--yes')
+        ws = state / 'workspaces' / ident
+        run('checkpoint', '--id', ident)
+        history = run('checkpoint', 'list', '--id', ident)
+        record = ws / 'entry-pi.json'
+        record.write_bytes(b'{')
+        try:
+            for action in ('open', 'shell'):
+                ui = Console(bay, base, env, ident, command=action)
+                try:
+                    expect(ui, b'invalid native entry record')
+                    assert ui.process.wait(6) != 0
+                finally:
+                    ui.abort()
+                assert record.read_bytes() == b'{'
+                assert run('checkpoint', 'list', '--id', ident) == history
+                assert not list(ws.glob('entry-exec-*'))
+            record.unlink()
+            ui = Console(bay, base, env, ident, command='open')
+            try:
+                expect(ui, b'after-repair')
+                opened = run('checkpoint', 'list', '--id', ident)
+                assert opened != history
+                record.write_bytes(b'{')
+                ui.send(b'finish\r')
+                expect(ui, b'invalid native entry record')
+                assert ui.process.wait(6) != 0
+            finally:
+                ui.abort()
+            assert run('checkpoint', 'list', '--id', ident) == opened
+            assert record.read_bytes() == b'{'
+            record.unlink()
+            run('stop', ident)
+            assert json.loads(run('entry', 'status', '--id', ident))['one_shot'] == {'state': 'exited', 'code': 0}
+            print('Broken native selection: Open, shell and successor preserved rolling history and command state')
+        finally:
+            if (ws / 'control.sock').exists():
+                run('emergency-stop', ident)
+
     def lost_tool():
         (state / 'defaults.toml').write_text(
             '[entry]\nkind="exec"\nargv=["/opt//bay/./bin/pi","test-staged"]\n'
@@ -1146,6 +1190,7 @@ def exercise(bay, base, runsc):
     presets()
     warm_review()
     preset_picker(bay, base, env, run)
+    broken_selection()
     check('fast')
     check('success', detach=True)
     check('exact-shell', detach=True)
