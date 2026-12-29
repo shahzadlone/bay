@@ -6,6 +6,84 @@
 
 ## Development checks outside the frozen kit
 
+### D5 · Extracted name matrix · evaluation only
+
+**Partial, not a promotion.** On Linux `7.3.8-1-cachyos` x86-64 the
+same extracted host passed the name controls on case-sensitive tmpfs
+and casefold-enabled tmpfs. **Do not infer coverage of a disk-backed
+personal project.** The separate Btrfs runs exceeded the 15-second
+command deadline during Absorb confirmation and enrollment respectively.
+Both outcomes are **unknown**. The fixture's `subprocess.run` deadline
+terminated each command and its temporary directory was then cleaned up.
+No receipt or post-timeout inventory survived to establish commitment
+or safe refusal. This does not establish a controller crash or the cause
+of the delay. Do not replay either write. Keep Btrfs on hold; do
+not extend the result to ext4, XFS, network or other filesystems.
+The [frozen kit](#d6--quiet-host-handoff--evaluation-only) remains separate
+and restricted. Nothing here qualifies `73996b78` for arbitrary names.
+
+Source `6f08cbdffd5df583822a03628b97de1d3e299ade`, fresh `git archive`,
+empty targets, Rust 1.85.1. The initial guest cache lacked the locked
+`caseless` index entry. Started a new extraction, prefetched locked inputs
+with `python3 -IB scripts/rust-guest-image.py --fetch`, then ran
+`CARGO_NET_OFFLINE=true CARGO_BUILD_JOBS=3 make rust-package` in a delegated
+scope with 4 GiB memory high, 6 GiB maximum, zero swap and 1,536 tasks.
+Package PTYs passed. The [kit verifier](reference/rust.md#build-a-private-preview-kit)
+matched all three pins without output and again on extraction to a new
+private directory. These are local consistency checks, **not** trusted
+distribution or independent rebuild evidence.
+
+| Local artifact | SHA-256 |
+|---|---|
+| Archive | `84bf942c1dcc1ea2b18d7bbf2c8d65d7986fc8dcb5f59985c11ac5bb3d0e80ff` |
+| Extracted host | `397870499d13b82c25a61bdfa52770744e4dc72ef5f6a56ad2f3c8fb387c7f0b` |
+| Guest image | `1bddbd133a93011190987d4cd3e8d79a5eb6de5699e03e968a660e8e66a9c56e` |
+| [External name runner](../scripts/rust-exchange-names.py) | `c6d7201159c7de7c2afa378e7dbba8bbbff4b803fcbf401040a4949e29db8167` |
+| [External cut runner](../scripts/rust-exchange-crash.py) | `cf36c0a4af1cd370de59cfdd3a6dbbb61ae7b86bb3423420c5660478bc75e791` |
+
+Use the two external runners from this revision, not the packaged source.
+Set `KIT` to the absolute private extraction **outside** `/tmp`. Run
+unprivileged with GDB, `chattr` and a delegated scope. Check the actual
+filesystem of the first `TMPDIR`. The second command mounts only in a
+private namespace. A 128 MiB ceiling correctly refused a checkpoint at
+the reserve warning; the final 4 GiB ceiling keeps the guard intact.
+
+```sh
+host=397870499d13b82c25a61bdfa52770744e4dc72ef5f6a56ad2f3c8fb387c7f0b
+TMPDIR=/tmp python3 -IBu scripts/rust-exchange-names.py \
+  --bay "$KIT/bay" --sha256 "$host" --filesystem sensitive --include-cuts
+unshare --map-current-user --keep-caps -m --propagation private sh -eu -c '
+  mount -t tmpfs -o size=4g,casefold=utf8-12.1.0 tmpfs /tmp
+  export TMPDIR=/tmp
+  exec python3 -IBu scripts/rust-exchange-names.py \
+    --bay "$1" --sha256 "$2" --filesystem casefold --include-cuts
+' sh "$KIT/bay" "$host"
+```
+
+- Each mode checked current Apply, Absorb and saved Apply with
+  `parser.rs`/`Parser.rs`, `straße.rs`/`STRASSE.rs` and composed/decomposed
+  `é.rs`. The folding fixtures proved same-inode lookup. Tests included
+  late spelling changes, Merge, deletion, Keep both, multi-file approvals,
+  exact transfers and Undo. Rejections preserved both file inventories,
+  stage, history index and reconciliation state. On sensitive storage,
+  explicitly selecting the exact old destination after a source-only
+  rename can still preview a deletion. This is not permission to delete
+  through another spelling.
+- Four ASCII interruptions per mode covered Apply, Absorb and their
+  reversals after the first replacement. Sensitive tmpfs added a distinct
+  colliding neighbor; folding tmpfs changed the existing entry's spelling.
+  Both refused recovery until the ambiguity was removed and a new review
+  requested. The extracted host also passed the
+  original release-source `rust-merge.py`, `rust-palette.py` and
+  `rust-exchange-crash.py --syscall` (six forward, six Undo and four
+  recovery cuts). These were process interruptions, not power loss.
+- **Pilot still blocked.** Qualify the deployment filesystem and storage
+  latency, repeat local safety and recovery controls for the candidate,
+  establish trusted delivery and operator separation, verify independent
+  recovery, measure costs and complete the guarded independent six-control
+  decision with explicit approval. No model controls were attempted.
+
+### Development checks by feature
 **BAY-19 · Shared original during Undo (Partial).** Linux debug
 `ea10099efb50`. The palette drill enrolled a sibling after opening
 the receipt list. Both directions showed the new sibling and selected

@@ -330,7 +330,7 @@ if __name__ == '__main__':
             parser.error('do not combine name cuts and upgrade controls')
         for verb in ('apply', 'absorb'):
             for reversing in (False, True):
-                with tempfile.TemporaryDirectory(dir='/tmp', prefix='bay-alias-') as tmp:
+                with tempfile.TemporaryDirectory(prefix='bay-alias-') as tmp:
                     exercise(binary, Path(tmp), verb, 1, reversing, options.syscall, counts,
                              names_mode=options.name_cuts)
         assert counts == Counter(forward_cuts=2, undo_cuts=2, stale_undo_refusals=2, alias_refusals=4)
