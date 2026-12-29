@@ -231,13 +231,8 @@ fn review(
     detail: &str,
 ) -> Result<Option<Review>> {
     let entry = cfg.named(name)?;
+    let _guard = crate::actions::inspect_presets(root, ws, cfg)?;
     let receipt = if entry.kind == "exec" {
-        let _guard = runtime::inspect_stopped(ws)?;
-        runtime::require_custody(ws)?;
-        require!(
-            config::load(root, ws)? == *cfg,
-            "Entry settings changed; review again"
-        );
         let check = crate::actions::CommandReceipt::inspect(ws, entry)?;
         if check.blocked() {
             return Ok(Some(Review::Blocked(blocked(cfg, name, check.receipt))));
@@ -246,6 +241,15 @@ fn review(
     } else {
         None
     };
+    if entry.kind != "none" && runtime::check_entry_directory(ws, cfg, entry).is_err() {
+        let id = cfg.id;
+        return Ok(Some(Review::Blocked(format!(
+            "Preset: {name}\nID: {id}\nWorking directory unavailable. No launch or reset.\n\
+             Check for a missing folder, link or changed mount.\n\
+             Inspect the approved path privately:\nbay config explain entries.{name} --id {id}\n\
+             After repair:\nbay entry list --directories --id {id}"
+        ))));
+    }
     let prior = match receipt {
         None => "",
         Some(bay_entry::OneShot::Unclaimed) => "\nNo prior claim for this command and directory.",

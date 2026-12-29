@@ -577,6 +577,39 @@ def exercise(bay, base, runsc):
         run(*refresh, '--confirm', review)
         lock = (ws / 'bay.lock').read_bytes()
 
+        directories = ['entry', 'list', '--directories', '--id', ident]
+        ready = json.loads(run(*directories))
+        assert ready['workspace'] == ident and ready['directories'] == {
+            'alpha': 'available', 'alias': 'available', 'beta': 'available',
+            'inspect': 'available', 'idle': 'not_applicable'}
+        points = run('checkpoint', 'list', '--id', ident)
+        moved = work.with_name('moved')
+        work.rename(moved)
+        for linked in (False, True):
+            if linked:
+                work.symlink_to(moved)
+            refused = subprocess.run([bay, *directories], cwd=base, env=env, capture_output=True, timeout=5)
+            assert refused.returncode == 1
+            report = json.loads(refused.stdout)
+            assert report['directories'] == dict.fromkeys(('alias', 'alpha', 'beta', 'inspect'), 'unavailable') | {'idle': 'not_applicable'}
+            assert b'first-ready' not in refused.stdout and b'src' not in refused.stdout
+            ui = Console(bay, base, env, '--id', ident, size=(100, 24))
+            try:
+                ui.step(None, b'Workspaces')
+                for keys, name in [(b'', b'alias'), (b'\x1b[F', b'inspect')]:
+                    ui.step(b'P', b'Approved presets')
+                    frame = ui.step(keys + b'\r', b'Preset blocked', b'Working directory unavailable',
+                                    b'bay entry list --directories', b'Preset: ' + name, b'Esc back')
+                    assert b'first-ready' not in frame and b'src' not in frame and b'Confirm preset?' not in frame
+                    ui.step(b'\x1b', b'Workspaces')
+            finally:
+                ui.abort()
+            assert not (ws / 'control.sock').exists() and not list(ws.glob('entry-exec-*'))
+            assert run('checkpoint', 'list', '--id', ident) == points
+        work.unlink()
+        moved.rename(work)
+        assert json.loads(run(*directories)) == ready
+
         def attach(name, marker, answer, after=None):
             args = ['--entry', name] if name else []
             ui = Console(bay, base, env, ident, *args, command='open')
@@ -606,6 +639,8 @@ def exercise(bay, base, runsc):
 
         try:
             run('--entry', 'idle', '--id', ident)
+            busy = subprocess.run([bay, *directories], cwd=base, env=env, capture_output=True, timeout=5)
+            assert busy.returncode == 1 and not busy.stdout
             attach('alpha', b'first-ready', b'\x1d')
             menu = json.loads(run('entry', 'list', '--id', ident))['entries']
             assert {item['name']: item['when'] for item in menu} == {

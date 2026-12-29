@@ -2270,12 +2270,8 @@ impl CommandReceipt {
     }
 }
 
-pub(crate) fn preset_receipts<'a>(
-    root: &Path,
-    ws: &Path,
-    cfg: &'a Config,
-) -> Result<std::collections::BTreeMap<&'a str, CommandReceipt>> {
-    let _guard = runtime::inspect_stopped(ws)?;
+pub(crate) fn inspect_presets(root: &Path, ws: &Path, cfg: &Config) -> Result<runtime::Locks> {
+    let guard = runtime::inspect_stopped(ws)?;
     runtime::require_custody(ws)?;
     require!(
         !cfg.barrier.private_kernel(),
@@ -2285,6 +2281,41 @@ pub(crate) fn preset_receipts<'a>(
         config::load(root, ws)? == *cfg,
         "Entry settings changed; refresh before inspection"
     );
+    Ok(guard)
+}
+
+pub(crate) fn preset_directories(root: &Path, ws: &Path, cfg: &Config) -> Result<()> {
+    let guard = inspect_presets(root, ws, cfg)?;
+    let mut directories = serde_json::Map::new();
+    let mut available = true;
+    for (name, entry) in &cfg.entries {
+        let status = if entry.kind == "none" {
+            "not_applicable"
+        } else if runtime::check_entry_directory(ws, cfg, entry).is_ok() {
+            "available"
+        } else {
+            available = false;
+            "unavailable"
+        };
+        directories.insert(name.clone(), status.into());
+    }
+    drop(guard);
+    output(&serde_json::json!({
+        "workspace": cfg.id, "generation": cfg.generation, "directories": directories
+    }))?;
+    require!(
+        available,
+        "Check unavailable preset directories before opening."
+    );
+    Ok(())
+}
+
+pub(crate) fn preset_receipts<'a>(
+    root: &Path,
+    ws: &Path,
+    cfg: &'a Config,
+) -> Result<std::collections::BTreeMap<&'a str, CommandReceipt>> {
+    let _guard = inspect_presets(root, ws, cfg)?;
     let mut reports = std::collections::BTreeMap::new();
     for (name, entry) in &cfg.entries {
         if entry.kind == "exec" {

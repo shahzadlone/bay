@@ -1201,6 +1201,15 @@ receipt is `null` and ineligible, with `complete: false` and a nonzero
 exit. A recorded failure is a complete result, not permission to retry.
 This inspection never resets a command.
 
+**Check preset folders before opening.** On a stopped host-managed Bay,
+run `bay entry list --directories`. The report lists preset names, not
+paths or arguments. `available` means the folder resolved at the time of
+inspection. `unavailable` returns a nonzero exit; check for a missing
+directory, symlink or changed mount. Start-only entries report
+`not_applicable`. The **P** picker also checks the selected shell or
+eligible command before offering launch. Neither check runs a command,
+resets a claim or guarantees the folder will still exist at launch.
+
 `bay entry list` also works while attached or detached. Its `when`
 is null for shells and headless presets. `bay terminals` reports
 `primary_preset` while a named terminal is live, otherwise null.
@@ -1326,7 +1335,7 @@ different entry. The check does not predict journal recovery. A separate
 `bay shell` or `bay exec` remains available for repair.
 Warm runs, guests in VM custody, default root-only VM shells, Full VM
 and host-managed entries with no automatic command report `not_checked`.
-This preview neither starts a terminal nor validates every named preset.
+For named preset folders use `bay entry list --directories` separately.
 
 **When you select `shell`:**
 

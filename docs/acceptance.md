@@ -145,6 +145,14 @@ alone did not establish the outcome in any control.
 
 ### Development checks by feature
 
+**W4 · Preset working folders (Partial).** Linux debug `5fc67d9c5c8c`.
+`rust-entry-exit.py` moved a named working directory, then replaced it
+with a symlink. The CLI and picker blocked shell and command presets
+without exposing arguments or paths, creating an Open checkpoint or
+claiming the command. Restoration recovered readiness. An active run
+refused inspection. The entry lifecycle drill, five focused Draft
+tests, Clippy and Dylint passed. Not a preflight of VM presets.
+
 **W4/X1 · Local reference comparison (Partial).** Linux debug
 `a4319841c558`. In the palette PTY an incoming reference matched one
 save and differed from another despite an absent working file. A missing
