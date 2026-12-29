@@ -13,7 +13,7 @@ A **Bay** keeps the checkout, tools, private home and saved conversations togeth
 
 **Before using a real project:** check [daily agent readiness](docs/acceptance.md#daily-agent-readiness) and [operator boundaries](docs/operator-boundaries.md). A private Draft cannot protect your home from other unrestricted agents running as you. Keep an independent backup.
 
-> **Which commands can I run?** The [Rust preview](docs/reference/rust.md) supports Linux Drafts, explicit offline Live editing, recovery, scoped routes and reviewed switches between Process, Container, gVisor and an [offline microVM](docs/reference/rust.md#move-a-draft-into-a-microvm). The [Go release](docs/getting-started.md) uses private microVM checkouts. The screens below illustrate the product design, not a compatibility guarantee.
+> **Which commands can I run?** The [Rust preview](docs/reference/rust.md) supports Linux Drafts, explicit offline Live editing, recovery and scoped routes. Compare five barriers for a stopped Draft with `bay migrate check`. The [Go release](docs/getting-started.md) uses private microVM checkouts. The screens below illustrate the product design, not a compatibility guarantee.
 
 **Two projects, one workspace model.** This repository builds a [Rust host and guest](docs/design/practical-architecture.md) without Go or Vive. Keep preview data separate from the Go release. [bay.vive](https://github.com/vive-code-lang/bay.vive) is an independent implementation with its own [library roadmap](https://github.com/vive-code-lang/bay.vive/blob/main/LIBRARIES.md).
 
@@ -60,8 +60,8 @@ Press **n** to review this disposable folder, or **q** to quit. The temporary re
 | **Process sandbox** | Everyday edits with local tools and on-demand RAM and disk | Shares the host kernel |
 | **Rootless container** | A repeatable toolchain per project | Shares the kernel; writable mounts expose real files |
 | **Sandboxed container** | Extra checks between programs and the host kernel | Some debuggers and builds need compatibility testing |
-| **MicroVM** | A private Linux kernel and project disk | Boot time and guest resource limits |
-| **Full VM** | A complete OS with its own services and devices | Larger images and more upkeep |
+| [**MicroVM**](docs/reference/rust.md#move-a-draft-into-a-microvm) | A private Linux kernel and project disk, with a separate shell available | Offline guest with fixed RAM and disk |
+| [**Full VM**](docs/reference/rust.md#full-vm--q35-on-linux) | Test the paired Linux system under QEMU/KVM | Experimental, offline, one shell, no automatic agent or arbitrary OS image |
 
 **Mode — which files change?** Even a separate kernel can’t protect files you let the agent overwrite.
 
@@ -302,12 +302,14 @@ A **checkpoint** lets you recover an earlier version. It doesn’t replace an [i
 ## Change protection without starting over
 
 ```sh
-bay migrate --barrier microvm --dry-run
+bay migrate check --id atlas       # Compare targets without a backup key or image
+bay migrate --id atlas --barrier microvm --image "$image" \
+  --key "$key" --out "$backup" -n  # Review one specific switch
 ```
 
-Need a separate kernel for integration tests? Preview the tool, storage and permission changes. After approval, Bay stops the source, verifies a backup and checks the destination before switching. The workspace keeps its identity, mode and history. Only one copy becomes writable.
+**Stop the Draft first.** Compare what each barrier would change, then choose a [registered image](docs/reference/rust.md#move-a-draft-into-a-microvm), a recovery key and a new private backup path. Review the space needed, startup files, checkpoint expiry and permissions you would lose. Repeat the same command with `--confirm "$plan"` instead of `-n`, adding `--approve-startup "$review"` only if requested and after inspecting those files.
 
-This shorthand illustrates the design. The [Rust microVM preview](docs/reference/rust.md#move-a-draft-into-a-microvm) also needs an image, a key and a new backup path. Migration replaces the executor, not a running process. Compatible local providers can reuse storage. Returning to a shared kernel requires a review of startup code, permissions and bindings. See the [migration contract](docs/design/portable-workspaces.md).
+Bay verifies the backup and tests the guest before switching. The Draft keeps its UUID and retained history, not running processes or service grants. Only the project and private home come back from the guest on Stop. After returning to a host Draft, review host exchange separately before Apply. [Migration contract](docs/design/portable-workspaces.md)
 
 
 <picture>
@@ -324,7 +326,7 @@ Run these examples **on the host**. Pick a task, not the whole block. `atlas` is
 ### Open and inspect
 
 <details>
-<summary>help · version · list · plan · status · capacity · start · open · shell · exec · stop · doctor · repair</summary>
+<summary>Rust preview · inspect, enter, detach and stop a Process Draft</summary>
 
 ```sh
 bay help                    # Discover the installed commands
@@ -335,30 +337,48 @@ bay list --git-review       # Show changes, tracking gaps and uncertain Git stat
 bay --interactive           # Same console as bay -i
 bay plan atlas              # Inspect the next open without starting it
 bay status atlas            # Is this workspace running now?
-bay capacity atlas          # Check storage and resource headroom
+bay terminals --id atlas    # Inspect host-managed terminal occupancy
 bay start atlas             # Start the runtime without launching the agent
 bay open --id atlas         # Start if needed, then enter the configured terminal
 bay shell atlas             # Open a shell instead of the configured agent
 bay exec atlas -- git status --short  # Run one command inside and return
 bay stop atlas              # Stop the runtime without deleting its files
-bay doctor atlas            # Diagnose inconsistent runtime or disk state
-bay repair atlas            # Reconcile an interrupted operation after diagnosis
+bay checkpoint list --id atlas  # Check which saves remain
 ```
 
 | Situation | Safe next step |
 | --- | --- |
 | Need a noninteractive inventory | `bay list --json` for registry data; `bay list --git --json` adds checkout observations. Check `git_report.source` on native rows. Only `tracking: "tracked"` supports ahead/behind. `--git-review` keeps uncertain and cached results. No fetch. |
-| Checking launch decisions | `plan` explains the next open. It does not run or reserve resources. `status` describes the workspace now. `capacity` checks RAM, cgroup headroom, disk and pressure for a **cold** boot; refusal exits nonzero. A live attach does not need another VM. |
+| Checking launch decisions | `plan` explains the next open without reserving resources. `status` describes the workspace now. On a managed OMP or Pi entry, `bay plan --conversation --id atlas` checks selection privately. Warm selection is not a prediction of cold resume. |
 | Need a terminal instead of the agent | `start` prepares the runtime. `shell` asks for a separate terminal. `exec` passes the arguments after `--` to one program inside; quote arguments so the host shell does not expand them first. |
 | Stopping with work in progress | Request Stop from the host; review affected jobs and save buffers. Stop isn’t Apply, a push or a reset. In the production design a failed required save must be surfaced, not reported as a protected shutdown. |
-| The registry disagrees with the runtime | Inspect `doctor` before `repair`. Don’t delete disks, adopt an unknown runtime or restart a moved writer. If identity or recovery can’t be proven, keep the workspace closed. |
+| The registry disagrees with the runtime | Follow the recovery instructions in `bay status atlas`. Don’t delete disks, adopt an unknown runtime or restart a moved writer. If identity or recovery can’t be proven, keep the workspace closed. |
 
 [Runtime limits and checks](docs/reference/runtime.md) · [Host trust boundary](docs/operator-boundaries.md)
 
 </details>
 
 <details>
-<summary>entry · switch between a shell, a saved conversation and a custom command</summary>
+<summary>Rust preview · choose a shell or an approved preset for one Open</summary>
+
+For **Process, Container and gVisor**:
+
+```sh
+bay entry list --id atlas          # Approved names, not command arguments
+bay entry list --check --id atlas  # Stopped: directories, tools, records and replay
+bay --entry shell --id atlas       # Primary interactive shell
+bay --entry none --id atlas        # Start without attaching
+bay --entry default --id atlas     # Use the configured entry
+```
+
+Substitute an approved name for `shell` to use a preset once. This does not change the default, reset a consumed command or replace an attached agent. Use ordinary `bay` to rejoin. To keep the primary running and work alongside it, use `bay shell atlas`.
+
+**On VMs**, named entries stay inactive and `entry list --check` is unavailable. On a microVM Draft, `--entry shell` opens a separate shell. Full VM has only one terminal: detach with F6 and use `bay open atlas` to rejoin, not `bay shell`. [Rust entry controls](docs/reference/rust.md)
+
+</details>
+
+<details>
+<summary>Go release · change the VM’s configured entry</summary>
 
 For a **new terminal**, choose one entry while the project is stopped. These are alternatives, not global settings:
 
@@ -502,13 +522,13 @@ Bare `bay resolve` asks for the direction. **Keep destination** skips the path. 
 <summary>rename · fork · migrate · keep identity or make a new workspace?</summary>
 
 ```sh
-bay rename --id "$id" --name "Atlas parser"    # Same UUID, history and bindings
-bay fork                                      # Independent workspace with a new ID
-bay migrate --barrier microvm -n              # Preview a new barrier for this ID
-bay migrate --apply "$reviewed_plan"          # Switch only after verification
+bay rename atlas-parser --id "$id" -n         # Review a new label
+bay fork recovered --key "$key" --sha256 "$backup_sha256" "$archive" -n
+bay migrate check --id "$id"                  # Compare barriers, not a cutover
+bay migrate receipts --id "$id" --redacted    # Inspect committed transitions
 ```
 
-**Rename** updates the label, not the storage key or peer identity. **Fork** asks for a new name and creates an independent identity. It never silently acquires the original’s grants or trusted relationships. **Migrate** preserves the ID and has one writer.
+**Rename** updates the label, not the storage key or peer identity. **Fork** restores a pinned archive under a new name and independent identity without the original’s grants or trusted relationships. These two examples only preview; replace `-n` with `--confirm "$plan"` from that exact review to proceed. **[Migrate](#change-protection-without-starting-over)** preserves the ID and has one writer.
 
 Before migration, review missing tools, unsupported metadata, disk headroom, private home, conversation compatibility, cache exclusions and any protection you would lose. An incompatible Live mount is not permission to convert to Draft. An unconfined launch needs a separate warning. A verified cold backup is mandatory even with manual checkpoints.
 
