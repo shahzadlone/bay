@@ -293,6 +293,14 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+- **W4c · Partial — Work and recovery timer.** Linux debug `4a67cc34512b`,
+  delegated Process, `rust-resources.py` (interactive and plain PTYs),
+  `rust-grace.py`, three warning/cleanup unit tests and CLI Clippy/Dylint.
+  Observed off, stopped, waiting, legacy counts without a timer, and a
+  countdown with only a detached extra shell in the original run. Both
+  drills used disposable registries and stopped their workloads. The scope
+  did not expose memory accounting; no RAM-charge qualification here.
+
 - **X4 · Partial — suspend-aware placement lab.** Linux `bay-placement`
   (`vm-lab`, nightly 2026-08-20), 17 clock, coordinator and slot tests,
   Clippy and Dylint. Simulated a boot clock jump during a pending send and

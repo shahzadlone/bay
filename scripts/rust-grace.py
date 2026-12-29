@@ -597,6 +597,32 @@ def exercise(bay, base):
         assert default['policy']['effective_seconds'] == 600 and default['remaining_seconds'] is None
         terminal(active, b'\x1d')
         assert terminals(active)['primary']
+        extras = enroll('extras', 'on_empty="keep"\n[checkpoints]\ninterval_minutes=5')
+        panel = runpy.run_path(str(Path(__file__).with_name('rust-palette.py')))['Console']
+        writer = panel(bay, base, env, extras.name, command='open', size=(100, 24))
+        try:
+            writer.step(None, b'Ctrl-]')
+            epoch = terminals(extras)['shutdown']['epoch']
+            extra = panel(bay, base, env, extras.name, command='open', size=(100, 24))
+            try:
+                extra.step(None, b'What would you like to do?')
+                extra.step(b'k', b'>  Open separate shell')
+                extra.step(b'\r', b'Ctrl-]')
+                extra.send(b'\x1d')
+                assert extra.process.wait(6) == 0
+            finally:
+                extra.abort()
+            writer.send(b'exit\r')
+            assert writer.process.wait(6) == 0
+        finally:
+            writer.abort()
+        reading = json.loads(run('resources', extras.name, '--recovery', '--json'))
+        status = reading['terminals']['occupancy']
+        assert status['primary'] == 'absent' and status['shells'] == 1 and status['attached'] == 0, status
+        assert status['run_epoch'] == epoch and reading['checkpoint_timer']['terminal_present']
+        assert 0 < reading['checkpoint_timer']['remaining_seconds'] <= 300
+        assert 'Checkpoint timer: next check in' in run('resources', extras.name, '--recovery')
+        run('stop', extras.name)
         quick = enroll('quick', 'empty_preset="gentrix"\nempty_grace_seconds=0')
         terminal(quick, b'exit\r')
         points = wait_stopped(quick, 6)
@@ -699,6 +725,10 @@ def exercise(bay, base):
         clock = terminals(failed)['checkpoint_timer']
         assert clock['interval_minutes'] == 1 and not clock['terminal_present']
         assert 0 < clock['remaining_seconds'] <= 60
+        reading = json.loads(run('resources', failed.name, '--recovery', '--json'))
+        assert reading['checkpoint_timer']['interval_minutes'] == 1
+        assert not reading['checkpoint_timer']['terminal_present']
+        assert 'Checkpoint timer: waiting for a terminal' in run('resources', failed.name, '--recovery')
         last_clean = time.monotonic()
         terminal(failed, b'mkfifo blocker; exit\r')
         deadline = time.monotonic() + 8

@@ -141,28 +141,80 @@ fn observation(cfg: &Config, occupancy: Occupancy) -> Observation {
 }
 
 pub(crate) fn terminals(ws: &Path, cfg: &Config) -> Observation {
+    census(ws, cfg, false).0
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct CheckpointTimer {
+    pub interval_minutes: u64,
+    pub remaining_seconds: Option<u64>,
+    pub suspended: bool,
+    pub terminal_present: bool,
+}
+
+pub(crate) fn recovery_census(ws: &Path, cfg: &Config) -> (Observation, Option<CheckpointTimer>) {
+    census(ws, cfg, true)
+}
+
+fn census(ws: &Path, cfg: &Config, timer: bool) -> (Observation, Option<CheckpointTimer>) {
+    let absent = |state| (observation(cfg, state), None);
     if cfg.barrier.private_kernel() {
-        return observation(cfg, Occupancy::Unsupported {});
+        return absent(Occupancy::Unsupported {});
     }
     let Ok(mut socket) = observe(ws) else {
-        return observation(
-            cfg,
-            if state(ws) == "stopped" {
-                Occupancy::Stopped {}
-            } else {
-                Occupancy::Unavailable {}
-            },
-        );
+        return absent(if state(ws) == "stopped" {
+            Occupancy::Stopped {}
+        } else {
+            Occupancy::Unavailable {}
+        });
     };
-    let query = format!("occupancy {} {} {}", cfg.owner, cfg.id, cfg.generation);
-    request(&mut socket, &query)
+    let mut query = format!("occupancy {} {} {}", cfg.owner, cfg.id, cfg.generation);
+    if timer {
+        query.push_str(" timer");
+    }
+    let response = request(&mut socket, &query);
+    // Older supervisors require the exact unsuffixed census command.
+    // Discard the refusal; never borrow a timer from a different run.
+    if timer && matches!(&response, Err(Error::Refused(reason)) if reason == "workspace changed") {
+        drop(socket);
+        return (terminals(ws, cfg), None);
+    }
+    response
         .ok()
-        .and_then(|s| serde_json::from_str::<Observation>(&s).ok())
-        .filter(|o| {
-            o.valid_for(cfg.id, cfg.generation, bay_execution::resources::now_ms())
-                && matches!(o.occupancy, Occupancy::Observed { .. })
+        .and_then(|s| {
+            if timer {
+                serde_json::from_str::<(Observation, CheckpointTimer)>(&s)
+                    .ok()
+                    .map(|(o, t)| (o, Some(t)))
+            } else {
+                serde_json::from_str::<Observation>(&s)
+                    .ok()
+                    .map(|o| (o, None))
+            }
         })
-        .unwrap_or_else(|| observation(cfg, Occupancy::Unavailable {}))
+        .filter(|(o, timer)| {
+            let Occupancy::Observed {
+                primary, shells, ..
+            } = o.occupancy
+            else {
+                return false;
+            };
+            o.valid_for(cfg.id, cfg.generation, bay_execution::resources::now_ms())
+                && timer.as_ref().is_none_or(|t| {
+                    t.interval_minutes == cfg.checkpoints.interval_minutes
+                        && t.terminal_present == (primary != Primary::Absent || shells > 0)
+                        && match t.remaining_seconds {
+                            Some(s) => {
+                                !t.suspended
+                                    && t.interval_minutes > 0
+                                    && s <= t.interval_minutes * 60
+                            }
+                            None => t.suspended == (t.interval_minutes > 0),
+                        }
+                })
+        })
+        .unwrap_or_else(|| absent(Occupancy::Unavailable {}))
 }
 
 pub(crate) fn history_epoch(ws: &Path, cfg: &Config) -> Result<Uuid> {
@@ -1766,8 +1818,9 @@ impl Run<'_> {
                 writeln!(s, "{}", serde_json::to_string(&sample)?)?;
             }
             query if query.starts_with("occupancy ") => {
+                let timer = query.strip_suffix(" timer");
                 require!(
-                    query
+                    timer.unwrap_or(query)
                         == format!(
                             "occupancy {} {} {}",
                             self.cfg.owner, self.cfg.id, self.cfg.generation
@@ -1788,16 +1841,21 @@ impl Run<'_> {
                     request_pending: self.pending.is_some(),
                     needs_attention: self.problems.any(),
                 };
-                writeln!(
-                    s,
-                    "{}",
-                    serde_json::to_string(&Observation {
-                        workspace_id: self.cfg.id,
-                        generation: self.cfg.generation,
-                        monotonic_ms: census_ms,
-                        occupancy: occupied,
-                    })?
-                )?;
+                let report = Observation {
+                    workspace_id: self.cfg.id,
+                    generation: self.cfg.generation,
+                    monotonic_ms: census_ms,
+                    occupancy: occupied,
+                };
+                if timer.is_some() {
+                    writeln!(
+                        s,
+                        "{}",
+                        serde_json::to_string(&(report, self.timer_report()))?
+                    )?;
+                } else {
+                    writeln!(s, "{}", serde_json::to_string(&report)?)?;
+                }
             }
             query if query.starts_with("keep-running ") => {
                 let token = query
@@ -1855,7 +1913,7 @@ impl Run<'_> {
                     );
                 }
                 if query == "terminals" {
-                    status["checkpoint_timer"] = self.timer_report();
+                    status["checkpoint_timer"] = serde_json::to_value(self.timer_report())?;
                 } else {
                     status["shell_review"] = self.shell_review()?.into();
                 }

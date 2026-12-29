@@ -147,6 +147,7 @@ struct Index {
 pub(super) struct Recovery {
     schema: u8,
     terminals: Observation,
+    checkpoint_timer: Option<runtime::CheckpointTimer>,
     batch_run_epoch: Option<Uuid>,
     checkpoint_index: Option<Index>,
     local_conversation_key: crate::sealed::keys::status::Observation,
@@ -180,7 +181,7 @@ impl Recovery {
             retained: s.retained,
             interrupted: s.interrupted,
         });
-        let terminals = runtime::terminals(ws, cfg);
+        let (terminals, checkpoint_timer) = runtime::recovery_census(ws, cfg);
         let batch_run_epoch = if matches!(terminals.occupancy, Occupancy::Unavailable {}) {
             super::batch_epoch(ws, cfg)
         } else {
@@ -189,6 +190,7 @@ impl Recovery {
         let reading = Self {
             schema: 1,
             terminals,
+            checkpoint_timer,
             batch_run_epoch,
             checkpoint_index,
             local_conversation_key: crate::sealed::keys::status::observe(
@@ -237,6 +239,19 @@ impl Recovery {
                     rows.push("Supervisor needs attention".into());
                 }
             }
+        }
+        if let Some(timer) = &self.checkpoint_timer {
+            rows.push(match timer.remaining_seconds {
+                None if timer.suspended => {
+                    "Checkpoint timer: suspended · check Stop cleanup".into()
+                }
+                None => "Checkpoint timer: off".into(),
+                Some(_) if !timer.terminal_present => {
+                    "Checkpoint timer: waiting for a terminal".into()
+                }
+                Some(0) => "Checkpoint timer: due · save not confirmed".into(),
+                Some(s) => format!("Checkpoint timer: next check in {s}s"),
+            });
         }
         rows.push("Terminal counts do not establish idle work.".into());
         rows.push(format!(

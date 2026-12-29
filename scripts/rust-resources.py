@@ -78,7 +78,8 @@ def exercise(bay, root, delegated):
 
     def stopped():
         value = read()
-        assert recovery()['batch_run_epoch'] is None
+        saved = recovery()
+        assert saved['batch_run_epoch'] is None and saved['checkpoint_timer'] is None
         assert json.loads(run('resources', 'meter', '--traffic', '--json'))['state'] == 'stopped'
         assert value['state'] == 'stopped' and value['scope'] is None and not (ws / 'scope').exists()
         pool = json.loads(run('resources', 'meter', '--shared', '--json'))
@@ -109,6 +110,43 @@ def exercise(bay, root, delegated):
         assert denied.returncode and not denied.stdout
     stopped()
     occupancy()
+
+    # An older supervisor declines the new request, but can still
+    # report occupancy. A new run must not inherit any timer fields.
+    with socket.socket(socket.AF_UNIX) as legacy:
+        endpoint = ws / 'control.sock'
+        directory = os.open(ws, os.O_DIRECTORY)
+        try:
+            legacy.bind(f'/proc/self/fd/{directory}/control.sock')
+        finally:
+            os.close(directory)
+        legacy.listen(1)
+        legacy.settimeout(4)
+        reader = subprocess.Popen([bay, 'resources', ident, '--recovery', '--json'],
+                                  cwd=root, env=env, stdout=subprocess.PIPE)
+        try:
+            for suffix in [' timer', '']:
+                with legacy.accept()[0] as conn:
+                    conn.settimeout(3)
+                    with conn.makefile('rb') as stream:
+                        assert stream.readline() == f"occupancy {binding['owner']} {ident} {binding['generation']}{suffix}\n".encode()
+                    if suffix:
+                        conn.sendall(b'err workspace changed\n')
+                    else:
+                        old = dict(workspace_id=ident, generation=binding['generation'],
+                                   monotonic_ms=time.clock_gettime_ns(time.CLOCK_BOOTTIME)//1_000_000,
+                                   occupancy=dict(state='observed', run_epoch=ident, primary='detached',
+                                                  viewers=0, shells=0, attached=0,
+                                                  request_pending=False, needs_attention=False))
+                        conn.sendall(json.dumps(old).encode()+b'\n')
+            seen = json.loads(reader.communicate(timeout=4)[0])
+            assert reader.returncode == 0 and seen['terminals'] == old and seen['checkpoint_timer'] is None
+        finally:
+            if reader.poll() is None:
+                reader.kill()
+                reader.wait()
+            endpoint.unlink()
+
     def storage():
         raw = run('resources', 'meter', '--storage', '--json')
         assert all(v not in raw for v in (str(root), 'private-marker', 'outside'))
@@ -365,7 +403,7 @@ def exercise(bay, root, delegated):
                 keys(b'\x1b[D')
                 view(b'Frozen 1/2', b'Read only')
                 keys(b'w')
-                view(b'Work and recovery', b'Primary: controlled', b'Latest retained:', b'No verified export',
+                view(b'Work and recovery', b'Primary: controlled', b'Checkpoint timer: off', b'Latest retained:', b'No verified export',
                      b'Local conversation key: not recorded', b'Metadata only')
                 keys(b'q')
                 view(b'Frozen 1/2', b'w recovery')
@@ -743,7 +781,7 @@ def exercise(bay, root, delegated):
                     keys(b'traffic\r')
                     view(observed['run_epoch'].encode(), b'not total network')
                     keys(b'recovery\r')
-                    view(b'Primary: controlled', b'Extra shells:', b'Latest retained:',
+                    view(b'Primary: controlled', b'Extra shells:', b'Checkpoint timer: off', b'Latest retained:',
                          b'Local conversation key: not recorded', b'Metadata only')
                     keys(b'q\r')
                 send(b'\x1d')

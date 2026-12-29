@@ -380,13 +380,13 @@ impl Run<'_> {
         )
     }
 
-    pub(super) fn timer_report(&self) -> serde_json::Value {
-        serde_json::json!({
-            "interval_minutes": self.cfg.checkpoints.interval_minutes,
-            "remaining_seconds": self.timer_remaining(),
-            "suspended": self.problems.cleanup && self.cfg.checkpoints.interval_minutes > 0,
-            "terminal_present": self.job.is_some() || !self.shells.is_empty(),
-        })
+    pub(super) fn timer_report(&self) -> super::CheckpointTimer {
+        super::CheckpointTimer {
+            interval_minutes: self.cfg.checkpoints.interval_minutes,
+            remaining_seconds: self.timer_remaining(),
+            suspended: self.problems.cleanup && self.cfg.checkpoints.interval_minutes > 0,
+            terminal_present: self.job.is_some() || !self.shells.is_empty(),
+        }
     }
 
     // A waiting Stop owns this tick. Start the next interval after capture

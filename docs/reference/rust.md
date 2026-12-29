@@ -3529,6 +3529,14 @@ A stopped workspace, network-off run, unsupported VM or unavailable supervisor h
 
 **Work and recovery:** press **w** in Resources, type `recovery` in the plain console or run `bay resources NAME --recovery [--json]`. This is a fresh inspection, not a replay of the frozen chart. It shows primary control, viewers and attached vs total extra shells separately from the latest retained and protected checkpoint IDs. A detached primary can still be working. Checkpoint IDs come from the index, not a verification of every saved byte. Refresh the selection after moving or renaming a workspace.
 
+**When will Bay check for changes?** Work and recovery shows the
+checkpoint timer from the same supervisor observation as terminal counts.
+A detached shell still counts. With no terminal, Bay waits even when the
+clock reaches zero. **Due** does not mean saved. **Suspended** means
+Stop cleanup needs attention. `checkpoint_timer` is null when no
+compatible terminal supervisor was observed, not the same as **off**.
+This is a snapshot; reopen the panel for a new reading.
+
 **Is a command running without a terminal?** A separate `Batch controller
 observed` line identifies the non-interactive run by UUID. In JSON,
 `batch_run_epoch` can be present even when `terminals.occupancy.state`
