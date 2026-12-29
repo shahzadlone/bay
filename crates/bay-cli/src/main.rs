@@ -75,6 +75,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay group fork --key KEY --sha256 DIGEST --out NEW_REGISTRY ARCHIVE [--defer-images] [-n | --confirm PLAN]
   bay group receipt --plan-id PLAN --sha256 DIGEST [--compare ARCHIVE --key KEY]
   bay transfer --key KEY --out NEW_ARCHIVE [--sha256 DIGEST] [--dry-run | --begin ID | --resume ID [--dry-run | --inspect | --repair [-n [--after-chunk N]] | --cancel [-n] | --publish-only [-n]]] [--stage-only] [--max-chunks N | --through-chunk N] [--bytes-per-second N] ARCHIVE
+  bay transfer --key KEY --out NEW_ARCHIVE --resume ID --expect-resume DIGEST [same copy options] ARCHIVE
   bay transfer --resume ID --repair [--expect-repair DIGEST]   pin the entire preview across pages or execution
   bay trash put NAME                     quarantine a stopped Bay
   bay trash list                         inspect retained data

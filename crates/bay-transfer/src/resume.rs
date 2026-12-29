@@ -58,6 +58,9 @@ pub(super) struct Args {
     /// Continue or reverify a completed copy with the same source and destination.
     #[arg(long, value_name = "ID")]
     resume: Option<Uuid>,
+    /// Match the staged generation and copy options of a Resume preview.
+    #[arg(long, value_name = "DIGEST", requires = "resume", conflicts_with_all = ["begin", "inspect", "cancel", "repair", "after_chunk", "expect_cancel", "expect_repair"])]
+    expect_resume: Option<String>,
     /// Authenticate progress without copying, finalizing or publishing.
     #[arg(long, requires = "resume", conflicts_with_all = ["max_chunks", "bytes_per_second"])]
     inspect: bool,
@@ -163,6 +166,7 @@ impl TransferObserver {
             out: host.out,
             archive: host.archive,
             resume: Some(host.resume),
+            expect_resume: None,
             sha256: host.sha256,
             dry_run: false,
             cancel: false,
@@ -703,6 +707,43 @@ impl Stage {
         Ok(())
     }
 
+    fn review_hash(&self, domain: &[u8], plan: &Plan, before: &Metadata) -> Sha256 {
+        let mut hash = Sha256::new();
+        hash.update(domain);
+        hash.update(plan.binding);
+        hash.update([u8::from(self.cancelled)]);
+        for meta in [&self.manifest, before] {
+            hash.update(meta.dev().to_be_bytes());
+            hash.update(meta.ino().to_be_bytes());
+            hash.update(meta.len().to_be_bytes());
+            hash.update(meta.ctime().to_be_bytes());
+            hash.update(meta.ctime_nsec().to_be_bytes());
+        }
+        hash
+    }
+
+    // Check before extending or publishing. The manifest still authenticates
+    // each chunk; this comparison cannot authorize damaged bytes.
+    fn resume_review(&self, plan: &Plan, args: &Args, before: &Metadata) -> Result<String> {
+        if self.cancelled || self.published {
+            return Err(Error::ResumeChanged);
+        }
+        let mut hash = self.review_hash(b"bay.transfer.resume.v1", plan, before);
+        hash.update([u8::from(args.stage_only), u8::from(args.publish_only)]);
+        for limit in [args.max_chunks, args.through_chunk, args.bytes_per_second] {
+            hash.update(limit.map_or(0, NonZeroU64::get).to_be_bytes());
+        }
+        let id = format!("{:x}", hash.finalize());
+        if args
+            .expect_resume
+            .as_ref()
+            .is_some_and(|expected| *expected != id)
+        {
+            return Err(Error::ResumeChanged);
+        }
+        Ok(id)
+    }
+
     // Cancellation can discard corrupt staging. Bind the observed generation
     // and allocation, not a claim that these bytes verified as a backup.
     fn cancel_review(
@@ -721,17 +762,7 @@ impl Stage {
             plan.out.require_new()?;
         }
         self.check_name(&before, plan)?;
-        let mut hash = Sha256::new();
-        hash.update(b"bay.transfer.cancel.v1");
-        hash.update(plan.binding);
-        hash.update([u8::from(self.cancelled)]);
-        for meta in [&self.manifest, &before] {
-            hash.update(meta.dev().to_be_bytes());
-            hash.update(meta.ino().to_be_bytes());
-            hash.update(meta.len().to_be_bytes());
-            hash.update(meta.ctime().to_be_bytes());
-            hash.update(meta.ctime_nsec().to_be_bytes());
-        }
+        let mut hash = self.review_hash(b"bay.transfer.cancel.v1", plan, &before);
         hash.update(before.blocks().to_be_bytes());
         let id = format!("{:x}", hash.finalize());
         if args
@@ -1207,6 +1238,8 @@ pub(super) enum Outcome {
     },
     ResumePreview {
         phase: &'static str,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        resume_id: Option<String>,
         current: Progress,
         invocation_bytes: u64,
         remaining_growth_bytes: u64,
@@ -1292,6 +1325,9 @@ fn preview_repair(
 
 fn preview_resume(plan: &Plan<'_>, args: &Args, key: &[u8; 32]) -> Result<Outcome> {
     let mut stage = Stage::resume(plan, key, true)?;
+    if args.expect_resume.is_some() && (stage.published || stage.cancelled) {
+        return Err(Error::ResumeChanged);
+    }
     if args.expect_repair.is_some() && (stage.published || stage.cancelled) {
         return Err(Error::RepairChanged);
     }
@@ -1366,6 +1402,9 @@ fn preview_resume(plan: &Plan<'_>, args: &Args, key: &[u8; 32]) -> Result<Outcom
     let invocation_bytes = end - present;
     Ok(Outcome::ResumePreview {
         phase: "resume_preview",
+        resume_id: (!stage.published)
+            .then(|| stage.resume_review(plan, args, &before))
+            .transpose()?,
         current,
         invocation_bytes,
         remaining_growth_bytes,
@@ -1452,6 +1491,15 @@ fn copy(root: &Path, args: &Args, key: &[u8; 32], plan: Plan<'_>) -> Result<Prog
     } else {
         Stage::begin(root, args, &plan, key)?
     };
+    let reviewed = if args.expect_resume.is_some() {
+        let before = stage.payload.metadata()?;
+        stage.resume_review(&plan, args, &before)?;
+        stage.recheck(&plan, args, key)?;
+        stage.check_name(&before, &plan)?;
+        Some(before.len())
+    } else {
+        None
+    };
     if args.expect_repair.is_some() && (stage.published || stage.cancelled) {
         return Err(Error::RepairChanged);
     }
@@ -1464,7 +1512,10 @@ fn copy(root: &Path, args: &Args, key: &[u8; 32], plan: Plan<'_>) -> Result<Prog
     if args.publish_only {
         return stage.publish_verified(&plan, args, key);
     }
-    let present = stage.payload.metadata()?.len();
+    let present = match reviewed {
+        Some(len) => len,
+        None => stage.payload.metadata()?.len(),
+    };
     // An earlier call may have reached the ceiling or left a torn suffix
     // beyond it. Recheck the durable prefix without truncating or publishing.
     if args

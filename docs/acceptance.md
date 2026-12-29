@@ -293,6 +293,13 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+- **R1 · Partial — reviewed Resume.** Linux debug `fd037b25bee0`,
+  30 transfer unit tests, four adapter and two Draft caller tests,
+  transfer and CLI Clippy/Dylint. Replayed progress, increased an
+  absolute ceiling, changed pacing, inserted a torn byte, staged,
+  published and cancelled in private temporary directories. Old IDs
+  did not authorize another write. No remote disk or custody transfer.
+
 - **W4c · Partial — shared memory events.** Linux debug `bca15945bfba`,
   14 resource and batch cases, CLI Clippy/Dylint, `rust-resources.py`
   in ordinary delegation and `scripts/bay-delegate --memory-max 2G --

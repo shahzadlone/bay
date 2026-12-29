@@ -160,6 +160,8 @@ pub enum Error {
     Transfer,
     #[error("repair review does not match; inspect this transfer and preview repair again")]
     RepairChanged,
+    #[error("resume review changed; inspect this transfer and preview the same step again")]
+    ResumeChanged,
     #[error("cancellation review changed; inspect this transfer and preview cancellation again")]
     CancelChanged,
     #[error(

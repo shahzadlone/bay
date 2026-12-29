@@ -606,6 +606,104 @@ fn transfer_refuses_wrong_generation_target_key_and_collisions() -> Result<()> {
 }
 
 #[test]
+fn resume_review_pins_progress_limits_and_publication() -> Result<()> {
+    let f = Fixture::new(2 * MIB)?;
+    let start = f.copy(None, "1")?;
+    let id = start["transfer_id"].as_str().unwrap();
+    let call = |args: &[&str]| f.options(&[&["--resume", id][..], args].concat());
+    let review = call(&["-n", "--max-chunks", "1"])?;
+    let pin = review["resume_id"].as_str().unwrap();
+    let step = ["--expect-resume", pin, "--max-chunks", "1"];
+    let ceiling = call(&["-n", "--through-chunk", "2"])?;
+    assert_eq!(ceiling["would_publish"], false);
+    assert!(matches!(
+        call(&[
+            "--through-chunk",
+            "3",
+            "--expect-resume",
+            ceiling["resume_id"].as_str().unwrap()
+        ]),
+        Err(Error::ResumeChanged)
+    ));
+    assert_eq!(fs::metadata(f.stage(id).join("payload"))?.len(), MIB as u64);
+    assert!(!f.out.exists());
+    for flags in [
+        &[][..],
+        &["--max-chunks", "2"],
+        &["--through-chunk", "2"],
+        &["--max-chunks", "1", "--stage-only"],
+        &["--max-chunks", "1", "--bytes-per-second", "99999999"],
+    ] {
+        assert!(matches!(
+            call(&[&step[..2], flags].concat()),
+            Err(Error::ResumeChanged)
+        ));
+    }
+    for bad in ["--inspect", "--cancel", "--repair"] {
+        assert!(matches!(
+            call(&["--expect-resume", pin, bad]),
+            Err(Error::Usage(_))
+        ));
+    }
+    assert!(matches!(
+        f.options(&["--expect-resume", pin]),
+        Err(Error::Usage(_))
+    ));
+    assert!(matches!(
+        f.options(&["--begin", id, "--expect-resume", pin]),
+        Err(Error::Usage(_))
+    ));
+    assert_eq!(call(&step)?["copied_bytes"], MIB);
+    assert!(matches!(call(&step), Err(Error::ResumeChanged)));
+    assert!(!f.out.exists());
+    let held = call(&["-n", "--stage-only"])?;
+    let stage = [
+        "--expect-resume",
+        held["resume_id"].as_str().unwrap(),
+        "--stage-only",
+    ];
+    assert!(matches!(call(&stage[..2]), Err(Error::ResumeChanged)));
+    assert_eq!(call(&stage)?["phase"], "staged");
+    let publish = call(&["--publish-only", "-n"])?;
+    let exact = [
+        "--expect-resume",
+        publish["resume_id"].as_str().unwrap(),
+        "--publish-only",
+    ];
+    assert!(matches!(call(&exact[..2]), Err(Error::ResumeChanged)));
+    assert_eq!(call(&exact)?["phase"], "complete");
+    assert!(matches!(call(&exact), Err(Error::ResumeChanged)));
+    assert!(call(&["-n"])?.get("resume_id").is_none());
+    assert_eq!(fs::read(&f.source)?, fs::read(&f.out)?);
+    Ok(())
+}
+
+#[test]
+fn resume_review_does_not_follow_a_torn_tail_or_cancellation() -> Result<()> {
+    let f = Fixture::new(2 * MIB)?;
+    let start = f.copy(None, "1")?;
+    let id = start["transfer_id"].as_str().unwrap();
+    let review = f.options(&["--resume", id, "-n"])?;
+    let step = [
+        "--resume",
+        id,
+        "--expect-resume",
+        review["resume_id"].as_str().unwrap(),
+    ];
+    let file = File::options()
+        .write(true)
+        .open(f.stage(id).join("payload"))?;
+    file.write_all_at(&fs::read(&f.source)?[MIB..MIB + 1], MIB as u64)?;
+    assert_eq!(f.inspect(id)?["verified_bytes"], MIB);
+    assert!(matches!(f.options(&step), Err(Error::ResumeChanged)));
+    assert_eq!(file.metadata()?.len(), MIB as u64 + 1);
+    f.options(&["--resume", id, "--cancel"])?;
+    assert!(matches!(f.options(&step), Err(Error::ResumeChanged)));
+    assert!(!f.out.exists());
+    Ok(())
+}
+
+#[test]
 fn preview_resume_distinguishes_writes_publication_and_terminal_receipts() -> Result<()> {
     let f = Fixture::new(2 * MIB)?;
     let paused = f.copy(None, "1")?;

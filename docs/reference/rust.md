@@ -3830,6 +3830,23 @@ does not repair, copy or publish. Repeat any original `--sha256` pin.
 
 `--max-chunks` counts additional 1 MiB chunks. `--bytes-per-second 4194304` limits new ciphertext writes to 4 MiB/s for this invocation, not reads, verification, metadata or other transfers. Repeat the flag to keep the limit on resume. Omit it for unrestricted copying.
 
+**Prevent a repeated step from copying another batch.** Save `resume_id`
+from the preview, then repeat the same options with `--expect-resume`:
+
+```sh
+bay transfer --key "$key" --out "$dest" --resume "$transfer_id" --max-chunks 2 -n "$archive"
+bay transfer --key "$key" --out "$dest" --resume "$transfer_id" --max-chunks 2 --expect-resume "$resume_id" "$archive"
+```
+
+The comparison runs under the transfer lock. It binds the source and output,
+journal generation, staged file (including any torn tail), copy limits,
+rate, Stage-only and Publish-only. It does not lock in available space or
+replace `--sha256`. If another copy advances, cancellation starts, or
+publication succeeds before the reply arrives, the old review refuses.
+Inspect before deciding whether to preview again. A no-op need not change
+the review. Repair and Cancel have their own reviews. Completed transfers
+do not issue new Resume IDs.
+
 **Verify all bytes but hold publication.** Add `--stage-only` to the
 copy, Resume or Repair. This works even for a one-chunk archive. Look
 for `paused` if chunks remain or `staged` when the full archive has been
