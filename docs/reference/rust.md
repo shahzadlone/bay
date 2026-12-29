@@ -588,13 +588,40 @@ flag on both ends for the original archive-only drill.
 
 ### What does Process cost?
 
-For a small, repeatable comparison, run this on the extracted host. `--sysroot` explicitly selects a trusted GNU/Linux x86-64 compiler. The script copies compiler files into a disposable private home, not the developer's account settings. Without it, the Rust measurement requires a working `/usr/bin/rustc`.
+Use a quiet Linux host and the extracted preview. Review the candidate,
+runner and tool hashes against independent copies before measuring.
+`--sysroot` selects a trusted GNU/Linux x86-64 compiler to copy into a
+disposable private home. Without it, batch mode can skip compilation.
 
 ```sh
-scripts/rust-cost.py --bay "$preview/bay" --sysroot "$(rustc --print sysroot)" --samples 11
+cost() {
+  systemd-run --user --scope --quiet -p Delegate=yes -p MemoryMax=10G \
+    -p MemorySwapMax=0 -p TasksMax=2048 \
+    python3 -IB scripts/rust-cost-evidence.py --bay "$preview/bay" "$@"
+}
+unset plan_id
+sysroot=$(rustc --print sysroot) &&
+  cost --case batch --sysroot "$sysroot" --samples 3 --review
 ```
 
-One Linux 7.3.8 x86-64 run with Git 2.56.1, Rust 1.85.1, offline Draft mode and the optimized preview. Times below are **median / p95 milliseconds**, eleven measured samples after one warmup, zero failed commands. With this few samples p95 is the slowest observation.
+Stop if review failed. Only after independently checking that report,
+set `plan_id` to its `plan_id` and run separately:
+
+```sh
+cost --case batch --sysroot "$sysroot" --samples 3 --expect "${plan_id:?review first}"
+```
+
+Repeat exactly the reviewed options. Stop on any refusal, changed
+input or missing report. Do not run the underlying measurement scripts
+directly. These [supplemental costs](../acceptance.md#candidate-bound-supplemental-costs)
+use three to five samples and a private scope; the limits are for
+the lab, not a default per Bay.
+
+**Historical comparison** (older runner, not the command above):
+Linux 7.3.8 x86-64, Git 2.56.1, Rust 1.85.1, offline Draft and the
+optimized preview. **Median / p95 milliseconds**, eleven measured
+samples after one warmup, zero failed commands. With this few samples
+p95 is the slowest observation.
 
 | Operation | Native | Process Draft |
 | --- | ---: | ---: |
@@ -7503,7 +7530,13 @@ bay tool prune "$sha256" --confirm "$plan_id"
 
 Confirmation rechecks the registry and locks every workspace and Trial. Even expired Trials retain pins until discarded. A busy workspace, missing registered workspace, unreadable pin, altered object or stale review blocks deletion. Pruning permanently unlinks **one** unused binary, not a recipe, project or checkpoint. Filesystem snapshots may retain its blocks. Reinstall from the independent copy if needed.
 
-Files you put in the project or private home remain ordinary mutable data. Bay never drops them from history because they look like tools. Compare a synthetic project executable with the same bytes staged outside history using `python3 -I scripts/rust-tool-cost.py --bay target/release/bay`. This measures a complete batch including its normal stop and a separate manual checkpoint, not an interactive shell command.
+Files in the project or private home remain mutable and count toward
+history, even if they look like tools. To compare the same executable
+staged outside history, use the [guarded cost function](#what-does-process-cost)
+with `cost --case tools --mib 1 --review`. After reviewing that **separate**
+plan, run `cost --case tools --mib 1 --expect "${tools_plan_id:?review first}"`.
+This measures a complete batch including Stop and a separate manual
+checkpoint, not an interactive shell command.
 
 ## Change the runtime
 

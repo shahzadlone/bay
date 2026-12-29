@@ -491,6 +491,13 @@ custody.
 
 #### Additional local controls
 
+- **D6 · Partial — supplemental cost admission.** Offline Linux
+  `python3 -IB tests/e2e/test_herdr_guard.py` checks that batch and tool
+  review refuse high pressure, a high intermediate sample and a missing
+  full-stall row, including a malformed final sample after hashing.
+  Execution with an invalid row must stop before plan comparison.
+  No measurement, model or preview qualification.
+
 - **X4 · Partial — local placement deadlines.** Offline Linux
   `tools/placement`, nightly 2026-08-20, `--features vm-lab`. The
   coordinator, worker pipe, decision exchange and outer lab now share
@@ -4742,7 +4749,7 @@ Restore preview and fresh import. The recovered bytes differed only by
 the new header ID. The selected conversation stayed unchanged. The first
 turn's file edit remained independently testable and reversible.
 
-**Candidate-bound supplemental costs**
+#### Candidate-bound supplemental costs
 
 Use a quiet Linux machine with an isolated systemd scope. This checks
 local repeatability, **not** distribution trust or D6. Review the hashes
@@ -4755,8 +4762,15 @@ cost() {
     -p MemorySwapMax=0 -p TasksMax=2048 \
     python3 -IB scripts/rust-cost-evidence.py --bay "$bay" "$@"
 }
+unset plan_id
 cost --case batch --review
-cost --case batch --expect "$plan_id"
+```
+
+Stop on failure. Set `plan_id` only from the independently checked
+report, then run separately:
+
+```sh
+cost --case batch --expect "${plan_id:?review first}"
 ```
 
 Use `--case tools --mib 1` for executable sharing, or `--case repeated`

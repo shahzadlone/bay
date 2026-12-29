@@ -27,6 +27,7 @@ def preflight(lab):
     values = dict(item.split('=') for item in fields[1:])
     if len(values) != len(fields) - 1 or not 0 <= float(values['avg10']) < 1:
         raise ValueError('invalid or excessive memory pressure')
+    return sample
 
 
 @contextmanager

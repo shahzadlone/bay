@@ -17,11 +17,12 @@ sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(ROOT / 'tests/e2e'))
 from lab import digest, pin, require
 from rust_daily_card import limits
-from rust_phase_cost import guarded
+from rust_rehearsal import admitted, preflight
 
 COST = runpy.run_path(str(HERE.with_name('rust-cost.py')))
 TOOLS = runpy.run_path(str(HERE.with_name('rust-tool-cost.py')))
-SOURCES = (HERE.name, 'rust-cost.py', 'rust-tool-cost.py', 'rust_phase_cost.py', 'rust_daily_card.py')
+SOURCES = (HERE.name, 'rust-cost.py', 'rust-tool-cost.py', 'rust_phase_cost.py',
+           'rust_rehearsal.py', 'rust_daily_card.py')
 
 
 def fingerprint(data):
@@ -69,8 +70,8 @@ def tools(bay, args, group):
 
 def collect(args):
     group = COST['private_scope']()
-    with guarded(args.bay) as lab:
-        first = lab.admit()
+    with admitted(args.bay) as lab:
+        first = preflight(lab)
         selected = inputs(args)
         expected = {'memory.max': str(10 << 30), 'memory.swap.max': '0', 'pids.max': '2048'}
         require(all(selected['limits'][k] == v for k, v in expected.items()), 'unexpected cost scope limits')
@@ -78,11 +79,10 @@ def collect(args):
         require(args.review or review == args.expect, 'candidate, driver, fixture or resource limits changed')
         report = dict(protocol='bay-cost-1', inputs=selected, plan_id=review)
         if args.review:
-            lab.admit()
             return report
         bay, actual = pin(args.bay, lab.root / 'bay', executable=True)
         require(actual == selected['bay'], 'candidate changed while pinning')
-        lab.admit()
+        preflight(lab)
         if args.case == 'tools':
             result = tools(bay, args, group)
         else:
@@ -92,7 +92,7 @@ def collect(args):
         require(COST['private_scope']() == group, 'scope changed or helpers remain')
         require(lab.stop_guard(), 'resource monitor did not stop')
         lab.verify_guard()
-        last = lab.admit()
+        last = preflight(lab)
         report.update(result=result, cleanup='complete', admission=dict(before=first, after=last))
     return report
 

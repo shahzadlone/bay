@@ -53,7 +53,8 @@ def read_sample(path, *args, **kwargs):
         return '0::/private-guard-test\n'
     if path.parent == Path('/sys/fs/cgroup/private-guard-test'):
         return {'memory.current':'0', 'memory.events':'oom_kill 0', 'cpu.stat':'usage_usec 0',
-                'pids.current':'1','memory.max':str(10*1024**3),'memory.swap.max':'0','pids.max':'2048'}[path.name]
+                'pids.current':'1','memory.max':str(10*1024**3),'memory.swap.max':'0',
+                'pids.max':'2048','cpu.max':'max 100000'}[path.name]
     return read(path, *args, **kwargs)
 Path.read_text = read_sample
 if case in ('recovery-late', 'recovery-failed', 'recovery-malformed'):
@@ -79,6 +80,20 @@ if case in ('late', 'signal', 'intermediate'):
         case = '2.46'
     raise SystemExit('unreachable')
 sys.argv = [runner, *options]
+if Path(runner).name == 'rust-cost-evidence.py':
+    cost = runpy.run_path(runner)
+    cost['COST']['private_scope'] = lambda: Path('/sys/fs/cgroup/private-guard-test')
+    if case == 'recovery-malformed-cost':
+        case = '0.00'
+        original = cost['inputs']
+        def changed(args):
+            global case
+            result = original(args)
+            case = 'wrong-row'
+            return result
+        cost['collect'].__globals__['inputs'] = changed
+    cost['main']()
+    raise SystemExit(0)
 runpy.run_path(runner, run_name='__main__')
 '''
 
@@ -109,6 +124,7 @@ class HerdrGuard(unittest.TestCase):
                     self.assertFalse(marker.exists())
                     reason = {'recovery-failed': 'retirement failed',
                               'recovery-malformed': 'unexpected memory pressure rows',
+                              'recovery-malformed-cost': 'unexpected memory pressure rows',
                               'recovery-late': 'host reserve/pressure gate'}
                     self.assertIn(reason[value], result.stderr)
                 return
@@ -150,6 +166,14 @@ class HerdrGuard(unittest.TestCase):
             for value in ('2.46', 'missing'):
                 with self.subTest(command=command, flags=flags, value=value):
                     self.refusal(value, '--bay', RUNNER, *flags, runner=runner)
+
+    def test_cost_refusal_withholds_review_and_measurement(self):
+        runner = RUNNER.with_name('rust-cost-evidence.py')
+        for flags in (['--case', 'batch'], ['--case', 'tools', '--mib', '1']):
+            for value in ('2.46', 'wrong-row', 'changing', 'recovery-malformed-cost'):
+                with self.subTest(flags=flags, value=value):
+                    self.refusal(value, '--bay', RUNNER, *flags, '--review', runner=runner)
+            self.refusal('wrong-row', '--bay', RUNNER, *flags, '--expect', '0' * 64, runner=runner)
 
     def test_package_blocks_even_version_and_reports_launch_failure_separately(self):
         runner = RUNNER.with_name('rust-package-smoke.py')
