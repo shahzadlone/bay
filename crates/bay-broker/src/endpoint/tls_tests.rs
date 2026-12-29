@@ -69,6 +69,7 @@ async fn pressure(client: &TlsConnector, server: &TlsAcceptor, expire: bool) {
     let socket = TimedSocket {
         stream,
         deadline: Duration::MAX,
+        expires: None,
     };
     let (mut writer, reader) = tokio::try_join!(
         client.connect(ServerName::try_from("localhost").unwrap(), socket),

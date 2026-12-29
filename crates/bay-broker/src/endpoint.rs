@@ -90,11 +90,15 @@ impl Endpoint {
         format!("{scheme}://{}{}", self.authority, self.path)
     }
 
-    pub async fn connect(&self, deadline: Duration) -> Result<Box<dyn Transport>> {
-        timeout(Duration::from_secs(12), self.dial(deadline)).await?
+    pub async fn connect(
+        &self,
+        deadline: Duration,
+        expires: Option<u64>,
+    ) -> Result<Box<dyn Transport>> {
+        timeout(Duration::from_secs(12), self.dial(deadline, expires)).await?
     }
 
-    async fn dial(&self, deadline: Duration) -> Result<Box<dyn Transport>> {
+    async fn dial(&self, deadline: Duration, expires: Option<u64>) -> Result<Box<dyn Transport>> {
         let stream = if let Ok(ip) = self.host.parse::<IpAddr>() {
             if !ip.is_loopback() {
                 check_addresses(&[SocketAddr::new(ip, self.port)])?;
@@ -108,7 +112,11 @@ impl Endpoint {
             check_addresses(&addresses)?;
             TcpStream::connect(addresses.as_slice()).await?
         };
-        let stream = TimedSocket { stream, deadline };
+        let stream = TimedSocket {
+            stream,
+            deadline,
+            expires,
+        };
         if !self.tls {
             return Ok(Box::new(stream));
         }
@@ -134,6 +142,7 @@ impl Endpoint {
 struct TimedSocket<T> {
     stream: T,
     deadline: Duration,
+    expires: Option<u64>,
 }
 
 impl<T> TimedSocket<T>
@@ -141,7 +150,14 @@ where
     T: Unpin,
 {
     fn writable(&mut self) -> io::Result<Pin<&mut T>> {
-        if crate::policy::boot_time() >= self.deadline {
+        // A forward UTC correction can put the account past its cutoff
+        // while the original elapsed budget still has time left.
+        if crate::policy::boot_time() >= self.deadline
+            || self.expires.is_some_and(|end| {
+                let now = crate::policy::unix_time();
+                now == 0 || now >= end
+            })
+        {
             return Err(io::ErrorKind::TimedOut.into());
         }
         Ok(Pin::new(&mut self.stream))
@@ -214,6 +230,7 @@ async fn publication_cannot_resume_a_pending_socket_write_after_expiry() {
     let mut socket = TimedSocket {
         stream,
         deadline: Duration::MAX,
+        expires: None,
     };
     let mut cx = Context::from_waker(Waker::noop());
     assert!(
@@ -229,17 +246,30 @@ async fn publication_cannot_resume_a_pending_socket_write_after_expiry() {
         sent -= n;
     }
     socket.stream.writable().await.unwrap();
-    socket.deadline = crate::policy::boot_time();
-    for result in [
-        Pin::new(&mut socket).poll_write(&mut cx, b"next"),
-        Pin::new(&mut socket).poll_write_vectored(&mut cx, &[IoSlice::new(b"next")]),
+    for (deadline, expires) in [
+        (crate::policy::boot_time(), None),
+        (Duration::MAX, Some(crate::policy::unix_time())),
     ] {
-        assert!(matches!(result, Poll::Ready(Err(e)) if e.kind() == ErrorKind::TimedOut));
+        socket.deadline = deadline;
+        socket.expires = expires;
+        for result in [
+            Pin::new(&mut socket).poll_write(&mut cx, b"next"),
+            Pin::new(&mut socket).poll_write_vectored(&mut cx, &[IoSlice::new(b"next")]),
+        ] {
+            assert!(matches!(result, Poll::Ready(Err(e)) if e.kind() == ErrorKind::TimedOut));
+        }
+        assert!(matches!(Pin::new(&mut socket).poll_flush(&mut cx),
+            Poll::Ready(Err(e)) if e.kind() == ErrorKind::TimedOut));
+        assert_eq!(
+            peer.try_read(&mut drain).unwrap_err().kind(),
+            ErrorKind::WouldBlock
+        );
     }
-    assert_eq!(
-        peer.try_read(&mut drain).unwrap_err().kind(),
-        ErrorKind::WouldBlock
-    );
+    socket.expires = Some(u64::MAX);
+    assert!(matches!(
+        Pin::new(&mut socket).poll_write(&mut cx, b"next"),
+        Poll::Ready(Ok(4))
+    ));
 }
 
 fn valid_domain(name: &str) -> bool {

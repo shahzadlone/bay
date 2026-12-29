@@ -47,6 +47,7 @@ pub type PublicationAuthority<'request> = &'request dyn Fn() -> bool;
 pub(crate) struct Approved<'request> {
     authorized: PublicationAuthority<'request>,
     pub(crate) deadline: Duration,
+    pub(crate) expires: Option<u64>,
     active: Active,
     pub(crate) credential: Credential,
 }
@@ -150,6 +151,7 @@ impl Publication {
         let lease = Approved {
             authorized,
             deadline,
+            expires: until,
             active: self.active,
             credential,
         };

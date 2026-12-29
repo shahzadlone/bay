@@ -5186,8 +5186,10 @@ the cutoff; shorten `--ttl` and review again. Check
 lease cannot outlive that deadline. Detaching does not renew it.
 WIP publication also needs its full 120-second window at review and
 before sending. Suspend counts against that window. For both WIP and
-running broker routes, Bay checks the elapsed deadline before each
-socket write, including buffered TLS output. It cannot recall bytes
+running broker routes, Bay checks the elapsed deadline and any absolute
+cutoff before each socket write, including buffered TLS output. A clock
+adjustment forward can end access early; moving the clock backward
+cannot add elapsed time. Bay cannot recall bytes
 already handed to the OS or received by a service. Bay rechecks the
 running operation's authority before accepting the server's reply.
 If the window ends or access is withdrawn, the attempt can remain

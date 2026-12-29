@@ -491,6 +491,14 @@ custody.
 
 #### Additional local controls
 
+- **D3/W6 · Partial — absolute socket cutoff.** Offline Linux
+  `bay-broker` unit `publication_cannot_resume_a_pending_socket_write_after_expiry`.
+  Fill an unnamed Unix socket, drain it, then try scalar and vectored
+  output and flush with either the elapsed deadline or the Unix cutoff
+  reached independently. Require a timeout and no new queued bytes.
+  A future cutoff permits output. No host clock change, service, real
+  credential or remote publication.
+
 - **W4c · Partial — rate continuity.** Offline Linux Rust unit checks
   (`bay-execution` and `bay-cli`, `resources::`). Reuse one observation
   with known host and scope CPU plus read/write rates. A changed workspace,
