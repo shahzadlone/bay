@@ -37,6 +37,25 @@ inventory. Review it on the trusted source host and compute its pin with
 `sha256sum < inventory.json` before sharing. A digest measured after an
 untrusted transfer does not establish the original bytes.
 
+### Comparing after a lost restore reply
+
+```sh
+bay-git-profile compare dirty.json "$pin" EXISTING_CHECKOUT
+```
+
+Use the original independently held pin. Compare validates the inventory
+and reconstructs the same selection from the existing checkout in private
+temporary storage beside it. Keep the checkout still and its parent
+writable. The original source is unnecessary. A mismatch or incomplete
+check exits nonzero, without overwriting the checkout or offering a new pin.
+
+`matches_selection: true` covers symbolic HEAD, selected refs and their
+reachable objects. Only Workspace compares the index and selected work
+(including deletions, modes, links and explicitly selected extras).
+Repository reports `working_state_compared: false` even on a dirty checkout.
+Neither profile checks additional refs or unselected files, proves an
+earlier Restore ran, or proves the current branch was pushed.
+
 ### Estimating restored size
 
 Compare `inventory_bytes` (transfer file) with `checkout_bytes` (expanded

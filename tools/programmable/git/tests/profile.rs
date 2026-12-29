@@ -115,6 +115,35 @@ fn selected_history_and_dirty_state() {
         }
         if count == 8 { assert_eq!(files(&dest, &dest), paths); } else { assert!(git(&dest, &["status", "--porcelain"]).is_empty()); }
         assert!(!tool(d, &["restore", file, pin, target]).status.success());
+        let compare = || tool(d, &["compare", file, pin, target]);
+        let index = fs::read(dest.join(".git/index")).unwrap();
+        let report: Value = serde_json::from_slice(&ok(compare())).unwrap();
+        assert_eq!(report["working_state_compared"], count == 8);
+        assert_eq!(report["selected_refs"], 4);
+        assert!(!report.to_string().contains("note"));
+        assert_eq!(fs::read(dest.join(".git/index")).unwrap(), index);
+        fs::write(dest.join("unselected"), "not captured").unwrap();
+        ok(compare());
+        if count == 8 {
+            for name in ["note", "ignored", "sub/u"] {
+                let path = dest.join(name);
+                let data = fs::read(&path).unwrap();
+                fs::write(&path, b"new").unwrap();
+                let mismatch = compare();
+                assert!(!mismatch.status.success() && mismatch.stdout.is_empty());
+                assert_eq!(fs::read(&path).unwrap(), b"new");
+                fs::write(path, data).unwrap();
+            }
+            ok(compare());
+            git(&dest, &["add", "note"]);
+            assert!(!compare().status.success());
+        } else {
+            fs::write(dest.join("note"), b"new").unwrap();
+            git(&dest, &["add", "note"]);
+            ok(compare());
+            git(&dest, &["tag", "-d", "v1"]);
+            assert!(!compare().status.success());
+        }
     }
 }
 
@@ -203,6 +232,27 @@ fn checkout_entries_include_shared_parents_once_even_for_empty_files() {
 }
 
 #[test]
+fn compare_uses_exact_selected_extra_bytes_after_source_loss() {
+    let temp = tempfile::tempdir().unwrap();
+    let d = temp.path();
+    let src = d.join("src");
+    fixture(&src, "--object-format=sha256");
+    let raw = OsStr::from_bytes(b"extra-\xff");
+    fs::write(src.join(raw), b"selected").unwrap();
+    let pin = String::from_utf8(ok(Command::new(env!("CARGO_BIN_EXE_bay-git-profile"))
+        .current_dir(d).args(["capture", "workspace", "src", "work", "--untracked"])
+        .arg(raw).output().unwrap())).unwrap();
+    fs::remove_dir_all(src).unwrap();
+    ok(tool(d, &["restore", "work", pin.trim(), "copy"]));
+    let compare = || tool(d, &["compare", "work", pin.trim(), "copy"]);
+    fs::write(d.join("copy").join(raw.to_string_lossy().as_ref()), b"selected").unwrap();
+    ok(compare());
+    fs::write(d.join("copy").join(raw), b"changed").unwrap();
+    let mismatch = compare();
+    assert!(!mismatch.status.success() && mismatch.stdout.is_empty());
+}
+
+#[test]
 fn fixed_inventories_match_independent_reader_and_recover_without_source() {
     for (format, clean, dirty) in [
         ("sha1", "f749cd59b4ce9a99ec345cd4284c99d8c44d602de440d6ffd069ac5fa90db3e6", "431076ba8e7959265a2c69c8b3a6966f8a5c03464f2b6b7751b88e56227dda94"),
@@ -239,6 +289,9 @@ fn fixed_inventories_match_independent_reader_and_recover_without_source() {
             assert_eq!(ok(reader(profile)), format!("{pin}\n").as_bytes());
             let target = format!("restored-{profile}");
             ok(tool(root, &["restore", profile, pin, &target]));
+            let report: Value = serde_json::from_slice(&ok(tool(root, &["compare", profile, pin, &target]))).unwrap();
+            assert_eq!(report["matches_selection"], true);
+            assert!(!tool(root, &["compare", profile, "bad-pin", &target]).status.success());
             let repo = root.join(target);
             if profile == "workspace" {
                 assert_eq!(git(&repo, &["ls-files", "-sz"]), staged);

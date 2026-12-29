@@ -293,6 +293,13 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+**I2/R1 · Partial · Lost checkout receipt.** Standalone Linux debug
+`de91bc96bf36`, seven profile cases. Compare matched the independently
+pinned Repository and Workspace fixtures after source removal for both
+Git formats. A changed index, missing selected tag, changed ignored file
+and raw non-UTF-8 selected extra beside a lossy decoy were detected in
+scope. This is selection equality, not whole-checkout or ownership proof.
+
 **I2/R1 · Partial · Git profile publication.** Linux standalone debug
 `5bedd6820afe`, six profile tests including independent vectors, plus
 two publication tests under a long temporary path. A real directory

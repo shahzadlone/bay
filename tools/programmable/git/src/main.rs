@@ -5,7 +5,7 @@ type Result<T, E = Error> = std::result::Result<T, E>;
 
 #[derive(Debug, thiserror::Error)]
 enum Error {
-    #[error("usage: bay-git-profile capture repository|workspace SOURCE OUT [--ref REF] [--untracked PATH] [--ignored PATH] | inspect INVENTORY PIN NEW_DEST | restore INVENTORY PIN NEW_DEST [--max-checkout-bytes N] [--max-checkout-entries N]")]
+    #[error("usage: bay-git-profile capture repository|workspace SOURCE OUT [--ref REF] [--untracked PATH] [--ignored PATH] | inspect INVENTORY PIN NEW_DEST | compare INVENTORY PIN CHECKOUT | restore INVENTORY PIN NEW_DEST [--max-checkout-bytes N] [--max-checkout-entries N]")]
     Usage,
     #[error("inventory pin mismatch")]
     Pin,
@@ -153,11 +153,62 @@ fn publish(stage: &File, parent: &File, dest: &Path) -> Result<()> {
     target.and(source).map_err(Error::Unconfirmed)
 }
 
+fn inventory_pin(inv: &Inventory) -> Result<String> {
+    let mut canonical = Sha256::new();
+    serde_json::to_writer(&mut canonical, inv)?;
+    Ok(hex::encode(canonical.finalize()))
+}
+
+fn load_inventory(file: &Path, expected: &OsString) -> Result<(Inventory, usize)> {
+    let bytes = source::read(file, MAX_BYTES)?;
+    let pin = digest(&bytes);
+    if *expected != pin.as_str() {
+        return Err(Error::Pin);
+    }
+    let inv: Inventory = serde_json::from_slice(&bytes)?;
+    ensure!(inventory_pin(&inv)? == pin, "noncanonical inventory");
+    Ok((inv, bytes.len()))
+}
+
+fn compare(file: &Path, pin: &OsString, checkout: &Path) -> Result<()> {
+    use inventory::Scope;
+    let (inv, _) = load_inventory(file, pin)?;
+    let root = source::directory(checkout)?;
+    let parent = root.parent().ok_or(Error::Invalid("checkout needs a parent"))?;
+    let temp = tempfile::Builder::new().permissions(fs::Permissions::from_mode(0o700)).tempdir_in(parent)?;
+    inv.verify(&temp.path().join("verify"), None)?;
+    let mut selection = Vec::new();
+    for name in inv.refs.keys().filter(|name| **name != inv.head) {
+        selection.extend([OsString::from("--ref"), name.into()]);
+    }
+    for item in &inv.work {
+        let flag = match item.scope {
+            Scope::Tracked => continue,
+            Scope::Ignored => "--ignored",
+            Scope::Untracked => "--untracked",
+        };
+        selection.extend([OsString::from(flag), std::ffi::OsStr::from_bytes(&item.path).into()]);
+    }
+    let profile = inv.profile;
+    drop(inv);
+    let observed = source::capture(profile, &root, &temp.path().join("reader"), &selection)?;
+    ensure!(*pin == inventory_pin(&observed)?.as_str(), "selected Git state differs from the pinned inventory");
+    let result = json!({"matches_selection":true, "profile":profile,
+        "working_state_compared":profile == Profile::Workspace,
+        "selected_refs":observed.refs.len(), "selected_work_paths":observed.work.len()});
+    writeln!(io::stdout().lock(), "{result}")?;
+    Ok(())
+}
+
 fn run() -> Result<()> {
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
     let [op, first, second, out, options @ ..] = args.as_slice() else {
         return Err(Error::Usage);
     };
+    if op == "compare" {
+        if !options.is_empty() { return Err(Error::Usage); }
+        return compare(Path::new(first), second, Path::new(out));
+    }
     let (parent, dest) = destination(Path::new(out))?;
     let directory = File::open(&parent)?;
     let stage = || tempfile::Builder::new().permissions(fs::Permissions::from_mode(0o700)).tempdir_in(&parent);
@@ -187,21 +238,13 @@ fn run() -> Result<()> {
             (Some("restore"), options) => Some(limits(options)?),
             _ => return Err(Error::Usage),
         };
-        let bytes = source::read(Path::new(first), MAX_BYTES)?;
-        let pin = digest(&bytes);
-        if *second != pin.as_str() {
-            return Err(Error::Pin);
-        }
-        let inv: Inventory = serde_json::from_slice(&bytes)?;
-        let mut canonical = Sha256::new();
-        serde_json::to_writer(&mut canonical, &inv)?;
-        ensure!(hex::encode(canonical.finalize()) == pin, "noncanonical inventory");
+        let (inv, size) = load_inventory(Path::new(first), second)?;
         let temp = stage()?;
         let item = temp.path().join("item");
         let inspect = limit.is_none();
         let verified = inv.verify(&item, limit)?;
         if inspect {
-            report(&inv, &dest, bytes.len(), verified)?;
+            report(&inv, &dest, size, verified)?;
         } else {
             sync_tree(&item)?;
             publish(&File::open(temp.path())?, &directory, &dest)?;
