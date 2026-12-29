@@ -2143,6 +2143,17 @@ timer doesn't cancel event saves. Renew routes
 after a change; find a lost reply in `bay migrate receipts`. A VM
 cannot enable this host timer.
 
+Inspect `bay terminals --id UUID` while running. `checkpoint_timer`
+is separate from the `shutdown` countdown. `remaining_seconds` is null
+when off or suspended, otherwise the time until the next attempt is
+due, rounded up. If `suspended` is true, Stop cleanup failed. Check
+History and follow `error` rather than waiting for another automatic save.
+At zero with `terminal_present: false`, the timer waits for a terminal.
+Zero does not mean a save succeeded. Pending clients, Stop or unavailable
+custody can defer a due attempt. Check `error` and `bay checkpoint list`
+for the result; unchanged content can skip a point. A failed automatic
+Stop restarts the interval just like a failed explicit Stop.
+
 **Return one setting to its inherited value.** Use `inherit` instead
 of a count, preset or interval. Unlike setting the same value yourself,
 this removes the override from `bay.toml`. Changes to the supplying

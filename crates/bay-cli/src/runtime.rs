@@ -1612,7 +1612,18 @@ impl Run<'_> {
         crate::sealed::automatic::warn_omission(report.omission);
         report.result
     }
-    fn prepare_stop(&self, explicit: bool, reason: Option<&str>) -> Result<Option<String>> {
+    fn prepare_stop(&mut self, explicit: bool, reason: Option<&str>) -> Result<Option<String>> {
+        let result = self.persist_stop(explicit, reason);
+        if result.is_err() {
+            // A failed Stop must not be immediately followed by another
+            // automatic capture, even when shutdown was triggered by exit.
+            self.last_save = Instant::now();
+            self.empty.cancel();
+        }
+        result
+    }
+
+    fn persist_stop(&self, explicit: bool, reason: Option<&str>) -> Result<Option<String>> {
         self.scope.freeze()?;
         let result = durability::persist_for_stop(self.ws, &self.cfg, explicit);
         let cause = match result {
@@ -1843,7 +1854,9 @@ impl Run<'_> {
                         "Writer changed; rejoin again"
                     );
                 }
-                if query != "terminals" {
+                if query == "terminals" {
+                    status["checkpoint_timer"] = self.timer_report();
+                } else {
                     status["shell_review"] = self.shell_review()?.into();
                 }
                 writeln!(s, "{status}")?;
@@ -1866,8 +1879,6 @@ impl Run<'_> {
                     match self.prepare_stop(op == "checkpoint-stop", None) {
                         Ok(point) => point,
                         Err(error) => {
-                            self.last_save = Instant::now();
-                            self.empty.cancel();
                             self.problems.stop = Some(if op == "checkpoint-stop" {
                                 "Checkpoint & Stop failed. Check storage and private home; retry Stop with --checkpoint"
                             } else {

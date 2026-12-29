@@ -20,6 +20,18 @@ fn require_writer(current: Option<&UnixStream>, request: &UnixStream) -> Result<
     Ok(())
 }
 
+fn timer_remaining(minutes: u64, cleanup: bool, last: Instant) -> Option<u64> {
+    (minutes > 0 && !cleanup).then(|| (minutes * 60).saturating_sub(last.elapsed().as_secs()))
+}
+
+#[test]
+fn cleanup_suspends_even_an_overdue_checkpoint_timer() {
+    let due = Instant::now() - Duration::from_secs(61);
+    assert_eq!(timer_remaining(1, false, due), Some(0));
+    assert_eq!(timer_remaining(1, true, due), None);
+    assert_eq!(timer_remaining(0, false, due), None);
+}
+
 impl Run<'_> {
     // A client may leave while the request line is arriving. Reject the
     // stale review without pumping, consuming or discarding writer input.
@@ -360,13 +372,28 @@ impl Run<'_> {
         }
         Ok(false)
     }
+    fn timer_remaining(&self) -> Option<u64> {
+        timer_remaining(
+            self.cfg.checkpoints.interval_minutes,
+            self.problems.cleanup,
+            self.last_save,
+        )
+    }
+
+    pub(super) fn timer_report(&self) -> serde_json::Value {
+        serde_json::json!({
+            "interval_minutes": self.cfg.checkpoints.interval_minutes,
+            "remaining_seconds": self.timer_remaining(),
+            "suspended": self.problems.cleanup && self.cfg.checkpoints.interval_minutes > 0,
+            "terminal_present": self.job.is_some() || !self.shells.is_empty(),
+        })
+    }
+
     // A waiting Stop owns this tick. Start the next interval after capture
     // finishes, even when the scan took longer than the interval.
     pub(super) fn timed_save(&mut self, listener: &std::os::unix::net::UnixListener) -> Result<()> {
-        let minutes = self.cfg.checkpoints.interval_minutes;
-        if minutes == 0
-            || (self.job.is_none() && self.shells.is_empty())
-            || self.last_save.elapsed().as_secs() < minutes * 60
+        if (self.job.is_none() && self.shells.is_empty())
+            || self.timer_remaining() != Some(0)
             // A probe can precede Stop in the accept queue. Leave the deadline
             // due while servicing waiting clients, including disconnected ones.
             || terminal::ready(listener.as_raw_fd(), -1, 0)?.0
@@ -440,7 +467,6 @@ impl Run<'_> {
         match self.prepare_stop(false, Some(reason)) {
             Ok(point) => self.record_stop(None, reason, false, point),
             Err(e) => {
-                self.empty.cancel();
                 self.problems.storage = Some(e.to_string());
                 return Ok(false);
             }

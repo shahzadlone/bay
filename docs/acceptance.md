@@ -293,6 +293,14 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+- **W5 · Partial — checkpoint clock.** Linux debug `58c8f757f456`,
+  `rust-grace.py`, two cleanup unit tests, CLI Clippy and Dylint passed.
+  A failed automatic Stop restarted the clock. A separate offline Process
+  Draft PTY saved manually, wrote a note, detached and observed a real
+  one-minute timer commit. After Stop, extracting the timer point
+  recovered the exact note. Cleanup suspension was unit-tested, not a
+  process-level cleanup fault injection.
+
 - **W7 · Partial — dedicated model reader.** Linux debug `eda1049b801f`,
   six execution group tests, six adapter cases, Clippy and Dylint for
   both packages passed. Fixed 60-second Process check passed, then failed

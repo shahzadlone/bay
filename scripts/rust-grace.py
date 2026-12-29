@@ -592,6 +592,8 @@ def exercise(bay, base):
         active = enroll('active', 'empty_preset="gentrix"')
         run('start', active.name)
         default = terminals(active)['shutdown']
+        assert terminals(active)['checkpoint_timer'] == {
+            'interval_minutes': 0, 'remaining_seconds': None, 'terminal_present': False, 'suspended': False}
         assert default['policy']['effective_seconds'] == 600 and default['remaining_seconds'] is None
         terminal(active, b'\x1d')
         assert terminals(active)['primary']
@@ -692,14 +694,27 @@ def exercise(bay, base):
         assert interrupted['interrupted'] and interrupted['remaining_seconds'] is None, interrupted
         assert hold.is_symlink()
         hold.unlink()
-        failed = enroll('failed', 'empty_grace_seconds=1')
+        failed = enroll('failed', 'empty_grace_seconds=2\n[checkpoints]\ninterval_minutes=1')
+        run('start', failed.name)
+        clock = terminals(failed)['checkpoint_timer']
+        assert clock['interval_minutes'] == 1 and not clock['terminal_present']
+        assert 0 < clock['remaining_seconds'] <= 60
+        last_clean = time.monotonic()
         terminal(failed, b'mkfifo blocker; exit\r')
-        deadline = time.monotonic() + 6
+        deadline = time.monotonic() + 8
         assert (failed / 'project/blocker').is_fifo()
-        while not (report := terminals(failed))['error']:
-            assert time.monotonic() < deadline, report
+        while True:
+            observed = time.monotonic()
+            report = terminals(failed)
+            if report['error']:
+                break
+            last_clean = observed
+            assert observed < deadline, report
             time.sleep(.1)
-        assert terminals(failed)['shutdown']['interrupted']
+        assert report['shutdown']['interrupted']
+        timer = report['checkpoint_timer']
+        assert not timer['terminal_present']
+        assert 60 - (time.monotonic() - last_clean) <= timer['remaining_seconds'] <= 60, timer
         snapshot = run('desktop', 'snapshot')
         assert 'blocker' not in snapshot and str(base) not in snapshot
         rows = {r['id']: r for r in json.loads(snapshot)['rows']}
