@@ -143,6 +143,27 @@ alone did not establish the outcome in any control.
 | `scripts/rust-exchange-crash.py` | `107e1de392a21115331ada0799a7a54088db53f6c23f260ac39b07383fa4c115` |
 | `scripts/rust_exchange_fixture.py` | `1910e56756c68b1efcf0c5aa2684dc3b8f5dcafff4ed3f5ab4f691a65d89d27b` |
 
+**D5 · Blocked · Two-file disk follow-up.** A new Linux admission for
+the proposed Btrfs control verified the extracted `39787049` and
+`rust_exchange_fixture.py` pins above. `rust_phase_cost.guarded`
+refused before filesystem detection, fixture creation or any Bay command:
+host full memory PSI avg10 **2.83%**, required **below 1%**. Available
+memory 11,729 MiB, guard lab disk free 7,683 MiB, scope 39 MiB with zero
+OOM kills. No timeout, transfer result or failure directory on this
+attempt. Neither earlier timeout has a known outcome.
+
+On a quiet host under the unchanged guard (10 GiB delegated scope, no
+swap, 2,048 tasks), check the actual persistent private Btrfs destination
+and free space separately from the guard's `/tmp` lab. Use the pinned
+failure-retaining `fixture` above, new registry and original, 15 seconds
+per command. Enroll one stopped exchange Draft from three files. Change
+two in the original and edit the third differently on both sides.
+Preview Absorb for just the two paths, verify both inventories unchanged,
+then confirm that fresh plan once. Require exact selected bytes, both
+independent edits, one matching committed receipt, no pending transfer
+and verified Beginning. Preserve failures for inspection. Even a pass
+does not qualify the full spelling matrix or explain historical stalls.
+
 ### Development checks by feature
 
 #### Independent TestShield field retest · af14ca89cf · Partial
