@@ -2597,7 +2597,19 @@ An older lock without provenance reports `active_sources: null`. Bay does not gu
 
 For one field, run `bay config explain checkpoints.retain`. Compare `active` with `candidate`; `layers` lists explicit values from lowest to highest precedence, discarding replaced sections. If a workspace override hides an earlier value, `without_override` shows that source and value. For a checkpoint trigger without an earlier override, it shows the selected frequency’s behavior. `null` means no individual fallback is shown, not permission to remove a required field. Entry and barrier selections must be reviewed as a unit. Use `bay config refresh -n` after editing to see the full adoption impact.
 
-For example, `bay config explain lifecycle.empty_grace_seconds` shows the delay in seconds, including a preset-derived value. Removing a local zero exposes a lower explicit duration first; only when no duration remains does the preset supply the delay. `without_override` also reports built-in fallbacks for the preset, detach behavior, idle timeout, checkpoint timer and pinning. This explains one field, not whether shutdown is active: check `candidate_shutdown` in `--sources` for that.
+**Will removing an override stop my Bay sooner?** Run `bay config explain
+lifecycle.empty_grace_seconds`. Compare `shutdown_effects.active`,
+`candidate` and `without_override`. Removing a local zero exposes a
+lower explicit duration first. Only when no duration remains does the
+preset supply the delay. `effective_seconds: 0` means immediate shutdown
+once empty; `null` means this timer is inactive. Check `inactive_reason`
+to distinguish Keep from guest-managed shutdown.
+
+The same comparison works for `lifecycle.on_empty`, `lifecycle.on_detach`
+and `lifecycle.idle_shutdown_minutes`. Only the selected override is
+removed in the preview. For example, removing `on_empty = "keep"` can
+reactivate the empty timer without changing the separate idle timeout.
+Review the complete proposal with `bay config refresh -n` after editing.
 
 **What would start if I removed this whole section?** In a private host terminal, run `bay config explain entry` or `bay config explain barrier`. Compare `active` and `candidate` with `without_override.value`, the lower layers without the workspace section. `without_override` is `null` when there's no local section to remove. Check `sources` inside it for each field. Entry shows configured `argv` and `cwd` plus the base command and directory inside the Bay, before any resume arguments. A local shell can hide a profile command; a Process choice can hide an image. This output may reveal command arguments. It's an inheritance preview only: no tools launch, no images are opened, and compatibility with other settings is not established. Use a reviewed migration for barrier changes.
 

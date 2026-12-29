@@ -293,6 +293,13 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+**W1 · Partial · Individual shutdown overrides.** Linux debug
+`181e7a7c7458`, 12 configuration and four Draft CLI tests passed.
+Removing a 90-second override exposed an inherited explicit zero, not
+the Gentrix preset. Keep, guest-managed shutdown, an invalid fallback
+and independent idle and detach policies remained distinguishable.
+The approved lock did not change. These are previews, not timer runs.
+
 **W3 · Partial · Required lifetime on the running listener.** Linux
 debug `4f6c88de7194`, eight broker/CLI checks and both `rust-routes.py`
 modes passed. A one-hour required fetch passed a 30-minute preflight

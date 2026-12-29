@@ -1439,7 +1439,7 @@ fn override_effects(
 ) -> serde_json::Value {
     let view = |config: &Config| match field {
         "checkpoints.frequency" => config.checkpoints.effective(),
-        "lifecycle.empty_preset" => config.shutdown_summary(),
+        key if key.starts_with("lifecycle.") => config.shutdown_summary(),
         _ => network_effects(active, config),
     };
     let current = view(&candidate);
@@ -1453,6 +1453,28 @@ fn override_effects(
             }
             ("lifecycle.empty_preset", Some(preset)) => {
                 candidate.lifecycle.empty_preset = Some(preset.into())
+            }
+            ("lifecycle.on_empty", Some(mode)) => {
+                mode.clone_into(&mut candidate.lifecycle.on_empty)
+            }
+            ("lifecycle.on_detach", Some(mode)) => {
+                mode.clone_into(&mut candidate.lifecycle.on_detach)
+            }
+            ("lifecycle.empty_grace_seconds", _) => {
+                candidate.lifecycle.empty_grace_seconds =
+                    if inherited["source"] == "lifecycle.empty_preset" {
+                        None
+                    } else if let Some(seconds) = value.as_u64() {
+                        Some(seconds)
+                    } else {
+                        return invalid();
+                    };
+            }
+            ("lifecycle.idle_shutdown_minutes", _) => {
+                let Some(minutes) = value.as_u64() else {
+                    return invalid();
+                };
+                candidate.lifecycle.idle_shutdown_minutes = minutes;
             }
             ("network.mode", Some(mode)) => mode.clone_into(&mut candidate.network.mode),
             ("network.required", _) => {
@@ -1519,7 +1541,10 @@ pub(crate) fn explain_sources(
                 without_override = previous.clone();
             } else if let Some(value) = implicit_layer(key) {
                 without_override = serde_json::json!({"source":"built-in","value":value});
-            } else if matches!(key, "checkpoints.frequency" | "network.mode") {
+            } else if matches!(
+                key,
+                "checkpoints.frequency" | "network.mode" | "lifecycle.on_empty"
+            ) {
                 without_override =
                     serde_json::json!({"error":"missing required inherited setting"});
             } else if key == "lifecycle.empty_grace_seconds" {
@@ -1553,6 +1578,15 @@ pub(crate) fn explain_sources(
         }
         if matches!(key, "checkpoints.frequency" | "lifecycle.empty_preset") {
             report["preset_effects"] = override_effects(active, candidate, key, &without_override);
+        } else if matches!(
+            key,
+            "lifecycle.on_empty"
+                | "lifecycle.on_detach"
+                | "lifecycle.idle_shutdown_minutes"
+                | "lifecycle.empty_grace_seconds"
+        ) {
+            report["shutdown_effects"] =
+                override_effects(active, candidate, key, &without_override);
         } else if matches!(key, "network.mode" | "network.required") {
             report["network_effects"] = override_effects(active, candidate, key, &without_override);
         }

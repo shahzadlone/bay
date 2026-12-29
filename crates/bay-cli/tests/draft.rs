@@ -8474,6 +8474,74 @@ fn preset_effects_keep_explicit_overrides_and_reject_invalid_fallbacks() {
 }
 
 #[test]
+fn shutdown_override_removal_distinguishes_inactive_explicit_and_inherited_delays() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let policy = ws.join("bay.toml");
+    let lock = read(&ws.join("bay.lock"));
+    let defaults = f.root.join("defaults.toml");
+    let proposed = format!(
+        "{}\n[lifecycle]\nempty_preset='gentrix'\nempty_grace_seconds=0\non_detach='stop'\nidle_shutdown_minutes=5\n",
+        read(&policy)
+    );
+    fs::write(&policy, &proposed).unwrap();
+    let effects = |name: &str| {
+        f.json(&["config", "explain", &format!("lifecycle.{name}")])["shutdown_effects"].take()
+    };
+    let delay = effects("empty_grace_seconds");
+    assert_eq!(delay["active"]["effective_seconds"], 0);
+    assert_eq!(delay["candidate"]["source"], "explicit");
+    assert_eq!(delay["candidate"]["effective_seconds"], 0);
+    assert_eq!(delay["without_override"]["effective_seconds"], 600);
+    assert_eq!(delay["without_override"]["source"], "preset");
+    assert!(delay["without_override"]["requested_seconds"].is_null());
+    assert_eq!(
+        effects("on_detach")["without_override"]["on_detach"],
+        "keep"
+    );
+    assert_eq!(
+        effects("idle_shutdown_minutes")["without_override"]["idle_shutdown_minutes"],
+        0
+    );
+    assert!(effects("on_empty")["without_override"].is_null());
+    fs::write(&defaults, "[lifecycle]\nempty_grace_seconds=20\n").unwrap();
+    fs::set_permissions(&defaults, fs::Permissions::from_mode(0o600)).unwrap();
+    let fallback = &effects("empty_grace_seconds")["without_override"];
+    assert_eq!(fallback["source"], "explicit");
+    assert_eq!(fallback["effective_seconds"], 20);
+    fs::write(&defaults, "[lifecycle]\nempty_grace_seconds=0\n").unwrap();
+    fs::write(
+        &policy,
+        proposed.replace("empty_grace_seconds=0", "empty_grace_seconds=90"),
+    )
+    .unwrap();
+    let immediate = effects("empty_grace_seconds");
+    assert_eq!(immediate["candidate"]["effective_seconds"], 90);
+    assert_eq!(immediate["without_override"]["source"], "explicit");
+    assert_eq!(immediate["without_override"]["requested_seconds"], 0);
+    assert_eq!(immediate["without_override"]["effective_seconds"], 0);
+    fs::write(&defaults, "[lifecycle]\nempty_grace_seconds=20\n").unwrap();
+    fs::write(&policy, format!("{proposed}on_empty='keep'\n")).unwrap();
+    let inactive = &effects("empty_grace_seconds")["without_override"];
+    assert_eq!(inactive["inactive_reason"], "on_empty=keep");
+    assert_eq!(inactive["requested_seconds"], 20);
+    assert!(inactive["effective_seconds"].is_null());
+    let enabled = &effects("on_empty")["without_override"];
+    assert_eq!(enabled["effective_seconds"], 0);
+    assert_eq!(enabled["idle_shutdown_minutes"], 5);
+    assert_eq!(enabled["on_detach"], "stop");
+    fs::write(
+        &defaults,
+        "[lifecycle]\nempty_grace_seconds=31536001\non_empty='invalid'\n",
+    )
+    .unwrap();
+    for name in ["empty_grace_seconds", "on_empty"] {
+        assert!(effects(name)["without_override"]["error"].is_string());
+    }
+    assert_eq!(read(&ws.join("bay.lock")), lock);
+}
+
+#[test]
 fn preset_effects_distinguish_guest_custody_from_immediate_empty_stop() {
     let f = Fixture::new();
     let id = f.ok(&[
@@ -8499,7 +8567,7 @@ fn preset_effects_distinguish_guest_custody_from_immediate_empty_stop() {
         fs::write(
             &policy,
             format!(
-                "{}\n[lifecycle]\nempty_preset='standalone'\n",
+                "{}\n[lifecycle]\nempty_preset='standalone'\non_empty='keep'\n",
                 toml::to_string(&proposed).unwrap()
             ),
         )
@@ -8516,6 +8584,11 @@ fn preset_effects_distinguish_guest_custody_from_immediate_empty_stop() {
         assert!(changes.contains("bay stop --checkpoint"));
         let report = f.json(&["config", "explain", "lifecycle.empty_preset"]);
         assert_eq!(report["migration_required"], true);
+        let empty = f.json(&["config", "explain", "lifecycle.on_empty"]);
+        assert_eq!(
+            empty["shutdown_effects"]["without_override"]["inactive_reason"],
+            "guest_managed"
+        );
         let effects = &report["preset_effects"];
         assert_eq!(effects["active"]["effective_seconds"], 0);
         for field in ["candidate", "without_override"] {
