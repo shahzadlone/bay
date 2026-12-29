@@ -2535,7 +2535,11 @@ fn rolling_key_loss(torn: bool) {
     fs::set_permissions(&defaults, fs::Permissions::from_mode(0o600)).unwrap();
     let (id, _, journal, bytes) = managed_pi(&f);
     let root = f._dir.path();
-    f.ok(&["checkpoint"]);
+    let point = f.ok(&["checkpoint"]);
+    let latest = f.json(&["checkpoint", "list", "--latest"]);
+    let history = latest[0]["history_id"].as_str().unwrap();
+    let lookup = |point: &str| f.json(&["checkpoint", "lookup", history, point]);
+    assert_eq!(lookup(&point)["recorded_session"], true);
     let backup = root.join("backup");
     let key = backup.to_str().unwrap();
     let export = ["checkpoint", "key", "--out", key];
@@ -2547,7 +2551,11 @@ fn rolling_key_loss(torn: bool) {
     .concat());
     let dir = f.root.join("session-keys").join(&id);
     fs::rename(&dir, root.join("lost")).unwrap();
-    f.ok(&["checkpoint"]);
+    let incomplete = f.ok(&["checkpoint"]);
+    let expired = lookup(&point);
+    assert_eq!(expired["retention"], "expired");
+    assert_eq!(expired["recorded_session"], true);
+    assert_eq!(lookup(&incomplete)["recorded_session"], false);
     assert_eq!(
         f.json(&["checkpoint", "list", "--sessions"]),
         serde_json::json!([])
@@ -8908,6 +8916,7 @@ fn protection_moves_without_relabeling_beginning_or_reusing_restore_consent() {
     assert_eq!(selected("--pinned")[0]["id"], manual);
     let expired = lookup("origin");
     assert_eq!(expired["retention"], "expired");
+    assert_eq!(expired["recorded_session"], false);
     for field in ["history_id", "id", "sequence", "manifest_sha256"] {
         assert_eq!(expired[field], origin[0][field]);
     }

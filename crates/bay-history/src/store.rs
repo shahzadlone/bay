@@ -211,7 +211,9 @@ fn legacy_and_separated_sessions_coexist_through_expiry() -> Result<()> {
     }
     assert_eq!(crate::session_bytes(&ws, &old)?, b"sealed");
     assert_eq!(crate::index_summary(&ws)?.latest_session, None);
-    assert!(crate::latest_point(&ws)?.session);
+    let point = crate::latest_point(&ws)?;
+    assert!(point.session);
+    assert_eq!(lookup(&ws, &point.history_id, &old)?.recorded_session, None);
     let new = capture("new")?;
     {
         // V4 kept the same session namespace but required an operation.
@@ -231,6 +233,7 @@ fn legacy_and_separated_sessions_coexist_through_expiry() -> Result<()> {
         crate::session_bytes(&ws, &old),
         Err(Error::Expired(_))
     ));
+    assert_eq!(lookup(&ws, &point.history_id, &old)?.recorded_session, None);
     assert_eq!(crate::session_bytes(&ws, &new)?, b"sealed");
     assert_eq!(fs::read_dir(ws.join("history/objects"))?.count(), 1);
     Ok(())
@@ -439,6 +442,8 @@ pub struct RetentionRecord {
     pub sequence: u64,
     pub manifest_sha256: String,
     pub retention: &'static str,
+    /// Coverage at capture, not availability. Legacy events can lack this bit.
+    pub recorded_session: Option<bool>,
     pub pinned: bool,
     pub protected: bool,
 }
@@ -461,6 +466,7 @@ pub fn lookup(ws: &Path, history: &str, id: &str) -> Result<RetentionRecord> {
         sequence: index as u64 + 1,
         manifest_sha256: event.digest,
         retention,
+        recorded_session: event.session,
         pinned: state.pins.contains(id),
         protected: state.protected == id,
     })

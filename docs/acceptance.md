@@ -293,6 +293,14 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+**W5 · Partial · Conversation coverage after expiry.** Linux debug
+`4193194b264a`, `bay-history` legacy session expiry, `bay-cli` draft
+tests `managed_key_continuity`, `protection_moves`, `latest_summary`
+and `rust-grace.py` with a disposable registry. A collected Pi save
+still reported recorded coverage without its key, the next incomplete
+save and expired files-only Beginning reported false, and legacy
+coverage stayed unknown. No expired content was restored.
+
 **X2 · Partial · Signed head by observation time.** Linux debug
 `b2e86a23b562`. Seven `bay-catalog` lookup/time cases, CLI
 `observation_anchor` and `private_defra_scoped_projection` with local

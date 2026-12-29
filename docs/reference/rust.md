@@ -1874,6 +1874,13 @@ This reads no manifest or file data. Even a damaged save can be marked
 retained. Use `bay observe --checkpoint HISTORY_UUID POINT` to verify
 the data and record the result, not `lookup`.
 
+**Did that expired save include my conversation?** `recorded_session`
+is `true` when the index recorded encrypted conversation data at capture,
+`false` when it did not (including an incomplete capture), and `null`
+when an older index has no coverage bit. This does not check a key or
+open a journal. An expired save cannot be imported from that index.
+Check independent backups or other retained session saves.
+
 **Missing Restore output?** Restore and its Undo each create a separate
 receipt when files change. If stdout fails after commit, stderr gives
 the new receipt and exact Undo preview. If both streams were lost, check
