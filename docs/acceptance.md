@@ -293,6 +293,14 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+- **R2 · Partial — Trial file transfer deadlines.** Linux debug
+  `7efe4b03e5c8`, eight execution transfer tests, one download boundary
+  test, six adapter tests and `rust-trials.py` passed. Denied publication
+  after staging removed the private tree and left the destination absent;
+  a late download withheld descriptors and bytes. Execution and CLI
+  Clippy/Dylint passed after the callback lifetime rename. Not cancellation
+  of an in-flight rename or a stalled pipe write.
+
 - **W4b/W6 · Partial — Git WIP comparison in the console.** Linux debug
   `5fcd1bf5887b`, `rust-wip-publish.py` (80×24 and plain PTYs),
   `rust-wip.py`, WIP adapter observer, CLI Clippy and Dylint passed.

@@ -80,8 +80,17 @@ pub fn run(
     }
     Ok(pipes::run(command, input, control)?)
 }
-pub fn upload(root: &std::path::Path, bundle: &Bundle, data: &[u8]) -> Result<()> {
-    Ok(transfer::upload(root, bundle, data)?)
+/// Return false if the boot-time deadline elapsed before publication.
+#[must_use = "an expired upload does not publish its staged tree"]
+pub fn upload(
+    root: &std::path::Path,
+    bundle: &Bundle,
+    data: &[u8],
+    deadline_ms: Option<u64>,
+) -> Result<bool> {
+    Ok(transfer::upload(root, bundle, data, &|| {
+        deadline_ms.is_none_or(|end| resources::now_ms() < end)
+    })?)
 }
 pub fn download(root: &std::path::Path, path: &str) -> Result<(Bundle, Vec<u8>)> {
     Ok(transfer::download(root, path)?)

@@ -271,8 +271,15 @@ fn populate(stage: &File, entries: &[Entry], mut data: &[u8]) -> io::Result<()> 
     stage.sync_all()
 }
 
+type PublicationGate<'lease> = dyn Fn() -> bool + 'lease;
+
 /// Publish a new file or tree. Its parent must exist; never merge or replace.
-pub fn upload(root: &Path, bundle: &Bundle, bytes: &[u8]) -> io::Result<()> {
+pub fn upload(
+    root: &Path,
+    bundle: &Bundle,
+    bytes: &[u8],
+    allow: &PublicationGate<'_>,
+) -> io::Result<bool> {
     if bytes.len() > MAX_BYTES {
         return Err(invalid("transfer exceeds 8 MiB"));
     }
@@ -291,10 +298,16 @@ pub fn upload(root: &Path, bundle: &Bundle, bytes: &[u8]) -> io::Result<()> {
     let stage = below(&dir, leaf, OFlags::DIRECTORY)?;
     check_attrs(&stage)?;
     populate(&stage, &bundle.entries, bytes)?;
+    if !allow() {
+        temp.close()?;
+        dir.sync_all()?;
+        return Ok(false);
+    }
     sys::renameat_with(&stage, "payload", &dir, name, RenameFlags::NOREPLACE)?;
     stage.sync_all()?;
     temp.close()?;
-    dir.sync_all()
+    dir.sync_all()?;
+    Ok(true)
 }
 
 fn enqueue(
@@ -478,6 +491,33 @@ mod tests {
     use std::os::unix::fs::symlink;
 
     use super::*;
+
+    fn upload(root: &Path, bundle: &Bundle, bytes: &[u8]) -> io::Result<bool> {
+        super::upload(root, bundle, bytes, &|| true)
+    }
+
+    #[test]
+    fn expiry_after_staging_retires_the_payload_without_publication() -> crate::Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let root = tmp.path();
+        let bundle = Bundle {
+            path: "output".into(),
+            entries: vec![directory(""), file("note", b"trial")],
+        };
+        let published = super::upload(root, &bundle, b"trial", &|| {
+            let stage = root.read_dir().unwrap().next().unwrap().unwrap().path();
+            assert_eq!(fs::read(stage.join("payload/note")).unwrap(), b"trial");
+            assert!(!root.join("output").exists());
+            false
+        })?;
+        assert!(!published);
+        assert!(root.read_dir()?.next().is_none());
+        assert!(!crate::upload(root, &bundle, b"trial", Some(0))?);
+        assert!(root.read_dir()?.next().is_none());
+        assert!(crate::upload(root, &bundle, b"trial", Some(u64::MAX))?);
+        assert_eq!(fs::read(root.join("output/note"))?, b"trial");
+        Ok(())
+    }
 
     fn directory(path: &str) -> Entry {
         Entry::Directory {

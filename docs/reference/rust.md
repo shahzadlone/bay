@@ -5308,6 +5308,13 @@ against changing the clock across reboots. Keep the host clock accurate.
 Older strict readers cannot load new Trial records; finish or discard
 these Trials before downgrading. Expiry does not remove the files.
 
+For adapter transfers, Bay checks the lease again after staging an
+upload and immediately before renaming it into place. Expiry at that
+point gives a `timed_out` receipt without publishing the destination.
+A download that expires during collection returns `policy_denied`
+without a manifest or bytes. These checks do not undo a rename already
+started or retract a reply already released to the pipe.
+
 A registry holds at most **16 retained Trials**, including expired or
 promoted ones until discard. This is a registration limit, not a safe
 concurrency estimate. Preview checks before reading inputs; confirmation

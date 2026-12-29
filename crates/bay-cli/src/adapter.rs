@@ -926,12 +926,38 @@ impl Response {
             err: vec![],
         }
     }
+    fn collect(&mut self, bundle: api::Bundle, data: Vec<u8>, deadline_ms: Option<u64>) {
+        if deadline_ms.is_some_and(|end| api::resources::now_ms() >= end) {
+            self.meta.state = State::PolicyDenied;
+            return;
+        }
+        self.meta.bundle = Some(bundle);
+        self.out = data;
+        self.meta.state = State::Collected;
+    }
     fn finish(&mut self, receipt: Receipt, replay: bool) {
         self.meta.state = receipt.state;
         self.meta.receipt = Some(receipt);
         self.meta.replay = replay;
     }
 }
+#[test]
+fn expired_trial_download_withholds_manifest_and_contents() {
+    let mut reply = Response::new(Uuid::new_v4());
+    let bundle = api::Bundle {
+        path: "output".into(),
+        entries: vec![api::Entry::File {
+            path: String::new(),
+            mode: 0o600,
+            bytes: 5,
+            sha256: format!("{:x}", Sha256::digest(b"trial")),
+        }],
+    };
+    reply.collect(bundle, b"trial".to_vec(), Some(0));
+    assert_eq!(reply.meta.state, State::PolicyDenied);
+    assert!(reply.meta.bundle.is_none() && reply.out.is_empty());
+}
+
 fn target(ws: &Path, cfg: &Config, access: Option<&crate::trial::Access>) -> Result<Target> {
     // Bind the approved tool set, not the bytes of a large executable on each call.
     // Old workspaces with inline ELFs need a full recipe review.
@@ -1390,9 +1416,7 @@ fn dispatch(root: &Path, action: Action, input: &[u8], response: &mut Response) 
                 }
             }
             let (bundle, data) = api::download(&ws.join("project"), &path)?;
-            response.meta.bundle = Some(bundle);
-            response.out = data;
-            response.meta.state = State::Collected;
+            response.collect(bundle, data, access.as_ref().map(|lease| lease.deadline_ms));
         }
         Action::Run {
             target,
@@ -1612,8 +1636,12 @@ impl Job<'_> {
                 record.state = State::Collected;
             }
             Task::Upload { bundle } => {
-                api::upload(&self.ws.join("project"), &bundle, input)?;
-                record.state = State::Collected;
+                let deadline = self.access.map(|lease| lease.deadline_ms);
+                record.state = if api::upload(&self.ws.join("project"), &bundle, input, deadline)? {
+                    State::Collected
+                } else {
+                    State::TimedOut
+                };
             }
             Task::Exec {
                 argv,
