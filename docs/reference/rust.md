@@ -5850,6 +5850,13 @@ Review `previous`, `proposed` and `plan_id` before confirming. `show` reports a 
 
 Use `bay group check backend` after recovery or before a backup. It reads each stopped Draft separately, without starting a provider or repairing files. **Read the JSON `ok` field**; command success means the report was produced, not that every member passed. A blocked member reports a reason without hiding the other results. `verified_points` and `verified_ancestry` count checked saves; null means verification failed. `image_verified` is null for Process and false for a missing or mismatched image. Check again after installing images. Current tree readability is not equality with a checkpoint. This is not a consistent group snapshot, an application health check or permission to start a writer.
 
+`stop_or_recover` includes a controller, broker, batch or metrics socket
+left behind after interruption, even if no scope is visible. Group
+readiness and export reports mark that member blocked. A whole-group
+backup or comparison refuses the entire selection. These operations
+never connect to or remove a leftover socket. Check the affected Bay's
+status and finish recovery before retrying.
+
 **What needs committing or pushing in this group?** `bay group git backend`
 checks only selected Bays, one local checkout at a time. The top-level
 `needs_review` counts flagged members. Check each member's `git.dirty`,

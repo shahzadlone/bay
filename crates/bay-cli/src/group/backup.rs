@@ -27,9 +27,12 @@ pub(super) struct Backup {
 }
 
 pub(super) fn stopped(ws: &Path) -> Result<()> {
+    require!(
+        !crate::runtime::endpoints_present(ws)?,
+        "stop and recover all group members first"
+    );
     for file in [
         "scope",
-        "control.sock",
         "machine.json",
         "transfer.hold",
         "updating",

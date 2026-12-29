@@ -293,6 +293,14 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+**R1/R3 · Partial · Unsettled group members.** Linux debug
+`24b9f598fd7f`, four group and three adapter cases. Dangling endpoint
+links blocked readiness and backup, including a previously reviewed
+confirmation. A batch metrics marker blocked that member's export
+observation only. Source comparison left a listening batch socket
+untouched; restored comparison preserved a dangling broker link.
+No group writer transfer or independent-machine qualification.
+
 **W3/W7 · Partial · Fixed service lifetime for host readers.** Linux
 Process debug `24e26a62cbd1`, three requirements tests and
 `rust-routes.py --runtime` passed. Separate negotiation rejected an

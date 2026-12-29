@@ -1112,6 +1112,22 @@ fn lost_group_reply_recovers_exact_kit_and_rejects_revised_membership() {
         recovered["backup_sha256"].as_str().unwrap(),
         kit,
     ];
+    let socket = host.root.join("workspaces").join(&id).join("batch.sock");
+    use std::os::fd::AsRawFd;
+    let dir = fs::File::open(socket.parent().unwrap()).unwrap();
+    let listener = std::os::unix::net::UnixListener::bind(format!(
+        "/proc/self/fd/{}/batch.sock",
+        dir.as_raw_fd()
+    ))
+    .unwrap();
+    host.reject(&compare);
+    listener.set_nonblocking(true).unwrap();
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+    drop(listener);
+    fs::remove_file(socket).unwrap();
     host.ok(&compare);
     for member in [&next, &id] {
         let review = host.group(&["update", "space", member, "-n"]);
@@ -1169,7 +1185,15 @@ fn unresolved_member_blocks_group_backup_without_recovery() {
         host.reject(&confirm);
         assert!(!output.exists());
     };
-    for marker in ["history/capture", "history/restore-stage", "original.json"] {
+    for marker in [
+        "history/capture",
+        "history/restore-stage",
+        "original.json",
+        "control.sock",
+        "broker.sock",
+        "batch.sock",
+        "batch-metrics.sock",
+    ] {
         let path = ws.join(marker);
         std::os::unix::fs::symlink("missing", &path).unwrap();
         refuse();
@@ -1300,6 +1324,12 @@ fn group_exports_separate_age_generation_index_and_availability() {
     rustix::fs::flock(&held, rustix::fs::FlockOperation::NonBlockingLockExclusive).unwrap();
     assert_eq!(row(&a)["blocked"], "busy_or_unavailable");
     drop(held);
+    let metrics = ws.join("batch-metrics.sock");
+    fs::write(&metrics, "pending").unwrap();
+    assert_eq!(row(&a)["blocked"], "stop_or_recover");
+    assert_eq!(row(&b)["state"], "not_recorded");
+    assert_eq!(fs::read_to_string(&metrics).unwrap(), "pending");
+    fs::remove_file(metrics).unwrap();
     fs::write(ws.join("history/capture"), "pending").unwrap();
     assert_eq!(row(&a)["blocked"], "stop_or_recover");
     assert!(ws.join("history/capture").exists());
@@ -1648,6 +1678,15 @@ fn whole_group_fork_publishes_one_independent_offline_registry() {
     let checked = restored.group(&compare);
     assert_eq!(checked["comparison"], "matched");
     assert_eq!(checked["receipt"], receipt);
+    let relay = restored
+        .root
+        .join("workspaces")
+        .join(receipt["members"][0]["id"].as_str().unwrap())
+        .join("broker.sock");
+    std::os::unix::fs::symlink("missing", &relay).unwrap();
+    restored.reject(&[&["group"][..], &compare].concat());
+    assert!(relay.is_symlink());
+    fs::remove_file(relay).unwrap();
     restored.ok(&["keygen", "other-key"]);
     let truncated = restored.dir.path().join("truncated");
     let len = fs::copy(restored.dir.path().join("kit"), &truncated).unwrap();
