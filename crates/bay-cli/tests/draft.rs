@@ -16429,6 +16429,34 @@ fn emergency_withdrawal_is_explicit_scoped_and_independent_of_shutdown() {
 }
 
 #[test]
+fn stopped_indicator_requires_retired_controller_endpoints() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let indicator = || f.json(&["status", "--compact", "--git", "--json"]);
+    assert_eq!(indicator()["phase"], "stopped");
+    for name in [
+        "control.sock",
+        "broker.sock",
+        "batch.sock",
+        "batch-metrics.sock",
+    ] {
+        let path = ws.join(name);
+        std::os::unix::fs::symlink("unresolved", &path).unwrap();
+        let status = indicator();
+        assert_eq!(status["phase"], "unknown");
+        assert_eq!(status["attention"], true);
+        assert_eq!(status["git_state"], "unavailable");
+        assert!(f.ok(&["status", "--compact"]).contains("check status"));
+        let stop = f.run(&["stop"]);
+        assert!(!stop.status.success());
+        assert!(String::from_utf8_lossy(&stop.stderr).contains("Stop unconfirmed"));
+        assert!(path.is_symlink());
+        fs::remove_file(path).unwrap();
+        assert_eq!(indicator()["phase"], "stopped");
+    }
+}
+
+#[test]
 fn emergency_never_unlinks_unexpected_endpoint_entries() {
     let f = Fixture::new();
     let ws = f.enroll();

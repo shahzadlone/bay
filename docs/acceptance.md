@@ -293,6 +293,14 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+**D2/W4 · Partial · Interrupted controller indicators.** Linux Process
+debug `cb1b518d6141`, four Draft and two adapter cases, `rust-approvals.py`,
+`rust-resources.py` and `rust-stop-race.py` passed. All four dangling
+endpoint types withheld Git and stopped status. A real abandoned control
+socket still allowed interactive cancellation of cold Open before cleanup
+or adoption. The fixture creates private preferences independent of the
+invoker's umask. No delegated memory reading or packaged-host verdict.
+
 **R1/R3 · Partial · Unsettled group members.** Linux debug
 `24b9f598fd7f`, four group and three adapter cases. Dangling endpoint
 links blocked readiness and backup, including a previously reviewed

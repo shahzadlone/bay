@@ -114,8 +114,14 @@ pub(crate) fn state(ws: &Path) -> String {
     if let Ok(mut s) = observe(ws) {
         return request(&mut s, "status").unwrap_or_else(|_| "unknown".into());
     }
-    if store::lock(ws).is_err()
-        || require_custody(ws).is_err()
+    // Keep custody through the observation. Failed connection alone
+    // cannot distinguish a clean Stop from abandoned run endpoints.
+    let Ok(_guard) = store::lock(ws) else {
+        return "unknown".into();
+    };
+    if require_custody(ws).is_err()
+        || !matches!(crate::machine::present(ws), Ok(false))
+        || !matches!(endpoints_present(ws), Ok(false))
         || ["scope", "migrating"]
             .iter()
             .any(|name| !matches!(crate::workspace::present(&ws.join(name)), Ok(false)))

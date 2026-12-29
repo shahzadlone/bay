@@ -1331,7 +1331,12 @@ pub(crate) fn offer(root: &Path, ws: &Path, cfg: &Config) -> Result<Option<Confi
     {
         return Err(error);
     }
-    if !io::stderr().is_terminal() || crate::runtime::state(ws) != "stopped" {
+    // Warm Open already returned on its connected stream. A cold Open
+    // can recover abandoned endpoints, so an unknown phase must not
+    // suppress the pending-preferences prompt before that recovery.
+    if !io::stderr().is_terminal()
+        || !matches!(crate::runtime::state(ws).as_str(), "stopped" | "unknown")
+    {
         return Ok(None);
     }
     for notice in bay_profiles::source_notices(root, &cfg.profiles) {

@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import pty
 import select
+import socket
 import subprocess
 import tempfile
 import time
@@ -60,6 +61,23 @@ def exercise(bay, base):
     assert not (ws / 'control.sock').exists()
     global_settings = state / 'defaults.toml'
     approved = (ws / 'bay.lock').read_bytes()
+    global_settings.write_text('[checkpoints]\nretain=1\n')
+    abandoned = ws / 'control.sock'
+    with socket.socket(socket.AF_UNIX) as listener:
+        directory = os.open(ws, os.O_DIRECTORY)
+        try:
+            listener.bind(f'/proc/self/fd/{directory}/control.sock')
+        finally:
+            os.close(directory)
+    assert json.loads(run('status', '--compact', '--json'))['phase'] == 'unknown'
+    try:
+        answer([], b'cancel', b'Preferences changed', approve=True, refusal=b'open cancelled')
+        assert abandoned.is_socket() and not (ws / 'scope').exists()
+        assert (ws / 'bay.lock').read_bytes() == approved
+    finally:
+        if (ws / 'scope').exists():
+            run('emergency-stop', '--id', ident)
+    abandoned.unlink()
     global_settings.write_text('[checkpoints]\nretain=1\n[barrier]\nkind="container"\nimage="sha256:' + 'a'*64 + '"\n')
     try:
         answer([], b'open', b'Approved barrier: process', refusal=b'open cancelled')
@@ -171,5 +189,6 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bay', required=True, type=Path)
     args = parser.parse_args()
+    os.umask(0o077)
     with tempfile.TemporaryDirectory() as tmp:
         exercise(args.bay.resolve(strict=True), Path(tmp))

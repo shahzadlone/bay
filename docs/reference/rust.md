@@ -4661,9 +4661,12 @@ Managed Process listeners live inside the private workspace registry,
 outside the project and home. Each model-enabled Trial has its own
 listener, not the parent's or a sibling's. On controller loss, Bay
 retires abandoned control, batch, metrics and broker sockets after acquiring exclusive
-workspace ownership and reconciling the workload. Unexpected files
-or links at those names block cleanup. Inspect them on the host;
-don't delete the registry or scan shared temporary directories.
+workspace ownership and reconciling the workload. An unreachable
+controller with leftover endpoints reports `unknown`, not `stopped`.
+Compact status withholds Git results and flags attention. A second Stop
+cannot confirm the first one. Unexpected files or links at endpoint names
+block cleanup. Inspect them on the host; don't delete the registry or
+scan shared temporary directories.
 
 **Stop and withdraw access.** Plain `bay emergency-stop NAME` ends the run without a checkpoint but leaves saved approvals available until revoked or expired. Use `bay emergency-stop NAME --revoke` to also withdraw every saved model and Git route for that Process workspace, even when stopped. `bay emergency-stop --all --revoke` sweeps the selected registry, including inactive Process workspaces. Trials are stopped, not separate grant owners. Neither command stops unrelated host agents, sweeps other registries or revokes credentials at their provider.
 
