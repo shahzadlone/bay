@@ -3700,6 +3700,27 @@ These states do not test file contents, read leases, backup copies,
 fork ancestry or keys supplied only with `--key`. The presence of a file
 never authorizes a change or proves a conversation can be decrypted.
 
+**Will a backup fit?** Stop the workspace, pause any outside writers
+and preview a new destination on the actual backup drive:
+
+```sh
+bay export --id demo --key "$lab/key" --out "$lab/verified.bay" -n
+bay export --id demo --key "$lab/key" --out "$lab/update.delta" \
+  --base "$lab/previous.bay" --base-sha256 "$previous_pin" --dry-run
+```
+
+Compare `space.archive_bytes` with `space.full_bytes`. A delta can cost
+more than a full copy and needs the exact base for recovery. For a delta,
+check `base_sha256` against your saved receipt; `base_pinned` means you
+supplied the matching pin. The preview reads the actual export contents,
+verifies retained checkpoints and counts encrypted frame overhead. It
+does not write an archive, repair pending work, or update Resources,
+even with `--verify`. The byte count applies to the files measured, not
+a later capture. `shortfall_bytes` includes 256 MiB of recommended
+headroom above the output size. A positive shortfall is a warning, not
+a failed command. Zero does not reserve space or test write permission,
+quotas, inode availability or the physical cost of filesystem metadata.
+
 To record a full backup of a stopped Process workspace (Draft or Live), use a new output path:
 
 ```sh

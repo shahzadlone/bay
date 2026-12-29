@@ -32,10 +32,24 @@ fn incremental_reuses_unchanged_blocks_and_recovers_edits_without_registry() -> 
         assert!(!unchanged.exists());
     }
     let base_pin = format!("{:x}", Sha256::digest(fs::read(&f.archive)?));
+    let measure = |path: &Path| {
+        bay_transfer::preview_export(
+            &f.ws,
+            &f.key,
+            path,
+            Some((&f.archive, Some(&base_pin))),
+            None,
+        )
+    };
+    let initial = measure(&unchanged)?;
+    assert_eq!(initial.full_bytes, f.archive.metadata()?.len());
+    assert!(initial.base_pinned && !unchanged.exists());
     let receipt = export_incremental(&f.ws, &f.key, &f.archive, &unchanged, Some(&base_pin))?;
     assert_eq!(receipt.workspace_id, ID);
     assert_eq!(receipt.base_sha256, base_pin);
     assert_eq!(receipt.delta_bytes, unchanged.metadata()?.len());
+    assert_eq!(initial.archive_bytes, receipt.delta_bytes);
+    assert!(measure(&unchanged).is_err());
     assert_eq!(
         receipt.delta_sha256,
         format!("{:x}", Sha256::digest(fs::read(&unchanged)?))
@@ -56,8 +70,12 @@ fn incremental_reuses_unchanged_blocks_and_recovers_edits_without_registry() -> 
     put(&work.join("added"), b"additional data before large")?;
     fs::hard_link(work.join("large"), work.join("second"))?;
     symlink("large", work.join("ref"))?;
+    let next = measure(&changed)?;
+    let full = bay_transfer::preview_export(&f.ws, &f.key, &changed, None, None)?;
+    assert_eq!(next.full_bytes, full.archive_bytes);
     export_incremental(&f.ws, &f.key, &f.archive, &changed, None)?;
     assert!(changed.metadata()?.len() < 150 << 10);
+    assert_eq!(next.archive_bytes, changed.metadata()?.len());
     assert!(
         !fs::read(&changed)?
             .windows(16)
@@ -168,6 +186,10 @@ fn incremental_requires_exact_full_base_key_and_draft() -> Result<()> {
     keygen(&f.root, &wrong_key)?;
     f.backup()?;
     export(&f.ws, &f.key, &other)?;
+    assert!(matches!(
+        bay_transfer::preview_export(&f.ws, &f.key, &delta, Some((&absent, Some("bad"))), None),
+        Err(Error::WrongDigest)
+    ));
     let pin = format!("{:x}", Sha256::digest(fs::read(&f.archive)?));
     for wrong in [pin.as_str(), "bad"] {
         assert!(matches!(

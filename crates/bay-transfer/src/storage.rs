@@ -256,6 +256,14 @@ impl Output {
         })
     }
 
+    pub(super) fn available_bytes(&self) -> Result<u64> {
+        let parent = open(&self.parent)?;
+        let stats = rustix::fs::fstatvfs(&parent)?;
+        self.check_parent(&parent)?;
+        self.require_new()?;
+        Ok(stats.f_bavail.saturating_mul(stats.f_frsize))
+    }
+
     pub(crate) fn check_space(&self, bytes: u64) -> Result<()> {
         check_space(&self.parent, bytes)
     }

@@ -75,18 +75,21 @@ def console(size=(35, 132)):
         termios.tcsetwinsize(slave, size)
         with subprocess.Popen(['/bay', '-i'], stdin=slave, stdout=slave, stderr=slave,
                               env=dict(os.environ, TERM='xterm-256color')) as child:
-            def step(keys, expected):
+            def step(keys, expected, *also):
                 if keys:
                     os.write(master, keys)
                 deadline = time.monotonic() + 5
                 screen = bytearray()
-                while expected not in screen:
+                while expected not in screen or any(token not in screen for token in also):
                     left = deadline - time.monotonic()
                     require(left > 0 and select.select([master], [], [], left)[0], (expected, screen[-900:]))
                     screen.extend(os.read(master, 65536))
                 return screen
             try:
-                step(b'', b'Enter open')
+                # First paint can precede the background Git reader releasing
+                # the workspace lock. The outer namespace hides root tool UIDs.
+                settled = (b'Repository: unknown',) if size == (35, 132) else ()
+                step(b'', b'Enter open', *settled)
                 yield step
                 os.write(master, b'q')
                 require(child.wait(timeout=5) == 0, 'console failed to exit')
@@ -321,12 +324,20 @@ def exercise(stage, blocks):
     export = ['export', '--key', key, '--out', archive]
     if stage == 'backup':
         with exhaust(blocks):
+            estimate = json.loads(bay(*export, '-n'))['space']
+            available = blocks * 4096
+            require(estimate['available_bytes'] == available and estimate['archive_bytes'] > available
+                    and estimate['shortfall_bytes'] == estimate['archive_bytes'] + 256 * 1024**2 - available
+                    and not list(output.iterdir()), 'incorrect backup shortfall or preview wrote to media')
             bay(*export, full=True)
             require(not list(output.iterdir()), 'partial backup or staging file survived')
             require((lock.read_bytes(), prefs.read_bytes()) == (old, prior) and inventory(ws) == before
                     and not journal.exists() and not log.exists(), 'failed backup changed source')
     bay(*export)
     require(list(output.iterdir()) == [archive], 'unexpected backup artifacts')
+    if stage == 'backup':
+        require(archive.stat().st_size == estimate['archive_bytes'], 'backup length disagreed after cleanup')
+        print('Backup: exact full size and shortfall with two pages free; no preview writes', flush=True)
     move = ['exchange', 'disable']
     review = json.loads(bay(*move, '-n'))
     confirm = [*move, '--confirm', review['plan_id']]

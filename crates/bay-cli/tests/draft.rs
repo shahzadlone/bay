@@ -12840,6 +12840,52 @@ fn lost_transfer_replies_allow_inspection_without_authorizing_more_work() {
 }
 
 #[test]
+fn export_space_preview_measures_stopped_files_without_publication_or_repair() {
+    let f = Fixture::new();
+    let dir = f._dir.path();
+    fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).unwrap();
+    let ws = f.enroll();
+    f.ok(&["keygen", "../key"]);
+    let export = ["export", "--key", "../key", "--out", "../saved", "--verify"];
+    let preview = [&export[..], &["--dry-run"]].concat();
+    let report = f.json(&preview);
+    assert_eq!(report["format"], "full");
+    assert_eq!(report["verified_points"], 1);
+    assert!(!dir.join("saved").exists() && !ws.join("last-export.json").exists());
+    for name in ["transfer.hold", "scope"] {
+        let path = ws.join(name);
+        fs::write(&path, "interrupted").unwrap();
+        f.bad(&preview);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "interrupted");
+        fs::remove_file(path).unwrap();
+    }
+    let full = f.json(&export);
+    f.bad(&preview);
+    let space = &report["space"];
+    let len = dir.join("saved").metadata().unwrap().len();
+    assert_eq!(space["archive_bytes"], len);
+    assert_eq!(
+        space["shortfall_bytes"],
+        (len + (256 << 20)).saturating_sub(space["available_bytes"].as_u64().unwrap())
+    );
+    let saved = fs::read(ws.join("last-export.json")).unwrap();
+    fs::write(ws.join("home/private"), vec![7; 290_000]).unwrap();
+    let delta = [
+        "export", "--key", "../key", "--out", "../delta", "--base", "../saved", "-n",
+    ];
+    let measured = f.json(&delta);
+    assert_eq!(measured["space"]["base_sha256"], full["backup_sha256"]);
+    assert_eq!(measured["space"]["base_pinned"], false);
+    assert!(measured["space"]["full_bytes"].as_u64().unwrap() > len + 289_999);
+    f.bad(&[&delta[..], &["--base-sha256", &"0".repeat(64)]].concat());
+    f.bad(&[&delta[..], &["--verify"]].concat());
+    assert!(!dir.join("delta").exists());
+    let actual = f.json(&delta[..7]);
+    assert_eq!(measured["space"]["archive_bytes"], actual["delta_bytes"]);
+    assert_eq!(fs::read(ws.join("last-export.json")).unwrap(), saved);
+}
+
+#[test]
 fn compare_export_checks_unsaved_files_home_and_history_without_updating_receipts() {
     let f = Fixture::new();
     let base = f._dir.path();
@@ -13940,6 +13986,7 @@ fn live_delta_requires_registered_root_and_external_media() {
             fs::copy(f._dir.path().join(file), f.src.join(file)).unwrap();
         }
         f.bad(&inside);
+        f.bad(&[&inside[..], &["-n"]].concat());
         assert!(!f.src.join("changes").exists() && !f._dir.path().join("changes").exists());
         if idx != 8 {
             fs::remove_file(f.src.join(file)).unwrap();
@@ -13949,6 +13996,7 @@ fn live_delta_requires_registered_root_and_external_media() {
     fs::rename(&f.src, &away).unwrap();
     fs::create_dir(&f.src).unwrap();
     fs::set_permissions(&f.src, fs::Permissions::from_mode(0o700)).unwrap();
+    f.bad(&[&plan[..], &["-n"]].concat());
     let replaced = f.run(&plan);
     let error = String::from_utf8(replaced.stderr).unwrap();
     assert_eq!(replaced.status.code(), Some(1));
@@ -13957,7 +14005,11 @@ fn live_delta_requires_registered_root_and_external_media() {
     fs::remove_dir(&f.src).unwrap();
     fs::rename(away, &f.src).unwrap();
     fs::write(f.src.join("hello"), "latest").unwrap();
-    assert_eq!(f.json(&plan)["workspace_id"], id);
+    let estimate = f.json(&[&plan[..], &["-n"]].concat());
+    assert_eq!(estimate["space"]["base_pinned"], true);
+    let receipt = f.json(&plan);
+    assert_eq!(receipt["workspace_id"], id);
+    assert_eq!(estimate["space"]["archive_bytes"], receipt["delta_bytes"]);
 }
 
 #[test]
@@ -13983,7 +14035,13 @@ fn live_backup_forks_privately_with_independent_history() {
     f.ok(&["keygen", key]);
     fs::write(f.src.join("hello"), "after beginning").unwrap();
     f.bad(&["export", "--key", key, "--out", "unsafe.bay"]);
+    let measure = ["export", "--key", key, "--out", archive, "-n"];
+    let estimate = f.json(&measure);
     let receipt = f.json(&["export", "--key", key, "--out", archive, "--verify"]);
+    assert_eq!(
+        estimate["space"]["archive_bytes"],
+        fs::metadata(archive).unwrap().len()
+    );
     assert_eq!(receipt["workspace_id"], source);
     let compare = [
         "export",
@@ -14001,6 +14059,7 @@ fn live_backup_forks_privately_with_independent_history() {
     )
     .unwrap();
     f.bad(&compare);
+    f.bad(&["export", "--key", key, "--out", "../other", "-n"]);
     drop(locked);
     assert_eq!(f.json(&compare)["comparison"], "matched");
     let file = f.src.join("hello");

@@ -293,6 +293,18 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+- **D2/R1 · Partial — measure before backup.** Linux debug
+  `7aaf605a029c`, three `bay-transfer` incremental controls, eight
+  `bay-cli` Draft/Live export cases, selected-generation race, Clippy
+  and Dylint for both crates passed. `python3 -IB scripts/rust-storage.py
+  --bay target/debug/bay` on disposable tmpfs: with 8 KiB free, preview
+  reported the exact byte shortfall including reserve, created no output,
+  and the real export failed with ENOSPC. After releasing space its length
+  matched the preview. The first PTY pass hit busy during initial Git
+  observation; waiting for the actual repository row isolated storage
+  behavior. This does not settle early checkpoint key timing. No capacity
+  reservation, restore or independent-machine evidence from a preview.
+
 - **X2 · Partial — private DefraDB to local peer.** Linux debug
   `7f648bfa868b`, native fixture `007a34a31f28`. Run `python3 -IB
   scripts/rust-peer-projection.py --bay "$bay" --node "$fixture"`.

@@ -68,7 +68,7 @@ fn scan(base: File, key: &[u8; 32], visit: &mut VisitBase<'_>) -> Result<(Invent
 }
 
 struct Recipe<'a> {
-    writer: Sealer<'a>,
+    writer: &'a mut dyn workspace::Sink,
     target: Sha256,
     total: u64,
 }
@@ -194,25 +194,10 @@ fn capture(
     expected_base: Option<&str>,
     original: Option<(&Path, File)>,
 ) -> Result<DeltaReceipt> {
-    if expected_base.is_some_and(|pin| !bay_core::valid_digest(pin)) {
-        return Err(Error::WrongDigest);
-    }
     let root = export_root(ws, key)?;
     let key = storage::key(key)?;
     let output = storage::Output::new(root, dest, false)?;
-    let mut index = Vec::new();
-    let (inventory, identity) = scan(storage::archive(base)?, &key, &mut |ordinal, bytes| {
-        index.push((Sha256::digest(bytes).into(), ordinal));
-        Ok(())
-    })?;
-    if ws.file_name().and_then(|name| name.to_str()) != Some(inventory.projects[0].as_str()) {
-        return Err(Error::Base);
-    }
-    let base_sha256 = format!("{:x}", sha2::digest::Output::<Sha256>::from(identity));
-    if expected_base.is_some_and(|pin| pin != base_sha256) {
-        return Err(Error::WrongDigest);
-    }
-    index.sort_unstable();
+    let input = index_base(ws, &key, base, expected_base)?;
     let mut file = output.temporary()?;
     let mut sealed = DeltaWriter {
         file: file.temp.as_file_mut(),
@@ -220,26 +205,10 @@ fn capture(
         bytes: 0,
     };
     let mut writer = Sealer::new(&mut sealed, &key, Version::Incremental)?;
-    writer.write(&identity)?;
-    let mut capture = Capture {
-        recipe: Recipe {
-            writer,
-            target: Sha256::new(),
-            total: 0,
-        },
-        index,
-        next: 0,
-        buffer: vec![0; BLOCK],
-    };
-    workspace::send(ws, &mut capture, original)?;
-    let Recipe {
-        mut writer, target, ..
-    } = capture.recipe;
-    writer.write(&0u32.to_be_bytes())?;
-    writer.write(&target.finalize())?;
+    let (workspace_id, base_sha256, _) = input.emit(ws, &mut writer, original)?;
     writer.finish()?;
     let receipt = DeltaReceipt {
-        workspace_id: inventory.projects.into_iter().next().ok_or(Error::Base)?,
+        workspace_id,
         base_sha256,
         delta_bytes: sealed.bytes,
         delta_sha256: format!("{:x}", sealed.hash.finalize()),
@@ -250,6 +219,153 @@ fn capture(
     }
     publish_checked(output, file, dest, staged, Some(&receipt.delta_sha256))?;
     Ok(receipt)
+}
+
+struct BaseIndex {
+    workspace: String,
+    identity: Hash,
+    digest: String,
+    blocks: Vec<(Hash, u32)>,
+}
+
+fn index_base(ws: &Path, key: &[u8; 32], base: &Path, expected: Option<&str>) -> Result<BaseIndex> {
+    if expected.is_some_and(|pin| !bay_core::valid_digest(pin)) {
+        return Err(Error::WrongDigest);
+    }
+    let mut index = Vec::new();
+    let (inventory, identity) = scan(storage::archive(base)?, key, &mut |ordinal, bytes| {
+        index.push((Sha256::digest(bytes).into(), ordinal));
+        Ok(())
+    })?;
+    if ws.file_name().and_then(|name| name.to_str()) != Some(inventory.projects[0].as_str()) {
+        return Err(Error::Base);
+    }
+    let base_sha256 = format!("{:x}", sha2::digest::Output::<Sha256>::from(identity));
+    if expected.is_some_and(|pin| pin != base_sha256) {
+        return Err(Error::WrongDigest);
+    }
+    index.sort_unstable();
+    Ok(BaseIndex {
+        workspace: inventory.projects.into_iter().next().ok_or(Error::Base)?,
+        identity,
+        digest: base_sha256,
+        blocks: index,
+    })
+}
+
+impl BaseIndex {
+    fn emit(
+        self,
+        ws: &Path,
+        writer: &mut dyn workspace::Sink,
+        original: Option<(&Path, File)>,
+    ) -> Result<(String, String, u64)> {
+        writer.write(&self.identity)?;
+        let mut capture = Capture {
+            recipe: Recipe {
+                writer,
+                target: Sha256::new(),
+                total: 0,
+            },
+            index: self.blocks,
+            next: 0,
+            buffer: vec![0; BLOCK],
+        };
+        workspace::send(ws, &mut capture, original)?;
+        let Recipe {
+            writer,
+            target,
+            total,
+        } = capture.recipe;
+        writer.write(&0u32.to_be_bytes())?;
+        writer.write(&target.finalize())?;
+        Ok((self.workspace, self.digest, total))
+    }
+}
+
+/// Stream the actual v2 payload or v3 recipe, omitting encryption and output.
+/// No intermediate flushes occur in either format.
+#[derive(Default)]
+struct Measure(u64);
+
+impl Measure {
+    fn count(&mut self, bytes: u64) -> Result<()> {
+        self.0 = self
+            .0
+            .checked_add(bytes)
+            .filter(|n| *n <= MAX_PLAIN)
+            .ok_or(Error::StreamLimit)?;
+        Ok(())
+    }
+}
+
+impl workspace::Sink for Measure {
+    fn write(&mut self, bytes: &[u8]) -> Result<()> {
+        self.count(bytes.len() as u64)
+    }
+
+    fn file(&mut self, input: &mut dyn Read, len: u64) -> Result<Hash> {
+        self.count(len)?;
+        let mut digest = Sha256::new();
+        if io::copy(&mut input.take(len + 1), &mut digest)? != len {
+            return Err(Error::Changed);
+        }
+        Ok(digest.finalize().into())
+    }
+}
+
+#[derive(serde::Serialize)]
+pub struct ExportPreview {
+    pub archive_bytes: u64,
+    pub full_bytes: u64,
+    pub available_bytes: u64,
+    pub reserve_bytes: u64,
+    pub shortfall_bytes: u64,
+    pub base_sha256: Option<String>,
+    pub base_pinned: bool,
+}
+
+/// Caller holds stopped workspace and, for Live, enrolled original locks.
+/// Check the proposed destination again after the source walk. No reservation.
+pub fn preview_export(
+    ws: &Path,
+    key: &Path,
+    dest: &Path,
+    base: Option<(&Path, Option<&str>)>,
+    original: Option<(&Path, File)>,
+) -> Result<ExportPreview> {
+    if let Some((path, _)) = &original {
+        crate::check_original_output(path, key, dest)?;
+        if let Some((base, _)) = base {
+            if base.canonicalize()?.starts_with(path) {
+                return Err(Error::Output);
+            }
+        }
+    }
+    let output = storage::Output::new(export_root(ws, key)?, dest, false)?;
+    let key = storage::key(key)?;
+    let mut measure = Measure::default();
+    let (version, total, base_sha256) = if let Some((base, pin)) = base {
+        let input = index_base(ws, &key, base, pin)?;
+        let (_, digest, total) = input.emit(ws, &mut measure, original)?;
+        (Version::Incremental, total, Some(digest))
+    } else {
+        workspace::send(ws, &mut measure, original)?;
+        (Version::Workspace, measure.0, None)
+    };
+    let archive_bytes =
+        version.packed_len(usize::try_from(measure.0).map_err(|_| Error::StreamLimit)?);
+    let available_bytes = output.available_bytes()?;
+    Ok(ExportPreview {
+        archive_bytes,
+        full_bytes: Version::Workspace
+            .packed_len(usize::try_from(total).map_err(|_| Error::StreamLimit)?),
+        available_bytes,
+        reserve_bytes: storage::RESERVE,
+        shortfall_bytes: storage::shortfall(available_bytes, archive_bytes)?,
+        base_sha256,
+        base_pinned: matches!(base, Some((_, Some(_)))),
+    })
 }
 
 fn publish_checked(

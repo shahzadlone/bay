@@ -2957,6 +2957,10 @@ pub(crate) fn stopped_at(
     let preview_extract = matches!(args,[cmd,sub,rest @ ..] if cmd=="checkpoint" && sub=="extract"
         && rest.iter().any(|arg| matches!(arg.as_str(), "-n" | "--dry-run" | "--verify" | "--expect-source")));
     let migration_review = matches!(args, [cmd, op, ..] if cmd == "migrate" && matches!(op.as_str(), "verify" | "identify" | "check"));
+    let preview_export = args[0] == "export"
+        && args
+            .iter()
+            .any(|arg| matches!(arg.as_str(), "-n" | "--dry-run"));
     let comparing = args[0] == "export"
         && args
             .iter()
@@ -3040,6 +3044,7 @@ pub(crate) fn stopped_at(
     let lock = if recovering_settings || refreshing {
         runtime::settings(ws, recovering_settings)
     } else if changing_entry
+        || preview_export
         || args == ["observe"]
         || matches!(args, [cmd, op, ..] if cmd == "checkpoint" && matches!(op.as_str(), "changes" | "diff"))
     {
@@ -3344,6 +3349,8 @@ pub(crate) fn stopped_at(
                 base_sha256: Option<String>,
                 #[arg(long, conflicts_with = "base")]
                 verify: bool,
+                #[arg(short = 'n', long)]
+                dry_run: bool,
             }
             let Export {
                 key: path,
@@ -3351,11 +3358,37 @@ pub(crate) fn stopped_at(
                 base,
                 base_sha256,
                 verify,
+                dry_run,
             } = <Export as clap::Parser>::try_parse_from(args)?;
             require!(
                 !verify || cfg.barrier.kind == "process",
                 "--verify requires a full Process export"
             );
+            if dry_run {
+                runtime::check_binding(ws, &cfg)?;
+                let points = bay_history::verify_settled(ws)?;
+                bay_profiles::verify_pins(ws, &cfg.pins)?;
+                let live = cfg.workspace.original();
+                let original = live
+                    .map(|path| bay_history::original_directory(ws, path).map(|dir| (path, dir)))
+                    .transpose()?;
+                let preview = bay_transfer::preview_export(
+                    ws,
+                    &path,
+                    &dest,
+                    base.as_deref().map(|base| (base, base_sha256.as_deref())),
+                    original,
+                )?;
+                if let Some(path) = live {
+                    bay_history::original_directory(ws, path)?;
+                }
+                drop(_guard);
+                return output(&serde_json::json!({
+                    "workspace_id": cfg.id, "verified_points": points,
+                    "format": if base.is_some() { "delta" } else { "full" },
+                    "space": preview
+                }));
+            }
             // Import authenticates the archive, not the history it contains.
             // Reject a damaged rolling save before publishing an unusable kit.
             let verified_index = if verify {

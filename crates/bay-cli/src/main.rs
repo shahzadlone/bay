@@ -372,7 +372,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay verify --key KEY [--sha256 DIGEST] [--receipt] ARCHIVE
   bay verify --receipt --key NEW --rekeyed-from ORIGINAL --source-key OLD --source-sha256 PIN [--sha256 NEW_PIN] ARCHIVE
   bay rekey --key OLD --new-key NEW --out NEW_ARCHIVE [--sha256 DIGEST] [--receipt] ARCHIVE
-  bay export --key KEY --base ARCHIVE [--base-sha256 BASE_PIN] --out DELTA
+  bay export --key KEY --base ARCHIVE [--base-sha256 BASE_PIN] --out DELTA [-n]
   bay combine --key KEY --base ARCHIVE --delta DELTA [--sha256 DELTA_PIN] --out NEW_ARCHIVE [-n | --receipt]
   bay combine --key KEY --base ARCHIVE --delta DELTA --sha256 DELTA_PIN --compare EXISTING_ARCHIVE
   bay fork NAME --key KEY ARCHIVE [--sha256 DIGEST] [--member UUID] [--defer-images] [--budget SIZE|unlimited] [-n | --confirm PLAN]
@@ -385,7 +385,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay ancestry browse ID [--host] [--text FILE]   inspect inherited files only
   bay ancestry browse ID --conversation [--compare-import UUID] [--key KEY] [--adapter omp|pi --cwd project:/PATH]
   bay ancestry diff ID (--parent [--host] | --paired | TO [--host]) [--path PATH | --text FILE]   compare inherited saves
-  bay export --key KEY --out ARCHIVE [--verify]  verify and record full export on request
+  bay export --key KEY --out ARCHIVE [--verify] [-n]  --dry-run measures space without publishing
   bay export --compare ARCHIVE --key KEY --sha256 DIGEST  match stopped files to a full export
   bay import [--vm] --key KEY [--sha256 DIGEST] --out NEW_DIR ARCHIVE
   bay export VM_ID [--preserve-guest] --key KEY --out ARCHIVE
@@ -1211,7 +1211,7 @@ fn selected_action(
             );
             runtime::execute(&ws, &cfg, &rest[1..], origin)
         }
-        "restore" => actions::stopped_at(root, &ws, &args, Some(cfg.generation)),
+        "restore" | "export" => actions::stopped_at(root, &ws, &args, Some(cfg.generation)),
         "checkpoint" if matches!(rest, [op, ..] if matches!(op.as_str(), "changes" | "diff")) => {
             actions::stopped_at(root, &ws, &args, Some(cfg.generation))
         }
@@ -1287,6 +1287,9 @@ fn comparisons_reject_reconfiguration_between_selection_and_inspection() -> Resu
         ["checkpoint", "changes", "origin"],
         ["checkpoint", "diff", "origin"],
         ["restore", "origin", "-n"],
+        ["export", "--out=backup", "-n"],
+        ["export", "--out=backup", "--key=key"],
+        ["export", "--compare=backup", "--key=key"],
         ["policy", "required", "--check"],
     ] {
         let selection = config::resolve(&root, &input, 1)?;
