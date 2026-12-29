@@ -137,9 +137,12 @@ pub(crate) fn choose(cfg: &Config, occupied: bool, status: &Value) -> Result<Opt
             let path = path.as_os_str().as_encoded_bytes().escape_ascii();
             format!("Live Mode - Original Workspace: edits immediately change \"{path}\".")
         }
-        None => {
+        None if cfg.workspace.exchange => {
             "Draft Mode - Copy Workspace: edits change the shared copy, not the host until Apply."
                 .into()
+        }
+        None => {
+            "Draft Mode - Copy Workspace: terminals share edits. Host exchange disabled.".into()
         }
     };
     let mut scroll = 0usize;

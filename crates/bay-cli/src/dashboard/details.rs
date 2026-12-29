@@ -527,8 +527,10 @@ fn plan(root: &Path, row: &Value, plain: bool) -> Result<(String, NextOpen)> {
     }
     let impact = if cfg.workspace.original().is_some() {
         "Edits immediately change the original folder."
-    } else {
+    } else if cfg.workspace.exchange {
         "Edits stay in this copy until Apply."
+    } else {
+        "Edits stay in this copy. Host exchange disabled."
     };
     Ok((
         format!(

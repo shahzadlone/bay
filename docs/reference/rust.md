@@ -872,6 +872,12 @@ is not evidence that a save was lost. Preview does not repair it.
 
 `"saved": false` is deliberate. This does not scan the project, test an encryption key, save a checkpoint or promise the harness will resume. To check an **existing encrypted save**, use `bay checkpoint verify POINT --include-session` instead.
 
+**Where will edits land?** Press **p** in `bay -i` or use `plan` in the
+plain console. Live writes the original immediately. A Draft with host
+exchange keeps changes private until a reviewed Apply. **Host exchange
+disabled** means Apply and Absorb are unavailable, even if the Draft
+was seeded from a folder. Separate terminals still share its edits.
+
 **Verify the conversation you just reviewed.** Next open shows the
 command with `--expect-id` when a selection is known. In a private host
 terminal, use `bay entry verify --id demo --expect-id "$conversation_id"`.

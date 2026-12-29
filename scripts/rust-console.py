@@ -104,6 +104,10 @@ def exercise(bay, base, stop_review):
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 36, 132, 0, 0))
         send(b'R')
         expect(b'Workspaces', first.encode())
+        send(b'p')
+        expect(b'Edits stay in this copy. Host exchange disabled.')
+        send(b'q')
+        expect(b'Workspaces', first.encode())
         send(b'h')
         expect(b'? keys  Esc back')
         send(b'\r')
@@ -199,7 +203,8 @@ def exercise(bay, base, stop_review):
         run('rename', 'atlas-timed', '--id', target)
         expect(b'2/2  /atl', b'> atlas-timed', target.encode(), b'Enter keep', b'Esc cancel', timeout=7)
         send(b'as\rc')
-        expect(b'BAY / Review', target.encode(), b'Confirm checkpoint?')
+        expect(b'BAY / Review', target.encode(), b'Confirm checkpoint?',
+               b'Draft Mode - private copy. Host exchange disabled.')
 
         # Losing focus cancels approval. The timer alone must not replace
         # the row during a fresh review, even after an external rename.
@@ -396,6 +401,14 @@ def exercise(bay, base, stop_review):
                                    stderr=slave, env=env, cwd=base)
         captured.clear()
         expect(b'Workspaces', paired.encode())
+        send(b'p')
+        expect(b'Edits stay in this copy until Apply.')
+        send(b'q')
+        expect(b'Workspaces', paired.encode())
+        send(b'c')
+        expect(b'Draft Mode - private copy until Apply.', b'Confirm checkpoint?')
+        send(b'n')
+        expect(b'Workspaces', paired.encode())
         send(b'hc')
         expect(b'History / Save', b'> Workspace')
         send(b'\x1b[<35;5;4M')
@@ -444,6 +457,10 @@ def exercise(bay, base, stop_review):
         process = subprocess.Popen([bay, '-i', '--id', live], stdin=slave, stdout=slave,
                                    stderr=slave, env=env, cwd=base)
         captured.clear()
+        expect(b'Workspaces', live.encode())
+        send(b'p')
+        expect(b'Edits immediately change the original folder.')
+        send(b'q')
         expect(b'Workspaces', live.encode())
         send(b'hC\r')
         expect(b'Y confirm writers stopped', bytes(direct))
@@ -952,7 +969,7 @@ def live_stop(bay, base, env, ident, run):
                     break
                 assert len(parts) < 24
                 frame = compact.step(b'\x1b[6~', b'Esc cancel')
-            assert b'Draft Mode - Copy Workspace: edits change the shared copy, not the host until Apply.' in b''.join(parts)
+            assert b'Draft Mode - Copy Workspace: terminals share edits. Host exchange disabled.' in b''.join(parts)
             assert not census()['request_pending'] and len(census()['shells']) == 1
             compact.step(b'\x1b[5~', b'PgDn read more')
             compact.resize(39, 12)

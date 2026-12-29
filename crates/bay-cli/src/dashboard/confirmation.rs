@@ -64,8 +64,10 @@ fn summary(row: &Value, op: &str, label: Option<&str>, effect: &str) -> String {
             body.push_str("Live Mode - edits immediately change the original:\n");
             body.push_str(&text(row, "binding").escape_default().to_string());
             body.push('\n');
-        } else {
+        } else if row["exchange"] == true {
             body.push_str("Draft Mode - private copy until Apply.\n");
+        } else {
+            body.push_str("Draft Mode - private copy. Host exchange disabled.\n");
         }
     } else {
         body.push_str("Legacy microVM\n");

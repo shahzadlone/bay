@@ -293,6 +293,13 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+**W4/D5 · Partial — where edits land** (Linux debug `a063ab467766`).
+`rust-console.py --stop-review` exercised Next open for an empty Draft,
+a Draft with approved exchange and Live, both Draft checkpoint reviews,
+and the 40×12 occupied-terminal menu with exchange disabled. Clippy
+and Dylint passed. These are policy descriptions, not a fresh comparison
+of the original or authorization for Apply.
+
 **R4/D2 · Partial — interrupted v1 upgrade** (Linux debug `a4ced70b8879`).
 Seven legacy transfer tests and two CLI upgrade tests passed. Independent
 seals of the same source, missing archive, changed key, altered staging pin,
