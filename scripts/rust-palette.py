@@ -1332,6 +1332,60 @@ def history_extract(bay, base, env, run):
     ui.close()
 
 
+def file_comparisons(bay, base, env, run):
+    host = base / 'comparison-source'
+    host.mkdir()
+    (host / 'note').write_text('initial')
+    (host / 'stable').write_text('private-unchanged')
+    (host / 'wrapped').write_text('a' * 56 + '+secret')
+    ident = run('enroll', 'file-comparisons', '--from', host, '--quiesced', '--allow-exchange', '--yes')
+    project = base / 'state/workspaces' / ident.decode() / 'project'
+    (host / 'note').write_text('host-only')
+    (project / 'note').write_text('draft-only')
+    (project / 'wrapped').write_text('actual')
+    save = ('checkpoint', 'create', '--id', ident, '--scope', 'paired', '--quiesced')
+    run(*save, '--confirm', json.loads(run(*save, '-n'))['plan_id'])
+    (host / 'note').write_text('current-host')
+    (project / 'note').write_text('current-draft')
+    timeline = run('checkpoint', 'list', '--id', ident)
+    ui = Console(bay, base, env, '--id', ident, size=(80, 24))
+    try:
+        ui.step(None, QUIT)
+        ui.step(b'h', b'BAY / History')
+        for key, old, new in [(b'd', b'host-only', b'draft-only'),
+                              (b'h', b'initial', b'host-only'),
+                              (b'D', b'initial', b'draft-only')]:
+            summary = ui.step(key, b'x inspect file', b'CHANGE  note')
+            assert old not in summary and new not in summary
+            ui.step(b'x', b'Inspect changed file', b'Private text')
+            frame = ui.step(b'note\r', b'File comparison', b'-' + old, b'+' + new, BACK)
+            assert b'current-host' not in frame and b'current-draft' not in frame
+            ui.step(ESC, b'BAY / History')
+        ui.step(b'd', b'x inspect file')
+        ui.step(b'x', b'Inspect changed file')
+        ui.step(b'wrapped\r', b'File comparison', b'|+actual', BACK)
+        ui.resize(60, 24)
+        frame = ui.step(b'\x1b[H', b'>+secret', b'|+actual', BACK)
+        assert b'|+secret' not in frame
+        ui.step(b'/secret\r', b'*>+secret', BACK)
+        ui.step(ESC, b'BAY / History')
+        ui.step(b'd', b'x inspect file')
+        ui.step(b'x', b'Inspect changed file')
+        frame = ui.step(b'stable\r', b'Comparison unavailable')
+        assert b'private-unchanged' not in frame
+        ui.step(b'd', b'x inspect file')
+        frame = ui.step(b'xnote\r', b'BAY / History')
+        assert b'host-only' not in frame and b'draft-only' not in frame
+        ui.step(b'd', b'x inspect file')
+        ui.step(b'x', b'Inspect changed file')
+        ui.step(ESC, b'BAY / History')
+    finally:
+        ui.abort()
+    assert run('checkpoint', 'list', '--id', ident) == timeline
+    assert (host / 'note').read_text() == 'current-host'
+    assert (project / 'note').read_text() == 'current-draft'
+
+
 def narrow_recovery(bay, base, env, run):
     for width, live in ((60, True), (78, False)):
         source = base / ('host-' + 'z' * 64 + str(width))
@@ -1355,9 +1409,22 @@ def narrow_recovery(bay, base, env, run):
             ui.step(b'h', b'BAY / History')
             ui.palette(b':changes since', b'Scan current workspace')
             side = b'LIVE' if live else b'Draft'
-            frame = ui.step(ENTER, b'Saved -> current ' + side, b'CHANGE  long-', b'No Apply or Restore')
+            frame = ui.step(ENTER, b'Saved -> current ' + side, b'CHANGE  long-', b'No Apply or Restore', b'x inspect file')
             assert b'confirm restore' not in frame and b'replace host' not in frame
+            ui.step(b'x', b'Inspect changed file', b'Private text', b'Esc cancels')
+            frame = ui.step(name.encode() + ENTER, b'File comparison', b'Saved -> current ' + side, BACK)
+            if b'@@' not in frame or (b'+edited' if live else b'+unsaved') not in frame:
+                frame += ui.step(b'\x1b[6~', BACK)
+            assert (b'-original' in frame and b'+edited' in frame) if live else (
+                b'-edited' in frame and b'+unsaved' in frame), frame
             ui.step(ESC, b'BAY / History')
+            ui.step(b'o', b'x inspect file')
+            ui.step(b'x', b'Inspect changed file')
+            extra = project / 'different-file'
+            extra.write_text('unreviewed')
+            frame = ui.step(name.encode() + ENTER, b'Comparison unavailable')
+            assert b'File comparison' not in frame and b'unreviewed' not in frame
+            extra.unlink()
             assert item.read_text() == ('edited' if live else 'unsaved')
             if live:
                 ui.palette(b':apply', b'No actions match', b'Live: HOST edits now')
@@ -1372,9 +1439,14 @@ def narrow_recovery(bay, base, env, run):
                 assert b'CHANGE  long-' not in frame and b'confirm restore' not in frame
                 ui.step(b'Y', b'BAY / History')
                 ui.palette(b':compare parent', b'No turn attribution')
-                frame = ui.step(ENTER, b'Parent origin -> selected', b'CHANGE  long-', b'No Apply or Restore')
+                frame = ui.step(ENTER, b'Parent origin -> selected', b'CHANGE  long-', b'No Apply or Restore', b'x inspect file')
                 assert b'unsaved' not in frame and b'confirm restore' not in frame
-                ui.step(b'Y', b'BAY / History')
+                ui.step(b'x', b'Inspect changed file')
+                frame = ui.step(name.encode() + ENTER, b'File comparison', b'Parent origin', BACK)
+                if b'+edited' not in frame:
+                    frame += ui.step(b'\x1b[6~', BACK)
+                assert b'-original' in frame and b'+edited' in frame and b'unsaved' not in frame
+                ui.step(ESC, b'BAY / History')
                 ui.step(b'X', b'Read saved host text', b'Esc cancels')
                 frame = ui.step(name.encode() + ENTER, b'Saved host text', b'1 | original', BACK)
                 assert b'edited' not in frame and b'unsaved' not in frame
@@ -3994,6 +4066,7 @@ def exercise(bay, base):
     returned_guest(bay, base, env, run)
     history_extract(bay, base, env, run)
     narrow_recovery(bay, base, env, run)
+    file_comparisons(bay, base, env, run)
     guided_resolve(bay, base, env, run)
     encrypted_expiry(bay, base, env, run)
     marked_exchange(bay, base, env, run)

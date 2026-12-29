@@ -2153,7 +2153,15 @@ There is no viewer or temporary extraction. Binary, NUL-containing and
 non-UTF-8 changes show byte spans instead of payloads. The preview shows
 one replacement span, not a patch; long text is truncated and marked.
 Current bytes come from the same stopped scan as the reported inventory.
-Only the explicit `--text` form prints file content.
+Only the explicit `--text` form prints file content on the CLI.
+
+In History, open **o** (current), **d** (paired), **D** (parent) or **h**
+(Host parent). Inside a comparison with changed paths, press **x** and
+enter one changed filename after reading the privacy warning. Bay checks
+both trees again before showing the diff. If another file changed on either
+side, reopen the comparison. `|` starts a line, `>` marks a wrapped
+continuation, and `*` marks a search hit. **Esc** returns to History.
+No approval or Restore is available from the comparison.
 
 Only `changes POINT` and `diff POINT` scan the current workspace. Both
 require stopped, settled custody. Neither finishes an interrupted save,

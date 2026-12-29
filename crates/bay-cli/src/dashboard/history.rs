@@ -1828,15 +1828,10 @@ pub(super) fn show(root: &Path, row: &Value) -> Result<()> {
                     message = format!(" Saved files unavailable: {e}");
                 }
             }
-            KeyCode::Char('o') if key.modifiers.is_empty() => {
-                if let Err(e) = recovery::since(root, row, &ws, &points[at]) {
-                    message = format!(" Comparison unavailable: {e}");
-                }
-            }
-            KeyCode::Char(op @ ('d' | 'D' | 'h'))
+            KeyCode::Char(op @ ('o' | 'd' | 'D' | 'h'))
                 if (key.modifiers - KeyModifiers::SHIFT).is_empty() =>
             {
-                if let Err(e) = recovery::compare(&ws, &points[at], op) {
+                if let Err(e) = recovery::compare(root, row, &ws, &points[at], op) {
                     message = format!(" Comparison unavailable: {e}");
                 }
             }

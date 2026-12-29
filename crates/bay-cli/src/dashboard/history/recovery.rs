@@ -20,12 +20,18 @@ fn comparison_size() -> Result<(u16, u16)> {
     Ok(size)
 }
 
+enum Decision {
+    Back,
+    Inspect,
+    Restore,
+}
+
 fn display(
     target: &str,
     source: &str,
     plan: &Preview,
     approval: Option<&actions::RestoreReview>,
-) -> Result<bool> {
+) -> Result<Decision> {
     let (width, height) = comparison_size()?;
     let cols = usize::from(width - 1);
     // Keep the destination warning on every page. Long source and target
@@ -141,76 +147,112 @@ fn display(
         }
         let more = paths.peek().is_some();
         if !more && approval.is_some() && !super::fresh_confirmation()? {
-            return Ok(false);
+            return Ok(Decision::Back);
         }
-        let prompt = if more {
+        let inspect = approval.is_none()
+            && !(plan.added.is_empty() && plan.removed.is_empty() && plan.modified.is_empty());
+        let prompt = if more && inspect {
+            "Space next page / x inspect file / other keys return"
+        } else if more {
             "Space next page / other keys return"
         } else if approval.is_some() {
             "Y confirm restore / any other key cancels"
+        } else if inspect {
+            "x inspect file / any other key returns"
         } else {
             "Any key returns"
         };
         writeln!(out, " {prompt}\r")?;
         out.flush()?;
         let key = review_key((width, height))?;
+        if inspect && key == Some(KeyCode::Char('x')) && super::fresh_confirmation()? {
+            return Ok(Decision::Inspect);
+        }
+        if !more && approval.is_some() && key == Some(KeyCode::Char('Y')) {
+            return Ok(Decision::Restore);
+        }
         if !more || key != Some(KeyCode::Char(' ')) {
-            return Ok(approval.is_some() && !more && key == Some(KeyCode::Char('Y')));
+            return Ok(Decision::Back);
         }
     }
 }
 
-pub(super) fn since(root: &Path, row: &serde_json::Value, ws: &Path, point: &Point) -> Result<()> {
-    let guard = runtime::inspect_offline(ws)?;
-    let cfg = super::current(root, row)?;
-    if cfg.workspace.exchange {
-        bay_reconcile::ensure_ready(ws)?;
+pub(super) fn compare(root: &Path, row: &Value, ws: &Path, point: &Point, op: char) -> Result<()> {
+    use bay_history::{CurrentSide, DiffScope};
+    let read = |scope: DiffScope<'_>| -> Result<_> {
+        let _guard = if op == 'o' {
+            runtime::inspect_offline(ws)?
+        } else {
+            runtime::inspect_stopped(ws)?
+        };
+        let cfg = current(root, row)?;
+        let (report, label) = match op {
+            'o' => {
+                if cfg.workspace.exchange {
+                    bay_reconcile::ensure_ready(ws)?;
+                }
+                let side = if cfg.workspace.original().is_some() {
+                    "LIVE"
+                } else {
+                    "Draft"
+                };
+                (
+                    bay_history::current_diff(ws, &point.id, CurrentSide::After, scope)?,
+                    format!(" Saved -> current {side} files. No turn attribution."),
+                )
+            }
+            'd' => (
+                bay_history::saved_diff(ws, &point.id, None, false, scope)?,
+                " Saved host -> saved Draft".to_owned(),
+            ),
+            'D' | 'h' => {
+                let host = op == 'h';
+                let report = bay_history::parent_diff(ws, &point.id, host, scope)?;
+                let side = if host { "Host parent" } else { "Parent" };
+                let label = format!(" {side} {} -> selected", report.parent.as_deref().unwrap());
+                (report, label)
+            }
+            _ => unreachable!(),
+        };
+        require!(
+            report.changes.manifest_sha256 == point.manifest_sha256,
+            "Checkpoint changed; reload first"
+        );
+        Ok((report, label))
+    };
+    let (first, label) = read(DiffScope::All)?;
+    let plan = first.changes;
+    if !matches!(display(&label, &point.id, &plan, None)?, Decision::Inspect) {
+        return Ok(());
     }
-    let plan = bay_history::current_diff(
-        ws,
-        &point.id,
-        bay_history::CurrentSide::After,
-        bay_history::DiffScope::All,
+    let Some(path) = choose_path(
+        "Inspect changed file",
+        "Private text from both sides may appear in terminal logs. 64 KiB each. No links or Git metadata.",
     )?
-    .changes;
-    require!(
-        plan.manifest_sha256 == point.manifest_sha256,
-        "Checkpoint changed; reload first"
-    );
-    let label = if cfg.workspace.original().is_some() {
-        " Saved -> current LIVE files. No turn attribution."
-    } else {
-        " Saved -> current Draft files. No turn attribution."
-    };
-    drop(guard);
-    display(label, &point.id, &plan, None)?;
-    Ok(())
-}
-
-pub(super) fn compare(ws: &Path, point: &Point, op: char) -> Result<()> {
-    let guard = runtime::inspect_stopped(ws)?;
-    let (plan, label) = if op != 'd' {
-        let host = op == 'h';
-        let comparison =
-            bay_history::parent_diff(ws, &point.id, host, bay_history::DiffScope::All)?;
-        let side = if host { "Host parent" } else { "Parent" };
-        (
-            comparison.changes,
-            format!(" {side} {} -> selected", comparison.parent.unwrap()),
-        )
-    } else {
-        (
-            bay_history::saved_diff(ws, &point.id, None, false, bay_history::DiffScope::All)?
-                .changes,
-            " Saved host -> saved Draft".into(),
-        )
+    else {
+        return Ok(());
     };
     require!(
-        plan.manifest_sha256 == point.manifest_sha256,
-        "Checkpoint changed; reload first"
+        [&plan.added, &plan.removed, &plan.modified]
+            .iter()
+            .any(|paths| paths.contains(&path)),
+        "Choose one changed file from this comparison"
     );
-    drop(guard);
-    display(&label, &point.id, &plan, None)?;
-    Ok(())
+    let (review, _) = read(DiffScope::Text(&path))?;
+    require!(
+        review.changes.history_id == plan.history_id
+            && review.changes.before_sha256 == plan.before_sha256
+            && review.changes.after_sha256 == plan.after_sha256
+            && review.parent == first.parent,
+        "Files changed; reopen comparison"
+    );
+    let file = review.file.unwrap();
+    let diff = bay_reconcile::content_diff(file.previous.as_deref(), file.next.as_deref());
+    super::super::details::file_diff(&format!(
+        "{label}\nCheckpoint {}\nPath: {}\n{diff}",
+        point.id,
+        path.escape_default()
+    ))
 }
 
 pub(super) fn choose_path(title: &str, effect: &str) -> Result<Option<String>> {
@@ -360,7 +402,10 @@ pub(super) fn review(
     } else {
         format!("Checkpoint {id}")
     };
-    if !display(&target, &source, plan, Some(&review))? {
+    if !matches!(
+        display(&target, &source, plan, Some(&review))?,
+        Decision::Restore
+    ) {
         return Ok(" Cancelled".into());
     }
     let (guard, active, source, checked) = inspect()?;

@@ -1133,7 +1133,7 @@ fn policies(root: &Path, row: &Value, mut action: &str) -> Result<()> {
         let Some(next) = page_with(
             title,
             &body,
-            false,
+            PageMode::Review,
             Some((':', ": views")),
             cleanup.then_some(('x', "x review expired")),
             &|key| {
@@ -1358,19 +1358,50 @@ fn narrow_command_search_preserves_long_names_and_exact_arguments() {
     }
 }
 
+enum PageMode {
+    Read,
+    Review,
+    Diff,
+}
+
+pub(super) fn file_diff(content: &str) -> Result<()> {
+    page_with(
+        "File comparison",
+        content,
+        PageMode::Diff,
+        None,
+        None,
+        &|_| Ok(Some(())),
+    )?;
+    Ok(())
+}
+
 pub(super) fn page(title: &str, content: &str, action: Option<(char, &str)>) -> Result<bool> {
-    Ok(page_with(title, content, true, action, None, &|_| Ok(Some(())))?.is_some())
+    Ok(
+        page_with(title, content, PageMode::Read, action, None, &|_| {
+            Ok(Some(()))
+        })?
+        .is_some(),
+    )
 }
 
 pub(super) fn review_page(title: &str, content: &str, action: (char, &str)) -> Result<bool> {
-    Ok(page_with(title, content, false, Some(action), None, &|_| Ok(Some(())))?.is_some())
+    Ok(page_with(
+        title,
+        content,
+        PageMode::Review,
+        Some(action),
+        None,
+        &|_| Ok(Some(())),
+    )?
+    .is_some())
 }
 
 pub(super) fn queue_page(content: &str, pending: bool, messages: bool) -> Result<Option<char>> {
     page_with(
         "Peer queue",
         content,
-        true,
+        PageMode::Read,
         pending.then_some(('D', "D decline previews")),
         messages.then_some(('r', "r read/send")),
         &|key| Ok(Some(key)),
@@ -1382,7 +1413,7 @@ type Activate<'panel, T> = dyn Fn(char) -> Result<Option<T>> + 'panel;
 fn page_with<T>(
     title: &str,
     content: &str,
-    compact_shortcut: bool,
+    mode: PageMode,
     shortcut: Option<(char, &str)>,
     review: Option<(char, &str)>,
     activate: &Activate<'_, T>,
@@ -1396,7 +1427,7 @@ fn page_with<T>(
         let (cols, rows) = terminal::size()?;
         let visible = cols >= 40 && rows >= 7;
         let full = cols >= 60 && rows >= 12;
-        let shortcut = shortcut.filter(|_| compact_shortcut || full);
+        let shortcut = shortcut.filter(|_| !matches!(mode, PageMode::Review) || full);
         let review = review.filter(|_| full);
         let width = usize::from(cols.saturating_sub(3)).max(1);
         let page = usize::from(rows.saturating_sub(4)).max(1);
@@ -1438,7 +1469,21 @@ fn page_with<T>(
                 writeln!(out, " BAY / {title}\r\n {notice}\r")?;
             }
             for (row, line) in lines.iter().enumerate().skip(offset).take(page) {
-                paint_row(&mut out, content, line, search.hit == Some(row))?;
+                let hit = search.hit == Some(row);
+                if matches!(mode, PageMode::Diff) {
+                    // A wrapped minus line can itself contain a leading
+                    // plus. Keep the continuation distinct even on search.
+                    let start = line.as_ptr().addr() - content.as_ptr().addr();
+                    let gutter = if start == 0 || content.as_bytes()[start - 1] == b'\n' {
+                        '|'
+                    } else {
+                        '>'
+                    };
+                    let mark = if hit { '*' } else { ' ' };
+                    writeln!(out, "{mark}{gutter}{line}\r")?;
+                } else {
+                    paint_row(&mut out, content, line, hit)?;
+                }
             }
             if let (Some((_, first)), Some((_, second))) = (shortcut, review) {
                 write!(out, " {first} · {second}")?;

@@ -224,6 +224,15 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+**W4/W5 · Partial · History file comparison.** Linux debug `b89e50e6a6c5`,
+`rust-palette.py` → `file_comparisons` and `narrow_recovery`. Verified
+the selected file against current Live and Draft work, both saved sides
+and both parent directions. A stale tree, unchanged path, queued input
+and cancellation revealed no file text. A removed line wrapping onto
+`+secret` stayed marked as a continuation after resize and search.
+Read-only comparisons stayed separate from Restore at 60, 78 and 80
+columns. No independent release or other terminal platform credit.
+
 **BAY-25 · Partial · expiry wrapping.** Linux debug `6c2cceb685b2`,
 `rust-palette.py` → `encrypted_expiry`. Both shared Drafts kept the
 full expiring checkpoint ID and `(encrypted session)` together as intact
