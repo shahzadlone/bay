@@ -394,10 +394,11 @@ def exercise(bay, base):
             return run('stop', 'receipt', '--receipt', epoch, *extra, refused=refused)
 
         run('start', ws.name)
-        first = terminals(ws)['shutdown']['epoch']
+        review = json.loads(run('stop', ws.name, '-n'))
+        first = review['terminals']['run_epoch']
         inspect(first, refused=True)
         assert terminals(ws)['shutdown']['epoch'] == first
-        run('stop', ws.name)
+        run('stop', ws.name, '--confirm', review['plan_id'])
         report = json.loads(inspect(first))
         assert report['run_epoch'] == first and report['workspace'] == ws.name
         assert report['reason'] == 'operator' and not report['explicit_checkpoint']
@@ -406,7 +407,11 @@ def exercise(bay, base):
         inspect(first, '--checkpoint', refused=True)
         run('start', ws.name)
         second = terminals(ws)['shutdown']['epoch']
-        run('stop', '--id', ws.name, '--checkpoint')
+        assert first != second
+        run('stop', ws.name, '--confirm', review['plan_id'], refused=True)
+        fresh = json.loads(run('stop', '--id', ws.name, '--checkpoint', '-n'))
+        assert fresh['terminals']['run_epoch'] == second
+        run('stop', '--id', ws.name, '--checkpoint', '--confirm', fresh['plan_id'])
         inspect(first, refused=True)
         report = json.loads(run('stop', '--receipt', second, '--id', ws.name))
         saved = json.loads(run('checkpoint', 'list', '--id', ws.name))

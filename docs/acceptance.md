@@ -293,6 +293,13 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+**D2 · Partial · Stop review and recovery key.** Linux Process debug
+`9968f2997f16`, `rust-grace.py` and `rust-console.py --stop-review` passed.
+The preview's run UUID matched the live terminal census and recovered
+the reviewed Stop. After restart, the old approval failed even with
+identical client counts. A fresh Checkpoint & Stop confirmed separately.
+This did not test mixed supervisor versions.
+
 **D2 · Partial · Inspect Stop after losing a terminal.** Linux Process
 debug `7cfe8584d507`, `rust-grace.py` and `rust-stop-race.py` passed.
 `stop --receipt RUN_UUID` distinguished explicit, automatic and no-save

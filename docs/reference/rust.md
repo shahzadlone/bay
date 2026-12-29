@@ -3079,8 +3079,12 @@ clock nor reserves disk space.
 
 **Did Stop finish?** For Process, Container and gVisor, Bay sends Stop once to the selected run. If the connection breaks, Bay checks for that request’s completion receipt, a retired workload and the matching latest checkpoint when required. It never replays the save. **Already stopped by empty** means the last shell exited first: the ID shown belongs to automatic Stop, not your explicit request. **Stop unconfirmed** means Bay lacks proof. Check `bay status` and `bay checkpoint list --latest` before doing anything else. A checkpoint error with a still-running workspace is different: fix the cause and review a fresh Stop. A receipt describes a past operation, not edits made afterward.
 
-**If the requesting terminal disappears**, use the `shutdown.epoch` UUID
-you recorded from `bay terminals NAME` while the run was active:
+**If the requesting terminal disappears**, use `terminals.run_epoch` from
+the `bay stop NAME -n` review you confirmed. Save it alongside `plan_id`
+before requesting Stop. This avoids accidentally recording the UUID of
+a replacement supervisor in a separate lookup. For an unreviewed Stop
+you need `shutdown.epoch` from `bay terminals NAME` while that run was
+active. Older supervisors may omit the review field.
 
 ```sh
 bay stop NAME --receipt RUN_UUID

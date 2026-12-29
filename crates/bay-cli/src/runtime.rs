@@ -1224,6 +1224,9 @@ fn client_with_stream(ws: &Path, cfg: &Config, op: &str, stream: Option<UnixStre
 #[derive(serde::Serialize, serde::Deserialize)]
 pub(crate) struct StopCensus {
     pub revision: String,
+    // Older supervisors can review Stop but did not advertise a receipt key.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    run_epoch: Option<Uuid>,
     primary: bool,
     writer: bool,
     viewers: usize,
@@ -1433,6 +1436,7 @@ impl Run<'_> {
             &self.cfg,
             "stop-census",
             (
+                self.scope.epoch,
                 self.lease,
                 self.admissions,
                 primary,
@@ -1444,6 +1448,7 @@ impl Run<'_> {
         )?;
         Ok(StopCensus {
             revision,
+            run_epoch: Some(self.scope.epoch),
             primary,
             writer,
             viewers,
