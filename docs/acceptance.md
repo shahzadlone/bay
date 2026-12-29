@@ -293,6 +293,13 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+- **W4 · Partial — preset inheritance.** Linux debug `c01ea812e102`,
+  four History PTYs below plus CLI Clippy and Dylint passed. Keyboard
+  cancellation at 60×12, pointer hover and preview at 100×32, matching
+  CLI approval ID and confirmation restored the built-in preset. The
+  Inherit choice disappeared after removing the override. This is a
+  local terminal result, not a desktop or guest qualification.
+
 - **W1/W5 · Partial — remove one checkpoint override.** Linux debug
   `24ab34ab3c90`: five Draft tests (inheritance, profile absorption and
   three overrides), retention edit unit, `rust-operator.py`, four History

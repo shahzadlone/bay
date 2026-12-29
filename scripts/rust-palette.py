@@ -1846,6 +1846,25 @@ def history_frequency(bay, base, env, run):
         ui.step(ESC, QUIT)
         assert before == cp('list')
         assert json.loads(run('plan', ident))['checkpoints'] == review['frequency']['effective']
+        ui.step(b'h', b'BAY / History')
+        ui.resize(60, 12)
+        ui.step(b'R', b'BAY / History', b'\x1b[12;1H')
+        ui.step(b'F', b'Frequency / Now: balanced', b'Inherit')
+        ui.step(b'jjjj', b'> Inherit', b'Remove only the local frequency override.')
+        ui.step(ENTER, b'Remove local override.', b'from built-in', b'Space next page')
+        ui.step(ESC, b'Cancelled')
+        ui.resize(100, 32)
+        ui.step(b'R', b'BAY / History', b'\x1b[32;1H')
+        ui.step(b'F', b'Frequency / Now: balanced')
+        ui.step(b'\x1b[<35;6;6M', b'> Inherit', b'Use approved layers')
+        inherited = json.loads(cp('frequency', 'inherit', '-n'))
+        ui.step(b'\x1b[<0;6;6M', b'Y confirm frequency', b'from built-in', inherited['plan_id'].encode())
+        ui.step(b'Y', b'Frequency saved', BACK)
+        ui.step(ESC, QUIT)
+        assert before == cp('list')
+        assert json.loads(run('plan', ident))['checkpoints']['frequency'] == 'minimal'
+        ui.step(b'h', b'BAY / History')
+        assert b'Inherit' not in ui.step(b'F', b'Frequency / Now: minimal', b'Explicit overrides win')
     finally:
         ui.abort()
 

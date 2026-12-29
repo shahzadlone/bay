@@ -2146,8 +2146,10 @@ cannot enable this host timer.
 **Return one setting to its inherited value.** Use `inherit` instead
 of a count, preset or interval. Unlike setting the same value yourself,
 this removes the override from `bay.toml`. Changes to the supplying
-layer can then appear as future proposals. In History, the retention
-and timer prompts also accept `inherit`.
+layer can then appear as future proposals. In History, type `inherit`
+at the retention or timer prompt. For a local preset, press **F** and
+choose **Inherit**. Hover or use the arrow keys to see what changes.
+Click or Enter opens the review; only **Y** on the last page confirms.
 
 ```sh
 bay checkpoint retain inherit -n

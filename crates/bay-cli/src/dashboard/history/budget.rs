@@ -74,7 +74,7 @@ fn raise(root: &Path, row: &Value, ws: &Path) -> Result<Option<String>> {
     ))
 }
 
-fn preset(current: &str, guest: bool) -> Result<Option<&'static str>> {
+fn preset(current: &str, guest: bool, local: bool) -> Result<Option<&'static str>> {
     let frequent = if guest {
         "Cold Open only. Requires on_handoff=false for guests."
     } else {
@@ -107,11 +107,21 @@ fn preset(current: &str, guest: bool) -> Result<Option<&'static str>> {
             [stop, writes, "No preset Open or Handoff saves."],
         ),
         ("frequent", "Frequent", [stop, writes, frequent]),
+        (
+            "inherit",
+            "Inherit",
+            [
+                "Remove only the local frequency override.",
+                "Use approved layers, not pending profile updates.",
+                "Review the source and resulting saves next.",
+            ],
+        ),
     ];
+    let options = if local { &options[..] } else { &options[..4] };
     let title = format!("Frequency / Now: {current}");
     Ok(super::conversation::choose(
         &title,
-        &options,
+        options,
         "Explicit overrides win. Review actual triggers next.",
     )?
     .map(|(preset, _)| preset))
@@ -144,7 +154,12 @@ pub(super) fn settings(root: &Path, row: &Value, ws: &Path, op: char, title: &st
         )
     } else if op == 'F' {
         let old = &cfg.checkpoints.frequency;
-        let Some(next) = preset(old, cfg.barrier.private_kernel())? else {
+        let local = cfg
+            .origins
+            .as_ref()
+            .and_then(|origins| origins.get("checkpoints.frequency"))
+            .is_some_and(|source| source == "bay.toml");
+        let Some(next) = preset(old, cfg.barrier.private_kernel(), local)? else {
             return Ok(false);
         };
         (
