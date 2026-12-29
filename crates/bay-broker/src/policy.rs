@@ -777,17 +777,32 @@ impl Policy {
     where
         F: crate::RouteVisitor,
     {
-        if self.unchanged() {
-            for (name, route) in &self.routes {
-                if route.lease.outlasts(minimum_seconds) {
-                    visit(name, route.service.operation());
-                }
+        if !self.unchanged() {
+            return Some(self.routes.len());
+        }
+        let mut reported = Vec::new();
+        for (name, route) in &self.routes {
+            if route.lease.outlasts(minimum_seconds) {
+                reported.push(&route.lease);
+                visit(name, route.service.operation());
             }
-            if !self.unchanged() {
+        }
+        // A later route or the visitor may have blocked. Recheck reported
+        // inputs first, then judge every window at the same final instant.
+        for lease in &reported {
+            if lease.credential.as_ref().is_some_and(|c| !c.current()) {
                 return None;
             }
         }
-        Some(self.routes.len())
+        if !self.unchanged() {
+            return None;
+        }
+        let boot = boot_time();
+        let wall = unix_time();
+        reported
+            .iter()
+            .all(|lease| lease.covers(boot, wall, minimum_seconds))
+            .then_some(self.routes.len())
     }
 
     pub fn current(&self) -> bool {

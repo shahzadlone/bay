@@ -497,6 +497,29 @@ fn policy_replacement_during_observation_invalidates_the_entire_sample() {
 }
 
 #[test]
+fn rotation_during_observation_discards_even_a_previously_matching_window() {
+    let root = tempdir().unwrap();
+    let ws = locked(root.path(), "balanced");
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let (_dir, token) = ephemeral("Bearer Synthetic-Only");
+    grant_model(&ws, &listener, &token).unwrap();
+    let broker = start(&ws).unwrap();
+    let mut visited = false;
+    let sample = broker.observe_routes(30, |_, _| {
+        visited = true;
+        fs::remove_file(&token).unwrap();
+        put(&token, "Bearer Replacement");
+    });
+    assert!(visited);
+    assert_eq!(sample, None);
+    assert_eq!(
+        broker.observe_routes(0, |_, _| panic!("rotated route reported")),
+        Some(1)
+    );
+    assert_eq!(broker.traffic(), Some((0, 0)));
+}
+
+#[test]
 fn observing_routes_does_not_latch_a_transient_fence_or_contact_the_provider() {
     let root = tempdir().unwrap();
     let ws = locked(root.path(), "balanced");

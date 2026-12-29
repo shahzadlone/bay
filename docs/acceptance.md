@@ -293,6 +293,12 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+- **W3 · Partial — consistent runtime route samples.** Linux debug
+  `37301807a22b`: dual-clock unit, three listener cases, `rust-routes.py`
+  `--runtime`, broker Clippy and Dylint passed. Rotation during a visitor
+  invalidated the whole sample without provider traffic. No promise of
+  access after observation; no external provider involved.
+
 - **W2/W6 · Partial — returned VM profile recovery.** Linux debug
   `caca1d20cbdd`, eight Draft cases with `umask 077`, CLI Clippy and
   Dylint, `rust-palette.py` PTY cases `returned_profile`, `profile_settings`

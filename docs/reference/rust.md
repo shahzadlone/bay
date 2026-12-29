@@ -4636,6 +4636,11 @@ bay policy required --check --require-model --min-remaining 600 --id demo
 bay policy runtime --check "$run_epoch" --require-model --min-remaining 600 --id demo
 ```
 
+For `runtime`, the listener checks reported credential bindings again
+before returning and evaluates all reported windows against the same
+final clock readings. If it detects a change or a window closes during
+inspection, Bay discards the sample. Check again before relying on it.
+
 After a controller interruption, even a leftover socket without a scope
 blocks `--check`. The ordinary `bay policy required` report still shows
 the saved grant states, but `controller_recovery_pending: true` and
