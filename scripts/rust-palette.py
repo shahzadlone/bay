@@ -1498,6 +1498,19 @@ def narrow_recovery(bay, base, env, run):
                     assert b'Space next page' in frame
                     keys = b' '
                 raise AssertionError('missing final restore approval')
+            def inspect_replacement(keys, before, after):
+                ui.step(keys, warning, b'x inspect file')
+                ui.step(b'x', b'Inspect proposed replacement', b'Ends this review.')
+                frame = ui.step(name.encode() + ENTER, b'Current -> proposed', BACK)
+                for _ in range(4):
+                    if after in frame:
+                        break
+                    frame += ui.step(b'\x1b[6~', BACK)
+                assert before in frame and after in frame, frame
+                ui.step(ESC, b'Inspected only.')
+                assert item.read_bytes() == before[1:]
+            inspect_replacement(b'r', b'-edited', b'+original')
+            inspect_replacement(b't' + name.encode() + ENTER, b'-edited', b'+original')
             ui.step(b'r', warning, b'Space next page')
             ui.step(b'Y', b'Cancelled')
             assert item.read_text() == 'edited'
@@ -1541,6 +1554,7 @@ def narrow_recovery(bay, base, env, run):
             ui.step(b'uY', b'Cancelled')
             assert item.read_text() == 'original'
             history_at(width, 12)
+            inspect_replacement(b'u', b'-original', b'+edited')
             pages(b'u')
             assert committed(b'Undid restore') != first
             assert item.read_text() == 'edited'

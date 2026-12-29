@@ -293,6 +293,15 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+**W5/D2 · Partial — inspect Restore before writing** (Linux debug
+`35090ab19f0c`). `rust-palette.py`’s `narrow_recovery` PTY drill showed
+current → proposed text for whole-project Restore, selected-path Restore
+and Undo at 60×12 Live and 78×12 Draft. Inspection left files unchanged;
+a fresh review restored the long path and Undo recovered its edits.
+Queued approvals cancelled. Four scoped capture tests passed, including
+unselected paths, stale trees and root-only permission changes. Clippy
+and Dylint passed. Text inspection is not a permissions or binary diff.
+
 **W4/D5 · Partial — where edits land** (Linux debug `a063ab467766`).
 `rust-console.py --stop-review` exercised Next open for an empty Draft,
 a Draft with approved exchange and Live, both Draft checkpoint reviews,

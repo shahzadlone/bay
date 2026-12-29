@@ -149,12 +149,14 @@ fn display(
         if !more && approval.is_some() && !super::fresh_confirmation()? {
             return Ok(Decision::Back);
         }
-        let inspect = approval.is_none()
-            && !(plan.added.is_empty() && plan.removed.is_empty() && plan.modified.is_empty());
+        let inspect =
+            !(plan.added.is_empty() && plan.removed.is_empty() && plan.modified.is_empty());
         let prompt = if more && inspect {
             "Space next page / x inspect file / other keys return"
         } else if more {
             "Space next page / other keys return"
+        } else if approval.is_some() && inspect {
+            "Y confirm restore / x inspect file / other keys cancel"
         } else if approval.is_some() {
             "Y confirm restore / any other key cancels"
         } else if inspect {
@@ -422,11 +424,33 @@ pub(super) fn review(
     } else {
         format!("Checkpoint {id}")
     };
-    if !matches!(
-        display(&target, &source, plan, Some(&review))?,
-        Decision::Restore
-    ) {
-        return Ok(" Cancelled".into());
+    match display(&target, &source, plan, Some(&review))? {
+        Decision::Back => return Ok(" Cancelled".into()),
+        Decision::Inspect => {
+            let Some(file) = choose_path(
+                "Inspect proposed replacement",
+                "Private text may appear in terminal logs. 64 KiB each. No links or Git metadata. Ends this review.",
+            )?
+            else {
+                return Ok(" Cancelled".into());
+            };
+            let change = {
+                let _guard = runtime::inspect_offline(ws)?;
+                let active = current(root, row)?;
+                if active.workspace.exchange {
+                    bay_reconcile::ensure_ready(ws)?;
+                }
+                bay_history::restore_text(ws, &id, undo, plan, &file)?
+            };
+            let diff =
+                bay_reconcile::content_diff(change.previous.as_deref(), change.next.as_deref());
+            super::super::details::file_diff(&format!(
+                "Current -> proposed. Read only. Review again to write.\n{source}\nPath: {}\n{diff}",
+                file.escape_default()
+            ))?;
+            return Ok(" Inspected only. Start a new review to write.".into());
+        }
+        Decision::Restore => (),
     }
     let (guard, active, source, checked) = inspect()?;
     require!(

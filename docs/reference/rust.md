@@ -2221,6 +2221,13 @@ Press **r** to preview restoring the selected point, or **u** to review reversin
 
 In `bay -i` open History with **h**, highlight a checkpoint, press **t**, and type a project-relative path. Empty input or Escape cancels. Enter previews the same plan as `restore --path`; check the destination and removals before confirming with uppercase **Y** on the final page. If the path or review does not fit, use the CLI. **r** still restores the entire project.
 
+**Inspect before replacing.** During **r**, **t** or **u**, press **x**
+and enter one listed project-relative file. `-` is current text, `+` is
+the proposed replacement. Use a private terminal: this can show sensitive
+text. Each side is limited to 64 KiB; links and Git administration files
+are excluded. Inspection ends the review without writing. Start a fresh
+review to confirm. Even an unrelated edit invalidates the preview.
+
 To reverse a restore, find its ID with `bay checkpoint receipts`. Run `bay restore --undo RECEIPT -n` to see the original operation, destination and exact path changes. Replace `-n` with `--confirm PLAN_ID` only after checking those changes. Undo refuses to overwrite newer edits anywhere in the tree. `bay undo` is separate: it reverses Apply or Absorb.
 
 When the approved policy saves before Restore, Bay stages the current tree before changing files. The new `restore` checkpoint and its Undo receipt appear together after the exchange is verified. With `retain = 1`, this keeps the work just replaced, not an older rolling point you restored from. Pin the older point first if you need both. This also applies to path restore and Undo. If the new save cannot fit, the restore stops without expiring the selected point. No temporary user pin is needed.

@@ -26,7 +26,7 @@ pub use object::{Compression, Deduplication, FRAMED_SESSION, session_frames};
 pub use restore::{
     Addition, BeforeRestore, Comparison, CurrentSide, DiffScope, Preview, Receipt, add_file,
     change_file, current_diff, import_file, parent_diff, preview, preview_undo, receipts,
-    reconcile, restore, restore_reviewed, saved_diff, selected_restore, undo_restore,
+    reconcile, restore, restore_reviewed, restore_text, saved_diff, selected_restore, undo_restore,
     verified_receipt,
 };
 pub use store::{

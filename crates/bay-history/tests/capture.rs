@@ -186,6 +186,57 @@ fn filtered_comparison_cannot_approve_omitted_work_or_selected_restore() -> Resu
 }
 
 #[test]
+fn restore_text_does_not_treat_root_permissions_as_an_empty_file() -> Result<()> {
+    let (_tmp, ws) = workspace()?;
+    let project = ws.join("project");
+    fs::set_permissions(&project, Permissions::from_mode(0o755))?;
+    save(&ws, "origin", None, None)?;
+    fs::set_permissions(&project, Permissions::from_mode(0o700))?;
+    let plan = bay_history::preview(&ws, "origin")?;
+    assert_eq!(plan.modified, ["."]);
+    assert!(bay_history::restore_text(&ws, "origin", false, &plan, ".").is_err());
+    assert!(
+        bay_history::current_diff(
+            &ws,
+            "origin",
+            bay_history::CurrentSide::Before,
+            DiffScope::Text(".")
+        )
+        .is_err()
+    );
+    Ok(())
+}
+
+#[test]
+fn restore_text_rejects_unselected_paths_and_stale_trees() -> Result<()> {
+    use bay_history::{BeforeRestore, restore_text, selected_restore};
+    let (_tmp, ws) = workspace()?;
+    let file = ws.join("project/file");
+    let other = ws.join("project/other");
+    fs::write(&file, "saved")?;
+    save(&ws, "origin", None, None)?;
+    fs::write(&file, "today")?;
+    fs::write(&other, "unselected")?;
+    let plan = selected_restore(&ws, "origin", "file", None)?;
+    let read = |path| restore_text(&ws, "origin", false, &plan, path);
+    assert!(read("other").is_err());
+    assert_eq!(read("file")?.next.unwrap(), b"saved");
+    fs::write(&other, "changed")?;
+    assert!(read("file").is_err());
+    let plan = selected_restore(&ws, "origin", "file", None)?;
+    selected_restore(&ws, "origin", "file", Some((&plan, BeforeRestore::Skip)))?;
+    assert_eq!(fs::read(&other)?, b"changed");
+    let id = bay_history::receipts(&ws)?.remove(0).id;
+    let undo = bay_history::preview_undo(&ws, &id)?;
+    let diff = restore_text(&ws, &id, true, &undo, "file")?;
+    assert_eq!(diff.previous.unwrap(), b"saved");
+    assert_eq!(diff.next.unwrap(), b"today");
+    fs::write(&file, "new work")?;
+    assert!(restore_text(&ws, &id, true, &undo, "file").is_err());
+    Ok(())
+}
+
+#[test]
 fn selected_restore_reads_each_side_in_its_own_layout_and_keeps_undo() -> Result<()> {
     use bay_history::{BeforeRestore, selected_restore};
     for (old, new) in [("chunked", "file"), ("file", "chunked")] {

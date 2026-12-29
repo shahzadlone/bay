@@ -163,7 +163,7 @@ impl<'a> DiffScope<'a> {
     fn inspect(self) -> Result<Option<&'a str>> {
         if let Self::Text(path) = self {
             check(
-                !path.is_empty() && !path.ends_with('/'),
+                !matches!(path, "" | ".") && !path.ends_with('/'),
                 "select one file for inspection",
             )?;
             Ok(Some(path))
@@ -639,6 +639,54 @@ pub fn preview_undo(ws: &Path, receipt: &str) -> Result<Preview> {
     changes.manifest_sha256 = prior.undo.clone();
     changes.logical_bytes = target.bytes()?;
     Ok(changes)
+}
+
+/// Inspect a single listed change, in the direction of the proposed write.
+///
+/// A path restore's after digest describes a composite, not the whole save.
+/// For listed paths the replacement bytes come from the pinned manifest.
+pub fn restore_text(
+    ws: &Path,
+    source: &str,
+    undo: bool,
+    review: &Preview,
+    path: &str,
+) -> Result<crate::SavedChange> {
+    check(
+        !matches!(path, "" | ".")
+            && [&review.added, &review.removed, &review.modified]
+                .iter()
+                .any(|paths| paths.iter().any(|p| p == path)),
+        "select a changed file in this restore",
+    )?;
+    let store = Store::read(ws)?;
+    check(
+        store.state.history_id == review.history_id,
+        "restore history changed",
+    )?;
+    let target = if undo {
+        let (prior, tree) = undo_source(&store, source)?;
+        check(
+            prior.undo == review.manifest_sha256
+                && prior.after_sha256 == review.before_sha256
+                && prior.before_sha256 == review.after_sha256,
+            "undo receipt changed",
+        )?;
+        tree
+    } else {
+        check(
+            store.manifest_digest(source)? == review.manifest_sha256,
+            "restore checkpoint changed",
+        )?;
+        store.verified(source)?.into_workspace()?
+    };
+    let next = target.inspect_file(&store.objects, path)?;
+    let (current, previous) = Tree::scan_file(&original::project(ws)?, path)?;
+    check(
+        current.digest()? == review.before_sha256,
+        "files changed; reopen restore",
+    )?;
+    Ok(crate::SavedChange { previous, next })
 }
 
 pub fn undo_restore(ws: &Path, receipt: &str, policy: BeforeRestore<'_>) -> Result<()> {
