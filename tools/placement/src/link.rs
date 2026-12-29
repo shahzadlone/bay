@@ -110,6 +110,27 @@ where
         Ok(())
     }
 
+    // A FIN is queued, not proof of delivery. The worker finishes replies
+    // first; the coordinator seals requests only after observing that FIN.
+    // The worker then checks the request boundary before closing with ACK.
+    async fn finish(self, sender: bool) -> Result<()> {
+        let Self { mut rx, mut tx } = self;
+        let boundary = async {
+            if rx.read(&mut [0]).await?.is_some() {
+                return Err(Error::Protocol);
+            }
+            Ok(())
+        };
+        if sender {
+            boundary.await?;
+            tx.finish().await?;
+        } else {
+            tx.finish().await?;
+            boundary.await?;
+        }
+        Ok(())
+    }
+
     pub(super) async fn receive<T>(&mut self) -> Result<T>
     where
         T: DeserializeOwned,
@@ -207,7 +228,7 @@ pub(super) async fn run(sender: bool) -> Result<()> {
     let mut wire = Wire { tx, rx };
     if sender {
         coordinator::run(&mut wire, job).await?;
-        wire.tx.finish().await?;
+        wire.finish(true).await?;
         if !matches!(
             conn.closed().await.kind(),
             pinc::ErrorKind::Closed {
@@ -219,9 +240,7 @@ pub(super) async fn run(sender: bool) -> Result<()> {
         }
     } else {
         worker::run(&mut wire, job).await?;
-        if wire.rx.read(&mut [0]).await?.is_some() {
-            return Err(Error::Protocol);
-        }
+        wire.finish(false).await?;
         conn.close(ACK).await;
     }
     writeln!(io::stdout(), "\nPLACEMENT complete")?;
@@ -248,6 +267,122 @@ mod tests {
             }
         }
         Ok(())
+    }
+
+    // Exercise PINC framing and FIN delivery without network interfaces,
+    // guest identities, a scheduler, or a host-accessible listening socket.
+    async fn endpoint(
+        socket: tokio::net::UnixDatagram,
+        identity: Identity,
+        peer: NodeId,
+        sender: bool,
+        trailing: Option<bool>,
+    ) -> Result<()> {
+        use crate::{Lease, Reply, Request};
+        let addr = |role| SocketAddr::from(([192, 0, 2, if role { 1 } else { 2 }], 43123));
+        let remote = addr(!sender);
+        let direction = if sender {
+            Direction::Outbound
+        } else {
+            Direction::Inbound
+        };
+        let ep = Pinc::builder()
+            .identity(identity)
+            .alpn(ALPN)
+            .acp(Pin(peer, direction))
+            .local_addr(addr(sender))
+            .build(
+                async |buf: &mut [u8]| Ok((socket.recv(buf).await?, remote)),
+                async |packet: &[u8], to| {
+                    assert_eq!(to, remote);
+                    socket.send(packet).await
+                },
+                async |at: Instant| tokio::time::sleep_until(at.into()).await,
+            )?;
+        let conn = if sender {
+            let conn = ep
+                .connect(NodeAddr::new(peer).with_direct(remote), ALPN)
+                .await?;
+            conn.answered().await?;
+            conn
+        } else {
+            ep.accept().await.ok_or(Error::Protocol)?.into_connection()
+        };
+        let (tx, rx) = if sender {
+            conn.open_bi().await?
+        } else {
+            conn.accept_bi().await?
+        };
+        let mut wire = Wire { tx, rx };
+        let lease = Lease {
+            job: [255; 32],
+            epoch: 2,
+        };
+        if sender {
+            wire.send(&Request::Reconcile(lease)).await?;
+            assert_eq!(wire.receive::<Reply>().await?, Reply::Revoked(lease));
+        } else {
+            assert!(
+                matches!(wire.receive::<Request>().await?, Request::Reconcile(id) if id == lease)
+            );
+            wire.send(&Reply::Revoked(lease)).await?;
+        }
+        if trailing == Some(sender) {
+            wire.tx.write_all(&[0]).await?;
+        }
+        let result = wire.finish(sender).await;
+        if trailing == Some(!sender) {
+            assert!(matches!(result, Err(Error::Protocol)));
+            conn.close(1).await;
+        } else if trailing == Some(sender) {
+            if result.is_ok() {
+                assert!(matches!(
+                    conn.closed().await.kind(),
+                    pinc::ErrorKind::Closed {
+                        code: 1,
+                        by_peer: true
+                    }
+                ));
+            }
+        } else {
+            result?;
+            if sender {
+                assert!(matches!(
+                    conn.closed().await.kind(),
+                    pinc::ErrorKind::Closed {
+                        code: ACK,
+                        by_peer: true
+                    }
+                ));
+            } else {
+                conn.close(ACK).await;
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn pinc_requires_exact_end_of_both_streams() -> Result<()> {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        tokio::task::LocalSet::new().block_on(&runtime, async {
+            for trailing in [None, Some(true), Some(false)] {
+                let (a, b) = tokio::net::UnixDatagram::pair()?;
+                let left = Identity::generate()?;
+                let right = Identity::generate()?;
+                let peer = left.node_id();
+                let sender =
+                    tokio::task::spawn_local(endpoint(a, left, right.node_id(), true, trailing));
+                let receiver = endpoint(b, right, peer, false, trailing);
+                tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                    receiver.await?;
+                    sender.await.unwrap()
+                })
+                .await??;
+            }
+            Ok(())
+        })
     }
 
     #[test]

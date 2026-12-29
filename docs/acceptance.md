@@ -293,6 +293,12 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+**X4 · Partial · PINC completion.** Linux placement debug `3b7c9d232ede`,
+22 tests, Clippy and Dylint. Real PINC endpoints on unnamed Unix datagram
+pairs exchanged an epoch-specific revocation and confirmed the clean
+close. One trailing byte on either stream failed the exchange. No host
+network listener, VM, remote node or production scheduler was involved.
+
 **X4 · Partial · PINC placement protocol 3.** Linux placement debug
 `ac5edbaf8de1`, 21 local tests, Clippy and Dylint. Both admission directions
 refused versions 1 and 2, a different identity and the wrong direction.

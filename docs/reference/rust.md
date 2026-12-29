@@ -7957,7 +7957,12 @@ One guest offers a fixed arithmetic grade to the other over mutually pinned PINC
 
 Both guest binaries must speak placement lab version 3. Rebuild both
 together: earlier peers cannot confirm revocation for a specific job
-and epoch. PINC rejects them before dispatch. After killing
+and epoch. PINC rejects them before dispatch. A final result is not proof
+of a clean disconnect. The coordinator checks the end of replies before
+finishing requests. The worker checks the end of requests before confirming
+completion. A trailing byte in either direction prevents confirmation.
+
+After killing
 the decision writer, the supervisor starts a new verifier with just the
 job pin. The writer requires the supervisor's original job pin and one
 complete bounded result frame before saving a decision. Truncation,
