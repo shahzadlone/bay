@@ -235,6 +235,8 @@ end'''
     second = wip('status')
     assert wip('inspect','1')['save'] == receipt
     assert wip('inspect','2')['save'] == second['latest']
+    # Make #3 independent of #2 even when both commits land in one second.
+    (tree / 'pair').write_text('third tree\n')
     assert wip('save')['latest']['sequence'] == 3
     latest = record.read_bytes()
     # Two intact bundles can have conflicting receipts for the same number
@@ -246,6 +248,7 @@ end'''
         run(bay, 'wip', verb, '1', '--id', ident, denied=True)
     run(*recover, '-n', denied=True)
     assert not list(destination.iterdir())
+    assert wip('find', '--before', '2')['unavailable'] == [1]
     record.write_bytes(first.read_bytes())
     assert wip('inspect', '1')['save'] == receipt
     run(bay,'wip','save','--id',ident,denied=True)
@@ -261,7 +264,10 @@ end'''
     assert catalog['latest_receipt'] == 'unavailable' and catalog['latest_sequence'] is None
     assert catalog['archived_candidates'] == [2,1]
     assert wip('inspect','1')['save'] == receipt
+    recovered_save = wip('find')
+    assert recovered_save['sequence'] == 2 and recovered_save['latest_unreadable']
     record.write_bytes(latest)
+    assert wip('find')['sequence'] == 3
     prior = first.read_bytes()
     first.write_bytes((archive/'2.json').read_bytes())
     run(bay,'wip','inspect','1','--id',ident,denied=True)
@@ -273,6 +279,10 @@ end'''
     damaged = Path(wip('status')['bundle'])
     assert damaged != bundle and bundle.exists()
     damaged.write_bytes(b'broken')
+    available = wip('find')
+    assert available['outcome'] == 'found' and available['unavailable'] == [3]
+    assert available['sequence'] == 2 and available['git_commit'] == second['latest']['git_commit']
+    assert wip('find', '--before', '2')['sequence'] == 1
     run(bay, 'wip', 'compare', '--id', ident, denied=True)
     assert wip('compare', '1') == dict(expected, tree_matches=False)
     for args in [('status',), ('save', '--if-changed')]:
@@ -364,8 +374,21 @@ test pair -ef PAIR
             page = wip('list','--before',str(page['next_before']))
     assert page['next_before'] is None and set(archive.iterdir()) == before
     assert not wip('list','--before','1')['archived_candidates']
+    page = wip('find')
+    assert page['skipped_entries']
+    failed = []
+    while page['outcome'] == 'more':
+        assert len(page['unavailable']) == 4 and page['next_before'] == page['unavailable'][-1]
+        failed.extend(page['unavailable'])
+        assert len(failed) <= len(numbers)
+        page = wip('find', '--before', str(page['next_before']))
+    assert failed + page['unavailable'] == numbers[:-2] + [3]
+    assert page['sequence'] == 2 and set(archive.iterdir()) == before
     empty_id = run(bay, 'enroll', 'empty-index', '--empty', '--network', 'off', '--yes')
     empty = root / 'workspaces' / empty_id / 'project'
+    assert json.loads(run(bay, 'wip', 'find', '--id', empty_id))['outcome'] == 'none_verified'
+    assert not (root / 'wip' / empty_id).exists()
+    run(bay, 'wip', 'find', '--before', '0', '--id', empty_id, denied=True)
     git('init', '--template=', '-q', '-b', 'main', '--object-format=' + fmt, cwd=empty)
     git('commit', '-qm', 'empty', '--allow-empty', cwd=empty)
     for fold in ('false', 'true'):

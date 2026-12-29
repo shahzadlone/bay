@@ -293,6 +293,13 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+- **W6 · Partial — offline Git recovery search.** Linux debug
+  `a51ff3e1f18f`, `rust-wip.py` (SHA-1 Draft, SHA-256 Live), adapter
+  WIP observer, CLI Clippy and Dylint passed. `wip find` skipped a broken
+  newest bundle, paged past invalid receipts including the maximum u64
+  number, rejected a conflicting number and returned no result without
+  creating a shelf. Local integrity only, not proof of a remote copy.
+
 - **W6 · Partial — ambiguous WIP numbers.** Linux debug `4d431343a29c`,
   `rust-wip.py` (SHA-1 Draft and SHA-256 Live), adapter WIP observer,
   CLI Clippy and Dylint passed. Two internally consistent receipts for

@@ -172,6 +172,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay wip save [--if-changed]            verified local Git bundle, separate from checkpoints
   bay wip status                         inspect the local Git shelf
   bay wip list [--before NUMBER]          find earlier Git save numbers
+  bay wip find [--before NUMBER]          check up to four saves for a usable local bundle
   bay wip inspect NUMBER                  verify one retained local Git save
   bay wip compare [NUMBER]                compare saved Git parent and tree with current work offline
   bay wip publish --account SLOT --label LABEL (-n | --confirm PLAN)   create a private WIP ref

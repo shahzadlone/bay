@@ -4451,6 +4451,7 @@ bay wip save --id project
 bay wip status --id project
 bay wip save --id project --if-changed
 bay wip list --id project
+bay wip find --id project
 bay wip inspect 1 --id project
 ```
 
@@ -4499,6 +4500,17 @@ flags unexpected names or file types. If `next_before` is not null, use
 `bay wip list --before NUMBER` with that value for the next page. During
 an interrupted save, the current number can also appear in the archive.
 No remote, publication record or project file is read.
+
+**Which save still checks out locally?** `bay wip find` checks up to four
+distinct numbers, newest first, including the latest pointer. Unlike
+`list`, this can read up to four 512 MiB bundles. It stops at the first
+valid receipt, bundle digest and advertised commit. Use `sequence` and
+`git_commit` from `outcome: found` to review a recovery. `unavailable`
+lists higher numbers that failed checks. `more` means try `bay wip find
+--before NUMBER` with `next_before`. `none_verified` means no match in
+the remaining range, not permission to delete anything. Check
+`latest_unreadable` and `skipped_entries` for incomplete evidence.
+Each page is independent. No checkout, repair, network or upload occurs.
 
 **Need an earlier save?** `bay wip inspect 1` verifies save #1 against
 its own receipt and returns `bundle` and `save`, not a publication

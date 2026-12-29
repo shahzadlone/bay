@@ -343,10 +343,12 @@ fn archive(dir: &Path, save: &Save) -> Result<()> {
     Ok(())
 }
 
-// Catalog candidates, not verified saves. A damaged pointer must not hide
-// older recovery numbers or trigger reads of arbitrary bundle payloads.
-fn list(dir: Option<&Path>, cfg: &Config, before: Option<u64>) -> Result<Value> {
-    const LIMIT: usize = 20;
+// Only explicit find requests read bundles. A damaged pointer must not
+// hide older recovery numbers.
+fn list(dir: Option<&Path>, cfg: &Config, before: Option<u64>, find: bool) -> Result<Value> {
+    // Searching may hash full bundles. Bound each read-side lock interval
+    // by candidate count as well as the normal per-bundle size ceiling.
+    let limit = if find { 4 } else { 20 };
     let mut numbers = std::collections::BTreeSet::new();
     let mut latest = None;
     let mut unknown = false;
@@ -380,14 +382,31 @@ fn list(dir: Option<&Path>, cfg: &Config, before: Option<u64>) -> Result<Value> 
                 }
                 if before.is_none_or(|end| seq < end) {
                     numbers.insert(seq);
-                    if numbers.len() > LIMIT + 1 {
+                    if numbers.len() > limit + 1 {
                         numbers.pop_first();
                     }
                 }
             }
         }
+        if find {
+            if let Some(seq) = latest.filter(|n| before.is_none_or(|end| *n < end)) {
+                numbers.insert(seq);
+            }
+            let mut unavailable = Vec::new();
+            let mut candidates = numbers.into_iter().rev();
+            for seq in candidates.by_ref().take(limit) {
+                if let Ok(save) = verified(dir, cfg, seq) {
+                    return Ok(found(Some(save), unavailable, unknown, skipped, None));
+                }
+                unavailable.push(seq);
+            }
+            let next = candidates.next().and_then(|_| unavailable.last().copied());
+            return Ok(found(None, unavailable, unknown, skipped, next));
+        }
+    } else if find {
+        return Ok(found(None, Vec::new(), false, false, None));
     }
-    let next = if numbers.len() > LIMIT {
+    let next = if numbers.len() > limit {
         numbers.pop_first();
         numbers.first().copied()
     } else {
@@ -401,6 +420,23 @@ fn list(dir: Option<&Path>, cfg: &Config, before: Option<u64>) -> Result<Value> 
         "skipped_entries":skipped,
         "scope":"Receipt pointer and archive names only. Verify each bundle with bay wip inspect NUMBER. No publication check."
     }))
+}
+
+fn found(
+    save: Option<Save>,
+    unavailable: Vec<u64>,
+    unknown: bool,
+    skipped: bool,
+    next: Option<u64>,
+) -> Value {
+    json!({
+        "outcome": if save.is_some() {"found"} else if next.is_some() {"more"} else {"none_verified"},
+        "sequence": save.as_ref().map(|s| s.sequence),
+        "git_commit": save.as_ref().map(|s| &s.git_commit),
+        "unavailable": unavailable, "latest_unreadable": unknown,
+        "skipped_entries": skipped, "next_before": next,
+        "scope":"Local receipt, bundle digest and advertised commit only. Not a checkout or publication check."
+    })
 }
 
 fn selected(dir: &Path, cfg: &Config, seq: u64) -> Result<Save> {
@@ -430,10 +466,15 @@ fn selected(dir: &Path, cfg: &Config, seq: u64) -> Result<Save> {
     Ok(save)
 }
 
-fn inspect(dir: &Path, cfg: &Config, seq: u64) -> Result<Value> {
-    let _lock = store::DirectoryLock::Shared.acquire(dir)?;
+fn verified(dir: &Path, cfg: &Config, seq: u64) -> Result<Save> {
     let save = selected(dir, cfg, seq)?;
     save.verify(dir, cfg)?;
+    Ok(save)
+}
+
+fn inspect(dir: &Path, cfg: &Config, seq: u64) -> Result<Value> {
+    let _lock = store::DirectoryLock::Shared.acquire(dir)?;
+    let save = verified(dir, cfg, seq)?;
     Ok(json!({"save":save,"bundle":dir.join(format!("{}.bundle",save.bundle_sha256))}))
 }
 
@@ -786,8 +827,8 @@ fn transact(
     pin: Option<&ComparisonPin>,
 ) -> Result<Value> {
     let (status, changed) = match args {
-        [s] if s == "list" => (true, false),
-        [s, f, _] if s == "list" && f == "--before" => (true, false),
+        [s] if matches!(s.as_str(), "list" | "find") => (true, false),
+        [s, f, _] if matches!(s.as_str(), "list" | "find") && f == "--before" => (true, false),
         [s, ..] if matches!(s.as_str(), "publish" | "schedule") => (true, false),
         [s] if s == "unschedule" => (true, false),
         [s, flag, _] if s == "unschedule" && matches!(flag.as_str(), "--policy" | "--if-match") => {
@@ -801,7 +842,7 @@ fn transact(
         [s, f] if s == "save" && f == "--if-changed" => (false, true),
         _ => {
             return Err(Error::Refused(
-                "use bay wip status, list [--before NUMBER], inspect NUMBER, compare [NUMBER], save, publish, schedule, tick or unschedule".into(),
+                "use bay wip status, list or find [--before NUMBER], inspect NUMBER, compare [NUMBER], save, publish, schedule, tick or unschedule".into(),
             ));
         }
     };
@@ -815,15 +856,16 @@ fn transact(
     );
     let shelf = root.join("wip");
     let dir = shelf.join(cfg.id.to_string());
-    if args[0] == "list" {
+    if matches!(args[0].as_str(), "list" | "find") {
+        let find = args[0] == "find";
         let before = args.get(2).map(|s| number(s)).transpose()?;
         for path in [&shelf, &dir] {
             if !workspace::present(path)? {
-                return list(None, cfg, before);
+                return list(None, cfg, before, find);
             }
             store::private(path)?;
         }
-        return list(Some(&dir), cfg, before);
+        return list(Some(&dir), cfg, before, find);
     }
     for path in [&shelf, &dir] {
         if status {
@@ -859,11 +901,7 @@ fn transact(
         return recurring::disable(&dir, &lock, cfg, expected);
     }
     let prior = match args {
-        [_, sequence] if comparing => {
-            let save = selected(&dir, cfg, number(sequence)?)?;
-            save.verify(&dir, cfg)?;
-            Some(save)
-        }
+        [_, sequence] if comparing => Some(verified(&dir, cfg, number(sequence)?)?),
         _ => previous(&dir, cfg)?,
     };
     if missing_baseline(&dir, prior.as_ref())? {
