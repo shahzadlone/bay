@@ -1384,6 +1384,12 @@ Reviewing one path never approves the rest of the batch.
 
 **Review the right Draft.** The `Review reversal` line on a committed Apply or Absorb includes the workspace UUID. Keep `--id UUID` when copying the Undo preview, especially if another Draft shares the original. The same applies to Resolve instructions after a conflict.
 
+The console checks for other exchange-enabled Drafts sharing or overlapping
+the original when you open an Undo or interruption review, not just when
+you first Apply. If it cannot check, it says so. This is an advisory
+snapshot, not a lock. Undo Apply writes the original; Undo Absorb writes
+only the selected Draft. Neither rewrites another Draft's private copy.
+
 When the original is busy, Bay can identify a single selected file from your request or the saved review. The escaped name is for display, not shell input. It is omitted for multiple selections, directory scopes and invalid or long paths. Inspect receipts first. Use your original options and actual filename for a new preview, not a previous confirmation.
 
 Apply, Absorb, Resolve and Undo need a stopped Draft with no pending ownership transfer, settings change, migration or checkpoint recovery. Even opening a preview will not clear those holds. Finish the outstanding operation first; do not remove its files. You can still inspect a stopped Draft’s local exchange receipts during a transfer hold.

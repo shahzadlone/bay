@@ -6,6 +6,15 @@
 
 ## Development checks outside the frozen kit
 
+**BAY-19 · Shared original during Undo (Partial).** Linux debug
+`ea10099efb50`. The palette drill enrolled a sibling after opening
+the receipt list. Both directions showed the new sibling and selected
+UUID on review, retained the warning after inspection, and left the
+neighbor's files untouched. `shared_exchange`, `rust-workspaces.py
+--exchange-only`, the ordinary syscall interruption matrix and CLI-only
+Clippy and Dylint passed with the shared named diff callback. This is
+a review-time advisory, not continuous monitoring of other writers.
+
 **D5 · Inspect Undo in the console (Partial).** Linux debug `68e6fa51ae7e`.
 `rust-palette.py` and `rust-workspaces.py --exchange-only` exercised
 default content hiding, explicit inspection, cancellation, returning
@@ -14,7 +23,8 @@ without confirming, reversed add/delete pairs and paged confirmation.
 replacements after zero, one and two writes in both directions and
 their reversals. Journal-only cleanup offered no diff. Both name-cut
 variants passed. 29 reconciliation tests (including destination drift
-without reissuing approval), eight Draft tests, Clippy and Dylint passed.
+without reissuing approval), eight Draft tests and Clippy passed.
+A separate CLI-only Dylint run flagged the anonymous diff callback.
 This checks local PTYs, not third-party terminal logging or scrollback.
 
 **D5 · Automation review (Partial).** Linux debug `74a5c7317363`.

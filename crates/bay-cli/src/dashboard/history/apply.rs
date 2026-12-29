@@ -78,7 +78,7 @@ pub(in crate::dashboard) fn show_diff(
     }
 }
 
-type LoadDiff<'review> = dyn Fn() -> Result<String> + 'review;
+pub(in crate::dashboard) type LoadDiff<'review> = dyn Fn() -> Result<String> + 'review;
 
 #[derive(Clone, Copy)]
 enum Stage<'a> {

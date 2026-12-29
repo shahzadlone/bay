@@ -799,12 +799,19 @@ def marked_exchange(bay, base, env, run):
             ui.step(key.upper(), b'Receipt:')
             assert (dst / 'new').read_bytes() == b'text' and not (dst / 'old').exists()
             ui.step(b'e', b'Exchange receipts', b'2 planned writes')
-            ui.step(b'u', b'Possible rename from: new', b'Possible rename to: old', b'U confirm')
+            # A new sibling can appear after the forward approval and even
+            # after opening the receipt list. Don't reuse the old inventory.
+            sibling = 'neighbor-' + operation
+            other = run('enroll', sibling, '--from', host, '--allow-exchange', '--quiesced', '--yes')
+            neighbor = base / 'state/workspaces' / other.decode() / 'project'
+            same_source = b'Shared source with ' + sibling.encode()
+            ui.step(b'u', same_source, ident, b'Possible rename from: new', b'Possible rename to: old', b'U confirm')
             ui.step(b'd', b'File: new', b'-text', b'File: old', b'+text', b'+ restored')
-            ui.step(ENTER, b'U confirm Undo')
+            ui.step(ENTER, same_source, b'U confirm Undo')
             assert (dst / 'new').read_bytes() == b'text' and not (dst / 'old').exists()
             ui.step(b'U', b'Undo committed')
             assert (dst / 'old').read_bytes() == b'text' and not (dst / 'new').exists()
+            assert (neighbor / 'new').read_bytes() == b'text' and not (neighbor / 'old').exists()
         finally:
             ui.abort()
     host = base / 'marked-saved'

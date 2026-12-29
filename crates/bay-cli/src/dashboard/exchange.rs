@@ -134,7 +134,7 @@ fn undo(root: &Path, row: &Value, ws: &Path, cfg: &Config, record: &Receipt) -> 
         current(root, row)?;
         Ok(plan.diff(ws, host, &actions::BeforeWrite::new(ws, cfg))?)
     };
-    if !approve(cfg, host, record, &plan, diff)? {
+    if !approve(root, cfg, host, record, &plan, &diff)? {
         return Ok("Cancelled".into());
     }
     actions::exchange_at(
@@ -167,11 +167,12 @@ pub(super) fn wrap<'a>(lines: impl Iterator<Item = &'a str>, width: u16) -> Resu
 }
 
 fn approve(
+    root: &Path,
     cfg: &Config,
     host: &Path,
     record: &Receipt,
     plan: &bay_reconcile::UndoReview,
-    diff: impl Fn() -> Result<String>,
+    diff: &super::history::apply::LoadDiff<'_>,
 ) -> Result<bool> {
     let size @ (width, height) = terminal::size()?;
     require!(width >= 60 && height >= 12, "Enlarge terminal before Undo");
@@ -185,6 +186,10 @@ fn approve(
         host.as_os_str().as_encoded_bytes().escape_ascii(),
         record.id
     );
+    if let Some(warning) = actions::shared_source_warning(root, cfg) {
+        body.push_str(&warning);
+        body.push('\n');
+    }
     if let Some(impact) = &plan.checkpoints {
         for line in impact.notices() {
             body.push_str(&line);
