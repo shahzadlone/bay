@@ -409,6 +409,30 @@ pub(crate) fn choose(root: &Path, matches: &mut Vec<(PathBuf, Config)>) -> Resul
     Ok(())
 }
 
+/// Only folder-based Open depends on the ambient binding. A console row
+/// or explicit selection remains the same Bay if the folder choice moves.
+#[derive(Clone, Copy)]
+pub(crate) enum Origin {
+    Folder,
+    Explicit,
+}
+
+impl Origin {
+    pub(crate) fn recheck(self, root: &Path, ws: &Path, cfg: &Config) -> Result<Option<File>> {
+        if matches!(self, Self::Explicit) {
+            return Ok(None);
+        }
+        let guard = store::DirectoryLock::Shared.acquire(root)?;
+        let selected = crate::workspace::select(root, None, true)?;
+        require!(
+            selected.is_some_and(|(path, state)| path == ws && state == *cfg)
+                && matches!(bay_core::resolve(root, None), Err(bay_core::Error::Unbound)),
+            "Folder selection changed during review. Reopen Bay."
+        );
+        Ok(Some(guard))
+    }
+}
+
 fn decision(root: &Path) -> Result<serde_json::Value> {
     use serde_json::{Value, json};
 

@@ -3457,6 +3457,13 @@ changed**, pressing Enter for later will not attach you to that client's
 terminal. Reopen to inspect the running session. A settings adoption
 already committed before the launch race remains in effect.
 
+For Process, Container and gVisor, `bay` and `bay open` without an ID
+also check the folder choice again after a preferences prompt. If
+another terminal changed the default to a different Bay, neither
+**Later** nor **Adopt** opens it or the old choice. Inspect
+`bay default --show` and reopen. Selecting a specific row or using
+`--id UUID` does not follow folder defaults.
+
 **Herdr 0.9.5 on Linux.** Start in the [trusted operator's own terminal and Herdr session](../operator-boundaries.md#before-opening-a-rust-bay-from-herdr). The socket check verifies the host UID, not the person at the keyboard. A separate tab cannot isolate an unrestricted agent under that same account. Supply the private socket and Herdr workspace ID (such as `w1`, **not** a Bay UUID). To choose Bays without typing their IDs:
 
 ```sh

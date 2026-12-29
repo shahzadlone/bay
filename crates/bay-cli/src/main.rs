@@ -843,7 +843,7 @@ fn dispatch(root: &Path, mut args: Vec<String>, bare: bool) -> Result<()> {
             "none" => args[0] = "start".into(),
             "shell" if cfg.barrier.kind == "fullvm" => (),
             "shell" if cfg.barrier.private_kernel() => args[0] = "shell".into(),
-            "shell" => return terminal_action(root, &ws, &cfg, "shell-only"),
+            "shell" => return terminal_action(&ws, &cfg, "shell-only"),
             name => {
                 require!(
                     !cfg.barrier.private_kernel(),
@@ -852,7 +852,7 @@ fn dispatch(root: &Path, mut args: Vec<String>, bare: bool) -> Result<()> {
                 if cfg.named(name)?.kind == "none" {
                     return runtime::client(&ws, &cfg, "start");
                 }
-                return terminal_action(root, &ws, &cfg, &format!("named {name}"));
+                return terminal_action(&ws, &cfg, &format!("named {name}"));
             }
         }
     }
@@ -878,7 +878,7 @@ fn dispatch(root: &Path, mut args: Vec<String>, bare: bool) -> Result<()> {
                 "checkpoint --notify [--save-anyway] [--label TEXT]"
             );
         }
-        let result = selected_action(root, ws, cfg, args, session);
+        let result = selected_action(root, ws, cfg, args, session, opening::Origin::Explicit);
         use bay_profiles::DesktopAlert;
         let alert = match (stop, result.is_ok()) {
             (false, true) => DesktopAlert::SaveCompleted,
@@ -895,7 +895,12 @@ fn dispatch(root: &Path, mut args: Vec<String>, bare: bool) -> Result<()> {
         }
         return result;
     }
-    selected_action(root, ws, cfg, args, session)
+    let origin = if id.is_none() {
+        opening::Origin::Folder
+    } else {
+        opening::Origin::Explicit
+    };
+    selected_action(root, ws, cfg, args, session, origin)
 }
 
 fn entry_receipts(root: &Path, ws: &Path, cfg: &config::Config) -> Result<()> {
@@ -917,6 +922,7 @@ fn selected_action(
     cfg: config::Config,
     mut args: Vec<String>,
     session: Option<sealed::session::Operation>,
+    origin: opening::Origin,
 ) -> Result<()> {
     let cmd = args[0].as_str();
     let rest = &args[1..];
@@ -1193,7 +1199,10 @@ fn selected_action(
         "stop" if rest == ["--checkpoint"] => runtime::client(&ws, &cfg, "checkpoint-stop"),
         "open" | "watch" | "shell" | "start" | "stop" | "emergency-stop" => {
             require!(rest.is_empty(), "unexpected arguments");
-            terminal_action(root, &ws, &cfg, cmd)
+            if cmd == "open" {
+                return open_terminal(root, &ws, &cfg, origin);
+            }
+            terminal_action(&ws, &cfg, cmd)
         }
         "exec" => {
             require!(
@@ -1282,35 +1291,57 @@ fn comparisons_reject_reconfiguration_between_selection_and_inspection() -> Resu
     ] {
         let selection = config::resolve(&root, &input, 1)?;
         let args = vec![command.into(), op.into(), value.into()];
-        let err = selected_action(&root, ws.clone(), selection, args, None).unwrap_err();
+        let err = selected_action(
+            &root,
+            ws.clone(),
+            selection,
+            args,
+            None,
+            opening::Origin::Explicit,
+        )
+        .unwrap_err();
         assert!(err.to_string().contains("Workspace changed"), "{err}");
     }
     Ok(())
 }
 
-fn terminal_action(root: &Path, ws: &Path, cfg: &config::Config, cmd: &str) -> Result<()> {
-    if matches!(cmd, "watch" | "shell" | "shell-only" | "open") || cmd.starts_with("named ") {
-        require!(
-            io::stdin().is_terminal() && io::stdout().is_terminal(),
-            "use a terminal or bay exec"
-        );
-    }
-    if cmd == "open" {
-        // A warm attachment needs no cold-start approval. Keep the same
-        // connection: if that run exits, never turn reattach into launch.
-        if let Ok(stream) = runtime::connect(ws) {
-            return runtime::rejoin(ws, cfg, stream);
-        }
-        return cold_open(root, ws, cfg);
+fn require_terminal() -> Result<()> {
+    require!(
+        io::stdin().is_terminal() && io::stdout().is_terminal(),
+        "use a terminal or bay exec"
+    );
+    Ok(())
+}
+
+fn terminal_action(ws: &Path, cfg: &config::Config, cmd: &str) -> Result<()> {
+    if matches!(cmd, "watch" | "shell" | "shell-only") || cmd.starts_with("named ") {
+        require_terminal()?;
     }
     runtime::client(ws, cfg, cmd)
 }
 
+fn open_terminal(
+    root: &Path,
+    ws: &Path,
+    cfg: &config::Config,
+    origin: opening::Origin,
+) -> Result<()> {
+    require_terminal()?;
+    // Keep the same connection: never turn a rejoin into a fresh launch.
+    if let Ok(stream) = runtime::connect(ws) {
+        return runtime::rejoin(ws, cfg, stream);
+    }
+    cold_open(root, ws, cfg, origin)
+}
+
 // A stopped selection must not turn into a rejoin while the operator
 // is considering preferences or authorizing the cold launch.
-fn cold_open(root: &Path, ws: &Path, cfg: &config::Config) -> Result<()> {
-    match workspace::offer(root, ws, cfg) {
-        Ok(Some(approved)) => return runtime::client(ws, &approved, "fresh open"),
+fn cold_open(root: &Path, ws: &Path, cfg: &config::Config, origin: opening::Origin) -> Result<()> {
+    match workspace::offer(root, ws, cfg, origin) {
+        Ok(Some(approved)) => {
+            drop(origin.recheck(root, ws, &approved)?);
+            return runtime::client(ws, &approved, "fresh open");
+        }
         Err(error @ Error::MigrationRequired(_)) if io::stderr().is_terminal() => {
             eprintln!("{error}");
             let answer = bay_terminal::approval(
@@ -1321,6 +1352,7 @@ fn cold_open(root: &Path, ws: &Path, cfg: &config::Config) -> Result<()> {
                 ),
             )?;
             require!(answer == "open", "open cancelled");
+            drop(origin.recheck(root, ws, cfg)?);
         }
         Err(error) => return Err(error),
         Ok(None) => {}

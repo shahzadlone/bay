@@ -53,6 +53,34 @@ def exercise(bay, base):
             ui.abort()
         assert json.loads(run('status', '--id', ident, '--compact', '--json'))['phase'] == 'detached'
 
+    def change_during_review(selected, replacement, *, review=False, explicit=False):
+        lock = root / 'workspaces' / selected / 'bay.lock'
+        prior = lock.read_bytes()
+        args = ['open', '--id', selected] if explicit else (['open'] if review else [])
+        ui = Console(bay, folder, env, *args, command=None, size=(120, 35))
+        try:
+            expect(ui, b'Preferences changed')
+            if review:
+                ui.send(b'review\r')
+                expect(ui, b'Type adopt')
+            approve('default', '--id', replacement)
+            ui.send(b'adopt\r' if review else b'\r')
+            if explicit:
+                expect(ui, b'Ctrl-]')
+                ui.send(b'cat identity\r')
+                expect(ui, selected.encode())
+                ui.send(b'\x1d')
+                assert ui.process.wait(timeout=8) == 0
+                run('stop', '--id', selected)
+            else:
+                expect(ui, b'Folder selection changed')
+                assert ui.process.wait(timeout=8) == 1
+            assert lock.read_bytes() == prior
+            for wid in (selected, replacement):
+                assert json.loads(run('status', '--id', wid, '--compact', '--json'))['phase'] == 'stopped'
+        finally:
+            ui.abort()
+
     run('init')
     ids = []
     try:
@@ -88,6 +116,24 @@ def exercise(bay, base):
         enter(folder, first, 'open', '--id', first, resume=True)
         for wid in (first, second):
             run('stop', '--id', wid)
+        settings = root / 'defaults.toml'
+        settings.write_text('[checkpoints]\nretain=1\n')
+        change_during_review(second, first)
+        change_during_review(first, second, review=True)
+        change_during_review(second, first, explicit=True)
+        ui = Console(bay, folder, env, command=None, size=(120, 35))
+        try:
+            expect(ui, b'Preferences changed')
+            ui.send(b'review\r')
+            expect(ui, b'Type adopt')
+            ui.send(b'adopt\r')
+            expect(ui, b'Ctrl-]')
+            ui.send(b'\x1d')
+            assert ui.process.wait(timeout=8) == 0
+            run('stop', '--id', first)
+        finally:
+            ui.abort()
+        settings.unlink()
         stale = review(*clear)
         folder.rename(base / 'prior')
         folder.mkdir()

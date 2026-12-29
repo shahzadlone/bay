@@ -293,6 +293,13 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+- **W1 · Partial — folder changes during cold review.** Linux debug
+  `a6561f98f840`, folder Open, palette folder choice and queued approval
+  PTYs, 11 Draft default tests, one reconfiguration test, Clippy and
+  Dylint passed. Switching defaults during Later or Adopt refused launch
+  without changing approved settings. A UUID launch ignored the switch;
+  a stable folder accepted adoption. No guest or independent result.
+
 - **W6 · Partial — full-window loopback publication.** Linux debug
   `ad28a35bec6a`, `scripts/rust-wip-publish.py --bay target/debug/bay --pressure`
   passed. The POST stalled for 120.78 s (115–125 s tolerance);
@@ -5537,6 +5544,8 @@ controls. Keep the D5 disk, R3 guest and D6 model holds in force.
   and both consoles against the actual ancestor choice. Test stale and
   unreadable dormant records separately. Verify actual bare Open and
   explicit UUID Open; a default must never disambiguate Stop or Apply.
+  Switch the default during both cold preference prompts. Confirm no
+  implicit launch or adoption; compare with a deliberate UUID Open.
   Run `scripts/rust-folder-open.py --bay "$bay"` alongside the
   folder-choice, signed-default and workspace rehearsals.
 - **D3/D4 · Active service expiry (`50915c1`).** Use a synthetic model

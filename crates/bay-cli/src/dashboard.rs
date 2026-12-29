@@ -1429,10 +1429,10 @@ fn invoke(root: &Path, row: &Value, action: &str, selection: &Selection) -> Resu
             return runtime::enter_reviewed(&ws, &cfg, action, revision);
         }
         match action {
-            "open" => crate::cold_open(root, &ws, &cfg),
+            "open" => crate::cold_open(root, &ws, &cfg, crate::opening::Origin::Explicit),
             "start" if row["phase"] == "stopped" => runtime::client(&ws, &cfg, "fresh start"),
             "watch" => Err(crate::Error::Refused("No primary terminal to watch".into())),
-            _ => crate::terminal_action(root, &ws, &cfg, action),
+            _ => crate::terminal_action(&ws, &cfg, action),
         }
     } else {
         let project = bay_core::resolve(root, Some(text(row, "id")))?;
@@ -1652,7 +1652,7 @@ fn review_updates(root: &Path, row: &Value) -> Result<bool> {
         "Bay {} / {} · Full review shows arguments and paths in terminal scrollback.",
         cfg.name, cfg.id
     );
-    Ok(crate::workspace::offer(root, &ws, &cfg)?.is_some())
+    Ok(crate::workspace::offer(root, &ws, &cfg, crate::opening::Origin::Explicit)?.is_some())
 }
 
 fn rename_prompt(root: &Path, row: &Value) -> Result<Option<(String, &'static str)>> {

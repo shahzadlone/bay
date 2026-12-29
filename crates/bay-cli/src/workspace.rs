@@ -1321,7 +1321,12 @@ fn offer_lock(root: &Path, ws: &Path, cfg: &Config) -> Result<crate::runtime::Lo
     Ok(guard)
 }
 
-pub(crate) fn offer(root: &Path, ws: &Path, cfg: &Config) -> Result<Option<Config>> {
+pub(crate) fn offer(
+    root: &Path,
+    ws: &Path,
+    cfg: &Config,
+    origin: crate::opening::Origin,
+) -> Result<Option<Config>> {
     require!(
         !present(&ws.join("updating"))?,
         "configuration update incomplete; keep stopped and review bay config recover -n"
@@ -1360,6 +1365,7 @@ pub(crate) fn offer(root: &Path, ws: &Path, cfg: &Config) -> Result<Option<Confi
         "{} · Preferences changed. Type review, cancel, or Enter for later: ",
         cfg.name
     ))?;
+    drop(origin.recheck(root, ws, cfg)?);
     let scope = match answer.as_str() {
         "" => return Ok(None),
         "review" => None,
@@ -1370,11 +1376,13 @@ pub(crate) fn offer(root: &Path, ws: &Path, cfg: &Config) -> Result<Option<Confi
         },
     };
     let (next, hash) = preview(root, ws, cfg, offer_lock(root, ws, cfg)?, scope)?;
-    match approval("Type adopt to approve these settings, cancel, or Enter for later: ")?.as_str() {
+    let answer = approval("Type adopt to approve these settings, cancel, or Enter for later: ")?;
+    drop(origin.recheck(root, ws, cfg)?);
+    match answer.as_str() {
         "" => Ok(None),
         "adopt" => {
             let _guard = offer_lock(root, ws, cfg)?;
-            adopt(root, ws, cfg, &hash, scope)?;
+            adopt_from(root, ws, cfg, &hash, scope, origin)?;
             Ok(Some(next))
         }
         _ => Err(crate::Error::Refused("open cancelled".into())),
@@ -1387,6 +1395,17 @@ pub(crate) fn adopt(
     cfg: &Config,
     id: &str,
     profile: Option<Absorb<'_>>,
+) -> Result<()> {
+    adopt_from(root, ws, cfg, id, profile, crate::opening::Origin::Explicit)
+}
+
+fn adopt_from(
+    root: &Path,
+    ws: &Path,
+    cfg: &Config,
+    id: &str,
+    profile: Option<Absorb<'_>>,
+    origin: crate::opening::Origin,
 ) -> Result<()> {
     crate::runtime::require_custody(ws)?;
     require!(
@@ -1409,5 +1428,6 @@ pub(crate) fn adopt(
             bay_reconcile::ensure_ready(ws)?;
         }
     }
+    let _registry = origin.recheck(root, ws, cfg)?;
     adoption::commit(root, ws, cfg, &next, id)
 }
