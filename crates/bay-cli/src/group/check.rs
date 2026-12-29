@@ -30,14 +30,22 @@ fn check_tools(ws: &Path, cfg: &config::Config) -> Result<()> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
         Err(e) => return Err(e.into()),
     }
+    let explicit = cfg.entry.argv.first().and_then(|arg| {
+        Path::new(arg)
+            .strip_prefix("/opt/bay/bin")
+            .ok()
+            .map(|rest| (arg, rest))
+    });
     for name in bay_sandbox::tools::NAMES {
-        let required = cfg.entry.kind == name
-            || cfg
-                .entry
-                .argv
-                .first()
-                .and_then(|s| s.strip_prefix("/opt/bay/bin/"))
-                == Some(name);
+        let staged = explicit.is_some_and(|(_, rest)| rest.starts_with(name));
+        if staged
+            && explicit.is_some_and(|(arg, rest)| rest != Path::new(name) || !arg.ends_with(name))
+        {
+            return Err(crate::Error::Refused(
+                "staged tool is not a directory".into(),
+            ));
+        }
+        let required = cfg.entry.kind == name || staged;
         if !required
             && tools
                 .join(name)

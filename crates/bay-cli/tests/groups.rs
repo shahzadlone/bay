@@ -988,6 +988,47 @@ fn group_tools_reports_each_consumer_without_touching_unselected_bays() {
 }
 
 #[test]
+fn group_check_recognizes_staged_command_components_without_matching_arguments() {
+    for (command, missing, present) in [
+        ("/opt//bay/./bin//pi", false, true),
+        ("/opt/bay/bin/pi/.", false, false),
+        ("/opt/bay/bin/pi/", false, false),
+        ("/opt/bay/bin/pi/other", false, false),
+        ("/bin/true", true, true),
+    ] {
+        let h = Host::new();
+        let defaults = h.root.join("defaults.toml");
+        fs::write(
+            &defaults,
+            format!("[entry]\nkind='exec'\nargv=['{command}','/opt/bay/bin/pi']\n"),
+        )
+        .unwrap();
+        fs::set_permissions(&defaults, fs::Permissions::from_mode(0o600)).unwrap();
+        let id = h.ok(&[
+            "enroll",
+            "agent",
+            "--empty",
+            "--pi-binary",
+            "/usr/bin/true",
+            "--yes",
+        ]);
+        h.create(&id);
+        let ws = h.root.join("workspaces").join(id);
+        let check = |expected: bool| {
+            let status = h.group(&["check", "space"]);
+            assert_eq!(status["ok"], expected, "{command}: {status}");
+            if !expected {
+                assert_eq!(status["members"][0]["blocked"], "tool_unavailable");
+            }
+            assert!(!ws.join("scope").exists());
+        };
+        check(present);
+        fs::rename(ws.join("tools/pi"), h.dir.path().join("withheld")).unwrap();
+        check(missing);
+    }
+}
+
+#[test]
 fn group_check_requires_resolvable_tools_without_starting_or_repairing_them() {
     let h = Host::new();
     let id = h.ok(&[

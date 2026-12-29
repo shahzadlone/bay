@@ -293,6 +293,12 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+**W4 · Partial · Explicit staged commands.** Linux debug `137dea8b8056`,
+six `groups` readiness and four `adapter` group tests, Clippy and Dylint.
+Withholding the tool blocked a repeated-separator path. Directory syntax
+failed even with a healthy tool. An argument did not create a dependency.
+This is a stopped observation, not a probe of general command execution.
+
 **I3/I4 · Partial · Managed source recovery.** Linux Process debug
 `a215288ba619`, scoped `qualify.recover_source`, offline Gents rc8 and
 BWF JS. After deleting the disposable author and recipient registry

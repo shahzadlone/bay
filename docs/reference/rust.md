@@ -5990,6 +5990,12 @@ retry when its writer finishes.
 
 `tool_unavailable` means Bay could not resolve a staged tool or the configured managed entry. Check the host installation against an independently saved [tool recipe](#rebuild-a-toolchain). The check uses the launcher's file and pin validation without running executables. It does not test shared libraries, arbitrary commands or shell startup. VM entries use their guest image, not dormant host tools.
 
+For a custom command, an explicit `/opt/bay/bin/pi`, `omp` or `gents`
+path requires the corresponding staged tool, even with repeated `/`
+or `./` in the directory. These are files: a trailing slash or a child
+path blocks readiness. Arguments are not commands; passing a staged path
+as an argument does not by itself require the tool.
+
 `cwd_unavailable` means the launcher cannot verify the working directory
 under the private project. A stopped microVM with a configured entry
 also checks the directory saved for that exact entry. A malformed terminal
