@@ -412,7 +412,7 @@ Imported helpers do not start another monitor. The enclosing runner
 must own admission. The daily, review, rebuild and VM paths supply their
 own guards. For the other standalone callers below, substitute a drill
 name for `workspaces` in the scoped command above, keep `--bay HOST`
-first and replace `--enrollment` with the drill's own flags. Use
+first (`--candidate HOST` for rollback) and replace `--enrollment` with the drill's own flags. Use
 `python3 -IB scripts/rust_rehearsal.py DRILL --help` to inspect them.
 
 | Drill | What it exercises |
@@ -421,6 +421,7 @@ first and replace `--enrollment` with the drill's own flags. Use
 | `grace`, `operator` | Supervisor shutdown or operator approval |
 | `restricted`, `rolling` | Restricted network policy or checkpoint retention |
 | `trials`, `wip-publish` | Delegated trials or Git publication |
+| `cold-handoff`, `rollback` | Two-operator transfer or restore into an earlier release |
 
 Their original `rust-DRILL.py` commands remain **unguarded**. The
 wrapper provides resource admission and monitoring, not proof of
@@ -490,15 +491,22 @@ For a **stopped Process Draft**, keep the prior verified executable and its regi
 The [rollback drill](../../scripts/rust-rollback.py) uses disposable registries, two approved binaries, a dirty Git tree and a synthetic grant. Run unprivileged in a delegated scope, using the **host executable** digests from trusted records, not archive digests:
 
 ```sh
-python3 -I scripts/rust-rollback.py \
-  --previous "$old/bay" --previous-sha256 "$old_host_sha256" \
+systemd-run --user --scope -q -p Delegate=yes -p MemoryMax=10G \
+  -p MemorySwapMax=0 -p TasksMax=2048 \
+  python3 -IB scripts/rust_rehearsal.py rollback \
   --candidate "$preview/bay" --candidate-sha256 "$new_host_sha256" \
-  --receipt "$parent/rollback.json"
+  --previous "$old/bay" --previous-sha256 "$old_host_sha256" \
+  --receipt "$parent/rollback.json" || exit 1
 ```
 
 The drill substitutes another valid backup made with the same key and project identity after preview. Both the old approval and the wrong archive pin must fail before a new review can succeed. Both versions verify inherited objects and extract a pinned tree distinct from Beginning and current work. `occupied_fork_name` means the second fork was refused because the name was taken, not that the approval was consumed.
 
 `--receipt` writes a new private file after temporary registries are gone and both executable digests are checked again. Compare `prior`, `candidate` and `rollback` inventory digests; separately compare `later` with `inert`. The receipt has no file names, contents or keys. The drill deletes its synthetic backups. For a real upgrade, keep both backups; a receipt cannot restore anything.
+
+For both recovery drills, accept a receipt or handoff only if the
+**guarded command exits zero**. The launcher withholds the summary
+until final checks pass. A late failure can leave a receipt, manifest
+or key files. Preserve them privately for investigation, not reuse.
 
 ### Rehearse a handoff to a second operator
 
@@ -506,8 +514,9 @@ Use the [cold handoff drill](../../scripts/rust-cold-handoff.py) on two
 trusted Linux hosts. This creates synthetic data only. Use separate
 unprivileged accounts, Git, Python 3.11+ and independently verified
 copies of the same Bay host binary. Use the same reviewed drill source
-on each side, including `scripts/rust-rollback.py`, `scripts/rust_routes.py`
-and `tests/e2e/lab.py`. Don't run scripts from the transferred media.
+on each side, including `scripts/rust-rollback.py`, `scripts/rust_routes.py`,
+`scripts/rust_rehearsal.py`, `scripts/rust_phase_cost.py` and
+`tests/e2e/lab.py`. Don't run scripts from the transferred media.
 
 **Source:** choose two new, absolute, private directories on separate
 trusted storage. Keep key material out of the archive directory.
@@ -515,8 +524,10 @@ trusted storage. Keep key material out of the archive directory.
 ```sh
 umask 077
 mkdir -m 700 "$media" "$keys"
-python3 -IB scripts/rust-cold-handoff.py prepare \
-  --bay "$preview/bay" --bay-sha256 "$host_pin" --media "$media" --keys "$keys"
+systemd-run --user --scope -q -p Delegate=yes -p MemoryMax=10G \
+  -p MemorySwapMax=0 -p TasksMax=2048 \
+  python3 -IB scripts/rust_rehearsal.py cold-handoff --bay "$preview/bay" prepare \
+  --bay-sha256 "$host_pin" --media "$media" --keys "$keys" || exit 1
 ```
 
 Record `manifest_sha256` over a separate trusted channel. Only a
@@ -531,9 +542,11 @@ owned by the receiver (0700, files 0600). Set `host_pin` from your
 independently verified kit and `manifest_pin` from the source operator.
 
 ```sh
-python3 -IB scripts/rust-cold-handoff.py receive \
-  --bay "$preview/bay" --bay-sha256 "$host_pin" --media "$media" --keys "$keys" \
-  --manifest-sha256 "$manifest_pin"
+systemd-run --user --scope -q -p Delegate=yes -p MemoryMax=10G \
+  -p MemorySwapMax=0 -p TasksMax=2048 \
+  python3 -IB scripts/rust_rehearsal.py cold-handoff --bay "$preview/bay" receive \
+  --bay-sha256 "$host_pin" --media "$media" --keys "$keys" \
+  --manifest-sha256 "$manifest_pin" || exit 1
 ```
 
 The receiver checks the dirty Git tree including its index, private

@@ -1,7 +1,8 @@
 """Admission for direct development drills. No environment-based bypass."""
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, redirect_stdout
 from pathlib import Path
 import argparse
+import io
 import os
 import runpy
 import shutil
@@ -89,6 +90,16 @@ def rehearsal(bay, prefix):
         yield lab, fixtures.enter_context(fixture(prefix))
 
 
+@contextmanager
+def recovery(bay):
+    # These two drills emit small final summaries, including the handoff
+    # pin. Withhold them until the final resource check and cleanup pass.
+    with io.StringIO() as summary:
+        with redirect_stdout(summary), admitted(bay) as lab:
+            yield lab
+        sys.stdout.write(summary.getvalue())
+
+
 def main():
     parser = argparse.ArgumentParser(description='Guard one development rehearsal. '
                                      'Blocked before admission: exit 125; never resume a failed run.')
@@ -97,22 +108,32 @@ def main():
     parser.add_argument('drill', choices=(
         'clone', 'workspaces', 'entry-exit', 'folder-open', 'gents-entry',
         'grace', 'operator', 'restricted', 'rolling', 'trials', 'wip-publish',
+        'cold-handoff', 'rollback',
     ))
-    parser.add_argument('options', nargs=argparse.REMAINDER, help='--bay HOST and drill-specific flags')
+    parser.add_argument('options', nargs=argparse.REMAINDER, help='--bay HOST (--candidate HOST for rollback), then drill options')
     args = parser.parse_args()
     source = Path(__file__).with_name(f'rust-{args.drill}.py')
     if args.options in (['-h'], ['--help']):
         sys.argv = [str(source), '--help']
         runpy.run_path(str(source), run_name='__main__')
         return
-    if not __debug__ or not os.getuid() or len(args.options) < 2 or args.options[0] != '--bay':
-        parser.error('run unprivileged without -O; put --bay HOST first')
-    if any(flag.partition('=')[0] in ('--b', '--ba', '--bay') for flag in args.options[2:]):
-        parser.error('specify --bay only once')
+    host = '--candidate' if args.drill == 'rollback' else '--bay'
+    if not __debug__ or not os.getuid() or len(args.options) < 2 or args.options[0] != host:
+        parser.error(f'run unprivileged without -O; put {host} HOST first')
+    for flag in args.options[2:]:
+        option = flag.partition('=')[0]
+        if len(option) > 2 and host.startswith(option) and option.startswith('--'):
+            parser.error(f'specify {host} only once')
     bay = Path(args.options[1]).resolve(strict=True)
-    sys.argv = [str(source), '--bay', str(bay), *args.options[2:]]
-    with admitted(bay):
-        runpy.run_path(str(source), run_name='__main__')
+    sys.argv = [str(source), host, str(bay), *args.options[2:]]
+    guard = recovery if args.drill in ('cold-handoff', 'rollback') else admitted
+    with guard(bay):
+        try:
+            runpy.run_path(str(source), run_name='__main__')
+        except SystemExit as error:
+            if error.code:
+                raise
+            raise RuntimeError('drill exited before final verification; request --help alone') from error
 
 
 if __name__ == '__main__':

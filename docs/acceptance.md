@@ -491,6 +491,13 @@ custody.
 
 #### Additional local controls
 
+- **D2/D6 · Partial — [guarded recovery drills](reference/rust.md#rehearse-an-upgrade-and-rollback).**
+  Linux offline `python3 -IB tests/e2e/test_herdr_guard.py`. Check
+  rollback and both handoff roles before dispatch, block the first
+  process launch after synthetic admission and withhold a success
+  summary on interruption or late pressure. The underlying scripts
+  are unchanged. No live restore or two-operator qualification.
+
 - **D6 · Partial — [attempt input layout](#fresh-six-control-run).**
   Synthetic Linux `test_daily_card.py` admission, verifier and evidence
   cases only. The prior preflight matched a nonexecutable host, a

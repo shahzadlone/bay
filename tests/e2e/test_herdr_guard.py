@@ -25,7 +25,7 @@ def audit(event, args):
 sys.addaudithook(audit)
 shutil.disk_usage = lambda path: SimpleNamespace(free=8 * 1024**3)
 samples = iter(('0.00', '2.46', '0.00'))
-cuts = ('post', 'late', 'signal', 'intermediate')
+cuts = ('post', 'late', 'signal', 'intermediate', 'recovery-late', 'recovery-failed', 'recovery-dispatch')
 if case in cuts:
     create = tempfile.mkdtemp
     def private(*args, **kwargs):
@@ -55,6 +55,16 @@ def read_sample(path, *args, **kwargs):
                 'pids.current':'1','memory.max':str(10*1024**3),'memory.swap.max':'0','pids.max':'2048'}[path.name]
     return read(path, *args, **kwargs)
 Path.read_text = read_sample
+if case in ('recovery-late', 'recovery-failed'):
+    safety = runpy.run_path(runner)
+    with safety['recovery'](Path(runner)) as lab:
+        print('synthetic success')
+        if case == 'recovery-failed':
+            lab.refuse('watchdog', {}, 'retirement failed')
+            lab.guard_error = 'retirement failed'
+        else:
+            case = '2.46'
+    raise SystemExit('unreachable')
 if case in ('late', 'signal', 'intermediate'):
     import signal
     safety = runpy.run_path(str(Path(runner).with_name('rust_rehearsal.py')))
@@ -77,14 +87,30 @@ class HerdrGuard(unittest.TestCase):
             options = ('--bay', RUNNER, '--herdr', RUNNER, *options)
         with tempfile.TemporaryDirectory() as home:
             marker = Path(home) / 'attempted'
+            if options and options[0] == 'cold-handoff':
+                for directory in ('media', 'keys'):
+                    Path(home, directory).mkdir(mode=0o700)
+                options = (*options, '--media', Path(home, 'media'), '--keys', Path(home, 'keys'))
             result = subprocess.run([
                 '/bin/bash', '-c', 'set -e; attempt() { "$@"; }; if attempt "$@" && :; then exit 0; else exit $?; fi',
                 'test-guard', sys.executable, '-IBc', DRIVER, value, marker, runner, *options,
             ], cwd=home, env={'HOME': home, 'PATH': '/usr/bin:/bin'}, timeout=8, capture_output=True, text=True)
+            if value.startswith('recovery-'):
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertFalse(result.stdout)
+                self.assertNotIn('preflight blocked', result.stderr)
+                if value == 'recovery-dispatch':
+                    self.assertEqual(marker.read_text(), 'subprocess.Popen')
+                    self.assertIn('attempted launch', result.stderr)
+                else:
+                    self.assertFalse(marker.exists())
+                    self.assertIn('retirement failed' if value == 'recovery-failed' else 'host reserve/pressure gate',
+                                  result.stderr)
+                return
             if value == 'duplicate':
                 self.assertFalse(marker.exists())
                 self.assertEqual(result.returncode, 2, result.stderr)
-                self.assertIn('specify --bay only once', result.stderr)
+                self.assertIn(f'specify {options[1]} only once', result.stderr)
                 return
             if value in ('post', 'signal', 'late', 'intermediate'):
                 self.assertEqual(result.returncode, 1, result.stderr)
@@ -124,6 +150,22 @@ class HerdrGuard(unittest.TestCase):
         for value in ('2.46', 'unreadable', 'changing', 'post'):
             with self.subTest(value=value):
                 self.refusal(value, '--bay', RUNNER, runner=runner)
+
+    def test_recovery_denial_and_failure_never_publish_success(self):
+        runner = RUNNER.with_name('rust_rehearsal.py')
+        pin = hashlib.sha256(RUNNER.read_bytes()).hexdigest()
+        previous = hashlib.sha256(runner.read_bytes()).hexdigest()
+        for args in (['rollback', '--candidate', RUNNER, '--candidate-sha256', pin,
+                      '--previous', runner, '--previous-sha256', previous],
+                     ['cold-handoff', '--bay', RUNNER, 'prepare', '--bay-sha256', pin]):
+            for value in ('2.46', 'missing', 'recovery-dispatch'):
+                with self.subTest(drill=args[0], value=value):
+                    self.refusal(value, *args, runner=runner)
+        self.refusal('2.46', 'cold-handoff', '--bay', RUNNER, 'receive', '--bay-sha256', pin,
+                     '--manifest-sha256', pin, runner=runner)
+        self.refusal('duplicate', 'rollback', '--candidate', RUNNER, '--cand=other', runner=runner)
+        for value in ('recovery-late', 'recovery-failed'):
+            self.refusal(value, runner=runner)
 
     def test_wrapped_entries_block_before_dispatch(self):
         runner = RUNNER.with_name('rust_rehearsal.py')
