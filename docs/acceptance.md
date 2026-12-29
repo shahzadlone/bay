@@ -293,6 +293,14 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+**I2 · Partial · Offline staging review.** Standalone Linux debug
+`bay-git-profile` `39f20e7b9457`, nine profile tests, Clippy and Dylint.
+Verified separate HEAD/index and index/work changes including raw names,
+link-to-file conversion with identical bytes and executable mode. An empty
+index with 16,385 staged deletions passed Restore, strict Git fsck and
+Compare. Inspect reported the full count and marked the list truncated.
+This does not transfer approvals or install files into a running Bay.
+
 **I2/I4 · Partial · Git capture drift.** Standalone Linux debug
 `bay-git-profile` `2425006f879f`, three unit and seven profile tests,
 Clippy and Dylint. Writes reverted after source capture to a nested

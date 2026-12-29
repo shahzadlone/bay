@@ -76,7 +76,7 @@ fn destination(out: &Path) -> Result<(PathBuf, PathBuf)> {
     Ok((parent, dest))
 }
 
-fn report(inv: &Inventory, dest: &Path, size: usize, verified: verify::Verified) -> Result<()> {
+fn report(inv: &Inventory, dest: &Path, size: usize, verified: verify::Verified, root: &Path) -> Result<()> {
     let verify::Verified { history, checkout_bytes, checkout_entries } = verified;
     let objects: Vec<_> = inv.objects.iter().map(|o| json!({
         "oid": o.oid, "kind": o.kind, "index_only": !history.contains(&o.oid),
@@ -96,7 +96,7 @@ fn report(inv: &Inventory, dest: &Path, size: usize, verified: verify::Verified)
         "destination_hex":hex::encode(dest.as_os_str().as_bytes()), "inventory_bytes":size,
         "checkout_bytes":checkout_bytes, "checkout_entries":checkout_entries,
         "head":inv.head, "revision":inv.refs[&inv.head], "refs": inv.refs, "objects": objects,
-        "index":inv.index, "work":work, "missing_git_objects":[],
+        "index":inv.index, "work":work, "pending":inv.pending(root)?, "missing_git_objects":[],
         "exclusions":[excluded, "unselected refs, reflogs, hooks, local config, ownership, timestamps, ACLs and xattrs", "application dependencies not assessed"]});
     writeln!(io::stdout().lock(), "{summary}")?;
     Ok(())
@@ -247,7 +247,7 @@ fn run() -> Result<()> {
         let inspect = limit.is_none();
         let verified = inv.verify(&item, limit)?;
         if inspect {
-            report(&inv, &dest, size, verified)?;
+            report(&inv, &dest, size, verified, &item)?;
         } else {
             sync_tree(&item)?;
             publish(&File::open(temp.path())?, &directory, &dest)?;

@@ -65,6 +65,20 @@ Repository reports `working_state_compared: false` even on a dirty checkout.
 Neither profile checks additional refs or unselected files, proves an
 earlier Restore ran, or proves the current branch was pushed.
 
+### Reviewing pending Git changes offline
+
+`inspect` reports `pending.staged_hex` (HEAD versus index) and
+`pending.unstaged_hex` (index versus tracked working files) from the
+verified Workspace inventory. Paths are hex-encoded bytes. A path can
+appear in both lists. `staged_total` counts all staged paths. When
+`staged_truncated` is true, only the first 8192 appear; review the full
+index against HEAD before relying on the list. Renames count as deletion
+and addition. Working
+changes compare raw contents, file versus link, and the Git owner
+executable bit, not checkout filters, timestamps or other permissions.
+Selected untracked and ignored paths remain separate under `work`.
+Repository reports `pending: null`, not a claim that the source was clean.
+
 ### Estimating restored size
 
 Compare `inventory_bytes` (transfer file) with `checkout_bytes` (expanded

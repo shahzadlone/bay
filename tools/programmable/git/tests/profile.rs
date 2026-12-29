@@ -83,6 +83,59 @@ fn files(root: &Path, dir: &Path) -> Vec<(Vec<u8>, u32, Vec<u8>)> {
 }
 
 #[test]
+fn many_staged_deletions_of_one_blob_are_counted_without_rejecting_the_inventory() {
+    use std::io::Write;
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let src = root.join("src");
+    fs::create_dir(&src).unwrap();
+    git(&src, &["init", "--template=", "-q", "-b", "main"]);
+    fs::write(src.join("seed"), b"repeat").unwrap();
+    let oid = String::from_utf8(git(&src, &["hash-object", "-w", "seed"])).unwrap();
+    let mut input = tempfile::tempfile().unwrap();
+    for i in 0..16385 {
+        writeln!(input, "100644 {}\titem{i:05}", oid.trim()).unwrap();
+    }
+    std::io::Seek::rewind(&mut input).unwrap();
+    ok(Command::new("/usr/bin/git").current_dir(&src).env_clear()
+        .env("GIT_CONFIG_NOSYSTEM", "1").env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .args(["update-index", "--index-info"]).stdin(input).output().unwrap());
+    git(&src, &["commit", "-qm", "many"]);
+    git(&src, &["read-tree", "--empty"]);
+    let pin = String::from_utf8(ok(tool(root, &["capture", "workspace", "src", "saved"]))).unwrap();
+    let result = ok(tool(root, &["inspect", "saved", pin.trim(), "dest"]));
+    let detail: Value = serde_json::from_slice(&result).unwrap();
+    assert_eq!(detail["pending"]["staged_total"], 16385);
+    assert_eq!(detail["pending"]["staged_truncated"], true);
+    assert_eq!(detail["pending"]["staged_hex"].as_array().unwrap().len(), 8192);
+    assert_eq!(detail["pending"]["unstaged_hex"], serde_json::json!([]));
+    ok(tool(root, &["restore", "saved", pin.trim(), "dest"]));
+    let dest = root.join("dest");
+    assert!(git(&dest, &["ls-files", "-z"]).is_empty());
+    git(&dest, &["fsck", "--strict", "--full"]);
+    ok(tool(root, &["compare", "saved", pin.trim(), "dest"]));
+}
+
+#[test]
+fn inspect_preserves_raw_paths_and_distinguishes_link_type_from_contents() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let src = root.join("src");
+    fixture(&src, "--object-format=sha256");
+    let raw = b"raw-\xff\n\t";
+    fs::write(src.join(OsStr::from_bytes(raw)), b"changed").unwrap();
+    fs::remove_file(src.join("link")).unwrap();
+    fs::write(src.join("link"), b"note").unwrap();
+    let pin = String::from_utf8(ok(tool(root, &["capture", "workspace", "src", "saved"]))).unwrap();
+    fs::remove_dir_all(src).unwrap();
+    let result = ok(tool(root, &["inspect", "saved", pin.trim(), "dest"]));
+    let detail: Value = serde_json::from_slice(&result).unwrap();
+    let expected = [b"data".as_slice(), b"link", b"missing", b"note", raw, b"run"].map(hex::encode);
+    assert_eq!(detail["pending"]["unstaged_hex"], serde_json::json!(expected));
+    assert!(!root.join("dest").exists());
+}
+
+#[test]
 fn selected_history_and_dirty_state() {
     let temp = tempfile::tempdir().unwrap();
     let d = temp.path();
@@ -106,6 +159,15 @@ fn selected_history_and_dirty_state() {
     for (file, pin, target, count) in [("repo", repo.trim(), "clean", 4), ("work", work.trim(), "dirty", 8)] {
         let detail: Value = serde_json::from_slice(&ok(tool(d, &["inspect", file, pin, target]))).unwrap();
         assert_eq!(detail["objects"].as_array().unwrap().iter().filter(|o| o["index_only"] == true).count(), if count == 4 {0} else {2});
+        if count == 4 {
+            assert_eq!(detail.get("pending"), Some(&Value::Null));
+        } else {
+            assert_eq!(detail["pending"], serde_json::json!({
+                "staged_total": 5, "staged_truncated": false,
+                "staged_hex": (["data", "new", "note", "old", "remove"].map(hex::encode)),
+                "unstaged_hex": (["data", "link", "missing", "note", "run"].map(hex::encode))
+            }));
+        }
         let dest = d.join(target);
         assert!(!dest.exists());
         ok(tool(d, &["restore", file, pin, target]));

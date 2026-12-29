@@ -109,8 +109,9 @@ impl Inventory {
                 buf.extend(&item.path);
                 buf.push(0);
             }
-            git.run(&["read-tree", "--empty"], &[])?;
-            git.run(&["update-index", "-z", "--index-info"], &buf)?;
+            // Scratch is fresh. Force a real index even with no entries, without
+            // read-tree --empty's cache-tree reference to an absent empty tree.
+            git.run(&["update-index", "--force-write-index", "-z", "--index-info"], &buf)?;
         }
         let index = git.index()?;
         ensure!(self.profile == Profile::Repository || self.index == index, "index does not round trip");
@@ -148,6 +149,47 @@ impl Inventory {
         }
         ensure!(tracked.next().is_none(), "missing working state");
         Ok(())
+    }
+
+    /// Inspect only after verification reconstructed the exact index in scratch.
+    pub(crate) fn pending(&self, root: &Path) -> Result<Option<serde_json::Value>> {
+        if self.profile == Profile::Repository {
+            return Ok(None);
+        }
+        let git = Git { root, objects: None };
+        let raw = git.run(&[
+            "diff-index", "--cached", "--name-only", "--no-renames", "-z", "HEAD", "--",
+        ], &[])?;
+        let mut names = raw.as_slice();
+        // HEAD can have far more paths than the index if many shared blobs
+        // were removed. Bound display storage, not the number of deletions.
+        let mut staged = Vec::new();
+        let mut staged_total = 0usize;
+        while !names.is_empty() {
+            let name = take(&mut names, 0)?;
+            if staged.len() < MAX_RECORDS {
+                staged.push(hex::encode(name));
+            }
+            staged_total += 1;
+        }
+        drop(raw);
+        let mut unstaged = Vec::new();
+        let tracked = self.work.iter().filter(|w| w.scope == Scope::Tracked);
+        for (entry, item) in self.index.iter().zip(tracked) {
+            let mode = match item.state {
+                State::Deleted => "",
+                State::Symlink { .. } => "120000",
+                State::File { mode, .. } if mode & 0o100 != 0 => "100755",
+                State::File { .. } => "100644",
+            };
+            if mode != entry.mode || item.state.bytes() != self.blob(&entry.oid)? {
+                unstaged.push(hex::encode(&item.path));
+            }
+        }
+        Ok(Some(serde_json::json!({
+            "staged_total":staged_total, "staged_truncated":staged.len() != staged_total,
+            "staged_hex":staged, "unstaged_hex":unstaged
+        })))
     }
 
     fn checkout_size(&self, index: &[Entry]) -> Result<u64> {
