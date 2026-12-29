@@ -293,6 +293,14 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+- **R1 · Partial — group fork output stalls.** Linux debug `c9946e9ffc07`,
+  four group tests, one replacement cleanup test with stderr sent to
+  `/dev/full`, CLI Clippy and Dylint passed. A synthetic fork blocked on
+  a full 4 KiB stdout pipe at both preview and publication. Neither
+  retained a staging directory; only confirmation created the destination.
+  After draining, the receipt and recovered project bytes matched.
+  Not a power-loss test or a secure-erasure guarantee.
+
 - **R1/X3 · Partial — group directory identity.** Linux debug
   `471156822daf`, member replacement unit test, 11 group backup, fork,
   rename and receipt cases, CLI Clippy and Dylint passed. Refused a

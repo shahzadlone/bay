@@ -113,6 +113,9 @@ pub(super) fn recover(root: &Path, opts: Options) -> Result<()> {
         "effect":"New owner, group and Draft IDs. Preserve source checkpoints as ancestry. No bindings, grants, peer channels or automatic launch. Inspect startup files before opening."});
     let plan = config::digest(&(&review, &bound))?;
     let Some(approval) = &opts.confirm else {
+        // The preview can contain a large membership inventory. Never
+        // retain decrypted staging while waiting on the client's pipe.
+        drop(scratch);
         return actions::output(&json!({"plan_id":plan,"review":review}));
     };
     require!(approval == &plan, "group fork review expired");
@@ -152,6 +155,7 @@ pub(super) fn recover(root: &Path, opts: Options) -> Result<()> {
     );
     scratch.check()?;
     publish(&scratch.tree, &prepared, &target, &opts.out)?;
+    drop(scratch);
     actions::committed(
         &receipt,
         "Group registry published but output failed. Use bay group receipt in the destination with the approved plan ID and archive SHA-256 before retrying.",

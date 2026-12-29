@@ -6582,6 +6582,12 @@ A whole-group fork creates a **new directory**, not a mounted vault. Use trusted
 
 The preview authenticates and privately extracts the whole kit. Confirmation prepares all members before publishing the registry in one no-replace rename. Budget failures, unsupported barriers and collisions cannot publish a subset. Allow room for extracted files and each new Beginning. The group keeps its name and membership under new UUIDs. Each Bay starts offline with a shell, private files and separate ancestry. Reinstall tools and approve settings before use. If the reply is lost, inspect `group-fork.json` in the new registry for the old-to-new ID mapping. Never assume a failed reply means the output is absent.
 
+Bay attempts to remove temporary plaintext before sending the preview or
+receipt, even when the client is slow. A cleanup warning or interruption
+during extraction can leave a private `.bay-group-*` directory beside the
+destination. Protect that directory like the recovered files. Do not
+mistake it for a complete recovery or delete the published registry.
+
 **Mixed barriers:** the new registry has no runtime images. By default missing images block recovery. Add `--defer-images` to both preview and confirmation to keep each original barrier and exact image pin without installing it. Review `members[].barrier` and `requires_image_install`. This is offline file recovery, not a boot test. Install the matching image in the **new** registry before opening an image-backed Bay. The flag never substitutes Process, imports a VM disk or grants access to an old registry. A changed flag requires a new approval.
 
 This is a fork, **not a move**. It does not revoke the old registry, authorize shared writers or transfer live terminals. Keep the old archive independently.

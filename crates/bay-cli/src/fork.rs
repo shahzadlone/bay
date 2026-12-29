@@ -63,7 +63,9 @@ impl Drop for Scratch {
             self.path().file_name().unwrap(),
             Some(self.identity),
         ) {
-            eprintln!(
+            use std::io::Write;
+            let _ = writeln!(
+                std::io::stderr().lock(),
                 "Recovery scratch cleanup failed at {:?}: {error}",
                 self.path()
             );
