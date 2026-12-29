@@ -142,13 +142,27 @@ fn preset(lease: &str) -> (&str, Option<&str>) {
         .map_or((lease, None), |(id, name)| (id, Some(name)))
 }
 
-pub(crate) fn tab_label(cfg: &Config) -> String {
-    let mode = if cfg.workspace.original().is_some() {
+fn tab_mode(cfg: &Config) -> &'static str {
+    if cfg.workspace.original().is_some() {
         "LIVE"
     } else {
         "Draft"
-    };
-    format!("{} / {mode}", cfg.name.escape_default())
+    }
+}
+
+pub(crate) fn tab_label(cfg: &Config) -> String {
+    format!("{} / {}", cfg.name.escape_default(), tab_mode(cfg))
+}
+
+pub(crate) fn print_label(cfg: &Config, flags: &[String]) -> Result<()> {
+    let mut out = io::stdout().lock();
+    if flags == ["--tab-label", "--short"] {
+        writeln!(out, "{} {:08x}", tab_mode(cfg), cfg.id.as_fields().0)?;
+    } else {
+        require!(flags == ["--tab-label"], "use --tab-label [--short]");
+        writeln!(out, "{}", tab_label(cfg))?;
+    }
+    Ok(())
 }
 
 fn rejoin(ws: &Path, cfg: &Config, id: Uuid, review: &str) -> Result<()> {

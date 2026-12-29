@@ -3397,6 +3397,7 @@ from `bay open --id UUID --expect OWNER GENERATION`:
 
 ```sh
 bay status --id "$id" --expect "$owner" "$generation" --tab-label
+bay status --id "$id" --expect "$owner" "$generation" --tab-label --short
 bay status --id "$id" --expect "$owner" "$generation" --compact --git --json
 ```
 
@@ -3497,6 +3498,12 @@ label=$(bay status --id "$id" --tab-label) &&
 ```
 
 `--tab-label` prints only the name and mode, for example `amber / Draft`. It does not contact Herdr or change an existing label. Manual renames stay yours. Treat this as a snapshot: after a Bay rename or mode change recheck `--compact`. In an existing pane use that indicator rather than replacing a borrowed label.
+
+For narrow tabs or screen sharing, append `--short`. The host label puts
+the writable mode first and replaces the name with eight UUID digits:
+`LIVE 7fe52cde` or `Draft 7fe52cde`. This changes only the requested
+text, not application titles or terminal output. Prefixes can collide.
+Use the full UUID and approved generation for selection, never this label.
 
 **Find a tab without switching to it.** Replace `new` or `focus` with
 `inspect` and keep all target options. After a lost reply, do this

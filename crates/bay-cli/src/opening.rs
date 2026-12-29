@@ -85,14 +85,13 @@ fn load_target(root: &Path, ws: &Path) -> Result<Config> {
 
 /// Never fall back to a name lookup or independent VM for a pinned label.
 pub(crate) fn indicator(root: &Path, args: &[String]) -> Result<()> {
-    const USAGE: &str = "use bay status --id UUID --expect OWNER GENERATION --tab-label | --compact [--git] [--json]";
+    const USAGE: &str = "use bay status --id UUID --expect OWNER GENERATION --tab-label [--short] | --compact [--git] [--json]";
     let Some((target, flags)) = args.split_at_checked(5) else {
         return Err(crate::Error::Refused(USAGE.into()));
     };
     let (ws, cfg) = pinned_target(root, target, USAGE)?;
-    if flags == ["--tab-label"] {
-        println!("{}", crate::clients::tab_label(&cfg));
-        return Ok(());
+    if flags.first().is_some_and(|s| s == "--tab-label") {
+        return crate::clients::print_label(&cfg, flags);
     }
     let git = flags.iter().any(|s| s == "--git");
     let json = flags.iter().any(|s| s == "--json");

@@ -106,8 +106,8 @@ const HELP: &str = "Bay · Rust Linux preview
   bay status | plan [ID] [--json] [--git] [--conversation]
                                          inspect local Git or stopped OMP/Pi resume metadata
   bay status [ID] --compact [--git] [--json]  one-line indicator or limited status for host clients
-  bay status [ID] --tab-label        name and mode for a new tab; never rename existing tabs
-  bay status --id UUID --expect OWNER GENERATION --compact [--git] [--json] | --tab-label
+  bay status [ID] --tab-label [--short]  name and mode, or mode and short ID without the name
+  bay status --id UUID --expect OWNER GENERATION --compact [--git] [--json] | --tab-label [--short]
   bay resources [ID] [--storage | --traffic | --recovery | --shared] [--json]
   bay open | shell | watch [--id ID]     attach; Ctrl-] detaches
   bay --entry NAME [--id ID]             open an approved preset, shell, none or default
@@ -1163,9 +1163,8 @@ fn selected_action(
                 .transpose()?;
             Ok(command.run(&ws)?)
         }
-        "status" if rest == ["--tab-label"] => {
-            println!("{}", clients::tab_label(&cfg));
-            Ok(())
+        "status" if rest.first().is_some_and(|flag| flag == "--tab-label") => {
+            clients::print_label(&cfg, rest)
         }
         "status" if rest.iter().any(|s| s == "--compact") => {
             let git = rest.iter().any(|v| v == "--git");

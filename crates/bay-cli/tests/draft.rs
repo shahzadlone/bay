@@ -945,6 +945,10 @@ fn plain_observation_preserves_unrelated_runtime_state_and_checks_live_identity(
         "--quiesced",
         "--yes",
     ]);
+    assert_eq!(
+        live.ok(&["status", "--id", &id, "--tab-label", "--short"]),
+        format!("LIVE {}", &id[..8])
+    );
     live.ok(&["observe"]);
     live.bad(&["observe", "--barrier"]);
     live.bad(&["observe", "--recovery"]);
@@ -1269,12 +1273,15 @@ fn pinned_indicators_do_not_follow_replaced_labels_or_generations() {
     let revision = f.json(&["status", "--compact", "--json"])["generation"].to_string();
     let pin = ["status", "--id", id, "--expect", &owner, &revision];
     let label = [&pin[..], &["--tab-label"]].concat();
+    let short = [&pin[..], &["--tab-label", "--short"]].concat();
+    assert_eq!(f.ok(&short), format!("Draft {}", &id[..8]));
+    assert_eq!(f.ok(&short), f.ok(&["status", "--tab-label", "--short"]));
     let compact = [&pin[..], &["--compact", "--git", "--json"]].concat();
     assert_eq!(f.ok(&label), f.ok(&["status", "--tab-label"]));
     let row = f.json(&compact);
     assert_eq!(row["workspace_id"], id);
     assert!(row.get("owner").is_none());
-    for args in [&label, &compact] {
+    for args in [&label, &short, &compact] {
         for (index, bad) in [(2, "demo"), (4, "other"), (5, "01")] {
             let mut stale = args.clone();
             stale[index] = bad;
@@ -1286,11 +1293,14 @@ fn pinned_indicators_do_not_follow_replaced_labels_or_generations() {
         &["--json"][..],
         &["--compact", "--git", "--git"],
         &["--tab-label", "--compact"],
+        &["--tab-label", "--short", "--short"],
+        &["--tab-label", "--short", "--json"],
+        &["--short"],
     ] {
         f.bad(&[&pin[..], extra].concat());
     }
     f.ok(&["rename", "renamed"]);
-    for args in [&label, &compact] {
+    for args in [&label, &short, &compact] {
         let result = f.run(args);
         assert!(!result.status.success() && result.stdout.is_empty());
     }

@@ -293,6 +293,12 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+- **D4 · Partial — short trusted host label.** Linux debug `8cc791a8577d`,
+  three Draft integration cases, CLI Clippy and Dylint passed. Both
+  modes print mode first and eight ID digits without the name. Stale
+  pinned labels after rename produced no stdout. Not proof of tab
+  ownership, active title visibility or unique prefixes.
+
 - **W4/W6 · Partial — Git fallback in the console.** Linux debug
   `ed86f8855b25`, `rust-wip-publish.py` SHA-1 and SHA-256 PTYs, WIP
   adapter observer, CLI Clippy and Dylint passed. Plain `wip find`
