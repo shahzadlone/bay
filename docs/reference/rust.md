@@ -1312,6 +1312,16 @@ credentials. A failed launch does not open a fallback shell. For an
 whether to reset the claim. A program that starts and then exits with
 code 126 or 127 is a different outcome.
 
+**Which link blocked enrollment or a save?** For an unsupported link,
+look for the quoted project-relative entry in the diagnostic. Escaped
+characters such as `\n` are part of its name. Bay does not print the
+target. Relative symlinks may stay inside the tree; non-UTF-8 targets, absolute links,
+escapes, cycles and chains over 40 links cannot be saved. All names
+of a hard-linked file must be inside the tree. Hard-linked symlinks
+aren't supported. Inspect the named entry privately before correcting
+it. Don't copy an external target into the project just to pass a check.
+Apply and Absorb still require regular files.
+
 **Missing working directory?** For a new host-managed terminal, Bay checks
 the configured directory before taking an Open checkpoint or claiming a
 one-shot command. If the directory is already missing or reached through

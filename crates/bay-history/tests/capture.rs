@@ -401,13 +401,38 @@ fn rejects_external_aliases_special_files_and_indirect_symlink_escape() -> Resul
     let (tmp, ws) = workspace()?;
     let p = ws.join("project");
     fs::write(tmp.path().join("outside"), "unrelated")?;
+    let refused = |entry: &str, problem: &str| {
+        let reason = save(&ws, "origin", None, None).unwrap_err().to_string();
+        assert!(
+            reason.contains(entry) && reason.contains(problem),
+            "{reason}"
+        );
+        assert!(!reason.contains("outside") && !reason.contains('\n'));
+        assert!(!reason.contains(tmp.path().to_str().unwrap()));
+    };
     fs::hard_link(tmp.path().join("outside"), p.join("alias"))?;
-    assert!(save(&ws, "origin", None, None).is_err());
+    refused("alias", "hardlink escapes project");
     fs::remove_file(p.join("alias"))?;
+    symlink("/outside/private", p.join("absolute\nlink"))?;
+    refused("absolute\\nlink", "absolute");
+    fs::remove_file(p.join("absolute\nlink"))?;
+    use std::os::unix::ffi::OsStrExt;
+    let target = std::ffi::OsStr::from_bytes(b"outside/\xff");
+    symlink(target, p.join("bad-target"))?;
+    refused("bad-target", "non-UTF-8 symlink");
+    fs::remove_file(p.join("bad-target"))?;
+    symlink("loop", p.join("loop"))?;
+    refused("loop", "cyclic");
+    fs::remove_file(p.join("loop"))?;
+    symlink("target", p.join("first"))?;
+    fs::hard_link(p.join("first"), p.join("second"))?;
+    refused("first", "hard-linked symlink");
+    fs::remove_file(p.join("first"))?;
+    fs::remove_file(p.join("second"))?;
     fs::create_dir(p.join("nested"))?;
     symlink("..", p.join("nested/back"))?;
     symlink("nested/back/../outside", p.join("unsafe"))?;
-    assert!(save(&ws, "origin", None, None).is_err());
+    refused("unsafe", "symlink escapes project");
     fs::remove_file(p.join("unsafe"))?;
     let listener = std::os::unix::net::UnixListener::bind(p.join("socket"))?;
     assert!(save(&ws, "origin", None, None).is_err());

@@ -145,6 +145,15 @@ alone did not establish the outcome in any control.
 
 ### Development checks by feature
 
+**D0/D2 · Link diagnostics (Partial).** Linux debug `75d25bad47a1`.
+Focused capture and Draft tests covered absolute, cyclic, indirect,
+hard-linked and non-UTF-8 symlink targets plus an external hard link.
+A newline in a link name was escaped without exposing the target.
+Rejected enrollment left the folder reusable; a failed save kept the
+previous list. After removing the fixture link, Save and Verify all
+succeeded. Enrollment PTYs and CLI/history Clippy and Dylint passed.
+This does not add support for copying external links.
+
 **D2/W5 · Saved Host parent (Partial).** Linux debug `2419446efa61`.
 Compared adjacent Host and Paired points after removal of the current
 host and from offline fork ancestry. Workspace comparisons exposed

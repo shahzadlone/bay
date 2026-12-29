@@ -1299,6 +1299,35 @@ fn operator_guidance_before_and_after_binding() {
 }
 
 #[test]
+fn unsupported_link_diagnostics_leave_beginning_and_previous_saves_intact() {
+    let f = Fixture::new();
+    let name = "broken\nlink";
+    let secret = "/external/private-canary";
+    let link = f.src.join(name);
+    let refuse = |args: &[&str]| {
+        let result = f.run(args);
+        let error = String::from_utf8(result.stderr).unwrap();
+        assert!(
+            !result.status.success() && error.contains("broken\\nlink"),
+            "{error}"
+        );
+        assert!(!error.contains(name) && !error.contains("private-canary"));
+    };
+    std::os::unix::fs::symlink(secret, &link).unwrap();
+    refuse(&["enroll", "demo", "--from", ".", "--quiesced", "--yes"]);
+    fs::remove_file(link).unwrap();
+    let ws = f.enroll();
+    let saved = f.json(&["checkpoint", "list"]);
+    let link = ws.join("project").join(name);
+    std::os::unix::fs::symlink(secret, &link).unwrap();
+    refuse(&["checkpoint"]);
+    assert_eq!(f.json(&["checkpoint", "list"]), saved);
+    fs::remove_file(link).unwrap();
+    f.ok(&["checkpoint"]);
+    f.ok(&["checkpoint", "verify", "--all"]);
+}
+
+#[test]
 fn operator_explicit_link_selection_is_not_a_cycle_diagnosis() {
     let f = Fixture::new();
     std::os::unix::fs::symlink("hello", f.src.join("link")).unwrap();

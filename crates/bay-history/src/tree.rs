@@ -101,20 +101,22 @@ fn git_admin(path: &str) -> bool {
 // Expand links within the inventory, never against the host filesystem. Checking
 // each link lexically in isolation misses a/../ escapes through a second link.
 fn safe_link(entries: &Entries, name: &str, target: &str) -> Result<()> {
-    check(
-        !target.is_empty()
-            && !target.starts_with('/')
-            && !target.contains('\0')
-            && target.len() < 4096,
-        "absolute, empty or malformed symlink",
-    )?;
+    let unsupported = |reason| Error::Unsupported(name.into(), reason);
+    if target.is_empty() || target.starts_with('/') || target.contains('\0') || target.len() >= 4096
+    {
+        return Err(unsupported("absolute, empty or malformed symlink"));
+    }
     let mut current = PathBuf::from(parent(name));
     let mut pending: VecDeque<_> = target.split('/').collect();
     let mut links = 1;
     while let Some(part) = pending.pop_front() {
         match part {
             "" | "." => continue,
-            ".." => check(current.pop(), "symlink escapes project")?,
+            ".." => {
+                if !current.pop() {
+                    return Err(unsupported("symlink escapes project"));
+                }
+            }
             next => {
                 current.push(next);
                 let key = current
@@ -126,10 +128,9 @@ fn safe_link(entries: &Entries, name: &str, target: &str) -> Result<()> {
                 }) = entries.get(key)
                 {
                     links += 1;
-                    check(
-                        links <= 40 && !link.starts_with('/'),
-                        "cyclic or escaping symlink chain",
-                    )?;
+                    if links > 40 || link.starts_with('/') {
+                        return Err(unsupported("cyclic, overlong or escaping symlink chain"));
+                    }
                     current.pop();
                     for part in link.split('/').rev() {
                         pending.push_front(part);
@@ -557,14 +558,16 @@ impl Tree {
                 *count = count
                     .checked_sub(1)
                     .ok_or(Error::Invalid("hardlink count changed"))?;
-            } else if meta.is_symlink() {
-                check(meta.nlink() == 1, "hard-linked symlink unsupported")?;
+            } else if meta.is_symlink() && meta.nlink() != 1 {
+                return Err(Error::Unsupported(
+                    name.into(),
+                    "hard-linked symlink unsupported",
+                ));
             }
         }
-        check(
-            links.values().all(|(_, n)| *n == 0),
-            "hardlink escapes project",
-        )?;
+        if let Some((name, _)) = links.values().filter(|(_, n)| *n != 0).min() {
+            return Err(Error::Unsupported(name.into(), "hardlink escapes project"));
+        }
         if let Some(stamps) = stamps {
             stamps.extend(inventory.values().map(Stamp::of));
         }
@@ -578,7 +581,9 @@ impl Tree {
                 let text = fs::read_link(&path)?
                     .into_os_string()
                     .into_string()
-                    .map_err(|_| Error::Invalid("unsupported non-UTF-8 symlink"))?;
+                    .map_err(|_| {
+                        Error::Unsupported((&name).into(), "unsupported non-UTF-8 symlink")
+                    })?;
                 Kind::Symlink(text)
             } else if let Some((target, _)) = links.get(&meta.ino()).filter(|(p, _)| *p != name) {
                 Kind::Hardlink(target.clone())
