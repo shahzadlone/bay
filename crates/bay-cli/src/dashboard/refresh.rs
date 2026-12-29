@@ -130,6 +130,8 @@ impl Inventory {
     }
 }
 
+type Inspect<'review, T> = dyn FnMut() -> Result<Option<T>> + 'review;
+
 enum Update {
     Inventory(Result<Inventory>),
     Git(usize, GitObservation),
@@ -176,6 +178,24 @@ impl<'scope, 'env> Monitor<'scope, 'env> {
         }
         self.deferred = Some(self.finish()?);
         Ok(true)
+    }
+
+    // Only for read-only review preparation. Never repeat an approved action
+    // or wait for another client's lock. Keep the visible row fixed.
+    pub(super) fn stopped_review<T>(
+        &mut self,
+        inventory: &Inventory,
+        inspect: &mut Inspect<'_, T>,
+    ) -> Result<Option<T>> {
+        match inspect() {
+            Err(Error::Busy(_)) if self.defer_observer()? => {
+                if inventory.warning().is_some() {
+                    return Ok(None);
+                }
+                inspect()
+            }
+            result => result,
+        }
     }
 
     // An explicit R is a barrier: a following keystroke belongs to the new
@@ -315,6 +335,39 @@ impl<'scope, 'env> Monitor<'scope, 'env> {
         }
         Ok(None)
     }
+}
+
+#[cfg(test)]
+#[test]
+fn stopped_review_joins_its_observer_but_respects_another_writer() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    crate::store::init(&root.join("state"))?;
+    let inventory = Inventory::read(&root.join("state"))?;
+    std::thread::scope(|scope| {
+        let mut monitor = Monitor::new(scope, root);
+        let observer = crate::store::lock(root)?;
+        let (release, ready) = std::sync::mpsc::channel();
+        monitor.task = Some(scope.spawn(move || {
+            ready.recv_timeout(Duration::from_secs(3)).unwrap();
+            drop(observer);
+            Update::Inventory(Inventory::read(&root.join("state")))
+        }));
+        let mut release = Some(release);
+        let file = monitor.stopped_review(&inventory, &mut || {
+            let lock = crate::store::lock(root);
+            if let Some(release) = release.take() {
+                release.send(()).unwrap();
+            }
+            lock.map(Some)
+        })?;
+        let _writer = file.expect("review acquired the workspace after the observer left");
+        assert!(matches!(
+            monitor.stopped_review(&inventory, &mut || crate::store::lock(root).map(Some)),
+            Err(Error::Busy(_))
+        ));
+        Ok(())
+    })
 }
 
 #[cfg(test)]

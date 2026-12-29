@@ -73,6 +73,24 @@ def exercise(bay, base, stop_review):
         expect(b'2/2  /', b'> atlas-one', b'q quit')
         assert b'\x1b[?1004h' in captured
         assert b'48;2;24;71;83m' in captured
+        # First paint, not completion of Git inspection, makes c available.
+        send(b'c')
+        expect(first.encode(), b'Confirm checkpoint?')
+        send(b'n')
+        expect(b'Enter open')
+        lock = os.open(state / 'workspaces' / first, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            send(b'c')
+            frame = expect(b'Review unavailable: busy:')
+            assert b'Confirm checkpoint?' not in frame
+        finally:
+            os.close(lock)
+        send(b'c')
+        expect(first.encode(), b'Confirm checkpoint?')
+        send(b'n')
+        expect(b'Enter open')
+        assert run('checkpoint', 'list', '--id', first) == before[0]
         for width in [34, 60, 74, 75, 80, 93]:
             fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 13, width, 0, 0))
             send(b'R')

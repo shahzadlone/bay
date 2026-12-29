@@ -160,14 +160,8 @@ pub(super) fn choose(
         let end = (first + room).min(entries.len());
         let (name, entry) = entries[at];
         let detail = description(entry, cfg.lifecycle.shell());
-        let inspect = |monitor: &mut Monitor<'_, '_>| match review(root, &ws, &cfg, name, detail) {
-            Err(crate::Error::Busy(_)) if monitor.defer_observer()? => {
-                if inventory.warning().is_some() {
-                    return Ok(None);
-                }
-                review(root, &ws, &cfg, name, detail)
-            }
-            result => result,
+        let inspect = |monitor: &mut Monitor<'_, '_>| {
+            monitor.stopped_review(inventory, &mut || review(root, &ws, &cfg, name, detail))
         };
         execute!(out, cursor::MoveTo(0, 0), Clear(ClearType::All))?;
         writeln!(

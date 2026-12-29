@@ -75,21 +75,18 @@ def console(size=(35, 132)):
         termios.tcsetwinsize(slave, size)
         with subprocess.Popen(['/bay', '-i'], stdin=slave, stdout=slave, stderr=slave,
                               env=dict(os.environ, TERM='xterm-256color')) as child:
-            def step(keys, expected, *also):
+            def step(keys, expected):
                 if keys:
                     os.write(master, keys)
                 deadline = time.monotonic() + 5
                 screen = bytearray()
-                while expected not in screen or any(token not in screen for token in also):
+                while expected not in screen:
                     left = deadline - time.monotonic()
                     require(left > 0 and select.select([master], [], [], left)[0], (expected, screen[-900:]))
                     screen.extend(os.read(master, 65536))
                 return screen
             try:
-                # First paint can precede the background Git reader releasing
-                # the workspace lock. The outer namespace hides root tool UIDs.
-                settled = (b'Repository: unknown',) if size == (35, 132) else ()
-                step(b'', b'Enter open', *settled)
+                step(b'', b'Enter open')
                 yield step
                 os.write(master, b'q')
                 require(child.wait(timeout=5) == 0, 'console failed to exit')

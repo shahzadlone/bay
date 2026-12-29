@@ -293,6 +293,21 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+- **D2/W4 · Partial — first-frame checkpoint.** Linux debug
+  `d5ad16877a7d`. Supersedes the initial-key timing limitation below.
+  In a disposable 132×35 `bay -i`, stop the `git_report` thread in
+  `runtime::state` immediately after the workspace lock. Verify another
+  nonblocking exclusive lock fails. With GDB scheduler locking on the
+  main thread only, press `c` at the first `Enter open`. The main thread
+  reached `Monitor::defer_observer`. Release scheduling: the selected
+  UUID reached confirmation; cancel left the checkpoint list intact.
+  `scripts/rust-console.py` also refused a separate writer, recovered
+  after unlock and rejected a rename before approval. The unmodified
+  first-paint timing passed `scripts/rust-storage.py` without waiting for
+  Git. Two refresh tests, `rust-entry-exit.py`'s `preset_picker` PTY,
+  Clippy and Dylint passed. Only read-only preparation can run again;
+  no retry of confirmed writes. Not a live harness or release test.
+
 - **D2/R1 · Partial — measure before backup.** Linux debug
   `7aaf605a029c`, three `bay-transfer` incremental controls, eight
   `bay-cli` Draft/Live export cases, selected-generation race, Clippy

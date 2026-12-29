@@ -2206,8 +2206,19 @@ fn choose(
         if let Some(op @ ("stop" | "checkpoint-stop" | "checkpoint")) = pending {
             let row = selected.unwrap();
             if row["version"] == 2 {
-                match save_effect(root, row, op, selection.label.as_deref()) {
-                    Ok((hash, summary, affected)) => {
+                let mut inspect =
+                    || save_effect(root, row, op, selection.label.as_deref()).map(Some);
+                let review = if op == "checkpoint" && row["phase"] == "stopped" {
+                    monitor.stopped_review(inventory, &mut inspect)
+                } else {
+                    inspect()
+                };
+                match review {
+                    Ok(None) => {
+                        pending = None;
+                        selection.label = None;
+                    }
+                    Ok(Some((hash, summary, affected))) => {
                         clients = affected;
                         selection.save_review = Some(hash);
                         effect = summary;
