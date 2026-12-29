@@ -293,6 +293,13 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+**X4 · Partial · Low-memory heartbeat.** Linux placement debug `d37acd91768c`,
+19 protocol and journal tests, Clippy and Dylint. A synthetic worker
+admitted exactly 32 MiB available. One KiB below that on its first or
+subsequent heartbeat withdrew start permission. Neither recovered memory
+nor a restart reopened the epoch. Explicit retirement was still required.
+No live guest pressure or cross-host scheduling claim.
+
 **W4/D4 · Partial · Native cold prediction.** Linux debug `e7f0b9434832`,
 six entry, three Draft and two group tests plus Clippy and Dylint on
 both packages. An invalid OMP record withheld the Pi prediction without

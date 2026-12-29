@@ -50,6 +50,21 @@ impl Drop for SlotLock {
     }
 }
 
+const MIN_AVAILABLE_KIB: u64 = 32 * 1024;
+
+fn available_kib() -> Result<u64> {
+    std::fs::read_to_string("/proc/meminfo")?
+        .lines()
+        .find_map(|line| {
+            line.strip_prefix("MemAvailable:")?
+                .trim()
+                .strip_suffix(" kB")?
+                .parse()
+                .ok()
+        })
+        .ok_or(Error::Protocol)
+}
+
 // Neither a deadline nor a live heartbeat survives a worker restart.
 struct Reservation {
     until: Instant,
@@ -116,7 +131,7 @@ impl<'a> Slot<'a> {
     ) -> Result<Reply> {
         // The exclusive slot is the entire worker capacity. A lost process
         // loses permission to start, never an already-running epoch.
-        if available_kib < 32 * 1024 {
+        if available_kib < MIN_AVAILABLE_KIB {
             self.reservation = None;
             return Ok(Reply::Denied);
         }
@@ -170,6 +185,24 @@ impl<'a> Slot<'a> {
         Ok(Reply::Completed(grade))
     }
 
+    // A pulse may withdraw a start window, never renew one. Keep the
+    // consumed epoch on disk until explicit coordinator reconciliation.
+    fn heartbeat(&mut self, lease: Lease, available: u64) -> Reply {
+        if available < MIN_AVAILABLE_KIB {
+            self.reservation = None;
+        }
+        if let Some(window) = self
+            .reservation
+            .as_mut()
+            .filter(|w| Instant::now() < w.until)
+        {
+            window.observed = true;
+            Reply::Reserved(lease)
+        } else {
+            Reply::Interrupted(lease)
+        }
+    }
+
     fn handle(&mut self, request: Request) -> Result<Reply> {
         use Request::*;
         use State::*;
@@ -185,22 +218,11 @@ impl<'a> Slot<'a> {
             (Free(next) | Reserved(Lease { epoch: next, .. }), Reserve(lease) | Assign(lease))
                 if lease.job == self.job && lease.epoch == next && next <= 2 =>
             {
-                let info = std::fs::read_to_string("/proc/meminfo")?;
-                let available = info
-                    .lines()
-                    .find_map(|line| {
-                        line.strip_prefix("MemAvailable:")?
-                            .trim()
-                            .strip_suffix(" kB")?
-                            .parse()
-                            .ok()
-                    })
-                    .ok_or(Error::Protocol)?;
                 self.admit(
                     lease,
                     matches!(request, Reserve(_)),
                     Instant::now(),
-                    available,
+                    available_kib()?,
                 )
             }
             (Free(next), Retire(id)) if id.job == self.job && next == id.epoch && next <= 2 => {
@@ -209,18 +231,7 @@ impl<'a> Slot<'a> {
                 Ok(Reply::Retired(id))
             }
             (Reserved(lease), Inspect(id)) if lease == id => {
-                // Heartbeats attest only to the existing start window. They
-                // neither replace a lost deadline nor refresh admission.
-                if let Some(window) = self
-                    .reservation
-                    .as_mut()
-                    .filter(|w| Instant::now() < w.until)
-                {
-                    window.observed = true;
-                    Ok(Reply::Reserved(id))
-                } else {
-                    Ok(Reply::Interrupted(id))
-                }
+                Ok(self.heartbeat(id, available_kib()?))
             }
             (Ready(grade), Inspect(id) | Assign(id)) if grade.lease == id => {
                 Ok(Reply::Cached(grade))
@@ -368,6 +379,42 @@ mod tests {
         assert_eq!(slot.admit(next, false, now, 1).unwrap(), Reply::Denied);
         assert_eq!(slot.admit(next, true, now, plenty).unwrap(), Reply::Denied);
         assert_eq!(slot.admit(next, false, now, plenty).unwrap(), Reply::Denied);
+    }
+
+    #[test]
+    fn pressure_during_a_pulse_consumes_even_an_observed_window() {
+        let dir = tempfile::tempdir().unwrap();
+        let job = [7; 32];
+        let mut slot = Slot::open(dir.path(), job, false).unwrap();
+        for epoch in 1..=2 {
+            let id = Lease { job, epoch };
+            let enough = MIN_AVAILABLE_KIB;
+            assert_eq!(
+                slot.admit(id, true, Instant::now(), enough).unwrap(),
+                Reply::Reserved(id)
+            );
+            if epoch == 2 {
+                assert_eq!(slot.heartbeat(id, enough), Reply::Reserved(id));
+            }
+            assert_eq!(slot.heartbeat(id, enough - 1), Reply::Interrupted(id));
+            assert_eq!(slot.heartbeat(id, enough), Reply::Interrupted(id));
+            for reserve in [true, false] {
+                assert_eq!(
+                    slot.admit(id, reserve, Instant::now(), enough).unwrap(),
+                    Reply::Denied
+                );
+            }
+            drop(slot);
+            slot = Slot::open(dir.path(), job, true).unwrap();
+            assert_eq!(
+                slot.handle(Request::Inspect(id)).unwrap(),
+                Reply::Interrupted(id)
+            );
+            assert_eq!(
+                slot.handle(Request::Retire(id)).unwrap(),
+                Reply::Retired(id)
+            );
+        }
     }
 
     #[test]
