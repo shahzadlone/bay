@@ -54,7 +54,7 @@ impl Options {
         )?)
     }
 
-    pub(super) fn destination(self) -> Destination {
+    pub(super) fn destination(self, root: &Path) -> Destination {
         if let (Some(socket), Some(workspace)) = (self.herdr_socket, self.herdr_workspace) {
             return herdr::Target::connect(socket, workspace)
                 .map(Destination::Herdr)
@@ -65,7 +65,14 @@ impl Options {
         } else if let Some(path) = self.zellij_socket {
             (path, "Zellij", "/usr/bin/zellij")
         } else {
-            return Destination::Disabled("Herdr", "No Herdr target; see ?");
+            return match herdr::Target::remembered(root) {
+                Ok(Some(target)) => Destination::Herdr(target),
+                Ok(None) => Destination::Disabled("Herdr", "No Herdr target; see ?"),
+                Err(_) => Destination::Disabled(
+                    "Herdr",
+                    "Check bay herdr target; bay herdr remember --socket PATH --workspace ID -n",
+                ),
+            };
         };
         mux::External::new(
             socket,
@@ -210,6 +217,6 @@ pub(super) fn review(
     }
     Ok(match target.apply(root, &plan) {
         Ok(result) => format!("Herdr {} focused: {}", target.workspace(), result["pane"]),
-        Err(_) => "Herdr not confirmed. Check the server and selection before retrying.".into(),
+        Err(_) => "Herdr not confirmed. Check tabs and selection. To reapprove: bay herdr remember --socket PATH --workspace ID -n".into(),
     })
 }

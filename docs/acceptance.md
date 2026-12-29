@@ -491,6 +491,22 @@ custody.
 
 #### Additional local controls
 
+- **W4d · Partial — remembered Herdr destination.** Linux x86-64
+  debug `1a10a5b43cee`, private Herdr 0.9.5, disposable registries:
+  `scripts/rust-herdr.py --preferences --bay target/debug/bay --herdr "$herdr"`
+  passed. No opt-in via environment. Saved target worked without flags
+  for reviewed New, Inspect and Focus, with separate in-tab entry.
+  Dashboard startup and offline inspection worked with a paused server.
+  Refused unsafe modes, copied preferences, a workspace recreated under
+  the same label, stale reviews after forget/re-save and a new server
+  with the same socket path and workspace ID. Explicit valid and
+  unavailable overrides left the default unchanged. A lost write reply
+  was inspectable; offline forget worked. The separate flags-only
+  rerun did not start (full memory PSI avg10 1.45%); no retry.
+  After a command-help wording change, `d95dae2a20a7` passed topic
+  help and the `rust-palette.py` `history_pages` PTY at 60×12 and
+  60×35. Not same-UID protection or a new D6 result.
+
 - **R1 · Partial — stable incremental inputs.** Linux debug
   `4081e18ca139`, private stopped Draft. GDB replaced an input with
   byte-identical ciphertext on a different inode. At `check_pending`

@@ -1526,7 +1526,7 @@ pub(crate) fn browse(root: &Path, args: &[String]) -> Result<()> {
     if options.plain || std::env::var_os("TERM").is_some_and(|term| term == "dumb") {
         return details::plain::browse(root, inventory, selection);
     }
-    let destination = options.destination();
+    let destination = options.destination(root);
     let mut notice = String::new();
     loop {
         let action = snapshot(

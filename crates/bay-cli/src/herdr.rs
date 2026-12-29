@@ -1,5 +1,6 @@
 //! Herdr 0.9.5, protocol 22. layout.apply *without* tab_id creates a
 //! fresh argv terminal. Never use pane.run, which queues interactive input.
+mod preference;
 use crate::{
     Error, Result, clients, config,
     mux::{self, Action},
@@ -13,10 +14,7 @@ use std::{
     env,
     fs::File,
     io::{BufRead, BufReader, Read, Write},
-    os::{
-        fd::AsRawFd,
-        unix::{fs::MetadataExt, net::UnixStream},
-    },
+    os::{fd::AsRawFd, unix::net::UnixStream},
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -61,20 +59,38 @@ struct Server {
 }
 
 impl Server {
-    fn connect(path: &Path) -> Result<Self> {
+    fn identify(path: &Path) -> Result<(Self, UnixStream)> {
         let socket = mux::socket(path)?;
         let mut server = Self {
             socket,
             identity: String::new(),
         };
         let (stream, identity) = server.channel()?;
+        server.identity = identity;
+        Ok((server, stream))
+    }
+
+    fn connect(path: &Path, expected: Option<&str>) -> Result<Self> {
+        let (server, stream) = Self::identify(path)?;
+        require!(
+            expected.is_none_or(|pin| server.identity == pin),
+            "Herdr server changed"
+        );
         let pong = Self::request(stream, "ping", json!({}))?;
         require!(
             pong["type"] == "pong" && pong["protocol"] == 22 && pong["version"] == "0.9.5",
             "expected Herdr 0.9.5 protocol 22"
         );
-        server.identity = identity;
         Ok(server)
+    }
+
+    fn workspace(&self, workspace: &str) -> Result<()> {
+        let result = self.call("workspace.get", json!({"workspace_id": workspace}))?;
+        require!(
+            result["type"] == "workspace_info" && result["workspace"]["workspace_id"] == workspace,
+            "Herdr workspace unavailable; review bay herdr remember again"
+        );
+        Ok(())
     }
 
     fn channel(&self) -> Result<(UnixStream, String)> {
@@ -95,8 +111,28 @@ impl Server {
             peer.uid == rustix::process::getuid(),
             "unexpected Herdr operator"
         );
-        let meta = self.socket.metadata()?;
-        let identity = config::digest(&(meta.dev(), meta.ino(), peer.pid.as_raw_nonzero().get()))?;
+        let pid = peer.pid.as_raw_nonzero().get();
+        let process = PathBuf::from(format!("/proc/{pid}"));
+        let stat = std::fs::read(process.join("stat"))?;
+        // Linux stat field 22 follows the final ')' of the unescaped comm.
+        let start = stat
+            .rsplit(|b| *b == b')')
+            .next()
+            .and_then(|tail| {
+                tail.split(|b| b.is_ascii_whitespace())
+                    .filter(|v| !v.is_empty())
+                    .nth(19)
+            })
+            .and_then(|ticks| std::str::from_utf8(ticks).ok()?.parse::<u64>().ok())
+            .ok_or_else(|| Error::Refused("missing Herdr process start".into()))?;
+        let boot = std::fs::read_to_string("/proc/sys/kernel/random/boot_id")?;
+        let identity = config::digest(&(
+            preference::node(&self.socket.metadata()?)?,
+            pid,
+            start,
+            boot.trim(),
+            preference::node(&process.join("exe").metadata()?)?,
+        ))?;
         Ok((stream, identity))
     }
 
@@ -176,10 +212,12 @@ pub(crate) struct Target {
     path: PathBuf,
     workspace: String,
     server: Server,
+    revision: Option<String>,
 }
 
 pub(crate) struct Plan {
     args: Args,
+    revision: Option<String>,
     binding: String,
     focus: Option<Registration>,
 }
@@ -193,11 +231,12 @@ fn registration(root: &Path, args: &Args) -> Result<PathBuf> {
 impl Target {
     pub(crate) fn connect(path: PathBuf, workspace: String) -> Result<Self> {
         require!(public_id(&workspace, "w"), "expected a Herdr workspace ID");
-        let server = Server::connect(&path)?;
+        let server = Server::connect(&path, None)?;
         Ok(Self {
             path,
             workspace,
             server,
+            revision: None,
         })
     }
 
@@ -237,17 +276,16 @@ impl Target {
         };
         Ok(Plan {
             args,
+            revision: self.revision.clone(),
             binding,
             focus,
         })
     }
 
     pub(crate) fn apply(&self, root: &Path, plan: &Plan) -> Result<Value> {
-        let server = Server::connect(&self.path)?;
-        require!(
-            server.identity == self.server.identity,
-            "Herdr server changed"
-        );
+        preference::check(root, plan.revision.as_deref())?;
+        let server = Server::connect(&self.path, Some(&self.server.identity))?;
+        server.workspace(&self.workspace)?;
         execute(root, &plan.args, &server, Some(plan))
     }
 }
@@ -271,6 +309,12 @@ impl Plan {
 }
 
 pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
+    if matches!(
+        args.get(1).map(String::as_str),
+        Some("remember" | "target" | "forget")
+    ) {
+        return preference::run(root, args);
+    }
     let args = Args::try_parse_from(args)?;
     let workspace = &args.workspace;
     require!(
@@ -278,7 +322,7 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
         "use a Herdr workspace ID, not an index or label"
     );
     mux::selection(root, args.id, &args.expect)?;
-    let server = Server::connect(&args.socket)?;
+    let server = Server::connect(&args.socket, None)?;
     args.action.report(execute(root, &args, &server, None)?)
 }
 
@@ -311,6 +355,7 @@ fn execute(root: &Path, args: &Args, server: &Server, plan: Option<&Plan>) -> Re
     let registration: Registration = match args.action {
         Action::New => {
             store::dir(&dir)?;
+            preference::check(root, plan.and_then(|p| p.revision.as_deref()))?;
             let created = server.call(
                 "layout.apply",
                 json!({"workspace_id":workspace,"tab_label":clients::tab_label(&cfg),"focus":false,
@@ -362,6 +407,7 @@ fn execute(root: &Path, args: &Args, server: &Server, plan: Option<&Plan>) -> Re
             json!({"workspace":cfg.id,"generation":cfg.generation,"tab":r.tab,"pane":r.pane}),
         );
     }
+    preference::check(root, plan.and_then(|p| p.revision.as_deref()))?;
     let result = server.call("pane.focus", json!({"pane_id":r.pane}))?;
     let info = &result["pane"];
     require!(

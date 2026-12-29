@@ -9,6 +9,7 @@ from pathlib import Path
 import pty
 import runpy
 import select
+import signal
 import socket as unix
 import struct
 import subprocess
@@ -63,7 +64,7 @@ def client(argv, base, env):
         child.wait(5)
 
 
-def exercise(base, bay, herdr, omp=None, pi=None, pi_first_use=False, omp_resume=False):
+def exercise(base, bay, herdr, omp=None, pi=None, pi_first_use=False, omp_resume=False, preferences=False):
     env = dict(PATH='/usr/bin:/bin', SHELL='/bin/bash', LANG='C.UTF-8', TERM='xterm-256color',
                HOME=str(base), PS1='host-fixture> ', BAY_HOME=str(base / 'registry with spaces'), HERDR_DISABLE_SOUND='1')
     for key in ('CONFIG_HOME', 'CACHE_HOME', 'STATE_HOME', 'DATA_HOME', 'RUNTIME_DIR'):
@@ -258,6 +259,109 @@ def exercise(base, bay, herdr, omp=None, pi=None, pi_first_use=False, omp_resume
                 print(f'{kind}: cold reentry and both encrypted Stop identities passed')
         print(f'Herdr: native offline {kind} composer edited after abrupt tab loss; no submitted marker in journals')
 
+    def pref(*args):
+        return json.loads(run(bay, 'herdr', *args))
+
+    def approved(*args):
+        plan = pref(*args, '-n')['plan_id']
+        saved = pref(*args, '--confirm', plan)
+        run(bay, 'herdr', *args, '--confirm', plan, refused=True)
+        assert pref('target')['saved'] == saved
+        return saved
+
+    remember = ['remember', '--socket', socket, '--workspace', 'w1']
+
+    def check_preferences():
+        env.update(HERDR_SOCKET_PATH=str(socket), HERDR_WORKSPACE_ID='w1')
+        assert pref('target')['saved'] is None
+        run(bay, 'herdr', *remember, refused=True)
+        run(bay, 'herdr', *remember[:-1], 'wZZZ', '-n', refused=True)
+        initial = pref(*remember, '-n')['plan_id']
+        assert pref('target')['saved'] is None
+        ui = dashboard()
+        ui.palette(b':herdr', b'No Herdr target')
+        ui.step(b'\x1b', b'q quit')
+        ui.close()
+        saved = approved(*remember)
+        assert saved['target']['workspace'] == 'w1'
+        receipt = Path(env['BAY_HOME']) / 'herdr-target.json'
+        original = receipt.read_bytes()
+        receipt.chmod(0o644)
+        try:
+            run(bay, 'herdr', 'target', refused=True)
+            ui = dashboard()
+            ui.resize(120, 24)
+            ui.step(b'H', b'bay herdr target')
+            ui.close()
+        finally:
+            receipt.chmod(0o600)
+        assert receipt.read_bytes() == original
+        # Another registry must not silently adopt a copied preference.
+        other = base / 'second'
+        other_env = dict(env, BAY_HOME=str(other), NO_COLOR='1')
+        for args in (['init'], ['enroll', 'secondary', '--empty', '--yes']):
+            subprocess.run([bay, *args], env=other_env, cwd=base, check=True, capture_output=True, timeout=8)
+        (other / receipt.name).write_bytes(original)
+        ui = console(bay, base, other_env, size=(120, 24))
+        ui.step(None, b'q quit')
+        ui.step(b'H', b'bay herdr target')
+        ui.close()
+        # A hung server cannot delay opening the dashboard or offline inspection.
+        proc.send_signal(signal.SIGSTOP)
+        try:
+            ui = dashboard()
+            ui.close()
+            assert pref('target')['saved'] == saved
+        finally:
+            proc.send_signal(signal.SIGCONT)
+        ui = dashboard()
+        ui.resize(120, 24)
+        ui.step(b'H', b'Confirm herdr-new')
+        forget = pref('forget', '-n')['plan_id']
+        assert approved('forget')['target'] is None
+        run(bay, 'herdr', *remember, '--confirm', initial, refused=True)
+        replacement = pref(*remember, '-n')['plan_id']
+        with open('/dev/full', 'wb') as sink:
+            lost = subprocess.run([bay, 'herdr', *remember, '--confirm', replacement], cwd=base, env=env,
+                                  stdout=sink, stderr=subprocess.PIPE, timeout=8)
+        assert lost.returncode == 1 and b'bay herdr target' in lost.stderr
+        current = pref('target')['saved']
+        assert current['target'] == saved['target'] and current['revision'] != saved['revision']
+        saved = current
+        run(bay, 'herdr', 'forget', '--confirm', forget, refused=True)
+        ui.step(b'y', b'Herdr not confirmed')
+        ui.close()
+        ui = dashboard('--herdr-socket', blocked, '--herdr-workspace', 'w1')
+        ui.palette(b':herdr', b'Herdr target unavailable')
+        ui.step(b'\x1b', b'q quit')
+        ui.close()
+        # Recreating a workspace label must not inherit its numeric public ID.
+        def extra():
+            item = json.loads(run(*herd, 'workspace', 'create', '--cwd', base, '--label', 'duplicate'))
+            return item['result']['root_pane']['workspace_id']
+        old = extra()
+        ui = dashboard(*flags[:-1], old)
+        ui.resize(120, 24)
+        ui.step(b'H', b'Confirm herdr-new', f'Herdr workspace: {old}'.encode())
+        ui.step(b'\x1b', b'Herdr action cancelled')
+        ui.close()
+        assert pref('target')['saved'] == saved
+        approved(*remember[:-1], old)
+        run(*herd, 'workspace', 'close', old)
+        new = extra()
+        assert new != old
+        ui = dashboard()
+        ui.resize(120, 24)
+        ui.step(b'H', b'Confirm herdr-new', f'Herdr workspace: {old}'.encode())
+        ui.step(b'y', b'Herdr not confirmed', b'bay herdr remember')
+        ui.close()
+        assert json.loads(run(*herd, 'workspace', 'get', new))['result']['workspace']['tab_count'] == 1
+        run(*herd, 'workspace', 'close', new)
+        approved(*remember)
+        run(*herd, 'workspace', 'focus', 'w1')
+        assert len(json.loads(run(*herd, 'tab', 'list'))['result']['tabs']) == 1
+        print('Herdr: opt-in, slow server, stale reviews, overrides and same-label recreation passed')
+
     proc = start()
     try:
         ready()
@@ -265,6 +369,9 @@ def exercise(base, bay, herdr, omp=None, pi=None, pi_first_use=False, omp_resume
         assert first['workspace_id'] == 'w1'
         original = first['tab_id']
         run(*herd, 'tab', 'rename', original, 'My notes')
+        if preferences:
+            check_preferences()
+            flags = []
         with client(herd, base, env) as (terminal, see):
             for index, invalid in [(3, 'w_1'), (3, '1'), (3, 'wZZZ'), (5, 'demo'), (7, 'wrong'), (8, '2')]:
                 wrong = options.copy()
@@ -413,6 +520,8 @@ def exercise(base, bay, herdr, omp=None, pi=None, pi_first_use=False, omp_resume
         try:
             ui.resize(120, 24)
             ui.step(b'H', b'Confirm herdr-new', b'new-name', wid.encode())
+            if preferences:
+                previous = pref(*remember, '-n')['plan_id']
             proc.terminate()
             proc.wait(6)
             socket.parent.rename(base / 'retired-server')
@@ -426,9 +535,26 @@ def exercise(base, bay, herdr, omp=None, pi=None, pi_first_use=False, omp_resume
         except BaseException:
             ui.abort()
             raise
+        if preferences:
+            run(bay, 'herdr', *remember, '--confirm', previous, refused=True)
+            ui = dashboard()
+            ui.resize(120, 24)
+            ui.step(b'H', b'bay herdr target')
+            ui.close()
+            approved(*remember)
         run(*herd, 'tab', 'create', '--workspace', 'w1', '--label', 'new-name / Draft', '--no-focus')
         action('focus', refused=True)
         assert json.loads(run(*herd, 'pane', 'get', new['pane_id']))['result']['pane']['focused']
+        if preferences:
+            proc.terminate()
+            proc.wait(6)
+            assert pref('target')['saved']['target']['workspace'] == 'w1'
+            assert approved('forget')['target'] is None
+            ui = dashboard()
+            ui.palette(b':herdr', b'No Herdr target')
+            ui.step(b'\x1b', b'q quit')
+            ui.close()
+            print('Herdr: same-path server restart refused; fresh approval and offline forget passed')
     finally:
         if proc.poll() is None:
             proc.terminate()
@@ -446,6 +572,8 @@ if __name__ == '__main__':
                             help=f'also test an offline native {tool} composer after forced tab loss')
     parser.add_argument('--pi-first-use', action='store_true',
                         help='require the Pi Radius welcome screen and test a second cold open')
+    parser.add_argument('--preferences', action='store_true',
+                        help='exercise reviewed saved targets and perform dashboard actions without target flags')
     parser.add_argument('--omp-resume', action='store_true',
                         help='select an older OMP conversation and verify two encrypted Stop captures')
     args = parser.parse_args()
@@ -457,4 +585,4 @@ if __name__ == '__main__':
         parser.error('requires an unprivileged user without -O')
     os.umask(0o077)
     with tempfile.TemporaryDirectory(prefix='bay-herdr-', dir='/tmp') as lab:
-        exercise(Path(lab), args.bay, args.herdr, args.omp, args.pi, args.pi_first_use, args.omp_resume)
+        exercise(Path(lab), args.bay, args.herdr, args.omp, args.pi, args.pi_first_use, args.omp_resume, args.preferences)

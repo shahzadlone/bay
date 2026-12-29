@@ -113,6 +113,9 @@ const HELP: &str = "Bay · Rust Linux preview
   bay --entry NAME [--id ID]             open an approved preset, shell, none or default
   bay open [ID] --entry NAME             use the same binding as bare bay
   bay open --id UUID --expect OWNER GENERATION    review a pinned host terminal launch
+  bay herdr remember --socket PATH --workspace w1 (-n | --confirm PLAN)   save a trusted dashboard target
+  bay herdr target                       inspect the saved target without contacting Herdr
+  bay herdr forget (-n | --confirm PLAN)  remove the saved target, even offline
   bay herdr new|focus|inspect --socket PATH --workspace w1 --id UUID --expect OWNER GENERATION
   bay tmux new|focus|inspect --socket PATH --session '$0' --id UUID --expect OWNER GENERATION [--bin ABSOLUTE_TMUX]
   bay zellij new|focus|inspect --socket PATH --id UUID --expect OWNER GENERATION [--bin ABSOLUTE_ZELLIJ]
@@ -480,9 +483,15 @@ fn usage(path: &[String]) -> Result<()> {
     for line in lines {
         println!("  bay {line}");
     }
-    println!(
-        "\nUse --id NAME_OR_UUID outside a bound folder. A dry run (-n) never approves a change."
-    );
+    if cmd == "herdr" {
+        println!(
+            "\nRemember and Forget change only this registry's dashboard target. Review with -n, then replace -n with --confirm PLAN. Reopen bay -i; each action still needs review."
+        );
+    } else {
+        println!(
+            "\nUse --id NAME_OR_UUID outside a bound folder. A dry run (-n) never approves a change."
+        );
+    }
     Ok(())
 }
 

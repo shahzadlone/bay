@@ -3540,6 +3540,49 @@ binding or an explicit selection.
 bay -i --herdr-socket "$HERDR_SOCKET_PATH" --herdr-workspace "$HERDR_WORKSPACE_ID"
 ```
 
+**Remember one trusted destination for this registry.** From your
+trusted host terminal, review the absolute private socket, server pin
+and Herdr workspace ID. Use a path and ID you verified yourself, not
+a command supplied by a project. Replace `PLAN` with the preview's
+`plan_id`. This approves the destination **only**.
+
+```sh
+bay herdr remember --socket "$socket" --workspace w1 -n
+bay herdr remember --socket "$socket" --workspace w1 --confirm PLAN
+bay herdr target
+bay -i
+```
+
+Bay keeps a private `$BAY_HOME/herdr-target.json` outside the Draft.
+No server discovery, launch, focus or terminal input on startup. The
+dashboard checks the local socket without waiting for a reply. Explicit
+Herdr, tmux or Zellij options override the preference for that invocation,
+even if the requested server is unavailable. Plain mode ignores it.
+`bay herdr target` shows the recorded destination and registry, **not**
+a health check. Neither the shell's environment nor a project profile
+selects a destination automatically.
+
+A different registry, socket, boot, server process or executable can
+invalidate the selection. Recreating the same workspace label doesn't
+restore its ID. If Herdr is unavailable, keep using the other dashboard
+actions. Inspect the actual server and tabs before repeating a failed
+action. To change or renew trust, repeat **both** `remember` steps with
+the current socket and workspace ID and reopen `bay -i`. Older reviews
+expire even if you forget and save the same target again. Other open
+dashboards must reopen to use the new preference. A server upgrade may
+also invalidate existing pane registrations.
+
+To clear the destination even when Herdr is offline:
+
+```sh
+bay herdr forget -n
+bay herdr forget --confirm PLAN
+```
+
+This retains only a registry and revision marker. It doesn't stop tabs,
+discard pane registrations or cancel requests already sent to Herdr.
+Use `bay herdr target` after a lost reply.
+
 Select a Bay, press **:** and search `herdr`. Check the displayed name, mode and target.
 
 - **H · Open in Herdr** creates and focuses a new tab after review. The new tab still requires `open` to enter. Press Enter there to cancel without starting a workspace.
