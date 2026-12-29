@@ -59,6 +59,15 @@ sequenceDiagram
 - [Workflow](workflow.py): matches Gents' file inventory, exact text, source digest, build status, artifact, archive and receipt. It requires a second issuer and fresh receipt after transfer. Each `source run` must reference the selected local artifact and report a dry run without installation or database writes. No imported receipt grants permission. The bundled application yields a request, **not a direct host syscall**.
 - **Effects:** a one-use, short-lived step grant is bound by the host to the specific offline target. Only reading `input.json`, creating the exact expected `result.json` and requesting one manual checkpoint are accepted, in order. The fourth call acknowledges the returned point. The host checks the checkpoint head, uses Bay's owner/generation/policy binding, validates readback and runs checkpoint verification. A failed request consumes the grant. No arbitrary argv, target, path, label, network access, install, wiring or Apply. The flags on the JS engine are not the only boundary.
 
+**Which build can ask for a host effect?** Each of the four `source run`
+calls is followed by `source get` before accepting its output. The host
+checks the recipient issuer, current source, archive, artifact, build
+receipt and absence of an installation. Four runs plus four checks use
+the full eight-call turn. `build_checks` counts these extra observations.
+A changed receipt invalidates an old grant even after restoring the same
+source. Earlier effects are not rolled back. These are separate local
+observations, not a simultaneous snapshot across Gents and Bay.
+
 ### After losing a controller
 
 Before asking Bay to create the output, the driver syncs a private

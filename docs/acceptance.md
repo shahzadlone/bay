@@ -293,6 +293,15 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+**I1/I4 · Partial · Gents build continuity.** Offline Linux Process debug
+`a215288ba619`, Gents rc8, `qualify.py --number -3 --rounds 1`.
+Four managed calls and four build observations yielded −6 and one
+verified checkpoint. A failed revision followed by rebuilding the original
+source changed the receipt. The earlier approval failed before downloading
+the input, writing the result or recording a workflow intent. Installation
+variants were synthetic header checks, not a live install. No inference
+or simultaneous cross-store snapshot.
+
 **I2/R1 · Partial · Lost checkout receipt.** Standalone Linux debug
 `de91bc96bf36`, seven profile cases. Compare matched the independently
 pinned Repository and Workspace fixtures after source removal for both

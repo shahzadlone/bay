@@ -14,16 +14,25 @@ def source(command, *args, **fields):
     return {'argv': ['source', command, 'bayapp', *args], **fields}
 
 
+def check_build(header, evidence):
+    receipt = header.get('build') or {}
+    if (header.get('build_current') is not True or header.get('install') is not None
+            or header.get('id') != 'bayapp' or header.get('kind') != 'plugin'
+            or header.get('spec') != {'language': 'js'}
+            or header.get('source_digest') != evidence['source_digest']
+            or receipt.get('outcome') != 'verified' or receipt.get('phase') != 'build'
+            or any(receipt.get(key) != evidence[key] for key in
+                   ('source_digest', 'archive_digest', 'artifact_digest', 'receipt_id'))):
+        raise ValueError('expected the reviewed, current and uninstalled Gents build')
+
+
 def build(node, root):
     files = {name: (root / name).read_bytes().decode() for name in FILES}
     request = source('build', set=dict(kind='plugin', spec=dict(language='js'), files=files))
     built, header, *actual = node.calls(request, source('get'), *[
         {'argv': ['source', 'file', 'read', 'bayapp', name]} for name in FILES])
-    if (built.get('verified') is not True or built['passed'] != 1 or built['failed'] != 0
-            or header.get('build_current') is not True or header.get('install')
-            or header['id'] != 'bayapp' or header['kind'] != 'plugin'
-            or header['spec'] != {'language': 'js'}):
-        raise ValueError('expected one verified, uninstalled JS build')
+    if built.get('verified') is not True or built['passed'] != 1 or built['failed'] != 0:
+        raise ValueError('expected one verified JS build')
     inventory = []
     for name, result in zip(FILES, actual, strict=True):
         data = files[name].encode()
@@ -33,12 +42,9 @@ def build(node, root):
         inventory.append(dict(path=name, hash=fingerprint, bytes=len(data)))
     evidence = dict(source_digest=built['source_digest'], archive_digest=built['digest'],
                     artifact_digest=built['artifact_digest'], receipt_id=built['receipt_id'])
-    receipt = header['build']
-    if (sorted(header['files'], key=lambda f: f['path']) != inventory
-            or header['source_digest'] != evidence['source_digest']
-            or receipt['outcome'] != 'verified' or receipt['phase'] != 'build'
-            or any(receipt[key] != value for key, value in evidence.items())):
-        raise ValueError('inconsistent Gents build receipt')
+    check_build(header, evidence)
+    if sorted(header['files'], key=lambda f: f['path']) != inventory:
+        raise ValueError('inconsistent Gents file inventory')
     return dict(issuer=node.issuer, **evidence)
 
 
@@ -58,10 +64,13 @@ def roundtrip(binary, base, app, evidence):
     return restored, expected
 
 
-def invoke(node, artifact, payload, *, more=False):
+def invoke(node, evidence, payload, *, more=False):
+    if node.issuer != evidence['issuer']:
+        raise ValueError('unexpected Gents issuer')
     request = source('run', options={'input': encode(payload).decode()})
-    result, = node.calls(request, more=more)
-    if (result.get('dry_run') is not True or result['digest'] != artifact
+    result, header = node.calls(request, source('get'), more=more)
+    check_build(header, evidence)
+    if (result.get('dry_run') is not True or result['digest'] != evidence['artifact_digest']
             or result['plugin'] != 'node/bayapp' or result['installed'] is not False
             or result['writes_applied'] is not False):
         raise ValueError('unexpected managed execution or changed artifact')
@@ -229,12 +238,12 @@ class Grant:
         return dict(step=self.step, grant=self.token, **result)
 
 
-def workflow(node, artifact, grant):
+def workflow(node, evidence, grant):
     payload = dict(step='start', grant=grant.token)
     try:
         for _ in range(3):
-            payload = grant.advance(invoke(node, artifact, payload, more=True))
-        if invoke(node, artifact, payload) != {'point': payload['point']}:
+            payload = grant.advance(invoke(node, evidence, payload, more=True))
+        if invoke(node, evidence, payload) != {'point': payload['point']}:
             raise ValueError('unmatched checkpoint acknowledgement')
         return payload['point']
     finally:

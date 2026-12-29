@@ -56,13 +56,13 @@ def data_draft(host, name, number):
     return host.enroll(name, source)
 
 
-def execute(host, node, artifact, index, number):
+def execute(host, node, evidence, index, number):
     name = f'data-{index}'
     ident = data_draft(host, name, number)
     with host.connect() as pipe:
         grant = Grant(host, pipe, ident, number)
         start = time.monotonic()
-        point = workflow(node, artifact, grant)
+        point = workflow(node, evidence, grant)
         duration = (time.monotonic() - start) * 1000
     checked = reconcile(host, grant.run, ident, number)
     if checked['checkpoint'] != point or (host.base / name / 'result.json').exists():
@@ -81,7 +81,7 @@ def exercise(host, args):
                 or local['source_digest'] != original['source_digest']):
             raise ValueError('expected independent verification of the same source')
         # Authorize this freshly verified, bundled application, never an imported receipt.
-        results = [execute(host, node, local['artifact_digest'], i, args.number)
+        results = [execute(host, node, local, i, args.number)
                    for i in range(args.rounds)]
     if args.out:
         with args.out.open('xb') as dest:
@@ -89,6 +89,7 @@ def exercise(host, args):
     return dict(profile='bay.bwf.plugin-js.1', sha256=fingerprint,
                 source=original['source_digest'], author_artifact=original['artifact_digest'],
                 local_artifact=local['artifact_digest'], resident_calls=len(results) * 4,
+                build_checks=len(results) * 4,
                 median_ms=statistics.median(r['elapsed_ms'] for r in results), results=results)
 
 

@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from demo import data_draft, execute, exercise, options, runtime
 from host import HERE, MAX_FRAME, PROTOCOL, Host, digest, encode, receive
 from reader import read_source
-from workflow import Grant, build, intent, invoke, reconcile, source
+from workflow import Grant, build, check_build, intent, invoke, reconcile, source, workflow
 
 
 @contextlib.contextmanager
@@ -192,6 +192,7 @@ class FreshTurn:
 
     def __init__(self, node):
         self.node = node
+        self.issuer = node.issuer
 
     def calls(self, *commands, more=False):
         return self.node.calls(*commands)
@@ -208,7 +209,7 @@ def cancel_turn(host, ident, evidence, pending):
             payload = dict(step='start', grant=grant.token)
             try:
                 for step in ('read', 'write', 'checkpoint'):
-                    request = invoke(node, evidence['artifact_digest'], payload, more=True)
+                    request = invoke(node, evidence, payload, more=True)
                     assert request['op'] == step and request['grant'] == grant.token
                     if step == pending:
                         break
@@ -242,23 +243,45 @@ def restart(host, gents):
         evidence = build(node, HERE / 'app')
         inp = dict(step='read', value={'n': -3}, grant='test')
         with refused(ValueError):
-            invoke(node, 'sha256:' + '0' * 64, inp)
+            invoke(node, dict(evidence, issuer='another'), inp)
+        for key in ('artifact_digest', 'source_digest', 'archive_digest', 'receipt_id'):
+            with refused(ValueError):
+                invoke(node, {**evidence, key: 'sha256:' + '0' * 64}, inp)
+        header, = node.calls(source('get'))
+        for installation in ({'phase': 'install'}, {}, False):
+            with refused(ValueError):
+                check_build(dict(header, install=installation), evidence)
+        with refused(ValueError):
+            check_build(dict(header, build_current=False), evidence)
     for pending in ('write', 'checkpoint'):
         cancel_turn(host, ident, evidence, pending)
     cold = ColdNode(host, ident, evidence['issuer'])
-    baseline = execute(host, cold, evidence['artifact_digest'], 'cold', -3)
+    baseline = execute(host, cold, evidence, 'cold', -3)
     with host.resident(ident) as node:
         assert node.issuer == evidence['issuer']
-        separate = execute(host, FreshTurn(node), evidence['artifact_digest'], 'separate', -3)
+        separate = execute(host, FreshTurn(node), evidence, 'separate', -3)
         header, = node.calls(source('get'))
         assert header['build']['receipt_id'] == evidence['receipt_id'] and not header.get('install')
-        assert invoke(node, evidence['artifact_digest'], inp) == dict(
+        assert invoke(node, evidence, inp) == dict(
             op='write', path='result.json', grant='test', value={'n': -6})
         change = dict(argv=['source', 'file', 'write', 'bayapp', 'src/main.js'],
                       set={'text': 'module.exports = () => ({ n: 0 });'})
         _, stale, failed, preview = node.calls(change, source('run', options={'input': '{}'}),
                                               source('build'), {'argv': ['source', 'preview', 'install', 'bayapp']})
         assert 'error' in stale and 'failed' in failed['error'] and 'cases_failed' in preview['error']
+        # Same source and application after an intervening failed revision
+        # are not evidence that the original build decision still applies.
+        rebuilt = build(node, HERE / 'app')
+        assert rebuilt['source_digest'] == evidence['source_digest']
+        assert rebuilt['receipt_id'] != evidence['receipt_id']
+        data = data_draft(host, 'stale-build', -3)
+        with host.connect() as pipe:
+            grant = Grant(host, pipe, data, -3)
+            with refused(ValueError):
+                workflow(FreshTurn(node), evidence, grant)
+            assert grant.token is None and grant.step == 'start' and host.head(data) == grant.head
+            assert not (host.root / 'workspaces' / data / 'project/result.json').exists()
+            assert not intent(host, grant.run).exists()
     assert not (host.root / 'workspaces' / ident / 'scope').exists()
     return dict(cold_four_reopens_ms=baseline['elapsed_ms'], resident_four_turns_ms=separate['elapsed_ms'])
 
