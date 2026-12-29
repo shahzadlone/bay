@@ -295,13 +295,19 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 - **X1 · Partial — sender lost both output streams.** Linux debug
   `9113f0544073`, 25 peer cases and four CLI cases passed, plus CLI
-  and peer Clippy/Dylint. One real Vera/PINC fixture ignored. With
+  and peer Clippy/Dylint. The real bridge fixture ran separately. With
   two disposable Drafts, discard stdout and stderr from `peer note`,
   `file`, `reference`, `change --diff` with separate `--request` IDs.
   Keep the selected file's parent in both saved trees. Duplicate
   submissions failed and each sender lookup recovered one private offer;
   receiver lookups returned `[]`. A third workspace confirmed request
   isolation by sender. Local journal only, not remote delivery.
+  With `BAY_PINC_BIN` (`ce569d68d4af`) and `BAY_VERA_BIN`
+  (`0716994c5bf8`), `cargo test -p bay-peers --lib -- --ignored
+  --exact tests::private_pair_requires_real_vera_and_pinc` passed.
+  Missing Vera did not erase a sender receipt or allow another offer
+  with that ID. Restoring Vera allowed one Receive and no replay.
+  The sender's receipt stayed identical after the private decision.
 
 - **W3 · Partial — unconsumed reviews.** Linux debug `2446e8ad6f0c`,
   five Rust cases, `scripts/rust-operator.py`, CLI and broker Clippy

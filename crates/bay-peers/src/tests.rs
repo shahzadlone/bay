@@ -728,15 +728,28 @@ fn private_pair_requires_real_vera_and_pinc() -> Result<()> {
         .duration_since(UNIX_EPOCH)
         .unwrap()
         .as_secs();
-    let input = pair.act(
-        pair.a,
-        Action::Note {
-            channel: "review",
-            text: Zeroizing::new(NOTE.into()),
-        },
-        now,
-    )?;
-    let id = uuid(input["exchange_id"].as_str().unwrap())?;
+    let request = Uuid::new_v4();
+    let submit = || {
+        let source = pair.ws(pair.a);
+        let mut host = Host::lock(pair.root.path(), &source, pair.b)?;
+        host.request = Some(request);
+        host.execute(
+            Action::Note {
+                channel: "review",
+                text: Zeroizing::new(NOTE.into()),
+            },
+            || Ok(now),
+        )
+    };
+    // Recover a lost sender reply without disclosing or releasing the note.
+    drop(submit()?);
+    let lookup = |actor| pair.act(actor, Action::Request(request), now);
+    let pending = lookup(pair.a)?;
+    assert_eq!(pending.as_array().unwrap().len(), 1);
+    assert!(pending[0].get("plan_id").is_none() && pending[0].get("escaped_text").is_none());
+    let id = uuid(pending[0]["exchange_id"].as_str().unwrap())?;
+    assert_eq!(lookup(pair.b)?, serde_json::json!([]));
+    let input = pair.act(pair.a, Action::Release(id, None), now)?;
     let outgoing = Action::LocalMessage(id, "review", MessageSide::Outbox, None);
     assert!(matches!(
         pair.act(pair.a, outgoing, now),
@@ -746,6 +759,10 @@ fn private_pair_requires_real_vera_and_pinc() -> Result<()> {
     let staged = pair.act(pair.a, release, now)?;
     assert_eq!(staged["state"], "staged");
     fs::rename(dir.join("bay-vera"), dir.join("held"))?;
+    let receipt = lookup(pair.a)?;
+    assert_eq!(receipt[0]["state"], "staged");
+    assert_eq!(lookup(pair.b)?, serde_json::json!([]));
+    assert!(matches!(submit(), Err(Error::DuplicateRequest)));
     assert!(matches!(
         pair.act(
             pair.b,
@@ -775,6 +792,15 @@ fn private_pair_requires_real_vera_and_pinc() -> Result<()> {
     assert_eq!(review["escaped_text"], NOTE.escape_default().to_string());
     let received = pair.act(pair.b, Action::Receive(id, review["plan_id"].as_str()), now)?;
     assert_eq!(received["state"], "received");
+    assert_eq!(lookup(pair.a)?, receipt);
+    assert!(matches!(submit(), Err(Error::DuplicateRequest)));
+    assert_eq!(
+        pair.act(pair.b, Action::List, now)?
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
     assert!(matches!(
         pair.act(pair.b, Action::Receive(id, None), now),
         Err(Error::Replay)
