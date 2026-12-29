@@ -491,6 +491,18 @@ custody.
 
 #### Additional local controls
 
+- **W4d · Partial — admission before private Herdr startup.** Linux
+  offline `python3 -IB tests/e2e/test_herdr_guard.py` (six tests)
+  and `rust-herdr.py --help` passed. In a Bash conditional, 11 blocked
+  inputs including missing and unreadable data, pressure at 1.00% and
+  2.46%, and low/high/low samples returned 125 with zero launch attempts.
+  An audit hook intercepted the first attempted child after synthetic
+  admission. That failure, an interrupted retirement and a late pressure
+  refusal each returned 1 and retained the fixture for inspection.
+  All three earlier private Herdr scopes were inactive/dead, each with
+  a manager teardown record. No matching fixture process or private
+  directory remained. No live retry; the exclusion below stands.
+
 - **W4d · Partial — bounded Herdr replies.** Linux debug
   `79dfcc603229`. Both `cargo test -p bay-cli --bin bay -- herdr::frame::`
   Unix socket controls passed: an expired action sent no bytes and a

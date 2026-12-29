@@ -3631,6 +3631,19 @@ it is not a saved conversation turn.
 
 Only opt in on a trusted local server with a private socket directory. No ambient session lookup, pane output inspection or command typing. No automatic server startup. Herdr controls the terminal and may persist its layout; a launch request or a focused tab does not prove that the user accepted or started a Bay. The [isolated rehearsal](../../scripts/rust-herdr.py) uses `pyte`, a disposable registry and a private Herdr server.
 
+**Private rehearsal only.** Use an unprivileged test login and a dedicated
+delegated scope. The runner checks host reserves, memory pressure and
+scope limits before any Bay or Herdr command. A preflight block exits
+**125**, including under a shell conditional. Stop there; it is neither
+success nor permission to retry. After launch, errors are failures.
+Reconcile any retained private lab before removal. Do not publish it.
+
+```sh
+systemd-run --user --scope -q -p Delegate=yes -p MemoryMax=10G \
+  -p MemorySwapMax=0 -p TasksMax=2048 \
+  python3 -IB scripts/rust-herdr.py --preferences --bay "$bay" --herdr "$herdr"
+```
+
 **Label-only alternative.** For a new Herdr tab, supply a name once at creation. This opens a labeled host tab, **not** a confined shell. Run `bay open --id UUID` there before starting an agent.
 
 ```sh

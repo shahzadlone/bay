@@ -1,5 +1,9 @@
 #!/usr/bin/env -S python3 -IB
-"""Run with pyte and a reviewed Herdr 0.9.5. Never attach to an ambient server."""
+"""Use a dedicated delegated scope, pyte and reviewed Herdr 0.9.5.
+
+Exit 125 means preflight blocked before launch, not a passing rehearsal.
+Never attach to an ambient server.
+"""
 import argparse
 import contextlib
 import fcntl
@@ -13,15 +17,15 @@ import signal
 import socket as unix
 import struct
 import subprocess
-import tempfile
 import termios
 import time
 
-import pyte
+safety = runpy.run_path(str(Path(__file__).with_name('rust_rehearsal.py')))
 
 
 @contextlib.contextmanager
 def client(argv, base, env):
+    import pyte
     master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 42, 160, 0, 0))
     child = subprocess.Popen(argv, env=env, cwd=base, stdin=slave, stdout=slave, stderr=slave,
@@ -64,7 +68,7 @@ def client(argv, base, env):
         child.wait(5)
 
 
-def exercise(base, bay, herdr, omp=None, pi=None, pi_first_use=False, omp_resume=False, preferences=False):
+def exercise(guard, base, bay, herdr, omp=None, pi=None, pi_first_use=False, omp_resume=False, preferences=False):
     env = dict(PATH='/usr/bin:/bin', SHELL='/bin/bash', LANG='C.UTF-8', TERM='xterm-256color',
                HOME=str(base), PS1='host-fixture> ', BAY_HOME=str(base / 'registry with spaces'), HERDR_DISABLE_SOUND='1')
     for key in ('CONFIG_HOME', 'CACHE_HOME', 'STATE_HOME', 'DATA_HOME', 'RUNTIME_DIR'):
@@ -100,6 +104,7 @@ def exercise(base, bay, herdr, omp=None, pi=None, pi_first_use=False, omp_resume
         action('focus', busy, refused=True)
 
     def start():
+        guard.admit()
         return subprocess.Popen([*herd, 'server'], env=dict(env, BAY_HOME=str(base / 'other')),
                                 cwd=base, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                 stderr=subprocess.DEVNULL)
@@ -110,7 +115,13 @@ def exercise(base, bay, herdr, omp=None, pi=None, pi_first_use=False, omp_resume
             assert proc.poll() is None and time.monotonic() < deadline
             time.sleep(.02)
 
-    console = runpy.run_path(str(Path(__file__).with_name('rust-palette.py')))['Console']
+    panel = runpy.run_path(str(Path(__file__).with_name('rust-palette.py')))['Console']
+    dashboards = []
+
+    def console(*args, **kwargs):
+        ui = panel(*args, **kwargs)
+        dashboards.append(ui)
+        return ui
     def dashboard(*flags):
         ui = console(bay, base, dict(env, NO_COLOR='1'), '--id', wid, *flags)
         ui.step(None, b'q quit')
@@ -556,14 +567,22 @@ def exercise(base, bay, herdr, omp=None, pi=None, pi_first_use=False, omp_resume
             ui.close()
             print('Herdr: same-path server restart refused; fresh approval and offline forget passed')
     finally:
-        if proc.poll() is None:
-            proc.terminate()
-        proc.wait(6)
-        run(bay, 'emergency-stop', '--all')
+        with safety['retiring'](guard):
+            try:
+                for ui in dashboards:
+                    if ui.process.poll() is None:
+                        ui.abort()
+            finally:
+                try:
+                    if proc.poll() is None:
+                        proc.terminate()
+                    proc.wait(6)
+                finally:
+                    run(bay, 'emergency-stop', '--all')
     print('Herdr: private argv tab, review, cancel, operator label, focus, tab loss, pending input, detach, split and stale refusal passed')
 
 
-if __name__ == '__main__':
+def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ('bay', 'herdr'):
         parser.add_argument('--' + name, required=True, type=lambda p: Path(p).resolve(strict=True))
@@ -584,5 +603,10 @@ if __name__ == '__main__':
     if not __debug__ or not os.getuid():
         parser.error('requires an unprivileged user without -O')
     os.umask(0o077)
-    with tempfile.TemporaryDirectory(prefix='bay-herdr-', dir='/tmp') as lab:
-        exercise(Path(lab), args.bay, args.herdr, args.omp, args.pi, args.pi_first_use, args.omp_resume, args.preferences)
+    with safety['rehearsal'](args.bay, 'bay-herdr-') as (guard, lab):
+        exercise(guard, Path(lab), args.bay, args.herdr, args.omp, args.pi,
+                 args.pi_first_use, args.omp_resume, args.preferences)
+
+
+if __name__ == '__main__':
+    main()
