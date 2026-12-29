@@ -5361,6 +5361,28 @@ For Process Pi, use `bay enroll assistant --empty --bind . --network off --pi-bi
 
 Balanced is a broker, not open Internet. Every process in a run can use that run's routes. Grant Git fetch and push separately; push can affect any ref the upstream accepts. For an authenticated route, `--header Authorization --credential-ref ABS_PATH` references a private operator-owned tmpfs file containing the complete header value. Never put credentials in argv, the project or an export. The approved service must not echo credentials. New grants require a new run. `bay policy revoke local` interrupts outstanding access; it can't undo an operation already sent. Use `--network off` at enrollment for no broker.
 
+### Why does `No_PREDICTION` appear before I type?
+
+OMP 19.8.14 can ask the model to suggest the next message. The
+[parser](https://github.com/can1357/oh-my-pi/blob/v19.8.14/packages/coding-agent/src/session/composer-prediction.ts)
+recognizes `NO_PREDICTION` as a skip. The mixed-case `No_PREDICTION`
+can appear as a suggestion instead. Typing other text replaces it.
+It is not a second user turn or a command sent by Bay. Avoid accepting
+a suggestion you don't want.
+
+To omit these extra requests, set `composer.predictions` to `false` in
+OMP's **private** `~/.omp/agent/config.yml` inside the Bay, not in
+`bay.toml`. Merge with any existing `composer` section and restart OMP:
+
+```yaml
+composer:
+  predictions: false
+```
+
+This does not turn off title requests. A single message can still produce
+several provider calls. See [OMP's interaction settings](https://github.com/can1357/oh-my-pi/blob/v19.8.14/packages/coding-agent/src/modes/settings.ts)
+and the [controlled comparison](../../scripts/rust-composer.py).
+
 ### What to keep for an independent OMP recovery
 
 - **Work:** make a stopped, encrypted full export. Verify it with the original unavailable, in a private test registry. A checkpoint alone, Git remote or settings file does not contain a restorable Bay. A full export can include sensitive native plaintext inside the encrypted archive.

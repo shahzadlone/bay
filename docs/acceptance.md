@@ -293,6 +293,21 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+- **D4/OMP-02 · Partial — composer skip and request counts.** Linux
+  debug `87ecbe615d23`, OMP 19.8.14 `91383cac9bee`, 80×24 pyte PTYs.
+  In a delegated user scope with the resource guard, `python3 -IB
+  scripts/rust-composer.py --bay "$bay" --omp "$omp"` ran standalone
+  OMP in an isolated Bubblewrap namespace, then the Process Draft.
+  Scripted SSE returned `No_PREDICTION` and then `NO_PREDICTION`.
+  Both clients displayed only the mixed-case suggestion. Typing replaced
+  it without submitting. Each received two primary replies, two completed
+  predictions and three title requests. A second Draft with predictions
+  disabled made zero prediction requests and retained the other counts.
+  All three journals had exactly two user and two assistant messages
+  without suggestion or unsent draft text. The guard and cleanup passed.
+  This isolates the case-sensitive display behavior, not the cause of
+  any model's spelling. A different inference provider remains untested.
+
 - **D2/R1 · Partial — missing delta receipt.** Linux debug
   `87ecbe615d23`, four incremental and five CLI cases, Clippy and Dylint
   passed. `python3 -IB scripts/rust-cold-git.py --bay target/debug/bay`
