@@ -1641,6 +1641,23 @@ In `bay -i`, press **h**, select a checkpoint, then press **a** and type one exa
 
 `interval_minutes` defaults to zero (off). A running terminal with a timer skips unchanged trees and coalesces missed intervals. A waiting Stop takes priority. If a timer fails, `bay terminals` reports `error`; fix the cause and make a successful manual checkpoint or wait for the next successful timer. Until then empty or idle shutdown is suspended. A failed Stop does not silently fall back to an unsaved exit.
 
+If a running supervisor attempts a manual checkpoint and it fails, the
+same warning and shutdown hold apply. A failed **operator Stop** leaves
+a separate warning for the rest of that run, even after the requesting
+terminal closes. A later successful checkpoint does not prove the private
+home can be flushed. Check `bay terminals NAME`, correct the failure and
+retry `bay stop NAME` explicitly. If the warning says **Checkpoint & Stop**,
+use `bay stop NAME --checkpoint`. A rejected preview or stale confirmation
+is not an attempted Stop. These live warnings do not survive controller loss.
+
+**Stop cleanup unverified** is different: the controller reached teardown
+and disconnected terminal clients. A save may already be committed.
+Do not attempt another Save or Stop. The controller only accepts status,
+terminal census and owner-bound emergency shutdown while holding the
+original workload scope. Run `bay emergency-stop --id UUID` and verify
+shutdown and History before reopening. Emergency shutdown creates no
+additional checkpoint.
+
 For a stopped workspace, `bay checkpoint extract POINT --out NEW_DIRECTORY` writes a separate verified project tree without changing your current work. Append `--host` for a point that captured a host component. Use an absolute new path under a private directory outside the registry and original workspace. Never execute extracted code without review. This is not an export of the private home or conversation history.
 
 **Preview recovery without writing the output.** Append `--dry-run`

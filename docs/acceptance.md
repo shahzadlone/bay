@@ -293,6 +293,16 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+**D2/D5 · Partial · Save and Stop failures after disconnect.** Linux
+Process debug `fe201d8540f9`, six supervisor tests, `rust-grace.py`,
+`rust-console.py --stop-review` and `rust-resources.py` passed. A manual
+capture failure held zero-grace shutdown through shell exit. A new save
+cleared that warning but not an earlier failed operator Stop. Budget
+repair and private-home flush retry produced one Stop each. Writer,
+Watch, handoff and occupancy checks passed. The post-save cleanup
+admission fence was unit-tested, not a kernel drain failure injection.
+Resource readings did not include delegated memory accounting.
+
 **D5/W4 · Partial · Case-sensitive Git observation.** Linux Process
 Draft debug `fc9bbf29b35f`, two parser, three Draft and one group Git
 test passed. With `core.ignoreCase=true` and an untracked cache, a

@@ -402,7 +402,8 @@ def exercise(bay, base):
         terminal(ws, b'\x1d')
         before = terminals(ws)['shutdown']['epoch']
         run('stop', ws.name, refused=True)
-        assert terminals(ws)['primary']
+        report = terminals(ws)
+        assert report['primary'] and 'Stop failed' in report['error'], report
         capture = ws / 'history/capture'
         assert capture.read_bytes() == b'1'
         assert [p['id'] for p in json.loads(cp('list'))] == ['origin']
@@ -470,6 +471,7 @@ def exercise(bay, base):
         stale = preview('unlimited')['plan_id']
         saved = cp()
         assert not capture.exists()
+        assert 'Stop failed' in terminals(ws)['error']
         cp('budget', 'unlimited', '--confirm', stale, refused=True)
         stale = preview('unlimited')['plan_id']
         run('stop', ws.name)
@@ -497,7 +499,8 @@ def exercise(bay, base):
         terminal(ws, b'\x1d')
         stop = ['stop', ws.name, '--checkpoint']
         run(*stop, refused=True)
-        assert terminals(ws)['primary']
+        report = terminals(ws)
+        assert report['primary'] and '--checkpoint' in report['error'], report
         cp('budget', '1MiB', '--confirm', preview('1MiB')['plan_id'])
         run(*stop)
         points = wait_stopped(ws, 4)
@@ -508,6 +511,23 @@ def exercise(bay, base):
     try:
         pin_before_stop()
         budget_recovery()
+        manual = enroll('manual-error', 'empty_grace_seconds=0')
+        terminal(manual, b'\x1d')
+        blocker = manual / 'project/private-manual-blocker'
+        os.mkfifo(blocker)
+        run('checkpoint', '--id', manual.name, refused=True)
+        error = terminals(manual)['error']
+        assert 'Manual checkpoint failed' in error and blocker.name not in error, error
+        terminal(manual, b'exit\r')
+        report = terminals(manual)
+        assert not report['primary'] and report['shutdown']['remaining_seconds'] is None, report
+        assert 'Manual checkpoint failed' in report['error']
+        blocker.unlink()
+        terminal(manual, b'\x1d')
+        run('checkpoint', '--id', manual.name)
+        assert terminals(manual)['error'] is None
+        run('stop', manual.name)
+        assert [p['cause'] for p in wait_stopped(manual, 4)] == ['stop', 'manual', 'beginning']
         active = enroll('active', 'empty_preset="gentrix"')
         run('start', active.name)
         default = terminals(active)['shutdown']
@@ -676,10 +696,13 @@ def exercise(bay, base):
         (active / 'home/link').symlink_to('/nonexistent/target')
         os.mkfifo(active / 'home/pipe')
         run('stop', active.name, refused=True)
-        assert terminals(active)['primary']
+        report = terminals(active)
+        assert report['primary'] and 'Stop failed' in report['error'] and 'blocked' not in report['error']
         assert not (active / 'history/capture').exists()
         blocked.chmod(0o600)
         terminal(active, b'printf thawed > ~/resumed; exit\r')
+        report = terminals(active)
+        assert 'Stop failed' in report['error'] and report['shutdown']['remaining_seconds'] is None
         run('stop', active.name)
         assert (active / 'home/resumed').read_text() == 'thawed'
         assert [p['cause'] for p in wait_stopped(active, 4)] == ['stop', 'beginning']

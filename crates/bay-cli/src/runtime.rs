@@ -1273,11 +1273,30 @@ struct FollowOffer {
 struct Problems {
     storage: Option<String>,
     receipt: Option<String>,
+    // A subsequent Save cannot prove that private home was flushed.
+    stop: Option<&'static str>,
+    cleanup: bool,
 }
 
 impl Problems {
     fn any(&self) -> bool {
-        self.storage.is_some() || self.receipt.is_some()
+        self.cleanup || self.storage.is_some() || self.receipt.is_some() || self.stop.is_some()
+    }
+
+    fn cleanup_notice(&self) -> Option<&'static str> {
+        self.cleanup.then_some("Stop cleanup unverified. Check History; use bay emergency-stop on this Bay, not another Save or Stop")
+    }
+
+    fn admit(&self, op: &str) -> Result<()> {
+        if let Some(warning) = self.cleanup_notice() {
+            require!(
+                matches!(op, "status" | "terminals")
+                    || op.starts_with("occupancy ")
+                    || op.starts_with("emergency-stop "),
+                "{warning}"
+            );
+        }
+        Ok(())
     }
 
     fn message(&self) -> Option<std::borrow::Cow<'_, str>> {
@@ -1297,11 +1316,16 @@ impl Problems {
                 "Checkpoint or shutdown failed (detail too long); inspect storage and project files"
             }
         });
-        match (receipt, storage) {
-            (Some(receipt), Some(storage)) => Some(format!("{receipt}; {storage}").into()),
-            (Some(error), None) | (None, Some(error)) => Some(error.into()),
-            (None, None) => None,
+        let mut warnings = [self.cleanup_notice().or(self.stop), receipt, storage]
+            .into_iter()
+            .flatten();
+        let first = warnings.next()?;
+        let mut message = std::borrow::Cow::Borrowed(first);
+        for warning in warnings {
+            message.to_mut().push_str("; ");
+            message.to_mut().push_str(warning);
         }
+        Some(message)
     }
 }
 
@@ -1310,6 +1334,8 @@ fn terminal_warnings_preserve_lost_receipts_when_storage_recovers() -> Result<()
     let mut problems = Problems {
         storage: Some("unsupported path".repeat(300)),
         receipt: Some("Could not record one-shot exit: missing claim".into()),
+        stop: None,
+        cleanup: false,
     };
     let (mut reader, mut writer) = UnixStream::pair()?;
     writeln!(
@@ -1323,6 +1349,43 @@ fn terminal_warnings_preserve_lost_receipts_when_storage_recovers() -> Result<()
     problems.storage = None;
     assert!(problems.any());
     assert_eq!(problems.message().as_deref(), problems.receipt.as_deref());
+    problems.stop = Some("Stop failed");
+    assert!(problems.message().unwrap().contains("missing claim"));
+    problems.receipt = None;
+    assert!(problems.any());
+    assert_eq!(problems.message().as_deref(), problems.stop);
+    Ok(())
+}
+
+#[test]
+fn terminal_warnings_fence_post_save_cleanup_from_more_work() -> Result<()> {
+    let problems = Problems {
+        cleanup: true,
+        ..Default::default()
+    };
+    assert!(problems.any());
+    assert!(problems.message().unwrap().contains("emergency-stop"));
+    for op in [
+        "stop",
+        "checkpoint-stop",
+        "open",
+        "checkpoint ",
+        "watch",
+        "shell",
+        "reviewed stale stop",
+        "end lease token",
+        "emergency-stop",
+    ] {
+        assert!(problems.admit(op).is_err(), "{op}");
+    }
+    for op in [
+        "terminals",
+        "status",
+        "occupancy owner id 1",
+        "emergency-stop owner id",
+    ] {
+        problems.admit(op)?;
+    }
     Ok(())
 }
 
@@ -1494,6 +1557,9 @@ impl Run<'_> {
     }
     fn capture(&self, cause: &str, label: Option<&str>) -> Result<String> {
         require_custody(self.ws)?;
+        self.capture_under_custody(cause, label)
+    }
+    fn capture_under_custody(&self, cause: &str, label: Option<&str>) -> Result<String> {
         self.scope.freeze()?;
         let report = crate::sealed::automatic::interactive(self.ws, &self.cfg, cause, label);
         self.scope.thaw()?;
@@ -1535,6 +1601,7 @@ impl Run<'_> {
     }
 
     fn handle(&mut self, s: &mut UnixStream, op: &str, census_ms: u64) -> Result<bool> {
+        self.problems.admit(op)?;
         let (op, ticket) = stop::parse(op, self.scope.epoch)?;
         let op = if let Some((hash, action)) = reviewed(op) {
             let hash = if matches!(action, "stop" | "checkpoint-stop") {
@@ -1755,6 +1822,11 @@ impl Run<'_> {
                         Err(error) => {
                             self.last_save = Instant::now();
                             self.empty.cancel();
+                            self.problems.stop = Some(if op == "checkpoint-stop" {
+                                "Checkpoint & Stop failed. Check storage and private home; retry Stop with --checkpoint"
+                            } else {
+                                "Stop failed. Check storage and private home; retry Stop explicitly"
+                            });
                             self.notify_clients(
                                 b"\r\nBay: Stop failed. Check workspace status.\r\n",
                             );
@@ -1777,12 +1849,26 @@ impl Run<'_> {
                     }
                 };
                 self.broker.take();
-                self.scope.clear()?;
-                if let Some((_, mut job)) = self.job.take() {
-                    job.wait()?;
-                }
-                for mut shell in self.shells.drain(..) {
-                    shell.child.wait()?;
+                if let Err(error) = self.drain_workload() {
+                    self.problems.cleanup = true;
+                    self.empty.cancel();
+                    self.notify_clients(
+                        b"\r\nBay: Stop cleanup unverified. Check bay terminals.\r\n",
+                    );
+                    // No PTY pump remains to service detach or a held exit.
+                    // Release client sockets but retain the scope for cleanup.
+                    self.writer = None;
+                    self.watchers.clear();
+                    self.follow_offer = None;
+                    self.held_result = None;
+                    for shell in &mut self.shells {
+                        shell.stream = None;
+                    }
+                    return Err(Error::Refused(format!(
+                        "Stop cleanup unverified: {error}. Checkpoint: {}. Check History and use bay emergency-stop --id {}",
+                        point.as_deref().unwrap_or("none requested by this attempt"),
+                        self.cfg.id
+                    )));
                 }
                 let reply = format!(
                     "stopped · {}",
@@ -1834,14 +1920,30 @@ impl Run<'_> {
             }
             _ if op.starts_with("checkpoint ") => {
                 let label = &op["checkpoint ".len()..];
-                let point = self.capture("manual", (!label.is_empty()).then_some(label))?;
-                self.problems.storage = None;
+                require_custody(self.ws)?;
+                let saved =
+                    self.capture_under_custody("manual", (!label.is_empty()).then_some(label));
+                self.problems.storage = saved.as_ref().err().map(|_| {
+                    "Manual checkpoint failed. Check project files and storage before saving again".into()
+                });
+                let point = saved?;
                 writeln!(s, "{point}")?;
             }
             _ => return self.control(s, op, ticket),
         }
         Ok(false)
     }
+    fn drain_workload(&mut self) -> Result<()> {
+        self.scope.clear()?;
+        if let Some((_, mut job)) = self.job.take() {
+            job.wait()?;
+        }
+        for mut shell in self.shells.drain(..) {
+            shell.child.wait()?;
+        }
+        Ok(())
+    }
+
     fn pump(&mut self, delivery: &mut terminal::Delivery) -> Result<()> {
         let Some((master, child)) = &mut self.job else {
             return Ok(());
@@ -1969,21 +2071,25 @@ impl Run<'_> {
         launch_pin: &str,
     ) -> Result<Option<(UnixStream, Error)>> {
         loop {
-            let accept = self.wait_for_io(&listener)?;
-            // The request body may arrive slowly. Timestamp the client census,
-            // not the later serialization of that observation.
-            let census_ms = if accept {
-                bay_execution::resources::now_ms()
-            } else {
-                0
-            };
+            // Drain failure is past the save boundary. Retain the live scope
+            // handle for emergency cleanup, but never resume PTYs or timers.
+            let accept = self.problems.cleanup || self.wait_for_io(&listener)?;
+            // Timestamp the live client census before pumping shells: a
+            // viewer can disconnect while another client is backpressured.
+            let census_ms =
+                (accept && !self.problems.cleanup).then(bay_execution::resources::now_ms);
             let mut delivery = terminal::Delivery::default();
-            self.pump(&mut delivery)?;
-            if self.maintain(&listener, &mut delivery)? {
-                break;
+            if !self.problems.cleanup {
+                self.pump(&mut delivery)?;
+                if self.maintain(&listener, &mut delivery)? {
+                    break;
+                }
             }
             if accept {
                 let (mut stream, _) = listener.accept()?;
+                // Cleanup can block in accept. Sample after connection but
+                // before a slow client has a chance to delay the request.
+                let census_ms = census_ms.unwrap_or_else(bay_execution::resources::now_ms);
                 stream.set_read_timeout(Some(Duration::from_millis(250)))?;
                 stream.set_write_timeout(Some(Duration::from_millis(250)))?;
                 if let Ok(op) = message(&mut stream) {
@@ -2030,6 +2136,7 @@ impl Run<'_> {
                         Ok(false) => (),
                         Err(e) => {
                             if opening
+                                && !self.problems.cleanup
                                 && !self.opened
                                 && self.job.is_none()
                                 && self.shells.is_empty()
@@ -2041,6 +2148,9 @@ impl Run<'_> {
                             let _ = writeln!(stream, "err {}", e.to_string().replace('\n', " "));
                         }
                     }
+                }
+                if self.problems.cleanup {
+                    continue;
                 }
                 // Frequent status observations must not indefinitely postpone
                 // shutdown. Pending work still wins over the empty deadline.
