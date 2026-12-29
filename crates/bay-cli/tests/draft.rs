@@ -15484,6 +15484,7 @@ fn nested_startup_warnings_preserve_root_hints_and_escape_untrusted_paths() {
         let child = nested.join(i.to_string());
         fs::create_dir(&child).unwrap();
         fs::write(child.join(".mcp.json"), "not-a-command").unwrap();
+        fs::write(child.join("justfile"), "not-a-command").unwrap();
     }
     fs::write(f.src.join("package.json"), "{}").unwrap();
     let result = f.run(&["enroll", "demo", "--from", ".", "--quiesced", "-n"]);
@@ -15492,6 +15493,9 @@ fn nested_startup_warnings_preserve_root_hints_and_escape_untrusted_paths() {
     assert!(report.contains(r"Inspect project input: child\nfolder/.cargo/config.toml"));
     assert!(report.contains("Inspect project input: package.json"));
     assert!(report.contains("2 more nested project inputs"));
+    assert!(report.contains(r"Inspect project automation: child\nfolder/0/justfile"));
+    assert!(report.contains("Additional automation inputs: 1."));
+    assert_eq!(report.matches("Inspect project automation:").count(), 8);
     assert_eq!(report.matches("Inspect project input:").count(), 9);
     assert!(!report.contains("not-a-command"));
     assert!(!report.contains("notpackage.json"));

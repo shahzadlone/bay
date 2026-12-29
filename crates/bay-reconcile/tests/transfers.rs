@@ -107,6 +107,8 @@ fn picker_finds_exact_paths_in_git_without_exposing_protected_files_or_links() -
 fn automation_replacements_require_exact_selection_in_both_directions() -> Result<()> {
     for path in [
         "src/justfile",
+        "src/AGENTS.md",
+        "src/bay.toml",
         "src/GNUmakefile",
         "src/Makefile.local",
         "src/go.mod",

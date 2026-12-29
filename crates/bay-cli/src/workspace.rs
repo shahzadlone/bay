@@ -352,6 +352,7 @@ fn review_source(
     const LIMIT: usize = 8;
     let mut count = 0;
     let mut nested = 0;
+    let mut automation = crate::portable::AutomationHints::default();
     let mut list = inventory.then(|| io::BufWriter::new(io::stdout().lock()));
     let seed = bay_history::review_seed(
         src,
@@ -365,6 +366,8 @@ fn review_source(
                         path.escape_default()
                     ));
                 }
+            } else {
+                automation.observe(path);
             }
             let leaf = path.rsplit('/').next().unwrap();
             if matches!(
@@ -398,6 +401,19 @@ fn review_source(
     )?;
     for hint in hints {
         writeln!(out, "{hint}")?;
+    }
+    for path in automation.paths {
+        writeln!(
+            out,
+            "Inspect project automation: {path} (tools may load it)"
+        )?;
+    }
+    if automation.omitted > 0 {
+        writeln!(
+            out,
+            "Additional automation inputs: {}. Review the full inventory.",
+            automation.omitted
+        )?;
     }
     if nested > LIMIT {
         writeln!(
@@ -469,7 +485,7 @@ fn enrollment_review(
         .map(|tool| (tool.name, &tool.path, &tool.digest))
         .collect();
     let hash = config::digest(&(
-        "enroll-v5",
+        "enroll-v6",
         meta.dev(),
         meta.ino(),
         locked,

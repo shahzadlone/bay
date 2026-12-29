@@ -246,6 +246,28 @@ pub(crate) fn project_input(path: &str) -> Option<bool> {
     })
 }
 
+/// Keep the existing root and nested startup hints visible even in a
+/// repository with hundreds of build scripts. Paths come from the same
+/// inventory pass as the digest, never a second directory walk.
+#[derive(Default)]
+pub(crate) struct AutomationHints {
+    pub(crate) paths: Vec<String>,
+    pub(crate) omitted: usize,
+}
+
+impl AutomationHints {
+    pub(crate) fn observe(&mut self, path: &str) {
+        if !bay_reconcile::automation_name(path.rsplit('/').next().unwrap()) {
+            return;
+        }
+        if self.paths.len() < 8 {
+            self.paths.push(path.escape_default().to_string());
+        } else {
+            self.omitted += 1;
+        }
+    }
+}
+
 /// Flag known execution surfaces, including hooks that are not executable yet.
 /// The approval includes *both entire trees*, not just the hinted names.
 pub(crate) fn migration_manifest(
@@ -257,19 +279,19 @@ pub(crate) fn migration_manifest(
     let mut bytes = 0;
     let mut nested = Vec::new();
     let mut omitted = 0usize;
+    let mut automation = AutomationHints::default();
     let manifest = inventory(
         ws,
         cfg,
         false,
         Some((
-            &mut |path| {
-                if project_input(path) == Some(true) {
-                    if nested.len() < NESTED_LIMIT {
-                        nested.push(format!("project/{}", path.escape_default()));
-                    } else {
-                        omitted += 1;
-                    }
+            &mut |path| match project_input(path) {
+                Some(true) if nested.len() < NESTED_LIMIT => {
+                    nested.push(format!("project/{}", path.escape_default()));
                 }
+                Some(true) => omitted += 1,
+                Some(false) => (),
+                None => automation.observe(path),
             },
             &mut bytes,
         )),
@@ -314,12 +336,28 @@ pub(crate) fn migration_manifest(
         }
     }
     paths.extend(nested);
+    paths.extend(
+        automation
+            .paths
+            .into_iter()
+            .map(|path| format!("project/{path}")),
+    );
     if paths.is_empty() && removed.is_empty() {
         return Ok((manifest, None, bytes));
     }
-    let digest = config::digest(&("startup.v3", &manifest, from, to, removed, &paths, omitted))?;
+    let digest = config::digest(&(
+        "startup.v4",
+        &manifest,
+        from,
+        to,
+        removed,
+        &paths,
+        omitted,
+        automation.omitted,
+    ))?;
     let review = json!({
         "review_id":digest, "inspect":paths, "omitted_nested_inputs":omitted, "removed":removed,
+        "omitted_automation_inputs":automation.omitted,
         "warning":"Inspect both private roots before switching toolchains or lowering isolation. Nested names are escaped. These hints cannot identify every startup hook. No launch until approved."
     });
     Ok((manifest, Some(review), bytes))
@@ -373,6 +411,20 @@ fn migration_reviews_nested_inputs_without_replacing_root_hints() -> Result<()> 
     let next = review()?.1.unwrap();
     assert_eq!(prior["inspect"], next["inspect"]);
     assert_ne!(prior["review_id"], next["review_id"]);
+    for i in 0..10 {
+        fs::write(child.join(format!("task-{i}.sh")), "private payload")?;
+    }
+    let expanded = review()?.1.unwrap();
+    assert_eq!(expanded["omitted_automation_inputs"], 2);
+    assert_eq!(expanded["omitted_nested_inputs"], 2);
+    assert!(
+        expanded["inspect"]
+            .as_array()
+            .unwrap()
+            .contains(&json!(r"project/a\nchild/task-0.sh"))
+    );
+    assert!(!expanded.to_string().contains("private payload"));
+    assert_ne!(expanded["review_id"], next["review_id"]);
     Ok(())
 }
 

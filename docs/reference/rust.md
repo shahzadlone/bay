@@ -537,6 +537,15 @@ Check **Registry** and **New working copy** before approval. The first reports a
 
 **Check what will run.** `Entry command` shows the configured argument list and working directory; `Policy sources` identifies built-ins, registry defaults, pinned profiles and the new workspace’s private `bay.toml`. A project file with that name does not control Bay. Look for `Inspect project input` warnings: tools may load nested hooks, MCP definitions and build settings. Bay shows known root names and up to eight nested hints. Absence of a warning is not clearance. Inspect the full inventory before copying unfamiliar code.
 
+Enrollment and migration also show up to eight additional automation
+paths, such as `justfile`, `pyproject.toml` and editor workspaces. They
+do not displace the hook warnings. Migration reports any excess in
+`omitted_automation_inputs`. Names are hints, not script contents or
+proof of safety. Regenerate enrollment and startup approvals after an
+upgrade. Apply and Absorb also require exact review of agent instructions
+in `AGENTS.md` and project `bay.toml` even though neither configures
+the host controller.
+
 Before approving OMP or Pi, check the `Checkpoints` line for conversation, attachment and private-note inclusion. Each choice and the encryption requirement has its own `Policy sources` entry, even when no profile sets it.
 
 The `Enrollment review:` value on stderr binds the proposed UUID, registry storage, source root and digest, resolved settings, their displayed origins and imported executable paths and digests. Repeat the same arguments, replacing `-n --inventory` with `--confirm VALUE`. Even moving an unchanged setting from built-ins to registry defaults can require another review. Regenerate earlier preview tokens. After a lost reply, check the UUID before the colon with `bay status --id UUID`; the approval cannot recreate a quarantined or purged registration. `--yes` skips review and does **not** bind an earlier preview.

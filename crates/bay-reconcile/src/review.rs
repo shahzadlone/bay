@@ -132,13 +132,15 @@ fn sensitive(path: &str, source: &Option<Image>, dest: &Option<Image>) -> bool {
     source.iter().chain(dest).any(|f| f.mode & 0o111 != 0)
         || path.starts_with('.')
         || path.contains("/.")
-        || automation(split(path).1)
+        || automation_name(split(path).1)
 }
 
-// Match conventional entry points even when they have no execute bit.
-// This is a review aid, not a claim that other source files are safe.
-fn automation(name: &str) -> bool {
+/// Match a single project entry name without opening it. A review hint
+/// shared by enrollment, migration and exchange, not a safety verdict.
+pub fn automation_name(name: &str) -> bool {
     const NAMES: &[&str] = &[
+        "AGENTS.md",
+        "bay.toml",
         "build.rs",
         "Cargo.toml",
         "Cargo.lock",

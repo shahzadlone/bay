@@ -12,6 +12,7 @@ mod merge;
 mod receipts;
 pub use receipts::{Receipt, UndoReview, receipts, review_undo};
 mod review;
+pub use review::automation_name;
 mod store;
 mod transaction;
 mod tree;

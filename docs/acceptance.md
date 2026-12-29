@@ -145,6 +145,15 @@ alone did not establish the outcome in any control.
 
 ### Development checks by feature
 
+**W1/W6 · Project input warnings (Partial).** Linux debug `ad50587c8947`.
+Enrollment and migration each reported eight additional automation names
+plus an omitted count, without losing nested hook warnings or exposing
+file bodies. Apply and Absorb required exact selection for project
+agent instructions and `bay.toml`. Passed 29 reconciliation cases,
+one migration inventory case, 19 selected Draft cases, the enrollment
+PTY drill and separate Clippy and Dylint checks on both crates.
+This changes new reviews on main, not the `39787049` artifact above.
+
 **BAY-19 · Shared original during Undo (Partial).** Linux debug
 `ea10099efb50`. The palette drill enrolled a sibling after opening
 the receipt list. Both directions showed the new sibling and selected
