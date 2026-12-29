@@ -125,6 +125,18 @@ def exercise(base, private, bay, fmt):
         assert all(secret.encode() not in data for secret in (url, marker, 'backup', str(root), 'refs/heads/'))
         return shelf
 
+    def alerts(*, missing=0, unconfirmed=0, paused=0, unavailable=0, notify=False):
+        before = len(server.requests)
+        args = ['desktop', 'alerts', '--wip', '--retention']
+        if notify:
+            args.append('--notify')  # the fixture has no session bus
+        raw = run(bay, *args, denied=bool(unavailable or notify))
+        view = json.loads(raw)
+        assert view['wip'] == dict(missing_baseline=missing, latest_unconfirmed=unconfirmed, paused=paused), view
+        assert view['unavailable'] == unavailable and 'retention' in view, view
+        assert not any(text in raw for text in (wid, off, url, marker, str(root), 'backup', '/interrupted'))
+        assert len(server.requests) == before
+
     def inspect(*expected, plain=False, busy=False):
         flags = ['--plain'] if plain else []
         ui = console(bay, base, dict(env, TERM='xterm', NO_COLOR='1'), '--id', wid, *flags)
@@ -181,6 +193,9 @@ max_ttl_seconds = 600
         assert wip(*publish, 'bounded', '-n')['review']['account_expires_unix_seconds'] == deadline
         old_baseline = (shelf / 'latest.json').read_bytes()
         (shelf / 'latest.json').write_text('private-damage')
+        alerts(unavailable=1)
+        assert 'wip' not in json.loads(run(bay, 'desktop', 'alerts'))
+        run(bay, 'desktop', 'alerts', '--wip', '--wip', denied=True)
         for plain in (True, False):
             inspect(b'Git WIP unavailable', b'bay wip list --id ' + wid.encode(), plain=plain)
         (shelf / 'latest.json').write_bytes(old_baseline)
@@ -190,6 +205,7 @@ max_ttl_seconds = 600
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
             inspect(busy=True)
+            alerts(unavailable=1)
         finally:
             os.close(fd)
         for label in ('../main', 'a/b', 'refs/heads/main', 'a.lock', 'a\n'):
@@ -221,6 +237,7 @@ max_ttl_seconds = 600
         assert result['publication'] == 'confirmed' and result['last_confirmed']['git_commit'] == saved['git_commit']
         inspect(b'Confirmed at send time', b'Last acknowledged save: #2', plain=True)
         assert observe('confirmed', 'none')['last_confirmed'] == 2
+        alerts()
         assert git('show', ref + ':data', cwd=remote) == 'approved'
         assert git('for-each-ref', '--format=%(refname)', cwd=remote) == ref
         git('fsck', '--strict', cwd=remote)
@@ -242,6 +259,8 @@ max_ttl_seconds = 600
         current = wip('status')
         assert current['publication'] == 'attempted-unconfirmed' and current['last_confirmed'] == second
         inspect(b'Upload: Unconfirmed', b'Last acknowledged save: #3')
+        alerts(unconfirmed=1)
+        alerts(unconfirmed=1, notify=True)
         assert current['last_attempt']['reference'].endswith('/interrupted')
         assert git('rev-parse', current['last_attempt']['reference'], cwd=remote) == second['git_commit']
         assert len(server.requests) == 7 and wip('save', '--if-changed')['outcome'] == 'unchanged'
@@ -286,6 +305,7 @@ max_ttl_seconds = 600
         assert wip('status', ident=off)['publication'] == 'unavailable'
         local = wip('save', ident=off)
         assert local['outcome'] == 'saved' and local['publication'] == 'unavailable'
+        alerts(unconfirmed=1, unavailable=1)
         for label in ('first-taken', 'second', 'interrupted'):
             path = next(p for p in shelf.glob('ref-*.json')
                         if json.loads(p.read_text())['attempt']['reference'].endswith('/' + label))
@@ -311,6 +331,7 @@ max_ttl_seconds = 600
                 summary.unlink()
             missing = wip('status')
             assert missing['outcome'] == 'missing-baseline' and missing['publication'] == 'unavailable'
+            alerts(missing=1, unavailable=1)
             wip('save', denied=True)
             assert not baseline.exists()
         baseline.write_bytes(baseline_bytes)
@@ -499,10 +520,18 @@ max_ttl_seconds = 600
         wip(*tick, denied=True)
         assert wip('status')['schedule']['state'] == 'paused' and len(server.requests) == before
         assert inventory('paused') == original_pin
+        alerts(paused=1, unavailable=1)
         inspect(b'Recurring policy: paused', b'Account deadline at approval: ' + displayed, plain=True)
         assert wip('status')['schedule']['account_expires_unix_seconds'] == deadline
         run(bay, 'trash', 'put', wid, '-n', denied=True)
         paused_schedule = schedule_path.read_bytes()
+        latest = shelf / 'latest.json'
+        latest.rename(shelf / 'held-latest')
+        alerts(missing=1, paused=1, unavailable=1)
+        schedule_path.write_text('damaged')
+        alerts(missing=1, unavailable=2)
+        schedule_path.write_bytes(paused_schedule)
+        (shelf / 'held-latest').rename(latest)
         transitions_blocked()
         coverage('paused')
         run(*backup, '--confirm', ready_plan, denied=True)

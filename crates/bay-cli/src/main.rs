@@ -97,7 +97,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay list --git-review [--json]        Check locally; list changes, tracking gaps and uncertain observations
   bay desktop snapshot [--git]           frozen read-only display for registered Rust Bays
   bay desktop watch                      read-only display feed, no automatic Git probes
-  bay desktop alerts [--retention] [--notify]  local recovery and optional expiry warnings
+  bay desktop alerts [--retention] [--wip] [--notify]  local recovery warnings
   bay terminals [NAME_OR_UUID]           inspect a running workspace's terminals
   bay keep-running --confirm COUNTDOWN_UUID [--id ID]   restart one pending idle or empty delay
   bay attach [SHELL_UUID] [--id ID]      choose or directly rejoin a detached extra shell

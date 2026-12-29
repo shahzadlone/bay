@@ -241,17 +241,18 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
         if cmd == "alerts" {
             let notify = flags.iter().any(|flag| flag == "--notify");
             let retention = flags.iter().any(|flag| flag == "--retention");
+            let wip = flags.iter().any(|flag| flag == "--wip");
             require!(
-                flags.len() == usize::from(notify) + usize::from(retention),
-                "desktop alerts [--retention] [--notify]"
+                flags.len() == usize::from(notify) + usize::from(retention) + usize::from(wip),
+                "desktop alerts [--retention] [--wip] [--notify]"
             );
-            return alerts::run(root, notify, retention);
+            return alerts::run(root, notify, retention, wip);
         }
     }
     let watch = args == ["watch"];
     require!(
         watch || args == ["snapshot"] || args == ["snapshot", "--git"],
-        "desktop snapshot [--git] | desktop watch | desktop alerts [--retention] [--notify]"
+        "desktop snapshot [--git] | desktop watch | desktop alerts [--retention] [--wip] [--notify]"
     );
     let observation = if watch {
         Observation::Watch

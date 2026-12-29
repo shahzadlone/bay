@@ -5639,6 +5639,21 @@ Review individual losses with `bay checkpoint -n --id UUID` and pin
 anything you need to keep. If `unavailable` is nonzero, the counts
 are partial; a zero does not clear every Bay.
 
+Use `bay desktop alerts --wip` for an offline Git recovery check. It reads
+and hashes the latest bundle for each registered Bay, so large shelves
+can take time. Combine with `--retention` or `--notify` in any order.
+The optional `wip` counts trigger a generic recovery warning:
+
+- `missing_baseline`: local records remain but the latest save is missing.
+- `latest_unconfirmed`: the last attempt for the current save lacks an
+  acknowledgement. Check the remote before sending again.
+- `paused`: a recurring upload policy is paused.
+
+Press **W** in `bay -i` for individual results. No shelf is normal.
+Unreadable, busy or inconsistent records contribute to `unavailable`.
+This does not examine current edits, older sends, account readiness,
+timers or remote state. Zero warnings do **not** mean work was uploaded.
+
 Counts are per workspace and can overlap. `low_space` uses the checkpoint
 filesystem warning threshold (below 256 MiB or 256 available inodes).
 `incomplete_saves` flags any incomplete conversation among the latest

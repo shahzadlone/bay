@@ -504,19 +504,62 @@ pub(crate) fn snapshot(root: &Path, cfg: &Config) -> Result<Shelf> {
 
 pub(crate) struct ComparisonPin(Save);
 
-fn snapshot_locked(
-    root: &Path,
-    cfg: &Config,
-) -> Result<(Shelf, Option<u64>, Option<ComparisonPin>)> {
+fn read_shelf(root: &Path, cfg: &Config) -> Result<Option<(std::path::PathBuf, File)>> {
     let shelf = root.join("wip");
     let dir = shelf.join(cfg.id.to_string());
     for path in [&shelf, &dir] {
         if !workspace::present(path)? {
-            return Ok((Shelf::Empty {}, None, None));
+            return Ok(None);
         }
         store::private(path)?;
     }
-    let _guard = store::DirectoryLock::Shared.acquire(&dir)?;
+    let guard = store::DirectoryLock::Shared.acquire(&dir)?;
+    Ok(Some((dir, guard)))
+}
+
+#[derive(Default, Serialize)]
+pub(crate) struct Warnings {
+    missing_baseline: usize,
+    latest_unconfirmed: usize,
+    paused: usize,
+}
+
+impl Warnings {
+    // The desktop revalidates the registration after sampling. Don't lock
+    // the whole registry for a potentially large bundle verification.
+    pub(crate) fn inspect(&mut self, root: &Path, cfg: &Config) -> Result<()> {
+        let Some((dir, _guard)) = read_shelf(root, cfg)? else {
+            return Ok(());
+        };
+        let (schedule, _) = recurring::overview(&dir, cfg.id);
+        self.paused += usize::from(matches!(schedule, Schedule::Paused));
+        let prior = previous(&dir, cfg)?;
+        if let Some(save) = prior {
+            let (publication, _) = publish::observation(&dir, &save)?;
+            self.latest_unconfirmed +=
+                usize::from(publication == Publication::AttemptedUnconfirmed);
+        } else if missing_baseline(&dir, None)? {
+            self.missing_baseline += 1;
+        }
+        require!(
+            !matches!(schedule, Schedule::Unavailable),
+            "incomplete Git WIP policy"
+        );
+        Ok(())
+    }
+
+    pub(crate) fn needs_review(&self) -> bool {
+        self.missing_baseline != 0 || self.latest_unconfirmed != 0 || self.paused != 0
+    }
+}
+
+fn snapshot_locked(
+    root: &Path,
+    cfg: &Config,
+) -> Result<(Shelf, Option<u64>, Option<ComparisonPin>)> {
+    let Some((dir, _guard)) = read_shelf(root, cfg)? else {
+        return Ok((Shelf::Empty {}, None, None));
+    };
     let prior = previous(&dir, cfg)?;
     if missing_baseline(&dir, prior.as_ref())? {
         return Ok((Shelf::MissingBaseline {}, None, None));

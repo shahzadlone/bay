@@ -1,5 +1,5 @@
 use super::Inventory;
-use crate::{Result, actions, config, runtime, store};
+use crate::{Result, actions, config, runtime, store, wip::Warnings};
 use bay_execution::terminals::Occupancy;
 use bay_profiles::DesktopAlert;
 use serde::Serialize;
@@ -22,6 +22,8 @@ struct Counts {
     unavailable: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     retention: Option<Retention>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    wip: Option<Warnings>,
 }
 
 impl Counts {
@@ -38,9 +40,11 @@ impl Counts {
                 counts.byte_budgets += usize::from(next.byte_budget.is_some());
             })
         });
+        let wip = self.wip.as_mut().map(|counts| counts.inspect(root, &cfg));
         self.runtime(ws, &cfg)?;
         files?;
         forecast.transpose()?;
+        wip.transpose()?;
         require!(
             config::load(root, ws)? == cfg,
             "workspace changed; inspect again"
@@ -104,7 +108,10 @@ impl Counts {
     fn alert(&self) -> Option<DesktopAlert> {
         if self.low_space != 0 {
             Some(DesktopAlert::StorageLow)
-        } else if self.attention != 0 || self.incomplete_saves != 0 {
+        } else if self.attention != 0
+            || self.incomplete_saves != 0
+            || self.wip.as_ref().is_some_and(Warnings::needs_review)
+        {
             Some(DesktopAlert::RecoveryAttention)
         } else if self.unavailable != 0 {
             Some(DesktopAlert::CheckIncomplete)
@@ -122,11 +129,12 @@ impl Counts {
     }
 }
 
-pub(super) fn run(root: &Path, notify: bool, retention: bool) -> Result<()> {
+pub(super) fn run(root: &Path, notify: bool, retention: bool, wip: bool) -> Result<()> {
     let inventory = Inventory::read(root)?;
     let mut counts = Counts {
         examined: inventory.paths.len(),
         retention: retention.then(Retention::default),
+        wip: wip.then(Warnings::default),
         ..Counts::default()
     };
     for ws in &inventory.paths {

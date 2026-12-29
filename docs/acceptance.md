@@ -293,6 +293,14 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+- **W4/W6 · Partial — opt-in Git WIP alerts.** Linux debug `ae37944a77aa`,
+  three Draft alert tests, desktop and adapter observer tests, CLI Clippy
+  and Dylint and `rust-wip-publish.py` passed. SHA-1 and SHA-256 fixtures
+  covered acknowledged and uncertain sends, contention, corruption,
+  missing baseline plus paused or damaged policy, combined retention,
+  duplicate flags and unavailable delivery. No new HTTP requests during
+  scans. No real desktop bus, credentials or remote service used.
+
 - **R2 · Partial — Trial file transfer deadlines.** Linux debug
   `7efe4b03e5c8`, eight execution transfer tests, one download boundary
   test, six adapter tests and `rust-trials.py` passed. Denied publication
