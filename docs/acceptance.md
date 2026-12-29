@@ -293,6 +293,12 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+**X4 · Partial · Named placement records.** Linux placement debug
+`c0dffec3236c`, 18 scoped protocol and recovery tests, Clippy and Dylint.
+Positional lease fields could not reserve a worker or reopen its journal.
+Unnamed and incomplete decisions failed before commit and during replay.
+This tests the lab protocol locally, not a new guest pair or physical failover.
+
 **W4 · Partial · Explicit staged commands.** Linux debug `137dea8b8056`,
 six `groups` readiness and four `adapter` group tests, Clippy and Dylint.
 Withholding the tool blocked a repeated-separator path. Directory syntax

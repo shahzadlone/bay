@@ -7951,6 +7951,11 @@ interruption without producing a grade.
 
 A restarted worker checks the saved job, epoch and fixed result before returning a cached answer. The first free slot exists only in memory; a persisted free slot must reflect an explicit retirement. Corrupt records do not reset the worker. Both sides limit local evidence to 512 bytes and require a private, single-link regular file. These checks reject impossible records, not a rollback to an older valid record.
 
+Leases and grades must carry named fields on both the wire and disk.
+Positional substitutes cannot reserve a slot or confirm an earlier
+decision, even when the numbers match. The job bytes and answer list
+remain arrays.
+
 Both journals are on disposable guest filesystems. The supervisors, PINC sessions and running kernels survive. Before enabling placement on real machines, use two independently administered devices with separate disks and verified identities. Test simultaneous disconnection, cold restart on both sides, late and conflicting receipts, lost acknowledgements, withdrawal and retirement of the original writer. Require recovery of one authorized decision without making two writable copies. A copy of a VM on the same host cannot demonstrate independent power loss or device custody.
 
 #### Native DefraDB replication trial

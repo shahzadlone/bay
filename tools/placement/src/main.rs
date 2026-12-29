@@ -38,6 +38,34 @@ enum Error {
     Timeout(#[from] tokio::time::error::Elapsed),
 }
 
+// Derived struct readers accept positional arrays too. Use the same
+// named-field contract for local journals, helper pipes and peer frames.
+fn named<'de, D, T>(input: D) -> std::result::Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    struct Object<T>(std::marker::PhantomData<T>);
+    impl<'de, T> serde::de::Visitor<'de> for Object<T>
+    where
+        T: Deserialize<'de>,
+    {
+        type Value = T;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("an object with named placement fields")
+        }
+
+        fn visit_map<A>(self, map: A) -> std::result::Result<T, A::Error>
+        where
+            A: serde::de::MapAccess<'de>,
+        {
+            T::deserialize(serde::de::value::MapAccessDeserializer::new(map))
+        }
+    }
+    input.deserialize_map(Object(std::marker::PhantomData))
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Lease {
@@ -48,27 +76,28 @@ struct Lease {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Grade {
+    #[serde(deserialize_with = "named")]
     lease: Lease,
     passed: [bool; CASES.len()],
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 enum Request {
-    Reserve(Lease),
-    Assign(Lease),
-    Inspect(Lease),
-    Retire(Lease),
-    Revoke(Lease),
-    Reconcile(Lease),
+    Reserve(#[serde(deserialize_with = "named")] Lease),
+    Assign(#[serde(deserialize_with = "named")] Lease),
+    Inspect(#[serde(deserialize_with = "named")] Lease),
+    Retire(#[serde(deserialize_with = "named")] Lease),
+    Revoke(#[serde(deserialize_with = "named")] Lease),
+    Reconcile(#[serde(deserialize_with = "named")] Lease),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 enum Reply {
-    Reserved(Lease),
-    Completed(Grade),
-    Cached(Grade),
-    Interrupted(Lease),
-    Retired(Lease),
+    Reserved(#[serde(deserialize_with = "named")] Lease),
+    Completed(#[serde(deserialize_with = "named")] Grade),
+    Cached(#[serde(deserialize_with = "named")] Grade),
+    Interrupted(#[serde(deserialize_with = "named")] Lease),
+    Retired(#[serde(deserialize_with = "named")] Lease),
     Denied,
     Revoked,
 }

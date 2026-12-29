@@ -6,6 +6,10 @@ use std::path::Path;
 
 use crate::{CASES, Error, Grade, Job, MAX_FRAME, Result, link};
 
+#[derive(serde::Deserialize)]
+#[serde(transparent)]
+struct Decision(#[serde(deserialize_with = "crate::named")] Grade);
+
 fn valid(grade: Grade, job: Job) -> bool {
     // Epoch one is deliberately interrupted and expires in this protocol.
     grade.lease.job == job
@@ -27,7 +31,7 @@ fn commit(root: &Path, job: Job, grade: Grade) -> Result<()> {
 }
 
 fn recover(root: &Path, job: Job) -> Result<Grade> {
-    let recorded: Grade = crate::journal::read(&root.join("decision"))?;
+    let Decision(recorded) = crate::journal::read(&root.join("decision"))?;
     if !valid(recorded, job) {
         return Err(Error::Protocol);
     }
@@ -47,7 +51,8 @@ fn write_decision(root: &Path, mut input: impl Read) -> Result<()> {
     if input.read(&mut [0])? != 0 {
         return Err(Error::Protocol);
     }
-    commit(root, job, serde_json::from_slice(body)?)
+    let Decision(grade) = serde_json::from_slice(body)?;
+    commit(root, job, grade)
 }
 
 pub(super) fn writer() -> Result<()> {
@@ -105,7 +110,7 @@ pub(super) async fn interrupt(job: Job, grade: Grade) -> Result<Grade> {
         let mut frame = [0; MAX_FRAME];
         let body = link::body(header, &mut frame)?;
         reader.receive(body).await?;
-        let recorded: Grade = serde_json::from_slice(body)?;
+        let Decision(recorded) = serde_json::from_slice(body)?;
         reader.finish().await?;
         if recorded != grade {
             return Err(Error::Protocol);
@@ -159,6 +164,28 @@ mod tests {
         assert!(read_decision(root, &input[..]).is_err());
         assert!(read_decision(root, &[1; 32][..]).is_err());
         assert_eq!(read_decision(root, &job[..]).unwrap(), grade);
+    }
+
+    #[test]
+    fn unnamed_grades_or_leases_cannot_commit_or_recover() {
+        let job = [1u8; 32];
+        let passed = [true, true, false, true];
+        for record in [
+            serde_json::json!([{"job": job, "epoch": 2}, passed]),
+            serde_json::json!({"lease": [job, 2], "passed": passed}),
+            serde_json::json!({"lease": {"job": job}, "passed": passed}),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path();
+            let mut frame = [0; MAX_FRAME];
+            let len = link::encode(&record, &mut frame).unwrap();
+            let input = [job.as_slice(), &frame[..len]].concat();
+            assert!(write_decision(root, &input[..]).is_err());
+            let temp = tempfile::NamedTempFile::new_in(root).unwrap();
+            serde_json::to_writer(temp.as_file(), &record).unwrap();
+            temp.persist_noclobber(root.join("decision")).unwrap();
+            assert!(recover(root, job).is_err());
+        }
     }
 
     #[test]

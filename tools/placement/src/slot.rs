@@ -14,10 +14,10 @@ use crate::{CASES, Error, Grade, Job, LEASE, Lease, MAX_FRAME, Reply, Request, R
 #[derive(Clone, Copy, Serialize, Deserialize)]
 enum State {
     Free(u8),
-    Reserved(Lease),
-    Running(Lease),
-    Ready(Grade),
-    Revoked(Lease),
+    Reserved(#[serde(deserialize_with = "crate::named")] Lease),
+    Running(#[serde(deserialize_with = "crate::named")] Lease),
+    Ready(#[serde(deserialize_with = "crate::named")] Grade),
+    Revoked(#[serde(deserialize_with = "crate::named")] Lease),
 }
 
 impl State {
@@ -266,6 +266,23 @@ pub(super) fn run(resume: bool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unnamed_lease_cannot_claim_or_recover_a_worker() {
+        let dir = tempfile::tempdir().unwrap();
+        let job = [1u8; 32];
+        let lease = serde_json::json!([job, 2]);
+        let request = serde_json::json!({"Reserve": lease});
+        assert!(serde_json::from_value::<Request>(request).is_err());
+        let reply = serde_json::json!({"Reserved": lease});
+        assert!(serde_json::from_value::<Reply>(reply).is_err());
+        let record = serde_json::json!([job, {"Running": lease}]);
+        let temp = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+        serde_json::to_writer(temp.as_file(), &record).unwrap();
+        temp.persist(dir.path().join("slot")).unwrap();
+        assert!(Slot::open(dir.path(), job, true).is_err());
+        assert!(Slot::open(dir.path(), job, false).is_err());
+    }
 
     #[test]
     fn worker_refuses_impossible_restart_records_without_reinitializing() {
