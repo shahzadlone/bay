@@ -45,13 +45,13 @@ class PreviewKit(unittest.TestCase):
                 item.size = len(data)
                 archive.addfile(item, io.BytesIO(data))
 
-    def invoke(self, *args, wrong=None):
+    def invoke(self, *args, wrong=None, cwd=None):
         pins = {'archive': digest(self.kit.read_bytes()), 'host': digest(self.host), 'guest': digest(self.guest)}
         if wrong:
             pins[wrong] = '0' * 64
         flags = [arg for label, value in pins.items() for arg in (f'--{label}-sha256', value)]
         return subprocess.run([sys.executable, '-IB', VERIFY, self.kit, *flags, *args],
-                              capture_output=True, text=True, timeout=5)
+                              cwd=cwd, capture_output=True, text=True, timeout=5)
 
     def test_refuse_without_partial_output(self):
         for case in ('archive', 'host', 'guest', 'manifest', 'duplicate', 'extra', 'link'):
@@ -114,6 +114,73 @@ class PreviewKit(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout)['verified_signer'], principal)
         self.assertEqual((self.output / 'bay').read_bytes(), self.host)
+        result = self.invoke(*args, '--check-dir', self.output)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)['verified_signer'], principal)
+        sign('unrelated')
+        self.assertEqual(self.invoke(*args, '--check-dir', self.output).returncode, 2)
+
+    def test_recheck_existing_extraction_without_repair_or_execution(self):
+        self.build()
+        self.assertEqual(self.invoke('--out', self.output).returncode, 0)
+        args = ('--check-dir', self.output)
+        def checked():
+            result = self.invoke(*args)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            receipt = json.loads(result.stdout)
+            self.assertTrue(receipt['checked_directory'])
+            self.assertFalse(receipt['extracted'])
+
+        checked()
+        self.assertEqual(self.invoke(*args, '--out', self.root / 'other').returncode, 2)
+        self.assertFalse((self.root / 'other').exists())
+        for name in ('bay', 'shell.tar', 'SHA256SUMS'):
+            path = self.output / name
+            mode = stat.S_IMODE(path.stat().st_mode)
+            original = path.read_bytes()
+            path.chmod(0o600)
+            self.assertEqual(self.invoke(*args).returncode, 2)
+            path.write_bytes(original[::-1])
+            path.chmod(mode)
+            self.assertEqual(self.invoke(*args).returncode, 2)
+            self.assertEqual(path.read_bytes(), original[::-1])
+            path.chmod(0o600)
+            path.write_bytes(original)
+            path.chmod(mode)
+        host = self.output / 'bay'
+        other = self.root / 'host'
+        other.hardlink_to(host)
+        self.assertEqual(self.invoke(*args).returncode, 2)
+        host.unlink()
+        host.symlink_to(other)
+        self.assertEqual(self.invoke(*args).returncode, 2)
+        host.unlink()
+        other.rename(host)
+        extra = self.output / 'extra'
+        extra.touch()
+        self.assertEqual(self.invoke(*args).returncode, 2)
+        extra.unlink()
+        alias = self.root / 'alias'
+        alias.symlink_to(self.output)
+        self.assertEqual(self.invoke('--check-dir', alias).returncode, 2)
+        self.assertEqual(self.invoke('--check-dir', '.', cwd=self.output).returncode, 0)
+        self.root.chmod(0o755)
+        try:
+            self.assertEqual(self.invoke('--check-dir', '.', cwd=self.output).returncode, 2)
+        finally:
+            self.root.chmod(0o700)
+        self.output.chmod(0o755)
+        self.assertEqual(self.invoke(*args).returncode, 2)
+        self.output.chmod(0o700)
+        host.unlink()
+        self.assertEqual(self.invoke(*args).returncode, 2)
+        host.write_bytes(self.host + b'!')
+        host.chmod(0o500)
+        self.assertEqual(self.invoke(*args).returncode, 2)
+        host.unlink()
+        host.write_bytes(self.host)
+        host.chmod(0o500)
+        checked()
 
     def test_read_only_private_publish_and_collision(self):
         self.build()

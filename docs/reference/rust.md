@@ -375,7 +375,7 @@ parent=$(mktemp -d) || exit 1
 preview="$parent/kit"
 python3 -I scripts/rust-verify-kit.py "$kit" --archive-sha256 "$expected_sha256" \
   --host-sha256 "$host_sha256" --guest-sha256 "$guest_sha256" --out "$preview" || exit 1
-export BAY_HOME="$preview/state"
+export BAY_HOME="$parent/state"
 "$preview/bay" init
 ```
 
@@ -427,6 +427,27 @@ wrapper provides resource admission and monitoring, not proof of
 cleanup. Check the private scope and registry after any interruption.
 
 **Check an independent rebuild.** Use a trusted source revision and the matching compiler, linker, dependency locks and guest inputs. Build in a separate checkout with empty target directories. Run the same verifier on the rebuilt tarball with the original trusted pins, omitting `--out` for a read-only comparison. It checks the outer archive before reading members, then the host, guest and exact checksum manifest without executing the package. Extraction requires a new destination in a trusted private parent. Neither a matching build nor a receipt establishes who authorized the source.
+
+### Recheck a copied kit without launching it
+
+After copying a preview to another machine, keep the original archive
+and independently trusted pins. Use the same signature flags as before
+if signed. For a digest-only evaluation:
+
+```sh
+python3 -IB scripts/rust-verify-kit.py "$kit" --archive-sha256 "$expected_sha256" \
+  --host-sha256 "$host_sha256" --guest-sha256 "$guest_sha256" \
+  --check-dir "$preview"
+```
+
+Expect `checked_directory: true` and `extracted: false`. This checks
+both the archive and the existing files without executing, repairing or
+replacing them. Use a private `0700` folder under a private `0700`
+parent. Only `bay` (`0500`), `shell.tar` and `SHA256SUMS` (`0400`)
+belong inside. Keep receipts outside. If anything differs, stop and
+verify the source before extracting into a **new** directory with
+`--out`. This is a point-in-time check, not permission to launch or
+protection from later changes by the same account.
 
 ### Check an operator signature
 

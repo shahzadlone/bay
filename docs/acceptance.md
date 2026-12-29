@@ -491,6 +491,14 @@ custody.
 
 #### Additional local controls
 
+- **D6 · Partial — [copied kit recheck](reference/rust.md#recheck-a-copied-kit-without-launching-it).**
+  Linux, synthetic private archive, `python3 -IB -m unittest discover
+  -s tests/e2e -p test_preview_kit.py`. Verify a matching extraction;
+  refuse changed bytes or modes, missing and extra entries, links,
+  aliases and combined check/publish. Restore the original bytes and
+  modes and verify again. No extracted program runs. This is not a
+  second-host rebuild, signer approval or a restored workspace.
+
 - **D6 · Partial — [package smoke admission](reference/rust.md#build-a-private-preview-kit).**
   Linux offline `python3 -IB tests/e2e/test_herdr_guard.py` checks high,
   unreadable and changing pressure before the first extracted executable.
