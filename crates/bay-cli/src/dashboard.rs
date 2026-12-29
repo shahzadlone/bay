@@ -250,6 +250,7 @@ pub(crate) fn describe(
     let entry = cold_entry(root, ws, cfg, phase, conversation)?;
     let next = decision(phase, block.is_some(), &managed, &routes, &operator, &entry);
     value["entry_directory"] = entry.directory.into();
+    value["entry_tools"] = entry.tools.into();
     if conversation && cfg.barrier.private_kernel() {
         value["returned_selection"] = match &entry.returned {
             Some(selection) => json!(selection),
@@ -329,6 +330,9 @@ pub(crate) fn describe(
     }
     if let Some(message) = entry.history_warning() {
         println!("{message}");
+    }
+    if entry.tools == "unavailable" {
+        println!("{}", tool_guidance(cfg));
     }
     if conversation {
         if let Some(selection) = &entry.returned {
@@ -476,6 +480,7 @@ fn warm_selection(ws: &Path, cfg: &Config, phase: &str) -> Option<String> {
 
 struct ColdEntry {
     directory: &'static str,
+    tools: &'static str,
     command: Option<actions::CommandReceipt>,
     journal: Option<actions::JournalPreview>,
     warm: Option<String>,
@@ -504,6 +509,7 @@ fn cold_entry(
 ) -> Result<ColdEntry> {
     let mut preview = ColdEntry {
         directory: "not_checked",
+        tools: "not_checked",
         command: None,
         journal: None,
         warm: None,
@@ -523,6 +529,9 @@ fn cold_entry(
         return Ok(preview);
     }
     preview.directory = "unknown";
+    if !guest {
+        preview.tools = "unknown";
+    }
     let Ok(_guard) = runtime::history_reader(ws) else {
         return Ok(preview);
     };
@@ -543,6 +552,11 @@ fn cold_entry(
         }
         return Ok(preview);
     }
+    preview.tools = if crate::tools::check_launch(ws, Some(&cfg.entry)).is_ok() {
+        "available"
+    } else {
+        "unavailable"
+    };
     preview.directory = if runtime::check_entry_directory(ws, cfg, &cfg.entry).is_ok() {
         "available"
     } else {
@@ -565,6 +579,13 @@ fn cold_entry(
         )?);
     }
     Ok(preview)
+}
+
+fn tool_guidance(cfg: &Config) -> String {
+    format!(
+        "Staged tools unavailable. Check the entry path and required slots:\nbay tool verify --id {}",
+        cfg.id
+    )
 }
 
 fn directory_guidance(cwd: &str) -> Option<&'static str> {
@@ -617,6 +638,7 @@ fn decision(
         {
             "inspect_conversation_before_open"
         }
+        "stopped" if entry.tools == "unavailable" => "inspect_tools_before_open",
         "stopped" => "verify_before_cold_open",
         _ => "reconcile_before_open",
     }

@@ -293,6 +293,13 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+**W4 · Partial · Launch-tool warnings.** Linux debug `838d248e05a8`.
+`rust-entry-exit.py` refused an unstaged Gents preset while its default
+Pi slot was healthy, then reported default slot and object loss in Plan,
+Status and the plain Next open view. A live run skipped cold checks.
+Optional model and native selection regressions, Clippy and Dylint passed.
+No provider access or model credentials were tested.
+
 **W4/D2 · Partial · Missing staged executables.** Linux debug
 `67e0f3d23ea9`, `rust-entry-exit.py`, Clippy and Dylint. Withholding
 a staged object or descriptor blocked a Process command before Open

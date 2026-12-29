@@ -250,6 +250,13 @@ fn review(
              After repair:\nbay entry list --directories --id {id}"
         ))));
     }
+    if entry.kind != "none" && crate::tools::check_launch(ws, Some(entry)).is_err() {
+        return Ok(Some(Review::Blocked(format!(
+            "Preset: {name}\nID: {}\nNo launch or reset.\n{}",
+            cfg.id,
+            super::tool_guidance(cfg)
+        ))));
+    }
     let prior = match receipt {
         None => "",
         Some(bay_entry::OneShot::Unclaimed) => "\nNo prior claim for this command and directory.",

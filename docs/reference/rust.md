@@ -1393,6 +1393,16 @@ first if a descriptor exists but its object is missing. This does not
 predict whether arbitrary commands, loaders or dependencies will run.
 A failure after the claim still requires checking `bay entry status`.
 
+`bay plan` and full `bay status --json` report `entry_tools` for the
+default entry. `available` means required slots and existing mounts
+passed inspection, not that all optional tools are installed. For
+`unavailable`, check the configured path and run `bay tool verify --id UUID`.
+The next decision can be `inspect_tools_before_open`; earlier recovery
+warnings take priority. `unknown` means Bay could not verify stopped
+custody. A warm workspace, VM or headless default reports `not_checked`.
+In `bay -i`, Next open shows the same guidance. Selecting a named preset
+checks its own dependencies before offering approval.
+
 **When you select `shell`:**
 
 - On exit **code 0**, the attached writer gets a fresh interactive shell

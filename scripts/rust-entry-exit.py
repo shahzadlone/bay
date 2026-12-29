@@ -1009,6 +1009,21 @@ def exercise(bay, base, runsc):
         ident = run('enroll', 'staged', '--empty', '--pi-binary', '/usr/bin/echo',
                     '--network', 'off', '--yes')
         ws = state / 'workspaces' / ident
+        with (ws / 'bay.toml').open('a') as f:
+            f.write('\n[entries.staged]\nkind="exec"\nargv=["/opt/bay/bin/gents","private-argument"]\n')
+        refresh = ['config', 'refresh', '--id', ident]
+        run(*refresh, '--confirm', run(*refresh, '-n').split('Review ID: ')[1].splitlines()[0])
+        assert json.loads(run('plan', ident))['entry_tools'] == 'available'
+        guidance = f'bay tool verify --id {ident}'
+        # The default has Pi, but the selected preset needs a different tool.
+        picker = Console(bay, base, env, '--id', ident, size=(108, 25))
+        try:
+            picker.step(None, b'Workspaces')
+            picker.step(b'P', b'Approved presets', b'> staged')
+            frame = picker.step(b'\r', b'No launch or reset.', guidance.encode())
+            assert b'Confirm preset?' not in frame and b'private-argument' not in frame
+        finally:
+            picker.abort()
         descriptor = ws / 'tools/pi'
         obj = state / 'tool-store' / json.loads(descriptor.read_bytes())['sha256']
         saved = base / 'withheld'
@@ -1016,6 +1031,16 @@ def exercise(bay, base, runsc):
         try:
             for file in [obj, descriptor]:
                 file.rename(saved)
+                plan = json.loads(run('plan', ident))
+                assert plan['entry_tools'] == 'unavailable' and plan['decision'] == 'inspect_tools_before_open'
+                assert plan['entry_command']['eligible'] is True
+                assert guidance in run('status', ident)
+                plain = Console(bay, base, env, '--plain', '--id', ident)
+                try:
+                    plain.step(None, b'| q > ')
+                    plain.step(b'plan\r', b'Staged tools unavailable', guidance.encode(), b'| q > ')
+                finally:
+                    plain.abort()
                 ui = Console(bay, base, env, ident, command='open')
                 try:
                     expect(ui, b'staged pi unavailable')
@@ -1065,6 +1090,7 @@ def exercise(bay, base, runsc):
             expect(primary, b'waiting-for-shell')
             history = run('checkpoint', 'list', '--id', ident)
             obj.rename(saved)
+            assert json.loads(run('plan', ident))['entry_tools'] == 'not_checked'
             other = Console(bay, base, env, ident, command='open', size=(120, 32))
             try:
                 other.step(None, b'What would you like to do?')

@@ -368,6 +368,7 @@ fn plan(root: &Path, row: &Value, plain: bool) -> Result<(String, NextOpen)> {
                 "Check history before opening. Entry prediction withheld."
             }
             "inspect_command_before_open" => "Review bay entry status before repeating any work.",
+            "inspect_tools_before_open" => "Check installed tools before opening.",
             "inspect_conversation_before_open" => {
                 "Review the selected conversation before opening."
             }
@@ -417,6 +418,9 @@ fn plan(root: &Path, row: &Value, plain: bool) -> Result<(String, NextOpen)> {
     }
     if let Some(message) = super::directory_guidance(entry.directory) {
         write!(next, "\n{message}").unwrap();
+    }
+    if entry.tools == "unavailable" {
+        write!(next, "\n{}", super::tool_guidance(&cfg)).unwrap();
     }
     write!(next, "\n{operator}").unwrap();
     let (review, migration) = preferences(root, &ws, &cfg);
