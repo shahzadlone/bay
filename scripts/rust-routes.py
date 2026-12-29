@@ -579,10 +579,12 @@ def runtime(bay, base, private):
              '--url','https://private-route.example/v1/chat/completions','--id',ident,
              '--credential-ref',header,'--header','Authorization']
 
-    def show(*tokens):
+    def show(*tokens, transition=None):
         ui = console(bay, base, env, '--id',ident,size=(110,34))
         try:
             ui.step(None,b'Workspaces')
+            if transition:
+                run(transition, ident)
             frame = ui.step(b'r',b'Service routes',*tokens)
             assert not any(s in frame for s in (b'hidden-',b'private-route',b'synthetic'))
         finally:
@@ -590,7 +592,7 @@ def runtime(bay, base, private):
 
     try:
         run(*grant)
-        run('start',ident)
+        show(b'1 of 1 leases eligible', b'model.chat: 1', transition='start')
         audit = ['policy','audit','--id',ident]
         before = run(*audit)
         import ctypes
@@ -642,7 +644,7 @@ def runtime(bay, base, private):
             scope.write_bytes(original)
         with observe(ident, first) as client:
             counts(client, first, 1, 1)
-            run('stop',ident)
+            show(b'Stopped. Saved routes are for next start.', b'eligible for launch check', transition='stop')
             run('start',ident)
             request = dict(op='runtime_requirements', workspace=ident, generation=first['generation'],
                            owner=run('owner').strip())

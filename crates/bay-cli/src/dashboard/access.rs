@@ -279,11 +279,13 @@ pub(super) fn route_report(root: &Path, row: &Value, plain: bool) -> Result<(Str
     let cfg = selected()?;
     let id = text(row, "id");
     let ws = root.join("workspaces").join(id);
-    let unknown = row["phase"] == "unknown";
-    let live = matches!(row["phase"].as_str(), Some("running" | "detached"))
-        && !cfg.barrier.private_kernel();
-    let runtime = live.then(|| crate::runtime::routes::Reading::read(&ws, &cfg));
     let routes = bay_broker::route_review(&ws);
+    // A library row can outlive a Stop and a new Start. Sample the run
+    // last; Reading verifies the launch epoch across the supervisor reply.
+    let phase = crate::runtime::state(&ws);
+    let live = matches!(phase.as_str(), "running" | "detached") && !cfg.barrier.private_kernel();
+    let unknown = phase != "stopped" && !cfg.barrier.private_kernel() && !live;
+    let runtime = live.then(|| crate::runtime::routes::Reading::read(&ws, &cfg));
     selected()?;
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -298,6 +300,7 @@ pub(super) fn route_report(root: &Path, row: &Value, plain: bool) -> Result<(Str
         _ if live || unknown => {
             out.push_str("Current run: unknown. Refresh before relying on access.\n")
         }
+        _ if phase == "stopped" => out.push_str("Stopped. Saved routes are for next start.\n"),
         _ => (),
     }
     let (mut routes, managed) = match routes {

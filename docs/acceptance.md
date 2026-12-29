@@ -145,6 +145,13 @@ alone did not establish the outcome in any control.
 
 ### Development checks by feature
 
+**W3/W4 · Partial · Service routes after outside Start and Stop.**
+Linux debug `9c608860ea14`, seven access tests and both `rust-routes.py`
+modes. In disposable PTYs the same selected workspace showed a new live
+lease after external Start and next-start eligibility after external Stop.
+A busy workspace with no verified run reported unknown. The synthetic
+listener drill checked rotation and replacement without model traffic.
+
 **W1/W4 · Partial · enrollment directory.** Linux debug `f5576f33e580`,
 10 enrollment/inventory tests and `rust-entry-exit.py`: explicitly selected
 Live and inherited Draft subdirectories reached the expected command in real

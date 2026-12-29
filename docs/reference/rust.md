@@ -4144,6 +4144,10 @@ Neither a lease nor a visible reply proves provider success. Inspect
 `bay policy runtime --id NAME` and Service routes (**r**) before changing
 access. Don't paste a credential into the agent. Rejoining the existing
 terminal doesn't reload grants or repeat a request.
+Service routes samples the run when you open the report, even if another
+terminal started or stopped the workspace since the library loaded. Reopen
+the report to refresh it. If the run is unknown, saved grants still describe
+the next start, not what the agent can use now.
 
 **Compare access with settings.** In the full-size `bay -i` console, open Service routes (**r**), Broker audit (**A**), Sealed inputs (**K**) or Settings (**i**). Press **:** within any of those reports to search just these four read-only views. Enter reads the chosen report again for the same workspace. Esc closes the picker; Esc on a report returns to the library. This does not adopt preferences, grant access or run a peer queue review.
 
