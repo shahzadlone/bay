@@ -145,6 +145,14 @@ alone did not establish the outcome in any control.
 
 ### Development checks by feature
 
+**W4/X1 · Local reference comparison (Partial).** Linux debug
+`a4319841c558`. In the palette PTY an incoming reference matched one
+save and differed from another despite an absent working file. A missing
+saved file returned no decision. Cancellation and comparisons left the
+sender view and local checkpoint list unchanged; no file, path, hash
+or contents appeared in the result. Separate receipt still worked.
+Four focused peer tests and CLI/peer Clippy and Dylint passed.
+
 **X1 · Receiving build inputs (Partial).** Linux debug `6fa4317de5ef`.
 `rust-peer-crash.py` passed 48 local Draft/Live cases covering ordinary
 and automation names, file delivery, change creation, replacement,

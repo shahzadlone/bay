@@ -93,7 +93,9 @@ impl Queue {
                 });
             }
             if offer.kind == "checkpoint-ref.v1" && action == "receive" {
-                body.push_str("Optional: compare against a local checkpoint before receipt.\n");
+                body.push_str(
+                    "Optional: compare against a local checkpoint. Press r (60x12 or larger).\n",
+                );
             }
             // Even the narrowest pager has room for one UUID and a
             // continuation. Put argument separators on the following line.
@@ -172,13 +174,84 @@ impl bay_peers::DecisionGate for UnsignedRelease<'_> {
     }
 }
 
+fn incoming_reference(offer: &Offer, workspace: Uuid) -> bool {
+    offer.target == workspace && offer.kind == "checkpoint-ref.v1"
+}
+
+fn compare(
+    root: &Path,
+    row: &Value,
+    cfg: &crate::config::Config,
+    offer: &Offer,
+    size: (u16, u16),
+) -> Result<String> {
+    let Some(point) = history::input(
+        size,
+        "BAY / Compare reference / Local checkpoint ID\nUse a saved ID or origin (current Beginning). Esc cancels.",
+    )?
+    else {
+        return Ok("Cancelled".into());
+    };
+    let mut lines = vec![
+        format!("Bay: {}", cfg.id),
+        format!("From: {}", offer.source),
+        format!("Exchange: {}", offer.exchange_id),
+        format!("Channel: {}", offer.channel.escape_default()),
+        format!("Local checkpoint: {}", point.escape_default()),
+        "Compare only the agreed file. No receipt or reply.".into(),
+        "Expired or revoked offers may be retired.".into(),
+    ];
+    if !history::confirm_pages(
+        size,
+        "Compare",
+        "Saved file",
+        "Check local bytes against the staged reference?",
+        &lines,
+    )? {
+        return Ok("Cancelled".into());
+    }
+    selected(root, row, cfg)?;
+    let matched = bay_peers::compare_reference(
+        root,
+        &root.join("workspaces").join(cfg.id.to_string()),
+        offer.source,
+        offer.exchange_id,
+        &point,
+    )
+    .map_err(|_| {
+        Error::Refused("Cannot compare. Check the offer and saved file. No match decision.".into())
+    })?;
+    selected(root, row, cfg)?;
+    lines.truncate(5);
+    let result = if matched {
+        "Saved file matches"
+    } else {
+        "Saved file differs"
+    };
+    super::details::page(
+        result,
+        &format!(
+            "{}\nOnly the named file at comparison time. Not the working tree.\nNo receipt or reply.",
+            lines.join("\n")
+        ),
+        None,
+    )?;
+    Ok(String::new())
+}
+
 fn read(root: &Path, row: &Value, cfg: &crate::config::Config, queue: &Queue) -> Result<String> {
     let size = crossterm::terminal::size()?;
     let Some(offer) = select(queue, size, "Read")? else {
         return Ok("Cancelled".into());
     };
-    let (peer, side) = message(offer, cfg)
-        .ok_or_else(|| Error::Refused("Select a local note, verdict or review signal.".into()))?;
+    if incoming_reference(offer, cfg.id) {
+        return compare(root, row, cfg, offer, size);
+    }
+    let (peer, side) = message(offer, cfg).ok_or_else(|| {
+        Error::Refused(
+            "Select a local note, verdict, review signal or incoming checkpoint reference.".into(),
+        )
+    })?;
     let outgoing = side == MessageSide::Outbox;
     if outgoing {
         require!(
@@ -367,7 +440,7 @@ pub(super) fn review(root: &Path, row: &Value) -> Result<String> {
         queue
             .pending
             .iter()
-            .any(|offer| message(offer, &cfg).is_some()),
+            .any(|offer| incoming_reference(offer, cfg.id) || message(offer, &cfg).is_some()),
     )?;
     if action == Some('r') {
         return read(root, row, &cfg, &queue);

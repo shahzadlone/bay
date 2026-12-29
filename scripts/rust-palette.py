@@ -2633,6 +2633,30 @@ ttl_seconds = 120
     local.parent.rmdir()
     before = run('checkpoint', 'list', '--id', b)
     sender_view = run('peer', '--id', a, 'list', b, '--exchange', ref)
+    ui = Console(bay, base, env, '--id', b, size=(106, 24))
+    try:
+        ui.step(None, QUIT, b)
+        for checkpoint, result in [(same, None), (same, b'Saved file matches'),
+                                   (different, b'Saved file differs'), (b'origin', b'Cannot compare')]:
+            confirm(ui)
+            ui.step(b'Y', b'Peer queue', b'Press r (60x12 or larger)', ref.encode())
+            ui.step(b'r', b'Read / Offer number')
+            ui.step(b'1\r', b'Local checkpoint ID')
+            frame = ui.step(checkpoint + ENTER, b'Y confirm compare', a, b, ref.encode(), checkpoint)
+            assert not any(token in frame for token in (sha.encode(), secret, b'share/report'))
+            if result is None:
+                ui.step(ESC, b'Cancelled', QUIT)
+                continue
+            footer = (QUIT,) if checkpoint == b'origin' else (b'No receipt or reply.', BACK)
+            frame = ui.step(b'Y', result, *footer)
+            assert not any(token in frame for token in (sha.encode(), secret, b'share/report'))
+            if checkpoint != b'origin':
+                ui.step(ESC, QUIT)
+    finally:
+        ui.abort()
+    assert not local.parent.exists()
+    assert run('checkpoint', 'list', '--id', b) == before
+    assert run('peer', '--id', a, 'list', b, '--exchange', ref) == sender_view
     with open('/dev/full', 'wb') as blocked:
         failed = subprocess.run([bay, *compare, same], cwd=base, env=env, stdout=blocked,
                                 stderr=subprocess.PIPE, timeout=5)

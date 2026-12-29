@@ -614,6 +614,20 @@ pub struct MessageReview<'a> {
     display: Zeroizing<String>,
 }
 
+/// Compare a staged reference locally without disclosing its path or digest,
+/// issuing a receipt, or granting the caller any other peer action.
+pub fn compare_reference(
+    root: &Path,
+    workspace: &Path,
+    peer: Uuid,
+    exchange: Uuid,
+    checkpoint: &str,
+) -> Result<bool> {
+    let view =
+        Host::lock(root, workspace, peer)?.execute(Action::Compare(exchange, checkpoint), now)?;
+    view["matches"].as_bool().ok_or(Error::Review)
+}
+
 impl<'a> MessageReview<'a> {
     pub fn open(
         root: &'a Path,

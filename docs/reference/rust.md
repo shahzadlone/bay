@@ -6960,6 +6960,15 @@ In `bay -i`, **o** inspects policies only. For a stopped Bay, use **O** or **:pe
 
 Each offer shows a **Private preview** command with the selected Bay's `--id`, the other Bay and the exchange ID. For incoming files, the queue distinguishes a private Draft from a Live host write. For Live changes it warns about possible replacement or deletion based on the channel, **not** by opening the payload. Run the preview separately in a private host terminal under the same registry to see the exact operation. The final `-n` asks for review without approval; unlike the queue, this can display sensitive content. Checking the queue never releases or accepts an offer. The plain console remains read-only: use the explicit CLI command for this check.
 
+**Compare a checkpoint reference.** For an incoming `checkpoint-ref.v1`,
+press **r**, enter the offer number, then enter a local checkpoint ID
+or `origin` for the current Beginning. Check the sender, channel and
+exchange, then press **Y**. The result compares the agreed file's saved
+bytes, not the working tree or entire project. An unavailable file or
+offer is **not** a mismatch. No filename, digest or contents are shown.
+The comparison sends no reply and does not consume the offer. Expiry
+and revocation still apply. Use the separate CLI preview for receipt.
+
 **Review a local message.** In a full-size queue press **r** and enter
 the offer number. Check **From** or **To**, exchange and channel before
 pressing **Y** to show the content. Notes are escaped and every data line
