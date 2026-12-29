@@ -25,7 +25,8 @@ def audit(event, args):
 sys.addaudithook(audit)
 shutil.disk_usage = lambda path: SimpleNamespace(free=8 * 1024**3)
 samples = iter(('0.00', '2.46', '0.00'))
-cuts = ('post', 'late', 'signal', 'intermediate', 'recovery-late', 'recovery-failed', 'recovery-dispatch')
+cuts = ('post', 'late', 'signal', 'intermediate', 'recovery-late', 'recovery-failed',
+        'recovery-malformed', 'recovery-dispatch')
 if case in cuts:
     create = tempfile.mkdtemp
     def private(*args, **kwargs):
@@ -55,13 +56,15 @@ def read_sample(path, *args, **kwargs):
                 'pids.current':'1','memory.max':str(10*1024**3),'memory.swap.max':'0','pids.max':'2048'}[path.name]
     return read(path, *args, **kwargs)
 Path.read_text = read_sample
-if case in ('recovery-late', 'recovery-failed'):
+if case in ('recovery-late', 'recovery-failed', 'recovery-malformed'):
     safety = runpy.run_path(runner)
     with safety['recovery'](Path(runner)) as lab:
         print('synthetic success')
         if case == 'recovery-failed':
             lab.refuse('watchdog', {}, 'retirement failed')
             lab.guard_error = 'retirement failed'
+        elif case == 'recovery-malformed':
+            case = 'wrong-row'
         else:
             case = '2.46'
     raise SystemExit('unreachable')
@@ -104,8 +107,10 @@ class HerdrGuard(unittest.TestCase):
                     self.assertIn('attempted launch', result.stderr)
                 else:
                     self.assertFalse(marker.exists())
-                    self.assertIn('retirement failed' if value == 'recovery-failed' else 'host reserve/pressure gate',
-                                  result.stderr)
+                    reason = {'recovery-failed': 'retirement failed',
+                              'recovery-malformed': 'unexpected memory pressure rows',
+                              'recovery-late': 'host reserve/pressure gate'}
+                    self.assertIn(reason[value], result.stderr)
                 return
             if value == 'duplicate':
                 self.assertFalse(marker.exists())
@@ -165,7 +170,7 @@ class HerdrGuard(unittest.TestCase):
         self.refusal('2.46', 'cold-handoff', '--bay', RUNNER, 'receive', '--bay-sha256', pin,
                      '--manifest-sha256', pin, runner=runner)
         self.refusal('duplicate', 'rollback', '--candidate', RUNNER, '--cand=other', runner=runner)
-        for value in ('recovery-late', 'recovery-failed'):
+        for value in ('recovery-late', 'recovery-failed', 'recovery-malformed'):
             self.refusal(value, runner=runner)
 
     def test_wrapped_entries_block_before_dispatch(self):

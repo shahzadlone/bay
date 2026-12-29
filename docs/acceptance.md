@@ -501,7 +501,8 @@ custody.
   Linux offline `python3 -IB tests/e2e/test_herdr_guard.py`. Check
   rollback and both handoff roles before dispatch, block the first
   process launch after synthetic admission and withhold a success
-  summary on interruption or late pressure. The underlying scripts
+  summary on a failed watchdog, late pressure or a malformed final
+  sample (two `some` rows and no `full`). The underlying scripts
   are unchanged. No live restore or two-operator qualification.
 
 - **D6 · Partial — [attempt input layout](#fresh-six-control-run).**

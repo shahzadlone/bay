@@ -17,6 +17,9 @@ guarded = runpy.run_path(str(Path(__file__).with_name('rust_phase_cost.py')))['g
 def preflight(lab):
     # The shared reader takes avg10 from row two. Prove that row is the
     # full-stall sample. Reject *any* high reading, not just the final one.
+    sample = lab.admit()
+    if not 0 <= sample['memory_full_avg10'] < 1:
+        raise ValueError('invalid admitted pressure')
     some, full = Path('/proc/pressure/memory').read_text().splitlines()
     fields = full.split()
     if some.split()[0] != 'some' or fields[0] != 'full':
@@ -24,9 +27,6 @@ def preflight(lab):
     values = dict(item.split('=') for item in fields[1:])
     if len(values) != len(fields) - 1 or not 0 <= float(values['avg10']) < 1:
         raise ValueError('invalid or excessive memory pressure')
-    sample = lab.admit()
-    if not 0 <= sample['memory_full_avg10'] < 1:
-        raise ValueError('invalid admitted pressure')
 
 
 @contextmanager
@@ -37,7 +37,7 @@ def admitted(bay):
             preflight(lab)
             entered = True
             yield lab
-            lab.admit()
+            preflight(lab)
     except Exception as exc:
         if entered:
             raise
