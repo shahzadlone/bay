@@ -293,6 +293,18 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+- **W6 · Partial — full-window loopback publication.** Linux debug
+  `ad28a35bec6a`, `scripts/rust-wip-publish.py --bay target/debug/bay --pressure`
+  passed. The POST stalled for 120.78 s (115–125 s tolerance);
+  CLI exit 1 at 121.41 s, unconfirmed. The receiver had 48,918 body
+  bytes readable at both 2 and 100 seconds. Only after CLI exit did
+  it drain to EOF: 2,539,286 of 8,391,763 bytes. The additional
+  2,490,368 bytes could have been queued upstream; **arrival time does
+  not establish when the sender wrote them**. Reusing the approval
+  failed as already attempted, with no second network request pair.
+  Ordinary SHA-1 and SHA-256 cases also passed. Not TLS, an extracted
+  build or an external account.
+
 - **D3 · Partial — backpressured TLS.** Linux broker source test,
   ordinary socket expiry case, Clippy and Dylint passed. The opt-in
   test requires `/usr/bin/openssl` for an ephemeral local certificate.
@@ -5554,9 +5566,9 @@ controls. Keep the D5 disk, R3 guest and D6 model holds in force.
   drill proves end-to-end clone behavior on folding storage.
 - **W6 · Optional WIP.** Check withdrawal before acknowledgement,
   unconfirmed reservation and no replay with `scripts/rust-wip-publish.py`.
-  Separately backpressure a real extracted-host send across the full
-  120-second window and verify expiry without replay. The normal runner's
-  short delays do not exercise that timeout. Check conflicting receipts and bounded
+  Repeat with `--bay "$bay" --pressure` for a full 120-second loopback
+  stall on the extraction. The normal runner's short delays do not
+  exercise that timeout. Check conflicting receipts and bounded
   fallback with `scripts/rust-wip.py`. A verified bundle is not remote
   custody. Neither workflow is needed for ordinary local checkpoints.
 - **R1/X3 · Optional group recovery (`54e05c2`, `515c96f`).** Substitute

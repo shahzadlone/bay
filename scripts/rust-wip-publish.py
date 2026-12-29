@@ -10,6 +10,9 @@ import json
 import os
 from pathlib import Path
 import secrets
+import socket
+import struct
+import termios
 import subprocess
 import sys
 import tempfile
@@ -59,7 +62,75 @@ class Endpoint(GitEndpoint):
         super().do_POST()
 
 
-def exercise(base, private, bay, fmt):
+class BlockedUpload(Endpoint):
+    # No read-ahead: after parsing headers FIONREAD counts only the body.
+    rbufsize = 0
+
+    def do_POST(self):
+        server = self.server
+        server.requests.append(('POST', self.path))
+        assert self.path == '/team/project.git/git-receive-pack'
+        assert self.headers.get_all('Authorization') == ['Bearer ' + server.markers['receive']]
+        server.length = int(self.headers['Content-Length'])
+        server.peer = self.connection
+        server.began = time.monotonic()
+        server.ready.set()
+        # Do not let the receiver unblock the publisher until after exit.
+        if not server.exited.wait(160):
+            return
+        self.connection.settimeout(10)
+        count = 0
+        while chunk := self.connection.recv(65536):
+            count += len(chunk)
+            assert count <= server.length
+        server.received = count
+        server.finished.set()
+
+
+def blocked_upload(server, wip, publish):
+    server.ready, server.exited, server.finished = (threading.Event() for _ in range(3))
+    cmd = [*publish, 'pressure']
+    plan = wip(*cmd, '-n')['plan_id']
+    assert not server.requests
+    before = time.monotonic()
+    observed = []
+
+    def sample():
+        if not server.ready.wait(15):
+            return
+        # A receiver cannot see sender buffering. Measure only bytes
+        # actually readable on our private loopback socket before expiry.
+        for offset in (2, 100):
+            if server.exited.wait(max(0, server.began + offset - time.monotonic())):
+                return
+            available = fcntl.ioctl(server.peer, termios.FIONREAD, bytes(4))
+            observed.append((time.monotonic() - before, struct.unpack('I', available)[0]))
+
+    sampler = threading.Thread(target=sample, daemon=True)
+    sampler.start()
+    try:
+        wip(*cmd, '--confirm', plan, denied=True, timeout=150, reason='WIP publication unconfirmed')
+        elapsed = time.monotonic() - before
+    finally:
+        server.exited.set()
+        sampler.join(16)
+    assert server.finished.wait(15), 'missing EOF after publication exit'
+    # The lease begins before POST. Allow five seconds for advertisement
+    # and scheduling, independent of the outer hung-child watchdog.
+    blocked = elapsed - (server.began - before)
+    assert elapsed >= 120 and 115 <= blocked <= 125, (elapsed, blocked)
+    assert len(observed) == 2 and observed[-1][0] < 120, observed
+    early, late = [count for _, count in observed]
+    assert 0 < early == late <= server.received < server.length, (observed, server.received, server.length)
+    assert wip('status')['publication'] == 'attempted-unconfirmed'
+    wip(*cmd, '--confirm', plan, denied=True, reason='WIP ref already attempted')
+    assert [method for method, _ in server.requests] == ['GET', 'POST'], server.requests
+    print(f'Loopback pressure: exit={elapsed:.2f}s blocked={blocked:.2f}s receiver_queued={late} '
+          f'beyond_sample={server.received - late} total_body={server.received}/{server.length} '
+          'unconfirmed; replay refused')
+
+
+def exercise(base, private, bay, fmt, *, pressure=False):
     root = base / 'registry'
     repo = base / 'source'
     remote = base / 'server/team/project.git'
@@ -69,9 +140,11 @@ def exercise(base, private, bay, fmt):
                GIT_CONFIG_GLOBAL='/dev/null', GIT_TERMINAL_PROMPT='0')
     marker = secrets.token_hex(28)
 
-    def run(*cmd, cwd=repo, denied=False):
-        result = subprocess.run(cmd, env=env, cwd=cwd, capture_output=True, text=True, timeout=12)
+    def run(*cmd, cwd=repo, denied=False, timeout=12, reason=None):
+        result = subprocess.run(cmd, env=env, cwd=cwd, capture_output=True, text=True, timeout=timeout)
         assert marker not in result.stdout + result.stderr
+        if reason:
+            assert result.returncode == 1 and reason in result.stderr, (result.returncode, result.stderr)
         if (result.returncode == 0) == denied:
             raise RuntimeError((cmd, result.stdout, result.stderr))
         return result.stdout.strip()
@@ -96,8 +169,8 @@ def exercise(base, private, bay, fmt):
     off, wid = ids
     project = root / 'workspaces' / wid / 'project'
 
-    def wip(*args, ident=wid, denied=False):
-        raw = run(bay, 'wip', *args, '--id', ident, denied=denied)
+    def wip(*args, ident=wid, denied=False, timeout=12, reason=None):
+        raw = run(bay, 'wip', *args, '--id', ident, denied=denied, timeout=timeout, reason=reason)
         if not denied:
             return json.loads(raw)
 
@@ -160,7 +233,9 @@ def exercise(base, private, bay, fmt):
         finally:
             ui.abort()
 
-    with ThreadingHTTPServer(('127.0.0.1', 0), Endpoint) as server:
+    with ThreadingHTTPServer(('127.0.0.1', 0), BlockedUpload if pressure else Endpoint) as server:
+        if pressure:
+            server.socket.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 32768)
         server.root = base / 'server'
         server.lab = SimpleNamespace(env=env)
         server.requests = []
@@ -180,6 +255,13 @@ max_ttl_seconds = 600
 ''')
         slot.chmod(0o600)
         publish = ['publish', '--account', 'backup', '--label']
+        if pressure:
+            try:
+                (project / 'data').write_bytes(os.urandom(8 << 20))
+                wip('save')
+                return blocked_upload(server, wip, publish)
+            finally:
+                server.shutdown()
         wip('save', ident=off)
         wip(*publish, 'test', '-n', ident=off, denied=True)
         wip(*publish, 'test', '-n', denied=True)
@@ -843,10 +925,11 @@ max_ttl_seconds = 600
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bay', type=lambda p: Path(p).resolve(strict=True), required=True)
+    parser.add_argument('--pressure', action='store_true', help='only the full 120-second loopback TCP send')
     args = parser.parse_args()
     if not __debug__ or not os.getuid():
         parser.error('requires unprivileged Linux and asserts')
     os.umask(0o077)
     with tempfile.TemporaryDirectory(dir='/tmp') as lab, tempfile.TemporaryDirectory(dir='/dev/shm') as private:
-        for fmt in ('sha1', 'sha256'):
-            exercise(Path(lab) / fmt, Path(private), args.bay, fmt)
+        for fmt in (('sha1',) if args.pressure else ('sha1', 'sha256')):
+            exercise(Path(lab) / fmt, Path(private), args.bay, fmt, pressure=args.pressure)
