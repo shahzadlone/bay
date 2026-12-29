@@ -4573,6 +4573,11 @@ Neither a lease nor a visible reply proves provider success. Inspect
 `bay policy runtime --id NAME` and Service routes (**r**) before changing
 access. Don't paste a credential into the agent. Rejoining the existing
 terminal doesn't reload grants or repeat a request.
+Running listeners check both the saved Unix expiry and the elapsed
+budget established at admission. Sleep counts against the latter even
+if the host corrects its clock backward on wake. A minimum-remaining
+window must fit strictly inside **both** limits. This is a run-local
+check, not a trusted clock across reboots.
 Service routes samples the run when you open the report, even if another
 terminal started or stopped the workspace since the library loaded. Reopen
 the report to refresh it. If the run is unknown, saved grants still describe

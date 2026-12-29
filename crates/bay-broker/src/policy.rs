@@ -17,7 +17,7 @@ use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
 const MAX_CONFIG: u64 = 64 * 1024;
@@ -120,8 +120,15 @@ impl Service {
 #[derive(Clone)]
 pub(crate) struct Lease {
     pub expires: u64,
-    deadline: Instant,
+    deadline: Duration,
     pub credential: Option<Arc<Credential>>,
+}
+
+// Linux CLOCK_MONOTONIC stops during suspend. A simultaneous wall-clock
+// correction must not give a running listener those seconds back.
+fn boot_time() -> Duration {
+    let now = rustix::time::clock_gettime(rustix::time::ClockId::Boottime);
+    Duration::new(now.tv_sec as u64, now.tv_nsec as u32)
 }
 
 impl Lease {
@@ -129,7 +136,7 @@ impl Lease {
         let end = UNIX_EPOCH
             .checked_add(Duration::from_secs(expires))
             .ok_or(Error::Invalid("invalid grant expiry"))?;
-        let now = Instant::now();
+        let now = boot_time();
         let ttl = end.duration_since(SystemTime::now()).unwrap_or_default();
         verify(ttl <= MAX_TTL, "grant exceeds the 24h limit")?;
         Ok(Self {
@@ -144,9 +151,18 @@ impl Lease {
     }
 
     fn outlasts(&self, seconds: u64) -> bool {
-        self.deadline.saturating_duration_since(Instant::now()) > Duration::from_secs(seconds)
-            && self.expires.saturating_sub(unix_time()) > seconds
-            && self.credential.as_ref().is_none_or(|c| c.current())
+        let valid = || self.covers(boot_time(), unix_time(), seconds);
+        valid()
+            && self
+                .credential
+                .as_ref()
+                .is_none_or(|c| c.current() && valid())
+    }
+
+    fn covers(&self, boot: Duration, wall: u64, seconds: u64) -> bool {
+        wall != 0
+            && self.deadline.saturating_sub(boot) > Duration::from_secs(seconds)
+            && self.expires.saturating_sub(wall) > seconds
     }
 }
 
@@ -154,12 +170,19 @@ impl Lease {
 fn neither_clock_can_extend_an_observed_lease() {
     let mut lease = Lease {
         expires: unix_time() + 600,
-        deadline: Instant::now() + Duration::from_secs(60),
+        deadline: boot_time() + Duration::from_secs(60),
         credential: None,
     };
     assert!(lease.outlasts(30));
     assert!(!lease.outlasts(60));
-    lease.deadline = Instant::now() + Duration::from_secs(600);
+    // The wall clock stepped back during sleep. Both observations
+    // and live use still honor the original elapsed deadline.
+    let rolled_back = lease.expires - 1200;
+    assert!(!lease.covers(lease.deadline, rolled_back, 0));
+    assert!(!lease.covers(lease.deadline - Duration::from_secs(30), rolled_back, 30));
+    assert!(lease.covers(lease.deadline - Duration::from_secs(31), rolled_back, 30));
+    assert!(!lease.covers(boot_time(), 0, 0));
+    lease.deadline = boot_time() + Duration::from_secs(600);
     lease.expires = unix_time() + 60;
     assert!(lease.outlasts(30));
     assert!(!lease.outlasts(60));

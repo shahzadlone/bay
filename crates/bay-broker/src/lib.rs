@@ -140,16 +140,18 @@ impl Broker {
     /// Check the policy actually admitted by this listener, not a replacement
     /// file which can only authorize a later run. No upstream request.
     pub fn admits(&self, name: &str, operation: &str) -> bool {
-        if self.worker.as_ref().is_none_or(JoinHandle::is_finished) {
+        let Some(worker) = self.worker.as_ref().filter(|w| !w.is_finished()) else {
             return false;
-        }
+        };
         self.policy.route(name).is_ok_and(|route| {
+            // Opening an approved header can block. Do not carry the
+            // policy or lease check from before that read into launch.
             route.service.operation() == operation
-                && route
-                    .lease
-                    .credential
-                    .as_ref()
-                    .is_none_or(|c| c.inject(&mut hyper::HeaderMap::new()).is_ok())
+                && route.lease.credential.as_ref().is_none_or(|c| {
+                    c.inject(&mut hyper::HeaderMap::new()).is_ok() && self.policy.current()
+                })
+                && !worker.is_finished()
+                && route.lease.live()
         })
     }
 

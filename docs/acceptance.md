@@ -293,6 +293,13 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+- **W3 · Partial — active lease clock.** Linux debug `aeb0359f2bbd`,
+  one dual-clock case, seven isolated broker integration tests,
+  `rust-routes.py --bay target/debug/bay --runtime`, broker Clippy and
+  Dylint. Checked strict minimum windows with a simulated clock step,
+  expiration, rotation and replacement through disposable listeners.
+  No physical suspend, live account, external model or restart clock claim.
+
 - **R2 · Partial — active execution deadlines.** Linux debug
   `dff19f6dc418`, seven execution pipe tests, 14 adapter cases,
   `rust-trials.py --bay target/debug/bay` under delegated systemd and
