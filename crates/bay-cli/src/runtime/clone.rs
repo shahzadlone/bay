@@ -168,6 +168,21 @@ fn checkout(
 
 pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
     let options = Options::try_parse_from(args)?;
+    let install = options.confirm.is_some();
+    // Release both workspaces, staging and the fetch broker before any
+    // potentially blocking output to the host.
+    let report = transact(root, ws, cfg, options)?;
+    if install {
+        actions::committed(
+            &report,
+            "Git checkout installed but output failed. Do not repeat. Check bay clone --verify --id ID --commit FULL_OID offline.",
+        )
+    } else {
+        actions::output(&report)
+    }
+}
+
+fn transact(root: &Path, ws: &Path, cfg: &Config, options: Options) -> Result<serde_json::Value> {
     let seed = options
         .recipe
         .as_ref()
@@ -205,7 +220,7 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
             report.matches_head(commit) == Some(true),
             "local HEAD differs or is unavailable; inspect bay status --git before retrying"
         );
-        return actions::output(&json!({"workspace":cfg.id,"commit":options.commit,
+        return Ok(json!({"workspace":cfg.id,"commit":options.commit,
             "phase":"local_head_matches","git":report.label(),"remote_checked":false}));
     };
     let target = empty(root, ws, cfg)?;
@@ -247,7 +262,7 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
     };
     let plan = config::digest(&(&review, target, &cfg.owner))?;
     let Some(approval) = &options.confirm else {
-        return actions::output(&json!({"plan_id":plan,"review":review}));
+        return Ok(json!({"plan_id":plan,"review":review}));
     };
     require!(*approval == plan, "clone review changed; preview again");
     bay_history::verify_settled(ws)?;
@@ -281,9 +296,11 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
         );
     }
     fs::rename(&staged, ws.join("project"))?;
-    File::open(ws)?.sync_all()?;
-    dir.sync_all()?;
-    actions::output(
-        &json!({"workspace":cfg.id,"commit":commit,"tree_sha256":tree,"plan_id":plan,"phase":"installed","checkpoint_created":false}),
+    File::open(ws).and_then(|dest| dest.sync_all()).and_then(|()| dir.sync_all())
+        .map_err(|_| crate::Error::Refused(
+            "Git checkout installed but durability uncertain. Check storage and bay clone --verify --id ID --commit FULL_OID before use. Do not repeat.".into(),
+        ))?;
+    Ok(
+        json!({"workspace":cfg.id,"commit":commit,"tree_sha256":tree,"plan_id":plan,"phase":"installed","checkpoint_created":false}),
     )
 }

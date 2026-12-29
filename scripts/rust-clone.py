@@ -1,6 +1,7 @@
 #!/usr/bin/env -S python3 -IB
 """Exercise a pinned Git checkout using only a private localhost service."""
 import argparse
+import fcntl
 from http.server import ThreadingHTTPServer
 import json
 import os
@@ -14,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import tomllib
 from types import SimpleNamespace
 
@@ -324,13 +326,30 @@ def exercise(bay, base, private, fmt, interrupt):
         recipe.write_text(text)
         assert len(server.requests) == before
         if restricted:
-            # Lose the response, then establish the local result without
-            # replaying the reviewed write or contacting the Git service.
-            subprocess.run([*command, oid, '--confirm', plan], env=env, cwd=base,
-                           stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, check=True, timeout=20)
-            requests = len(server.requests)
-            assert json.loads(run(*verify, oid))['phase'] == 'local_head_matches'
-            assert len(server.requests) == requests
+            # An unread receipt must not keep the broker, stage or workspace
+            # busy. Close the reader to turn the blocked reply into EPIPE.
+            reader, writer = os.pipe()
+            with os.fdopen(reader, 'rb') as pipe, os.fdopen(writer, 'wb', buffering=0) as sink:
+                size = fcntl.fcntl(writer, fcntl.F_SETPIPE_SZ, 4096)
+                assert sink.write(b'X' * size) == size
+                with subprocess.Popen([*command, oid, '--confirm', plan], env=env, cwd=base,
+                                      stdout=sink, stderr=subprocess.PIPE) as proc:
+                    try:
+                        deadline = time.monotonic() + 20
+                        while 'pipe_write' not in Path(f'/proc/{proc.pid}/wchan').read_text():
+                            assert proc.poll() is None and time.monotonic() < deadline
+                            time.sleep(.01)
+                        requests = len(server.requests)
+                        assert json.loads(run(*verify, oid))['phase'] == 'local_head_matches'
+                        assert not list((root / 'trial-staging').iterdir())
+                        assert len(server.requests) == requests
+                        pipe.close()
+                        _, error = proc.communicate(timeout=5)
+                        assert proc.returncode and b'checkout installed but output failed' in error, error
+                        assert b'bay clone --verify' in error and url.encode() not in error and marker.encode() not in error
+                    finally:
+                        if proc.poll() is None:
+                            proc.kill()
         else:
             result = json.loads(run(*command, oid, '--confirm', plan))
             assert result['phase'] == 'installed' and result['commit'] == oid

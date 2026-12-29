@@ -293,6 +293,13 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+- **D2/W6 · Partial — stalled clone reply.** Linux debug `04321a49b204`,
+  `rust-clone.py`, `rust-wip.py`, CLI Clippy and Dylint passed. While
+  the Restricted clone blocked on a full output pipe, a second controller
+  verified local HEAD without a network request and found no staging
+  directory left. Closing the pipe produced non-retry guidance. Local
+  fixtures only; no physical disk sync failure injected.
+
 - **D2/W6 · Partial — exact checkout paths.** Linux debug `52a733c94d98`,
   `rust-clone.py`, `rust-wip.py --casefold`, shell syntax, CLI Clippy
   and Dylint passed. SHA-1 and SHA-256 remote clones refused a missing

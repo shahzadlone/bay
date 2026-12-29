@@ -4375,6 +4375,13 @@ If the filesystem combines two spellings, or Git omits a tree entry,
 the checkout is refused. Use case-sensitive storage for projects with
 case-distinct names. This is a path check, not a content comparison
 after Git's checkout conversions.
+
+An **installed but output failed** message means the checkout already
+landed; do not repeat confirmation. **Durability uncertain** means it
+landed but a directory sync failed. Keep the source and check storage
+before relying on that copy. A successful offline HEAD check cannot
+prove the directory will survive power loss.
+
 After a lost reply, check `bay clone --id project --verify --commit "$commit"`
 before retrying. This compares the stopped Draft's local HEAD offline, even
 after withdrawal. A match can still report dirty files. It does not verify
