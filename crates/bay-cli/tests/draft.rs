@@ -675,6 +675,27 @@ fn git_counts_distinguish_dirty_from_unpushed_without_disclosing_refs() {
     git(&["branch", "-u", "origin/private-ref"]);
     assert_eq!(review(), serde_json::json!([]));
     desktop(false);
+    let tracked = project.join("hello");
+    let original = fs::metadata(&tracked).unwrap().permissions();
+    git(&["config", "core.fileMode", "false"]);
+    let config = fs::read(project.join(".git/config")).unwrap();
+    fs::set_permissions(
+        &tracked,
+        fs::Permissions::from_mode(original.mode() ^ 0o100),
+    )
+    .unwrap();
+    git(&["diff", "--quiet"]);
+    let index = fs::read(project.join(".git/index")).unwrap();
+    assert_eq!(review()[0]["git_report"]["dirty"], 1);
+    desktop(true);
+    let compact = f.json(&["status", "--git", "--json", "--compact"]);
+    assert_eq!(compact["git"]["dirty"], 1);
+    assert_eq!(compact["git"]["ahead"], 0);
+    assert_eq!(fs::read(project.join(".git/config")).unwrap(), config);
+    assert_eq!(fs::read(project.join(".git/index")).unwrap(), index);
+    fs::set_permissions(&tracked, original).unwrap();
+    assert_eq!(review(), serde_json::json!([]));
+    git(&["config", "core.fileMode", "true"]);
     let prefs = ws.join("bay.toml");
     let previous = read(&prefs);
     fs::write(&prefs, format!("{previous}\n[invalid\n")).unwrap();

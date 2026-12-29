@@ -293,6 +293,13 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+**W4 · Partial · Git executable changes.** Linux debug `5585b26d3053`,
+two parser tests, three Draft Git tests and the group Git review passed.
+With `core.fileMode=false`, adding or removing the owner execute bit
+required review even at zero commits ahead. Restoring the original mode
+cleared the warning. The probe left the Git index and configuration
+byte-identical. No remote fetch or VM status claim.
+
 **D4 · Partial · Workspace labels after terminal reset.** Linux debug
 `a5d7a843c304`, ten title and screen tests plus `rust-entry-exit.py`.
 The writer and Watch PTYs received distinct labels immediately after

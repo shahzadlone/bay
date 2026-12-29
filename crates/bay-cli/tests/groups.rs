@@ -141,7 +141,11 @@ fn group_git_reviews_only_selected_checkouts_and_never_treats_missing_as_clean()
         "origin",
         "https://github.com/example/private-url",
     ]);
-    git(&["commit", "--allow-empty", "-qm", "base"]);
+    let script = project.join("private-script");
+    fs::write(&script, "#!/bin/sh\n").unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o700)).unwrap();
+    git(&["add", "--chmod=+x", "private-script"]);
+    git(&["commit", "-qm", "base"]);
     let unknown = review();
     assert_eq!(unknown["needs_review"], 1);
     let group = unknown["group"].as_str().unwrap();
@@ -155,6 +159,13 @@ fn group_git_reviews_only_selected_checkouts_and_never_treats_missing_as_clean()
     assert_eq!(member(&unknown, &plain)["git"]["kind"], "none");
     git(&["update-ref", "refs/remotes/origin/private-ref", "HEAD"]);
     git(&["branch", "-u", "origin/private-ref"]);
+    assert_eq!(review()["needs_review"], 0);
+    git(&["config", "core.fileMode", "false"]);
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o600)).unwrap();
+    let mode_change = review();
+    assert_eq!(mode_change["needs_review"], 1);
+    assert_eq!(member(&mode_change, &repo)["git"]["dirty"], 1);
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o700)).unwrap();
     assert_eq!(review()["needs_review"], 0);
     let marker = h.root.join("workspaces").join(&repo).join("machine.json");
     fs::write(&marker, "{}").unwrap();

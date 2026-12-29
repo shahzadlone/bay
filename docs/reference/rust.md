@@ -631,6 +631,12 @@ Safe internal symbolic links can remain in the seed. Bay compares the link targe
 
 The selected row in `bay -i` and `bay status --git` show **Git observed**. JSON includes `git_observed_at` (RFC 3339, or `null` when unavailable). This is the time Bay checked the working tree, **not** the time a remote was last contacted. A cached `last:` label keeps the original observation time. Press `R` for another local check. `clean` describes files only: a clean branch can still be ahead or diverged.
 
+Bay counts changes to Git's executable bit even if the repository has
+`core.fileMode=false`, for example after a move from another filesystem.
+A script that only gained or lost execution permission can therefore
+appear dirty in Bay while ordinary `git status` looks clean. Compare
+with `git -c core.fileMode=true status`. Bay does not edit Git settings.
+
 A partial inspection is not a clean result. Bay reports `unknown` for submodules, tracked paths marked `assume-unchanged` or `skip-worktree` (including sparse checkouts), and warnings during `git status`, such as an unreadable subtree. Inspect those cases separately. Bay never clears index flags or changes permissions to obtain a result.
 
 Bay also withholds a fresh Git reading when it cannot establish workspace
