@@ -13775,6 +13775,15 @@ fn exchange_consent_cannot_expire_a_different_checkpoint_queue() {
         plan["plan_id"].as_str().unwrap().to_owned(),
     ];
     assert!(bay_reconcile::run(&ws, &f.src, &unguarded).is_err());
+    let reopen = [
+        "apply",
+        "--review",
+        plan["plan_id"].as_str().unwrap(),
+        "-n",
+        "--json",
+    ];
+    assert!(bay_reconcile::run(&ws, &f.src, &reopen.map(str::to_owned)).is_err());
+    assert_eq!(f.json(&reopen), plan);
     assert_eq!(read(&f.src.join("hello")), "original");
     let report = &plan["request"]["checkpoints"];
     assert_eq!(report["before"][0], a);
@@ -13785,6 +13794,7 @@ fn exchange_consent_cannot_expire_a_different_checkpoint_queue() {
     let c = f.ok(&["checkpoint"]);
     let list = || f.json(&["checkpoint", "list"]);
     let prior = list();
+    f.bad(&reopen);
     f.bad(&["apply", "--confirm", plan["plan_id"].as_str().unwrap()]);
     assert_eq!(read(&f.src.join("hello")), "original");
     assert_eq!(list(), prior);

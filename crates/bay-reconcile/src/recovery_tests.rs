@@ -6,6 +6,51 @@ use crate::tree::open_root;
 use crate::{Error, Pair, Result, ensure_ready, seed, transaction};
 
 #[test]
+fn reopening_a_review_does_not_renew_expired_or_future_authority() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path().canonicalize()?;
+    let ws = root.join("ws");
+    let host = root.join("host");
+    let draft = ws.join("project");
+    for path in [&host, &draft] {
+        fs::create_dir_all(path)?;
+        fs::write(path.join("note"), b"before")?;
+    }
+    seed(&ws, &host)?;
+    fs::write(draft.join("note"), b"after")?;
+    let (store, state) = Store::load(&ws)?;
+    let now = crate::cli::now()?;
+    for issued in [now - 901, now + 3600] {
+        let pair = Pair::open(&ws, &host)?;
+        let request = Request {
+            direction: Direction::Apply,
+            from: None,
+            paths: vec!["note".into()],
+            decisions: Default::default(),
+            checkpoints: None,
+            choice: None,
+            save_as: None,
+            merge_dir: None,
+            undo: None,
+        };
+        let plan = Plan::build(&pair, &state, &store, request, issued)?;
+        let id = store.remember(&plan)?;
+        drop(pair);
+        let args = [
+            "apply".into(),
+            "--review".into(),
+            id.clone(),
+            "-n".into(),
+            "--diff".into(),
+        ];
+        assert!(matches!(crate::run(&ws, &host, &args), Err(Error::Stale)));
+        assert_eq!(store.plan(&id)?, plan);
+        assert_eq!(fs::read(host.join("note"))?, b"before");
+    }
+    Ok(())
+}
+
+#[test]
 fn older_automation_receipts_require_fresh_undo_and_recovery_approval() -> Result<()> {
     for interrupted in [false, true] {
         let tmp = tempfile::tempdir()?;

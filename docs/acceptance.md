@@ -145,6 +145,16 @@ alone did not establish the outcome in any control.
 
 ### Development checks by feature
 
+**D5 · Reopen a specific review (Partial).** Linux debug `a6f0bcc06153`.
+The transfer PTY and staging drills reopened Apply, Absorb, saved
+Keep both and Undo with the original ID and timestamp. A change
+outside the visible page blocked review. Wrong direction, conflicting
+selectors, committed and out-of-time plans, missing checkpoint policy
+and retention drift refused. Restoring original bytes alone did not
+restore the reviewed modification time; use a fresh preview after edits.
+Passed 30 reconciliation and 17 selected Draft/shared tests, 16 syscall
+cuts and both crates' Clippy and Dylint. No extension of review lifetime.
+
 **W4 · Preset working folders (Partial).** Linux debug `5fc67d9c5c8c`.
 `rust-entry-exit.py` moved a named working directory, then replaced it
 with a symlink. The CLI and picker blocked shell and command presets

@@ -66,6 +66,8 @@ def exercise(bay, root, direction, saved=False):
     assert warning in call(*sibling)
     copy = json.loads(call(*sibling, '--json'))
     assert warning.decode() in copy['warning'] and copy['writes'] == 1
+    reopened = json.loads(call(direction, '--id', ident, '--review', copy['plan_id'], '-n', '--json'))
+    assert copy == reopened
     assert warning.decode() not in resolved['warning']
     assert not (dst.parent / 'note.copy').exists()
     assert dst.read_bytes() == local

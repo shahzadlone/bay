@@ -685,9 +685,35 @@ def marked_exchange(bay, base, env, run):
                                     cwd=base, env=env, capture_output=True, timeout=5)
             assert result.returncode == 1 and b'--confirm' in result.stderr, result
             assert run('exchange', 'receipts', '--id', ident) == receipts
+    plan = forward['plan_id']
+    inspect = ['apply', '--id', ident, '--review', plan]
+    pinned = [*inspect, '-n', '--diff', '--diff-page', '2']
+    plans = set((ws / 'reconcile').glob('plan-*'))
+    last = json.loads(run(*pinned, '--json'))
+    assert last['plan_id'] == plan and last['issued'] == forward['issued']
+    assert 'next-16' in str(last) and 'next-15' not in str(last)
+    first = run(*inspect, '-n', '--diff')
+    assert ('Next page: bay apply --id ' + ident.decode() + ' --review ' + plan +
+            ' -n --diff --diff-page 2').encode() in first
+    def reject_review(*args):
+        result = subprocess.run([bay, *args], cwd=base, env=env, capture_output=True, timeout=5)
+        assert result.returncode == 1 and not result.stdout, result
+    reject_review(*inspect)
+    reject_review(*inspect, '--confirm', plan)
+    reject_review(*pinned, '--path', 'file16')
+    reject_review('absorb', *pinned[1:])
+    (host / 'file00').write_text('outside selected page')
+    reject_review(*pinned)
+    (host / 'file00').write_text('previous-00\n')
+    assert set((ws / 'reconcile').glob('plan-*')) == plans
+    # Even when bytes have been restored the preimage timestamp may differ.
+    forward = json.loads(run(*preview, '--json'))
+    pinned = ['apply', '--id', ident, '--review', forward['plan_id'], '-n', '--diff', '--diff-page', '2']
+    assert json.loads(run(*pinned, '--json'))['plan_id'] == forward['plan_id']
     reject_paged_commit('apply', forward['plan_id'])
     assert all((host / f'file{i:02}').read_text() == f'previous-{i:02}\n' for i in range(17))
     run('apply', '--id', ident, '--confirm', forward['plan_id'])
+    reject_review(*pinned)
     undo = ['undo', forward['plan_id'], '--id', ident, '-n']
     prior = set((ws / 'reconcile').glob('plan-*'))
     for flags in [('--diff-page', '2'), ('--diff', '--diff-page', '0'),
@@ -697,6 +723,8 @@ def marked_exchange(bay, base, env, run):
     assert set((ws / 'reconcile').glob('plan-*')) == prior
     second = [*undo, '--diff', '--diff-page', '2']
     report = json.loads(run(*second, '--json'))
+    old = json.loads(run('undo', '--id', ident, '--review', report['plan_id'], '-n', '--diff', '--json'))
+    assert old['plan_id'] == report['plan_id'] and old['diff']['page'] == 1
     assert report['writes'] == 17 and report['diff']['omitted'] == 16
     assert (report['diff']['page'], report['diff']['pages']) == (2, 2)
     assert [item['path'] for item in report['diff']['files']] == ['file16']

@@ -36,6 +36,12 @@ struct Args {
     json: bool,
     #[arg(long, conflicts_with_all = ["path", "from", "undo", "receipt", "choice", "direction", "save_as"])]
     confirm: Option<String>,
+    /// Reopen one still-current approval without renewing or executing it.
+    #[arg(long, requires = "dry_run", conflicts_with_all = [
+        "confirm", "path", "from", "undo", "receipt", "choice", "direction",
+        "save_as", "merge_dir", "use_source", "keep_destination", "accept_deletion"
+    ])]
+    review: Option<String>,
     #[arg(long)]
     path: Vec<String>,
     #[arg(long, conflicts_with_all = ["confirm", "choice"])]
@@ -321,13 +327,26 @@ impl Preview<'_> {
             )?;
             write!(
                 out,
-                "{}\nReview valid for 15 minutes: bay {}",
+                "{}\nReview valid for 15 minutes from original issue: bay {}",
                 self.warning, self.confirm_with
             )?;
             if let Some(draft) = &self.selected_draft {
                 write!(out, " --id {}", draft.id)?;
             }
             writeln!(out, " --confirm {id}")?;
+            if let Some(diff) = &self.diff {
+                if diff.page < diff.pages {
+                    write!(out, "Next page: bay {}", self.confirm_with)?;
+                    if let Some(draft) = &self.selected_draft {
+                        write!(out, " --id {}", draft.id)?;
+                    }
+                    writeln!(
+                        out,
+                        " --review {id} -n --diff --diff-page {}",
+                        diff.page + 1
+                    )?;
+                }
+            }
         } else if plan
             .entries
             .iter()
@@ -493,13 +512,15 @@ pub(crate) fn run<G>(
     }
     // A review belongs to this locked workspace, not to the shared host.
     // Reject a foreign ID even if another Draft currently holds the host lock.
-    let confirmed = args
+    let reopening = args.review.is_some();
+    let stored = args
         .confirm
         .take()
+        .or_else(|| args.review.take())
         .map(|id| store.plan(&id).map(|plan| (id, plan)))
         .transpose()?;
     let mut pair = Pair::open(ws, host).map_err(|error| {
-        let single = match &confirmed {
+        let single = match &stored {
             Some((_, plan)) => only_path(
                 plan.request
                     .paths
@@ -526,48 +547,66 @@ pub(crate) fn run<G>(
     })?;
     pair.revalidate(&state)?;
     let json = args.json;
-    let (id, plan) = if let Some((id, plan)) = confirmed {
+    if let Some((id, plan)) = &stored {
         let command = match args.command {
             Command::Apply => "apply",
             Command::Absorb => "absorb",
             Command::Undo => "undo",
-            Command::Resolve => return Err(Error::Unsafe("resolve is review-only")),
+            Command::Resolve => {
+                return Err(Error::Unsafe(
+                    "use apply or absorb for a stored resolve plan",
+                ));
+            }
         };
-        if command != confirmation(&plan)
+        if command != confirmation(plan)
             && !(plan.request.undo.is_some() && command == plan.request.direction.command())
         {
             return Err(Error::Unsafe("wrong command for this plan"));
         }
-        if state.receipts.contains_key(&id) {
-            return Ok(Step::Committed(Completion::new(
-                id, plan, true, json, policy,
-            )));
+        if reopening
+            && (state.receipts.contains_key(id)
+                || !matches!(now()?.checked_sub(plan.issued), Some(0..=TTL)))
+        {
+            return Err(Error::Stale);
         }
-        pair.select(&plan.request, policy)?;
-        (id, plan)
-    } else {
-        let interactive = !args.dry_run
+    }
+    if stored.is_none() || reopening {
+        let interactive = !reopening
+            && !args.dry_run
             && args.command != Command::Resolve
             && !json
             && io::stdin().is_terminal()
             && io::stdout().is_terminal();
         let diff_page = args.diff.then_some(args.diff_page.unwrap_or(1));
-        let request = args.request(&store)?;
+        let (request, issued) = match &stored {
+            Some((_, prior)) => (prior.request.clone(), prior.issued),
+            None => (args.request(&store)?, now()?),
+        };
         pair.select(&request, policy)?;
-        let mut plan = Plan::build(&pair, &state, &store, request, now()?)?;
+        let mut plan = Plan::build(&pair, &state, &store, request, issued)?;
         let executable = plan.executable();
         if executable {
-            if let Some(policy) = policy {
-                plan.request.checkpoints = policy.checkpoints(
+            plan.request.checkpoints = match policy {
+                Some(policy) => policy.checkpoints(
                     plan.request.direction.command(),
                     plan.request.undo.is_some(),
-                )?;
+                )?,
+                None => None,
+            };
+        }
+        if let Some((_, prior)) = &stored {
+            if !executable || prior != &plan || !matches!(now()?.checked_sub(issued), Some(0..=TTL))
+            {
+                return Err(Error::Stale);
             }
         }
         let diff = diff_page
             .map(|page| Diffs::new(&pair, &store, &plan, page))
             .transpose()?;
-        let id = executable.then(|| store.remember(&plan)).transpose()?;
+        let id = match stored {
+            Some((id, _)) => Some(id),
+            None => executable.then(|| store.remember(&plan)).transpose()?,
+        };
         let preview = Preview {
             selected_draft: policy.and_then(|policy| policy.selected_draft()),
             plan_id: id.as_deref(),
@@ -599,7 +638,14 @@ pub(crate) fn run<G>(
             return Ok(Step::Reviewed);
         }
         return Ok(Step::Approved([verb.into(), "--confirm".into(), id]));
-    };
+    }
+    let (id, plan) = stored.ok_or(Error::Stale)?;
+    if state.receipts.contains_key(&id) {
+        return Ok(Step::Committed(Completion::new(
+            id, plan, true, json, policy,
+        )));
+    }
+    pair.select(&plan.request, policy)?;
     if !plan.executable()
         || !matches!(now()?.checked_sub(plan.issued), Some(0..=TTL))
         || plan != Plan::build(&pair, &state, &store, plan.request.clone(), plan.issued)?
