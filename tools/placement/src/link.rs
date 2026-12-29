@@ -14,7 +14,9 @@ use tokio::net::UdpSocket;
 
 use crate::{CASES, Error, MAX_FRAME, Result, coordinator, worker};
 
-const ALPN: &[u8] = b"bay/vm-lab/placement/2";
+// v3 requires a lease-bound revocation reply. Reject older peers before
+// dispatch rather than discovering incompatibility after decision commit.
+const ALPN: &[u8] = b"bay/vm-lab/placement/3";
 const ACK: u64 = 0x41434b;
 
 struct Pin(NodeId, Direction);
@@ -151,7 +153,7 @@ pub(super) async fn run(sender: bool) -> Result<()> {
     };
     let pin = Pin(peer, direction);
     if pin.admit(&identity.node_id(), ALPN, direction)
-        || pin.admit(&peer, b"bay/vm-lab/placement/1", direction)
+        || pin.admit(&peer, b"bay/vm-lab/placement/2", direction)
     {
         return Err(Error::Protocol);
     }
@@ -230,6 +232,23 @@ pub(super) async fn run(sender: bool) -> Result<()> {
 mod tests {
     use super::*;
     use std::os::unix::net::UnixStream;
+
+    #[test]
+    fn lease_bound_revocation_requires_compatible_pinned_endpoints() -> Result<()> {
+        let peer = Identity::generate()?.node_id();
+        let other = Identity::generate()?.node_id();
+        use Direction::{Inbound, Outbound};
+        for (direction, reverse) in [(Inbound, Outbound), (Outbound, Inbound)] {
+            let pin = Pin(peer, direction);
+            assert!(pin.admit(&peer, ALPN, direction));
+            assert!(!pin.admit(&other, ALPN, direction));
+            assert!(!pin.admit(&peer, ALPN, reverse));
+            for old in [b"bay/vm-lab/placement/1", b"bay/vm-lab/placement/2"] {
+                assert!(!pin.admit(&peer, old, direction));
+            }
+        }
+        Ok(())
+    }
 
     #[test]
     fn console_restores_flags_on_timeout_and_refuses_incomplete_pins() {

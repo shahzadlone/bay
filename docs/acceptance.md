@@ -293,6 +293,11 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+**X4 · Partial · PINC placement protocol 3.** Linux placement debug
+`ac5edbaf8de1`, 21 local tests, Clippy and Dylint. Both admission directions
+refused versions 1 and 2, a different identity and the wrong direction.
+The checks exercised the PINC admission policy, not a live connection.
+
 **X4 · Partial · Revocation confirmation.** Linux placement debug `e022230412a6`,
 20 protocol and journal tests, Clippy and Dylint. Use matching binaries in
 both guests. Revocation now names the job and epoch after a worker restart.

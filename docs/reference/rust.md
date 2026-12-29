@@ -7955,7 +7955,9 @@ Build `cargo +nightly-2026-08-20 build --locked --manifest-path tools/placement/
 
 One guest offers a fixed arithmetic grade to the other over mutually pinned PINC. The test kills the worker after it journals its first result, cuts the NIC until the two-second lease expires, and rejects that late result. A new epoch requires explicit retirement. Repeated requests return cached results. The coordinator kills its decision writer after publication, reads back the exact committed grade before checking a duplicate, and verifies refusal after revocation. This is **not exactly-once execution**: the fixture runs twice, once per epoch. Neither side can supply a command, arbitrary payload or model.
 
-Both guest binaries must speak placement lab version 2. After killing
+Both guest binaries must speak placement lab version 3. Rebuild both
+together: earlier peers cannot confirm revocation for a specific job
+and epoch. PINC rejects them before dispatch. After killing
 the decision writer, the supervisor starts a new verifier with just the
 job pin. The writer requires the supervisor's original job pin and one
 complete bounded result frame before saving a decision. Truncation,
@@ -7968,7 +7970,7 @@ second epoch, and computes the expected outcomes independently. The
 supervisor compares the returned record with the accepted result. This
 does not recover a lost supervisor, peer identity or running lease.
 
-The one worker slot requires a reservation for the exact pinned job and epoch. Reserving and starting both check guest `MemAvailable` (minimum 32 MiB for this fixed task). A duplicate reservation cannot extend the two-second start window. An expired reservation cannot start work, and a lost reply does not free a running slot. This checks guest headroom, not a physical RAM allocation guarantee; host admission remains separate.
+The one worker slot requires a reservation for the exact pinned job and epoch. Reservation, heartbeat and start each check guest `MemAvailable` (minimum 32 MiB for this fixed task). A low-memory heartbeat withdraws the start window even if memory later recovers. A duplicate reservation cannot extend the two-second window. An expired reservation cannot start work, and a lost reply does not free a running slot. This checks guest headroom, not a physical RAM allocation guarantee; host admission remains separate.
 
 Before each dispatch the coordinator requests a heartbeat for the exact
 job and epoch. The worker independently refuses to start until it has
