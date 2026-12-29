@@ -293,6 +293,13 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+**D4 · Partial · Workspace labels after terminal reset.** Linux debug
+`a5d7a843c304`, ten title and screen tests plus `rust-entry-exit.py`.
+The writer and Watch PTYs received distinct labels immediately after
+`ESC c`. A split reset removed the cached activity glyph on warm repaint;
+the next application title supplied a fresh glyph. These checks observe
+the terminal stream, not the visible tab of a particular multiplexer.
+
 **W5 · Partial · Inherited checkpoint lookup.** Linux debug
 `d0b8e9be2cd2`, Draft paired recovery and Live private fork tests
 passed. After replacing the registry and source folder, the fork

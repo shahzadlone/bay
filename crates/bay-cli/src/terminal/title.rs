@@ -164,9 +164,13 @@ impl Title {
                 (OmitEscape, b'\\') => Text,
                 (Escape, b']') => Osc,
                 (Escape, b'[') => Csi,
-                (Escape, b'c') => {
+                (Escape | End, b'c') => {
                     self.modes = InputModes::default();
+                    // RIS can clear the terminal title as well as the screen.
+                    // Do not carry a partial selector or stale activity across it.
+                    self.used = 0;
                     out.write_all(b"\x1bc")?;
+                    self.set(out)?;
                     Text
                 }
                 // Hold the prefix until the final byte. Host review cancels
@@ -317,6 +321,38 @@ mod tests {
             let mut display = vt100::Parser::default();
             display.process(&out);
             assert_eq!(display.screen().contents(), "avisible!x");
+        }
+    }
+
+    #[test]
+    fn reset_restores_identity_even_inside_an_unfinished_title() {
+        for (watch, label) in [
+            (false, "work / LIVE"),
+            (true, "Watching · input disabled / work / LIVE"),
+        ] {
+            let stream = "a\x1b]2;π ! private\x07\x1b[?2004h\x1bcx\x1b]2;;pending\x1bcy".as_bytes();
+            for split in 0..=stream.len() {
+                let mut title = if watch {
+                    Title::viewer("work / LIVE")
+                } else {
+                    Title::new(label.into())
+                };
+                let mut out = Vec::new();
+                title.forward(&stream[..split], &mut out).unwrap();
+                title.forward(&stream[split..], &mut out).unwrap();
+                assert!(!title.modes.paste);
+                let text = String::from_utf8(out).unwrap();
+                assert!(!text.contains("private") && !text.contains("pending"));
+                let mut resets = text.split("\x1bc").skip(1);
+                for next in ['x', 'y'] {
+                    assert!(
+                        resets
+                            .next()
+                            .unwrap()
+                            .starts_with(&format!("\x1b]2;{label} | Bay\x07{next}"))
+                    );
+                }
+            }
         }
     }
 

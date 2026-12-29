@@ -112,6 +112,7 @@ impl Screen {
                     if !self.discard_csi {
                         match (self.partial.as_slice(), byte) {
                             (b"\x1b", b'c') => {
+                                self.activity = None;
                                 self.modes = super::InputModes::default();
                                 self.modified_keys = 0;
                             }
@@ -286,6 +287,15 @@ mod tests {
         screen.repaint(&mut frame).unwrap();
         assert!(frame.starts_with("\x1b]2;π ⠹ \x07".as_bytes()));
         assert!(!String::from_utf8_lossy(&frame).contains("private"));
+        screen.process(b"\x1b");
+        screen.process(b"c");
+        frame.clear();
+        screen.repaint(&mut frame).unwrap();
+        assert!(!String::from_utf8_lossy(&frame).contains('⠹'));
+        screen.process("\x1b]2;π > idle\x07".as_bytes());
+        frame.clear();
+        screen.repaint(&mut frame).unwrap();
+        assert!(frame.starts_with("\x1b]2;π > \x07".as_bytes()));
     }
 
     #[test]

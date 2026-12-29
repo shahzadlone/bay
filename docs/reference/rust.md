@@ -688,6 +688,9 @@ links and title changes. Link text remains visible. This is still live
 terminal output with screen controls, not plain text or a safe log viewer.
 A multiplexer may hide the title. **Ctrl-]** leaves Watch, even when the
 writer's detach policy would stop the Bay.
+After an application sends a full terminal reset (`ESC c`), Bay sends
+the workspace title again, including the input-disabled label for Watch.
+The activity marker returns to neutral until the next title update.
 
 For Rust workspaces, `bay list --json` is registry-only: `phase_observed: false` with `phase: "unknown"` means **not checked**. `bay list --runtime --json` requests runtime checks without Git. `--git` requests both. If a probe returns `unknown` with `phase_observed: true`, don't assume the workspace is stopped. Recheck with `bay status --id NAME --json`. A second Stop doesn't create a second checkpoint.
 

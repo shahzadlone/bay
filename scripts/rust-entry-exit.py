@@ -749,6 +749,9 @@ def exercise(bay, base, runsc):
             expect(viewing, b'visible=ok')
             assert b'\x1b]52;' not in viewing.captured and b'\x1b]2;private' not in viewing.captured
             assert b'\x1b]52;c;YWJj\x07' in current.captured and watch_title not in current.captured
+            current.send(br"printf '\033creset=%s\n' ok" + b'\r')
+            expect(current, b'\x1bc\x1b]2;targets / Draft | Bay\x07reset=ok')
+            expect(viewing, b'\x1bc' + watch_title + b'reset=ok')
             current.step(b'echo result=$((84*2))\r', b'result=168')
             expect(viewing, b'result=168')
             blocked = review(b'\r', label)
