@@ -293,6 +293,12 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+- **W4d · Partial — launcher-bound labels.** Linux debug `2cebe7a74400`,
+  five Draft indicator cases, `rust-approvals.py` and `rust-console.py`
+  PTYs, CLI Clippy and Dylint passed. Wrong owner, name, noncanonical
+  generation and rename did not print a replacement indicator. No
+  external multiplexer, pane ownership or live title claim.
+
 - **W3 · Partial — consistent runtime route samples.** Linux debug
   `37301807a22b`: dual-clock unit, three listener cases, `rust-routes.py`
   `--runtime`, broker Clippy and Dylint passed. Rotation during a visitor

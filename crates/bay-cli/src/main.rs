@@ -107,6 +107,7 @@ const HELP: &str = "Bay · Rust Linux preview
                                          inspect local Git or stopped OMP/Pi resume metadata
   bay status [ID] --compact [--git] [--json]  one-line indicator or limited status for host clients
   bay status [ID] --tab-label        name and mode for a new tab; never rename existing tabs
+  bay status --id UUID --expect OWNER GENERATION --compact [--git] [--json] | --tab-label
   bay resources [ID] [--storage | --traffic | --recovery | --shared] [--json]
   bay open | shell | watch [--id ID]     attach; Ctrl-] detaches
   bay --entry NAME [--id ID]             open an approved preset, shell, none or default
@@ -782,6 +783,9 @@ fn open_override(args: &mut Vec<String>) -> Result<Option<String>> {
 fn dispatch(root: &Path, mut args: Vec<String>, bare: bool) -> Result<()> {
     if args[0] == "open" && args.iter().any(|arg| arg == "--expect") {
         return opening::pinned(root, &args[1..]);
+    }
+    if args[0] == "status" && args.iter().any(|arg| arg == "--expect") {
+        return opening::indicator(root, &args[1..]);
     }
     let choice = open_override(&mut args)?;
     let id = take_id(&mut args)?;

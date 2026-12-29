@@ -55,39 +55,70 @@ impl Choice {
     }
 }
 
-/// Host clients can request a review in their own terminal, not a launch
-/// through a read-only observer pipe. No selection by name, folder or default.
-pub(crate) fn pinned(root: &Path, args: &[String]) -> Result<()> {
-    let usage = || crate::Error::Refused("use bay open --id UUID --expect OWNER GENERATION".into());
+fn pinned_target(root: &Path, args: &[String], usage: &str) -> Result<(PathBuf, Config)> {
     let [flag, id, expect, owner, generation] = args else {
-        return Err(usage());
+        return Err(crate::Error::Refused(usage.into()));
     };
-    if flag != "--id"
-        || expect != "--expect"
-        || !Uuid::parse_str(id).is_ok_and(|parsed| parsed.to_string() == *id)
-    {
-        return Err(usage());
-    }
     require!(
-        io::stdin().is_terminal() && io::stdout().is_terminal() && io::stderr().is_terminal(),
-        "interactive terminal required"
+        flag == "--id"
+            && expect == "--expect"
+            && Uuid::parse_str(id).is_ok_and(|parsed| parsed.to_string() == *id),
+        "{usage}"
     );
-    let base = root.join("workspaces");
-    let ws = base.join(id);
-    let load = || {
-        store::private(root)?;
-        store::private(&base)?;
-        store::private(&ws)?;
-        config::load(root, &ws).map_err(|_| {
-            crate::Error::Refused("workspace settings unavailable; refresh the launcher".into())
-        })
-    };
-    let registry = File::open(root)?;
-    let cfg = load()?;
+    let ws = root.join("workspaces").join(id);
+    let cfg = load_target(root, &ws)?;
     require!(
         cfg.owner == *owner && cfg.generation.to_string() == *generation,
         "workspace selection changed; refresh the launcher"
     );
+    Ok((ws, cfg))
+}
+
+fn load_target(root: &Path, ws: &Path) -> Result<Config> {
+    store::private(root)?;
+    store::private(&root.join("workspaces"))?;
+    store::private(ws)?;
+    config::load(root, ws).map_err(|_| {
+        crate::Error::Refused("workspace settings unavailable; refresh the launcher".into())
+    })
+}
+
+/// Never fall back to a name lookup or independent VM for a pinned label.
+pub(crate) fn indicator(root: &Path, args: &[String]) -> Result<()> {
+    const USAGE: &str = "use bay status --id UUID --expect OWNER GENERATION --tab-label | --compact [--git] [--json]";
+    let Some((target, flags)) = args.split_at_checked(5) else {
+        return Err(crate::Error::Refused(USAGE.into()));
+    };
+    let (ws, cfg) = pinned_target(root, target, USAGE)?;
+    if flags == ["--tab-label"] {
+        println!("{}", crate::clients::tab_label(&cfg));
+        return Ok(());
+    }
+    let git = flags.iter().any(|s| s == "--git");
+    let json = flags.iter().any(|s| s == "--json");
+    require!(
+        flags.first().is_some_and(|s| s == "--compact")
+            && flags.len() == 1 + usize::from(git) + usize::from(json),
+        "{USAGE}"
+    );
+    crate::dashboard::indicator(root, &ws, &cfg, git, json)
+}
+
+/// Host clients can request a review in their own terminal, not a launch
+/// through a read-only observer pipe. No selection by name, folder or default.
+pub(crate) fn pinned(root: &Path, args: &[String]) -> Result<()> {
+    require!(
+        io::stdin().is_terminal() && io::stdout().is_terminal() && io::stderr().is_terminal(),
+        "interactive terminal required"
+    );
+    let registry = File::open(root)?;
+    let (ws, cfg) = pinned_target(
+        root,
+        args,
+        "use bay open --id UUID --expect OWNER GENERATION",
+    )?;
+    let id = cfg.id;
+    let generation = cfg.generation;
     let directory = File::open(&ws)?;
     let mode = if let Some(path) = cfg.workspace.original() {
         format!("LIVE: writes directly to {path:?}")
@@ -124,7 +155,9 @@ pub(crate) fn pinned(root: &Path, args: &[String]) -> Result<()> {
         Ok((current.dev(), current.ino()) == (held.dev(), held.ino()))
     };
     require!(
-        unchanged(&registry, root)? && unchanged(&directory, &ws)? && load()? == cfg,
+        unchanged(&registry, root)?
+            && unchanged(&directory, &ws)?
+            && load_target(root, &ws)? == cfg,
         "workspace selection changed; refresh the launcher"
     );
     if cfg.barrier.private_kernel() {

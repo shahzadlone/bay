@@ -1190,6 +1190,43 @@ fn barrier_observation_is_explicit_and_does_not_repeat_an_old_sample() {
 }
 
 #[test]
+fn pinned_indicators_do_not_follow_replaced_labels_or_generations() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let id = ws.file_name().unwrap().to_str().unwrap();
+    let owner = f.ok(&["owner"]);
+    let revision = f.json(&["status", "--compact", "--json"])["generation"].to_string();
+    let pin = ["status", "--id", id, "--expect", &owner, &revision];
+    let label = [&pin[..], &["--tab-label"]].concat();
+    let compact = [&pin[..], &["--compact", "--git", "--json"]].concat();
+    assert_eq!(f.ok(&label), f.ok(&["status", "--tab-label"]));
+    let row = f.json(&compact);
+    assert_eq!(row["workspace_id"], id);
+    assert!(row.get("owner").is_none());
+    for args in [&label, &compact] {
+        for (index, bad) in [(2, "demo"), (4, "other"), (5, "01")] {
+            let mut stale = args.clone();
+            stale[index] = bad;
+            let result = f.run(&stale);
+            assert!(!result.status.success() && result.stdout.is_empty());
+        }
+    }
+    for extra in [
+        &["--json"][..],
+        &["--compact", "--git", "--git"],
+        &["--tab-label", "--compact"],
+    ] {
+        f.bad(&[&pin[..], extra].concat());
+    }
+    f.ok(&["rename", "renamed"]);
+    for args in [&label, &compact] {
+        let result = f.run(args);
+        assert!(!result.status.success() && result.stdout.is_empty());
+    }
+    assert!(f.ok(&["status", "--tab-label"]).contains("renamed"));
+}
+
+#[test]
 fn compact_text_flags_settings_without_disclosing_the_proposal() {
     let f = Fixture::new();
     let ws = f.enroll();

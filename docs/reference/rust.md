@@ -3385,6 +3385,19 @@ or inspect hidden fields.
 
 If your multiplexer hides window titles, use `bay status --id UUID --compact` in a trusted host pane for a one-line indicator such as `amber / Draft | process | detached`. `LIVE` means edits reach the original immediately. Add `--git` for a local observation, not a fetch. Bind the command to the UUID, not the mutable name, and treat the output as text, never a shell command. It doesn't attach a client, prove pane ownership or approve an operation.
 
+**Keep a tab tied to an approved launch.** Reuse the exact selection
+from `bay open --id UUID --expect OWNER GENERATION`:
+
+```sh
+bay status --id "$id" --expect "$owner" "$generation" --tab-label
+bay status --id "$id" --expect "$owner" "$generation" --compact --git --json
+```
+
+Put the indicator flags last. A name, missing selection, owner mismatch
+or different approved generation fails without printing a replacement
+label. Clear a stale indicator and review the selection again. The pin
+identifies settings, not a specific run, terminal or pane.
+
 The text indicator adds `settings pending`, `settings unavailable` or
 `settings interrupted` without showing the proposed values. Review
 `bay config explain` before adopting changes. `check status` means the
