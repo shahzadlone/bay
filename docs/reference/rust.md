@@ -3079,6 +3079,25 @@ clock nor reserves disk space.
 
 **Did Stop finish?** For Process, Container and gVisor, Bay sends Stop once to the selected run. If the connection breaks, Bay checks for that request’s completion receipt, a retired workload and the matching latest checkpoint when required. It never replays the save. **Already stopped by empty** means the last shell exited first: the ID shown belongs to automatic Stop, not your explicit request. **Stop unconfirmed** means Bay lacks proof. Check `bay status` and `bay checkpoint list --latest` before doing anything else. A checkpoint error with a still-running workspace is different: fix the cause and review a fresh Stop. A receipt describes a past operation, not edits made afterward.
 
+**If the requesting terminal disappears**, use the `shutdown.epoch` UUID
+you recorded from `bay terminals NAME` while the run was active:
+
+```sh
+bay stop NAME --receipt RUN_UUID
+```
+
+This command only reads evidence. It never stops a replacement run.
+The JSON names the workspace, settings generation, run, reason (`operator`,
+`empty` or `idle`), whether `--checkpoint` was explicit and the checkpoint
+ID (`null` when Stop made no save). This identifies the completed run,
+not which operator requested it. Only one proof is kept. A new supervisor,
+changed settings, emergency shutdown, missing operator ticket, disabled
+timer reason or a newer save replacing the recorded Stop point prevents
+confirmation. These are local consistency checks, not protection against
+someone rewriting the host registry. A no-save receipt
+makes no claim about file contents. Use `bay checkpoint verify POINT` to
+check saved data separately.
+
 On a cold microVM or Full VM Draft, both `bay stop` and `bay stop --checkpoint`
 report **Already stopped** and exit nonzero without creating a point.
 Use `bay checkpoint` to save stopped work. A retained guest disk after

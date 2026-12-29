@@ -293,6 +293,14 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+**D2 · Partial · Inspect Stop after losing a terminal.** Linux Process
+debug `7cfe8584d507`, `rust-grace.py` and `rust-stop-race.py` passed.
+`stop --receipt RUN_UUID` distinguished explicit, automatic and no-save
+completion. Live and superseded runs, pending transfer, missing ticket,
+disabled timer reason, replacement checkpoint and emergency shutdown
+did not confirm. Lost-response races retained a later edit and produced
+no duplicate Stop. Not a private-kernel receipt or release qualification.
+
 **D2/D5 · Partial · Save and Stop failures after disconnect.** Linux
 Process debug `fe201d8540f9`, six supervisor tests, `rust-grace.py`,
 `rust-console.py --stop-review` and `rust-resources.py` passed. A manual

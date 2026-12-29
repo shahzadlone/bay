@@ -33,6 +33,11 @@ pub(crate) fn census(ws: &Path, hash: &mut String) -> Result<super::StopCensus> 
 /// The same opaque Stop review as History. Never accept a user-supplied
 /// control frame, even when it begins with a well-formed review.
 pub(crate) fn command(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
+    if let [flag, run] = &args[1..] {
+        if flag == "--receipt" {
+            return inspect_completion(root, ws, cfg, run);
+        }
+    }
     let (op, flags) = match &args[1..] {
         [flag, flags @ ..] if flag == "--checkpoint" => ("checkpoint-stop", flags),
         rest => ("stop", rest),
@@ -42,7 +47,8 @@ pub(crate) fn command(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> 
         [flag, id] if flag == "--confirm" => Some(id),
         _ => {
             return Err(Error::Refused(
-                "stop [--checkpoint] (--dry-run | --confirm PLAN)".into(),
+                "stop [--checkpoint] (--dry-run | --confirm PLAN) or stop --receipt RUN_UUID"
+                    .into(),
             ));
         }
     };
@@ -125,16 +131,66 @@ impl Run<'_> {
     }
 }
 
+fn inspect_completion(root: &Path, ws: &Path, cfg: &Config, run: &str) -> Result<()> {
+    let epoch = Uuid::parse_str(run)
+        .ok()
+        .filter(|id| {
+            id.get_version_num() == 4
+                && id.get_variant() == uuid::Variant::RFC4122
+                && id.to_string() == run
+        })
+        .ok_or_else(|| {
+            Error::Refused("Expected the run UUID from bay terminals (shutdown.epoch)".into())
+        })?;
+    require!(
+        !cfg.barrier.private_kernel(),
+        "Stop receipts require a host-supervised run"
+    );
+    let proof =
+        {
+            let _guard = super::history_reader(ws)?;
+            super::require_custody(ws)?;
+            require!(
+                !super::endpoints_present(ws)?
+                    && crate::config::load(root, ws)? == *cfg
+                    && !bay_history::index_summary(ws)?.interrupted,
+                "Stop or workspace transition unsettled; inspect status and History"
+            );
+            let proof = read_completion(ws, cfg, epoch).map_err(|_| Error::StopUnconfirmed)?;
+            require!(
+                (proof.reason == "operator"
+                    && proof.request.is_some_and(|id| id.get_version_num() == 4
+                        && id.get_variant() == uuid::Variant::RFC4122))
+                    || (proof.reason != "operator" && proof.request.is_none() && !proof.explicit),
+                "Stop ticket unavailable or inconsistent; check History"
+            );
+            proof
+        };
+    crate::actions::output(&serde_json::json!({
+        "workspace":proof.workspace, "generation":proof.generation, "run_epoch":proof.epoch,
+        "reason":proof.reason, "explicit_checkpoint":proof.explicit, "checkpoint":proof.point
+    }))
+}
+
 fn committed(ws: &Path, cfg: &Config, epoch: Uuid) -> Result<Completion> {
     super::wait_for_shutdown(ws)?;
     let _lock = store::lock(ws)?;
     super::retired(ws)?;
+    read_completion(ws, cfg, epoch)
+}
+
+fn read_completion(ws: &Path, cfg: &Config, epoch: Uuid) -> Result<Completion> {
     let receipt: Completion = serde_json::from_str(&store::read(&ws.join(PROOF))?)?;
     require!(
         receipt.workspace == cfg.id
             && receipt.generation == cfg.generation
             && receipt.epoch == epoch
-            && matches!(receipt.reason.as_str(), "operator" | "idle" | "empty")
+            && match receipt.reason.as_str() {
+                "operator" => true,
+                "idle" => cfg.lifecycle.idle_shutdown_minutes > 0,
+                "empty" => cfg.lifecycle.on_empty == "stop",
+                _ => false,
+            }
             && receipt.point.is_some() == (receipt.explicit || cfg.checkpoints.stop())
             && !crate::machine::present(ws)?
             && !crate::workspace::present(&ws.join("control.sock"))?,

@@ -388,6 +388,61 @@ def exercise(bay, base):
         assert after[0]['label'] == 'named approval' and after[1]['pinned']
         print('Running pin: stale review, contention, expiry, disabled pins and pre-stop retention passed')
 
+    def stop_receipt():
+        ws = enroll('receipt', 'empty_grace_seconds=0\n[checkpoints]\nfrequency="manual"')
+        def inspect(epoch, *extra, refused=False):
+            return run('stop', 'receipt', '--receipt', epoch, *extra, refused=refused)
+
+        run('start', ws.name)
+        first = terminals(ws)['shutdown']['epoch']
+        inspect(first, refused=True)
+        assert terminals(ws)['shutdown']['epoch'] == first
+        run('stop', ws.name)
+        report = json.loads(inspect(first))
+        assert report['run_epoch'] == first and report['workspace'] == ws.name
+        assert report['reason'] == 'operator' and not report['explicit_checkpoint']
+        assert report['checkpoint'] is None
+        inspect(first.replace('-', ''), refused=True)
+        inspect(first, '--checkpoint', refused=True)
+        run('start', ws.name)
+        second = terminals(ws)['shutdown']['epoch']
+        run('stop', '--id', ws.name, '--checkpoint')
+        inspect(first, refused=True)
+        report = json.loads(run('stop', '--receipt', second, '--id', ws.name))
+        saved = json.loads(run('checkpoint', 'list', '--id', ws.name))
+        assert report['checkpoint'] == saved[0]['id'] and report['explicit_checkpoint']
+        proof = ws / 'stop-proof'
+        original = proof.read_bytes()
+        hold = ws / 'transfer.hold'
+        hold.write_bytes(b'pending')
+        inspect(second, refused=True)
+        assert hold.read_bytes() == b'pending'
+        hold.unlink()
+        for patch in [{'reason': 'idle'}, {'request': None}, {'point': 'origin'}]:
+            proof.write_text(json.dumps(dict(json.loads(original), **patch)))
+            inspect(second, refused=True)
+        proof.write_bytes(original)
+        assert json.loads(inspect(second)) == report
+        assert json.loads(run('checkpoint', 'list', '--id', ws.name)) == saved
+        run('checkpoint', '--id', ws.name)
+        inspect(second, refused=True)
+        run('start', ws.name)
+        third = terminals(ws)['shutdown']['epoch']
+        run('emergency-stop', ws.name)
+        inspect(third, refused=True)
+        run('start', ws.name)
+        last = terminals(ws)['shutdown']['epoch']
+        terminal(ws, b'exit\r')
+        wait_stopped(ws, 5)
+        automatic = json.loads(inspect(last))
+        assert automatic['reason'] == 'empty' and automatic['checkpoint'] is None
+        original = proof.read_bytes()
+        proof.write_text(json.dumps(dict(json.loads(original), reason='idle')))
+        inspect(last, refused=True)
+        proof.write_bytes(original)
+        assert json.loads(inspect(last)) == automatic
+        print('Stop receipts: run, Manual, explicit, tamper, later save, emergency and empty passed')
+
     def budget_recovery():
         ws = enroll('limited', 'on_empty="keep"')
         def cp(*args, **kwargs):
@@ -511,6 +566,7 @@ def exercise(bay, base):
     try:
         pin_before_stop()
         budget_recovery()
+        stop_receipt()
         manual = enroll('manual-error', 'empty_grace_seconds=0')
         terminal(manual, b'\x1d')
         blocker = manual / 'project/private-manual-blocker'

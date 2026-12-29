@@ -115,6 +115,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay stop [ID] --checkpoint             save once before stopping, even under Manual
   bay stop [ID] [--checkpoint] -n | --dry-run   inspect expiry and terminals without stopping
   bay stop [ID] [--checkpoint] --confirm PLAN   stop the reviewed host run or guest disk
+  bay stop [ID] --receipt RUN_UUID             check a completed host run without stopping
   bay stop [ID] --notify [--checkpoint]  request a generic desktop completion alert
   bay emergency-stop --all               stop owned terminals, batches and Trials (not VMs)
   bay emergency-stop ID|--all --revoke   also withdraw saved Process routes, even if inactive
@@ -723,7 +724,10 @@ fn take_id(args: &mut Vec<String>) -> Result<Option<String>> {
             | "resources"
     ) {
         let end = if args[0] == "stop" {
-            args[..n].iter().position(|s| s == "--confirm").unwrap_or(n)
+            args[..n]
+                .iter()
+                .position(|s| matches!(s.as_str(), "--confirm" | "--receipt"))
+                .unwrap_or(n)
         } else {
             n
         };
