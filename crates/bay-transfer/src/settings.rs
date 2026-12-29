@@ -133,9 +133,13 @@ fn publish(
     let pin = format!("{:x}", wire.hash.finalize());
     crate::PublishedBackup::check_revision(&staged, pending.temp.path())
         .map_err(|_| Error::Output)?;
-    let published = output.publish_open(pending)?;
-    crate::PublishedBackup::check_publication(published, dest, &staged, Some(&pin))
-        .map_err(|_| Error::SettingsPublished)
+    let published = output.publish_archive(pending, key, &secret)?;
+    crate::PublishedBackup::check_publication(published, dest, &staged, Some(&pin), (key, &secret))
+        .map_err(|_| Error::SettingsPublished)?;
+    if !settings_key_id(root, key).is_ok_and(|actual| actual == expected_key_id) {
+        return Err(Error::SettingsPublished);
+    }
+    Ok(())
 }
 
 /// Verified bytes and their original signature stay together through rekey.

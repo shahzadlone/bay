@@ -46,6 +46,8 @@ impl GroupKit {
 
 /// An authenticated private stage. Dropping it cancels publication.
 pub struct StagedGroup {
+    key_path: std::path::PathBuf,
+    key: zeroize::Zeroizing<[u8; 32]>,
     output: Output,
     file: storage::Pending,
     verified: Inventory,
@@ -58,12 +60,15 @@ impl StagedGroup {
     pub fn publish(self) -> Result<(Inventory, String)> {
         self.pinned.check_path(self.file.temp.path())?;
         let dest = self.output.path().to_owned();
-        let file = self.output.publish_open(self.file)?;
+        let file = self
+            .output
+            .publish_archive(self.file, &self.key_path, &self.key)?;
         crate::PublishedBackup::check_publication(
             file,
             &dest,
             &self.pinned.revision,
             Some(&self.digest),
+            (&self.key_path, &self.key),
         )
         .map_err(|_| Error::GroupPublished)?;
         Ok((self.verified, self.digest))
@@ -78,6 +83,7 @@ pub fn stage_group(root: &Path, group: &GroupKit, key: &Path, dest: &Path) -> Re
     if key.canonicalize()?.starts_with(root) || members.canonicalize()? != members {
         return Err(Error::Output);
     }
+    let key_path = key.to_owned();
     let key = storage::key(key)?;
     let output = Output::new(root, dest, false)?;
     let mut file = output.temporary()?;
@@ -105,6 +111,8 @@ pub fn stage_group(root: &Path, group: &GroupKit, key: &Path, dest: &Path) -> Re
     }
     use sha2::Digest;
     Ok(StagedGroup {
+        key_path,
+        key,
         output,
         file,
         verified,

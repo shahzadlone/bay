@@ -133,6 +133,19 @@ fn group_stage_is_private_cancellable_and_never_clobbers() -> Result<()> {
     assert!(!f.archive.exists());
     drop(pending);
     assert_eq!(fs::read_dir(f._temp.path())?.count(), 2);
+    let original = fs::read(&f.key)?;
+    for replacement in [Some([42; 32]), None] {
+        let pending = stage()?;
+        match replacement {
+            Some(bytes) => fs::write(&f.key, bytes)?,
+            None => fs::remove_file(&f.key)?,
+        }
+        assert!(matches!(pending.publish(), Err(Error::RecoveryKeyChanged)));
+        assert!(!f.archive.exists());
+        fs::write(&f.key, &original)?;
+        fs::set_permissions(&f.key, Permissions::from_mode(0o600))?;
+        assert_eq!(fs::read_dir(f._temp.path())?.count(), 2);
+    }
     let parent = f._temp.path().join("disk");
     let moved = f._temp.path().join("moved");
     fs::create_dir(&parent)?;

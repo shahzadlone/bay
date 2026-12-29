@@ -293,6 +293,22 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+- **R1 · Partial — key changes during capture.** Linux debug
+  `281c1f07a4f8`, private synthetic Draft, no real credentials. Under
+  GDB, separately replace the generated key with a second key and
+  remove it at each of five cuts. Before publication, `export --verify`
+  refused without output. At successful `renameat2` return and again at
+  `check_verified_input` after authentication, the file survived but the
+  old local receipt did not change. After delta ciphertext digest readback
+  (`PublishedBackup::check_publication`), no success receipt; restoring
+  the original key allowed Combine with the original base. At rollback
+  authentication for `mode live`, both cuts preserved the Draft, lock
+  and prior receipt without a migration intent. All retained full files
+  verified against independently computed ciphertext SHA-256 with the
+  original key. Group stage tests also withheld publication on key loss.
+  These ten cuts cover observed key changes, not continuing key custody
+  or independent recovery.
+
 - **W5 · Partial — frozen Btrfs source.** Linux debug `d31170aaa2d8`,
   kernel `413f66dd459c`, one networkless Q35 guest. Run
   [the snapshot drill](../scripts/rust-snapshot.py) with `--bay BIN

@@ -195,16 +195,16 @@ fn capture(
     original: Option<(&Path, File)>,
 ) -> Result<DeltaReceipt> {
     let root = export_root(ws, key)?;
-    let key = storage::key(key)?;
+    let recovery = storage::key(key)?;
     let output = storage::Output::new(root, dest, false)?;
-    let input = index_base(ws, &key, base, expected_base)?;
+    let input = index_base(ws, &recovery, base, expected_base)?;
     let mut file = output.temporary()?;
     let mut sealed = DeltaWriter {
         file: file.temp.as_file_mut(),
         hash: Sha256::new(),
         bytes: 0,
     };
-    let mut writer = Sealer::new(&mut sealed, &key, Version::Incremental)?;
+    let mut writer = Sealer::new(&mut sealed, &recovery, Version::Incremental)?;
     let (workspace_id, base_sha256, _) = input.emit(ws, &mut writer, original)?;
     writer.finish()?;
     let receipt = DeltaReceipt {
@@ -217,7 +217,14 @@ fn capture(
     if staged.len() != receipt.delta_bytes {
         return Err(Error::BackupChanged);
     }
-    publish_checked(output, file, dest, staged, Some(&receipt.delta_sha256))?;
+    let published = output.publish_archive(file, key, &recovery)?;
+    crate::PublishedBackup::check_publication(
+        published,
+        dest,
+        &staged,
+        Some(&receipt.delta_sha256),
+        (key, &recovery),
+    )?;
     Ok(receipt)
 }
 
@@ -368,21 +375,6 @@ pub fn preview_export(
     })
 }
 
-fn publish_checked(
-    output: storage::Output,
-    staged: storage::Pending,
-    dest: &Path,
-    initial: std::fs::Metadata,
-    expected: Option<&str>,
-) -> Result<()> {
-    crate::PublishedBackup::check_publication(
-        output.publish_open(staged)?,
-        dest,
-        &initial,
-        expected,
-    )
-}
-
 // Drain literal runs directly from authenticated frames. An untrusted length
 // never controls allocation, a filesystem path, or a seek.
 fn literals(delta: &mut Reader<'_>, emit: &mut VisitBlock<'_>) -> Result<Option<u32>> {
@@ -414,7 +406,7 @@ pub fn materialize_incremental(
     delta_sha256: Option<&str>,
     receipt: bool,
 ) -> Result<Option<crate::BackupReceipt>> {
-    let key = storage::key(key)?;
+    let recovery = storage::key(key)?;
     let mut pinned = delta_sha256
         .map(|pin| crate::pinned_wire(delta, pin))
         .transpose()?;
@@ -427,14 +419,15 @@ pub fn materialize_incremental(
     };
     let output = storage::Output::new(root, dest, false)?;
     let mut file = output.temporary()?;
-    let (inventory, _) = reconstruct(&key, base, input, file.temp.as_file_mut())?;
+    let (inventory, _) = reconstruct(&recovery, base, input, file.temp.as_file_mut())?;
     if let (Some(wire), Some(pin)) = (pinned, delta_sha256) {
         wire.check_digest(pin)?;
     }
     let staged = file.temp.as_file().metadata()?;
-    let result = verify_rebuilt(&key, file.temp.as_file_mut(), &inventory, receipt)?;
+    let result = verify_rebuilt(&recovery, file.temp.as_file_mut(), &inventory, receipt)?;
     let pin = result.as_ref().map(|r| r.backup_sha256.as_str());
-    publish_checked(output, file, dest, staged, pin)?;
+    let published = output.publish_archive(file, key, &recovery)?;
+    crate::PublishedBackup::check_publication(published, dest, &staged, pin, (key, &recovery))?;
     Ok(result)
 }
 

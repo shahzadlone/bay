@@ -79,6 +79,12 @@ pub enum Error {
     Output,
     #[error("key directory must be private (0700) and outside BAY_HOME")]
     KeyDirectory,
+    #[error("recovery key changed or became unavailable; no archive published")]
+    RecoveryKeyChanged,
+    #[error(
+        "Archive published but the recovery key changed or became unavailable. Keep the source and verify with the original key."
+    )]
+    PublishedKeyChanged,
     #[error("supply a different recovery key for the new backup")]
     UnchangedKey,
     #[error(
@@ -275,13 +281,13 @@ fn export_tree(
     original: Option<(&Path, std::fs::File)>,
 ) -> Result<PublishedBackup> {
     let root = export_root(ws, key)?;
-    let key = storage::key(key)?;
+    let recovery = storage::key(key)?;
     let output = storage::Output::new(root, dest, false)?;
     let mut file = output.temporary()?;
-    let mut writer = Sealer::new(file.temp.as_file_mut(), &key, Version::Workspace)?;
+    let mut writer = Sealer::new(file.temp.as_file_mut(), &recovery, Version::Workspace)?;
     workspace::send(ws, &mut writer, original)?;
     writer.finish()?;
-    let file = output.publish_open(file)?;
+    let file = output.publish_archive(file, key, &recovery)?;
     let revision = file.metadata()?;
     Ok(PublishedBackup { file, revision })
 }
@@ -299,6 +305,7 @@ impl PublishedBackup {
         dest: &Path,
         initial: &std::fs::Metadata,
         expected: Option<&str>,
+        recovery: (&Path, &[u8; 32]),
     ) -> Result<()> {
         use std::io::Seek;
         use std::os::unix::fs::MetadataExt;
@@ -321,7 +328,12 @@ impl PublishedBackup {
                 return Err(Error::BackupChanged);
             }
         }
-        Self { file, revision }.check_path(dest)
+        Self { file, revision }.check_path(dest)?;
+        // Digest readback can outlast the commit itself by minutes.
+        if !storage::key(recovery.0).is_ok_and(|current| *current == *recovery.1) {
+            return Err(Error::PublishedKeyChanged);
+        }
+        Ok(())
     }
 
     pub fn check_path(&self, path: &Path) -> Result<()> {
@@ -355,7 +367,8 @@ impl PublishedBackup {
             file: self.file.try_clone()?,
             hash: Sha256::new(),
         };
-        let reader = Reader::new(&mut wire, &*storage::key(key)?)?;
+        let recovery = storage::key(key)?;
+        let reader = Reader::new(&mut wire, &recovery)?;
         if reader.version != Version::Workspace {
             return Err(Error::Inventory);
         }
@@ -366,7 +379,7 @@ impl PublishedBackup {
         {
             return Err(Error::Inventory);
         }
-        self.check_path(path)?;
+        check_verified_input(key, &recovery, path, &self.revision)?;
         Ok(format!("{:x}", wire.hash.finalize()))
     }
 }
@@ -676,8 +689,8 @@ fn rekey(
         return Err(Error::RotationChanged);
     }
     PublishedBackup::check_revision(&staged, tmp.path()).map_err(|_| Error::RotationChanged)?;
-    let file = output.publish_open(pending)?;
-    PublishedBackup::check_publication(file, dest, &staged, pin.as_deref())
+    let file = output.publish_archive(pending, next, &new)?;
+    PublishedBackup::check_publication(file, dest, &staged, pin.as_deref(), (next, &new))
         .map_err(|_| Error::RotationPublished)?;
     match pin {
         Some(backup_sha256) => report(&BackupReceipt {
@@ -698,13 +711,29 @@ fn rotation_receipt_rejects_overwritten_bytes_with_the_original_mtime() -> Resul
     let pin = format!("{:x}", Sha256::digest(b"first"));
     let dest = root.path().join("archive");
     let file = stage.persist_noclobber(&dest).map_err(|err| err.error)?;
+    let key = root.path().join("key");
+    use std::os::unix::fs::OpenOptionsExt;
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&key)?
+        .write_all(&[1; 32])?;
+    let check = |bytes: &[u8; 32]| {
+        PublishedBackup::check_publication(
+            file.try_clone()?,
+            &dest,
+            &initial,
+            Some(&pin),
+            (&key, bytes),
+        )
+    };
+    check(&[1; 32])?;
+    assert!(matches!(check(&[2; 32]), Err(Error::PublishedKeyChanged)));
     std::fs::write(&dest, b"other")?;
     file.set_modified(initial.modified()?)?;
     assert_eq!(file.metadata()?.modified()?, initial.modified()?);
-    assert!(matches!(
-        PublishedBackup::check_publication(file, &dest, &initial, Some(&pin)),
-        Err(Error::BackupChanged)
-    ));
+    assert!(matches!(check(&[1; 32]), Err(Error::BackupChanged)));
     Ok(())
 }
 

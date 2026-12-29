@@ -3744,6 +3744,18 @@ For the last command set `backup_sha256` to the digest saved independently from 
 
 **A receipt is historical.** It does not prove a copy still exists, includes subsequent edits, is stored independently or has passed a restore drill. If recording fails after publication, keep the archive and run `bay verify --receipt` before relying on it.
 
+Keep the recovery key available and unchanged until the command finishes.
+For full and incremental workspace exports, Combine, group backups, rotation
+and settings kits, Bay checks the output key again before publishing and
+after publication, including any final readback. If it disappears or no
+longer matches before publication, Bay leaves the destination unused. If
+the warning says **published**, do not overwrite the file. Keep the source,
+restore access to the original output key and check the archive. Use
+`bay verify --receipt` for a full backup, Combine with the exact base for a
+delta, or `bay kit verify` for settings. A failed `export --verify` readback
+leaves the previous local receipt in place. A failed rollback archive check
+does not authorize a migration.
+
 **Would another full export contain the same data?** Stop the Bay and
 pause outside editors, including host writers for Live. Use your independently
 saved ciphertext digest, not a new hash computed from the file under review.

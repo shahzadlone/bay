@@ -314,9 +314,29 @@ impl Output {
     }
 
     pub(crate) fn publish_open(self, pending: Pending) -> Result<File> {
+        self.commit(pending, None)
+    }
+
+    pub(super) fn publish_archive(
+        self,
+        pending: Pending,
+        path: &Path,
+        expected: &[u8; 32],
+    ) -> Result<File> {
+        self.commit(pending, Some((path, expected)))
+    }
+
+    fn commit(self, pending: Pending, recovery: Option<(&Path, &[u8; 32])>) -> Result<File> {
+        let stable = || {
+            recovery
+                .is_none_or(|(path, expected)| key(path).is_ok_and(|current| *current == *expected))
+        };
         pending.temp.as_file().sync_all()?;
         let published = pending.temp.as_file().try_clone()?;
         let staged = self.check_pending(&pending)?;
+        if !stable() {
+            return Err(Error::RecoveryKeyChanged);
+        }
         renameat_with(
             &pending.directory,
             pending.temp.path().file_name().ok_or(Error::Output)?,
@@ -341,6 +361,9 @@ impl Output {
         }
         crate::PublishedBackup::check_revision(&revision, &self.path)
             .map_err(|_| Error::OutputPublished)?;
+        if !stable() {
+            return Err(Error::PublishedKeyChanged);
+        }
         Ok(published)
     }
 
