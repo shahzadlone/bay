@@ -4657,6 +4657,7 @@ For automation, save `run_epoch` from the run you're monitoring, then use:
 
 ```sh
 bay policy runtime --id demo --check "$run_epoch"
+bay policy runtime --id demo --check "$run_epoch" --min-remaining 1800
 ```
 
 Success is silent and means the **same run** still meets all approved
@@ -4665,6 +4666,14 @@ next run has identical routes. Revoking and reapproving a required grant
 doesn't refresh the old listener. A workspace without required routes
 passes even with networking off. This is not an Internet or model health
 check. Use `bay policy required --check` for a stopped Bay instead.
+
+Before a long task, add `--min-remaining` (0–86400 seconds). Each
+required lease on that listener must extend **past** the requested
+interval on both the host clock and the run's monotonic clock at
+observation. The second example checks for more than 30 minutes.
+Optional leases don't count. An older supervisor that cannot confirm
+the interval fails the check. This doesn't reserve access, renew a
+lease or prevent a later withdrawal.
 
 The broker refuses redirects instead of sending credentials to a new destination. Withdrawal interrupts active streams, but cannot recall bytes already sent or undo an upstream operation. Use trusted endpoints only; filtering a literal credential cannot prevent a service from returning a transformed copy.
 

@@ -293,6 +293,14 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+**W3 · Partial · Required lifetime on the running listener.** Linux
+debug `4f6c88de7194`, eight broker/CLI checks and both `rust-routes.py`
+modes passed. A one-hour required fetch passed a 30-minute preflight
+despite a five-minute optional model lease. Both clocks had to outlast
+the window. Old replies, replaced credentials, revoked grants and a new
+run could not satisfy a pinned check. The header access watch stayed
+quiet until its positive control. No provider or model call.
+
 **W4 · Partial · Git executable changes.** Linux debug `5585b26d3053`,
 two parser tests, three Draft Git tests and the group Git review passed.
 With `core.fileMode=false`, adding or removing the owner execute bit

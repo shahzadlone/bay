@@ -213,6 +213,34 @@ fn apply_window(routes: &mut [bay_broker::RouteSummary], now: u64, through: u64)
     }
 }
 
+fn minimum_seconds(value: &str) -> Result<u64> {
+    value
+        .parse()
+        .ok()
+        .filter(|n| *n <= 86400)
+        .ok_or_else(|| Error::Refused("Use a minimum remaining time of 0 to 86400 seconds".into()))
+}
+
+pub(crate) fn check_run(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
+    let usage = || {
+        Error::Refused("use bay policy runtime --check RUN_UUID [--min-remaining SECONDS]".into())
+    };
+    let (epoch, minimum) = match args {
+        [flag, epoch] if flag == "--check" => (epoch, None),
+        [flag, epoch, window, seconds] | [window, seconds, flag, epoch]
+            if flag == "--check" && window == "--min-remaining" =>
+        {
+            (epoch, Some(minimum_seconds(seconds)?))
+        }
+        _ => return Err(usage()),
+    };
+    let expected = Uuid::parse_str(epoch)
+        .ok()
+        .filter(|id| bay_execution::resources::valid_epoch(*id))
+        .ok_or_else(usage)?;
+    Reading::read_window(ws, cfg, minimum)?.check(expected)
+}
+
 pub(crate) fn required(root: &Path, ws: &Path, generation: u64, args: &[String]) -> Result<()> {
     let (check, window) = match args {
         [] => (false, None),
@@ -226,16 +254,7 @@ pub(crate) fn required(root: &Path, ws: &Path, generation: u64, args: &[String])
             ));
         }
     };
-    let minimum = window
-        .map(|s| {
-            s.parse::<u64>()
-                .ok()
-                .filter(|n| *n <= 86400)
-                .ok_or_else(|| {
-                    Error::Refused("Use a minimum remaining time of 0 to 86400 seconds".into())
-                })
-        })
-        .transpose()?;
+    let minimum = window.map(|s| minimum_seconds(s)).transpose()?;
     let guard = super::inspect_stopped(ws)?;
     super::require_custody(ws)?;
     let cfg = config::load(root, ws)?;
@@ -293,6 +312,8 @@ pub(crate) struct Reading {
     loaded: usize,
     eligible: BTreeMap<String, usize>,
     missing_required: Vec<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    minimum_remaining_seconds: Option<u64>,
 }
 
 #[derive(Clone, Copy, Serialize)]
@@ -350,9 +371,15 @@ impl Reading {
         monotonic_ms: u64,
     ) -> Result<Self> {
         let config_digest = config::digest(cfg)?;
+        let mut args = query.split(' ');
         require!(
-            query.strip_prefix("runtime-routes ") == Some(&config_digest),
+            args.next() == Some("runtime-routes") && args.next() == Some(config_digest.as_str()),
             "Workspace settings changed; refresh before inspection"
+        );
+        let minimum_remaining_seconds = args.next().map(minimum_seconds).transpose()?;
+        require!(
+            args.next().is_none(),
+            "Unexpected route observation arguments"
         );
         let required = cfg.network.required.as_deref().unwrap_or_default();
         let mut missing_required: Vec<_> = (0..required.len()).collect();
@@ -361,7 +388,7 @@ impl Reading {
         let loaded = if enabled {
             broker
                 .and_then(|b| {
-                    b.observe_routes(|name, operation| {
+                    b.observe_routes(minimum_remaining_seconds.unwrap_or(0), |name, operation| {
                         if let Some(count) = eligible.get_mut(operation) {
                             *count += 1;
                         } else {
@@ -387,6 +414,7 @@ impl Reading {
             loaded,
             eligible,
             missing_required,
+            minimum_remaining_seconds,
         })
     }
 
@@ -427,6 +455,15 @@ impl Reading {
     }
 
     pub(crate) fn read(ws: &Path, cfg: &Config) -> Result<Self> {
+        Self::read_window(ws, cfg, None)
+    }
+
+    fn decode(reply: &str, minimum: Option<u64>) -> Option<Self> {
+        let reading: Self = serde_json::from_str(reply).ok()?;
+        (reading.schema == 1 && reading.minimum_remaining_seconds == minimum).then_some(reading)
+    }
+
+    fn read_window(ws: &Path, cfg: &Config, minimum: Option<u64>) -> Result<Self> {
         let unavailable = || {
             Error::Refused(
                 "Run-local route status unavailable; select a running Process Bay".into(),
@@ -435,11 +472,13 @@ impl Reading {
         let pin = config::digest(cfg)?;
         let epoch = Scope::recorded_epoch(ws).map_err(|_| unavailable())?;
         let mut socket = observe(ws).map_err(|_| unavailable())?;
-        let reply =
-            request(&mut socket, &format!("runtime-routes {pin}")).map_err(|_| unavailable())?;
-        let reading: Self = serde_json::from_str(&reply).map_err(|_| unavailable())?;
-        if reading.schema != 1
-            || reading.workspace_id != cfg.id
+        let mut query = format!("runtime-routes {pin}");
+        if let Some(seconds) = minimum {
+            write!(query, " {seconds}").unwrap();
+        }
+        let reply = request(&mut socket, &query).map_err(|_| unavailable())?;
+        let reading = Self::decode(&reply, minimum).ok_or_else(unavailable)?;
+        if reading.workspace_id != cfg.id
             || reading.generation != cfg.generation
             || reading.config_digest != pin
             || reading.run_epoch != epoch
@@ -560,6 +599,7 @@ mod tests {
             loaded: 1,
             eligible: BTreeMap::from([("git.fetch".into(), 1)]),
             missing_required: vec![],
+            minimum_remaining_seconds: None,
         };
         let required = ["local:model.chat".to_owned()];
         assert!(!sample.consistent(&required));
@@ -574,5 +614,14 @@ mod tests {
         assert!(!sample.consistent(&required));
         sample.loaded = 2;
         assert!(sample.consistent(&required));
+        let legacy = serde_json::to_string(&sample).unwrap();
+        assert!(Reading::decode(&legacy, None).is_some());
+        assert!(Reading::decode(&legacy, Some(0)).is_none());
+        assert!(Reading::decode(&legacy, Some(30)).is_none());
+        sample.minimum_remaining_seconds = Some(30);
+        let reply = serde_json::to_string(&sample).unwrap();
+        assert!(Reading::decode(&reply, None).is_none());
+        assert!(Reading::decode(&reply, Some(31)).is_none());
+        assert!(Reading::decode(&reply, Some(30)).is_some());
     }
 }

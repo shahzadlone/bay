@@ -481,7 +481,7 @@ fn policy_replacement_during_observation_invalidates_the_entire_sample() {
     approve(ws.path(), grants.clone());
     let broker = start(ws.path()).unwrap();
     let mut replaced = false;
-    let result = broker.observe_routes(|_, _| {
+    let result = broker.observe_routes(0, |_, _| {
         if !replaced {
             fs::rename(ws.path().join("broker.json"), ws.path().join("previous")).unwrap();
             approve(ws.path(), grants.clone());
@@ -491,7 +491,7 @@ fn policy_replacement_during_observation_invalidates_the_entire_sample() {
     assert!(replaced);
     assert!(result.is_none());
     assert_eq!(
-        broker.observe_routes(|_, _| panic!("replacement admitted")),
+        broker.observe_routes(0, |_, _| panic!("replacement admitted")),
         Some(2)
     );
 }
@@ -507,7 +507,7 @@ fn observing_routes_does_not_latch_a_transient_fence_or_contact_the_provider() {
     let visible = || {
         let mut found = false;
         assert_eq!(
-            broker.observe_routes(|name, op| {
+            broker.observe_routes(0, |name, op| {
                 assert_eq!((name, op), ("local", "model.chat"));
                 found = true;
             }),
@@ -516,6 +516,13 @@ fn observing_routes_does_not_latch_a_transient_fence_or_contact_the_provider() {
         found
     };
     assert!(visible());
+    assert_eq!(
+        broker.observe_routes(300, |_, _| panic!("short lease admitted")),
+        Some(1)
+    );
+    let mut matching = 0;
+    assert_eq!(broker.observe_routes(30, |_, _| matching += 1), Some(1));
+    assert_eq!(matching, 1);
     let fence = ws.join("migrating");
     put(&fence, "moving");
     assert!(!visible());

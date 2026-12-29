@@ -140,10 +140,31 @@ impl Lease {
     }
 
     pub fn live(&self) -> bool {
-        Instant::now() < self.deadline
-            && unix_time() < self.expires
+        self.outlasts(0)
+    }
+
+    fn outlasts(&self, seconds: u64) -> bool {
+        self.deadline.saturating_duration_since(Instant::now()) > Duration::from_secs(seconds)
+            && self.expires.saturating_sub(unix_time()) > seconds
             && self.credential.as_ref().is_none_or(|c| c.current())
     }
+}
+
+#[test]
+fn neither_clock_can_extend_an_observed_lease() {
+    let mut lease = Lease {
+        expires: unix_time() + 600,
+        deadline: Instant::now() + Duration::from_secs(60),
+        credential: None,
+    };
+    assert!(lease.outlasts(30));
+    assert!(!lease.outlasts(60));
+    lease.deadline = Instant::now() + Duration::from_secs(600);
+    lease.expires = unix_time() + 60;
+    assert!(lease.outlasts(30));
+    assert!(!lease.outlasts(60));
+    lease.expires = unix_time();
+    assert!(!lease.live());
 }
 
 pub(crate) fn unix_time() -> u64 {
@@ -729,13 +750,13 @@ impl Policy {
 
     // Host observation must not latch a withdrawal, inject credentials or
     // adopt a newer policy. Discard the sample if authority changed mid-scan.
-    pub(super) fn observed<F>(&self, mut visit: F) -> Option<usize>
+    pub(super) fn observed<F>(&self, minimum_seconds: u64, mut visit: F) -> Option<usize>
     where
         F: crate::RouteVisitor,
     {
         if self.unchanged() {
             for (name, route) in &self.routes {
-                if route.lease.live() {
+                if route.lease.outlasts(minimum_seconds) {
                     visit(name, route.service.operation());
                 }
             }

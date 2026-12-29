@@ -153,10 +153,11 @@ impl Broker {
         })
     }
 
-    /// Visit metadata-eligible leases and return the original route count.
+    /// Visit metadata-eligible leases that outlast the requested interval
+    /// on both clocks and return the original route count. Zero checks now.
     /// Discard all observations on None (no worker or unstable policy).
     /// A match does not verify the provider or header.
-    pub fn observe_routes<F>(&self, visit: F) -> Option<usize>
+    pub fn observe_routes<F>(&self, minimum_seconds: u64, visit: F) -> Option<usize>
     where
         F: RouteVisitor,
     {
@@ -164,7 +165,7 @@ impl Broker {
         if worker.is_finished() {
             return None;
         }
-        let original = self.policy.observed(visit)?;
+        let original = self.policy.observed(minimum_seconds, visit)?;
         (!worker.is_finished()).then_some(original)
     }
 

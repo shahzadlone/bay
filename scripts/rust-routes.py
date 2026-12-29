@@ -509,7 +509,8 @@ def runtime(bay, base, private):
                              run_epoch=sample['run_epoch'], total=total, unavailable=unavailable)
 
     def require_run(ident, epoch, *, refused=False):
-        assert not run('policy','runtime','--check',epoch,'--id',ident,refused=refused)
+        for extra in ([], ['--min-remaining', '30']):
+            assert not run('policy','runtime','--check',epoch,*extra,'--id',ident,refused=refused)
 
     run('init')
     # Only stage an executable to select the Pi policy. Start never
@@ -560,13 +561,16 @@ def runtime(bay, base, private):
     run('policy', 'grant-git', 'repo', '--operation', 'fetch', '--ttl', '1h',
         '--url', 'https://private-route.example/hidden-project.git', '--id', mixed,
         '--header', 'Authorization', '--credential-ref', git_header)
-    run('policy', 'grant-model', 'assistant', '--model', 'hidden-model', '--ttl', '1h',
+    run('policy', 'grant-model', 'assistant', '--model', 'hidden-model', '--ttl', '5m',
         '--url', 'https://private-route.example/v1/chat/completions', '--id', mixed)
     try:
         run('start', mixed)
         both = check(mixed)
         assert both['eligible'] == {'model.chat': 1, 'git.fetch': 1}
         model(mixed, both['run_epoch'], 'observed', 1)
+        # The optional model lease expires before the required fetch lease.
+        assert not run('policy', 'runtime', '--check', both['run_epoch'],
+                       '--min-remaining', '1800', '--id', mixed)
         git_header.unlink()
         model(mixed, both['run_epoch'], 'observed', 1, 1)
         assert 'Required access missing' in run('status', mixed)
@@ -611,6 +615,11 @@ def runtime(bay, base, private):
             first = check(ident)
             assert first['eligible'] == {'model.chat':1} and first['missing_required'] == []
             require_run(ident, first['run_epoch'])
+            assert 'minimum_remaining_seconds' not in first
+            for seconds in ('0', '300', '3600', '86400', '86401', '-1', 'invalid'):
+                assert not run('policy', 'runtime', '--min-remaining', seconds, '--check',
+                               first['run_epoch'], '--id', ident, refused=seconds not in ('0', '300'))
+            run('policy', 'runtime', '--min-remaining', '1', '--id', ident, refused=True)
             with observe(ident, first) as client:
                 counts(client, first, 1, 0)
             show(b'1 of 1 leases eligible',b'model.chat: 1')
