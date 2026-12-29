@@ -760,6 +760,23 @@ pub(crate) fn route_status(routes: &[bay_broker::RouteSummary], spec: &str) -> &
     }
 }
 
+/// Only a complete eligible set has a useful earliest required expiry.
+pub(crate) fn first_expiry(
+    required: &[String],
+    routes: &[bay_broker::RouteSummary],
+) -> Option<u64> {
+    let mut first = None;
+    for spec in required {
+        let (name, operation) = spec.split_once(':')?;
+        let route = routes.iter().find(|r| r.name == name)?;
+        if route.operation != operation || route.status != "eligible" {
+            return None;
+        }
+        first = Some(first.map_or(route.expires, |previous: u64| previous.min(route.expires)));
+    }
+    first
+}
+
 /// Metadata-only cold-start check. A running listener may have admitted an
 /// entirely different policy, so never use this for warm attachment.
 #[derive(Serialize, PartialEq)]

@@ -293,6 +293,14 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+**W3/W7 · Partial — group lease window** (Linux debug `809ce36d3c3b`).
+Ten focused unit, two adapter and six group tests passed, plus Clippy
+and Dylint. A deterministic final horizon rejected equality, retained
+a grant one second beyond it and preserved another member's unrelated
+failure. Synthetic grants exercised missing, wrong-operation, eligible,
+short-window and revoked states without starting a member. The final
+clock check does not serialize policy changes across all members.
+
 **W5/D2 · Partial — Restore CLI inspection** (Linux debug `f4271313ff01`).
 Five `draft` tests and the selection-generation regression passed.
 `-n --text FILE` preserved Live, selected Draft and Undo plan IDs;

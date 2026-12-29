@@ -1,4 +1,5 @@
 use super::{current, text};
+use crate::config::first_expiry;
 use crate::{Error, Result};
 use serde_json::Value;
 use std::{
@@ -67,19 +68,6 @@ pub(crate) struct ColdAccess {
     pub routes: crate::config::RouteCheck,
     pub agent: Option<(&'static str, Readiness)>,
     pub first_expiry: Option<u64>,
-}
-
-fn first_expiry(required: &[String], routes: &[bay_broker::RouteSummary]) -> Option<u64> {
-    // The complete set must be eligible before we report a useful window.
-    let mut first = None;
-    for spec in required {
-        let (name, operation) = spec.split_once(':')?;
-        let route = routes
-            .iter()
-            .find(|r| r.name == name && r.operation == operation && r.status == "eligible")?;
-        first = Some(first.map_or(route.expires, |previous: u64| previous.min(route.expires)));
-    }
-    first
 }
 
 pub(crate) fn preview(ws: &Path, cfg: &crate::config::Config, phase: &str) -> ColdAccess {

@@ -39,7 +39,7 @@ enum Inspect {
     Exports { now: u64, limit: u64 },
 }
 
-fn member(root: &Path, base: &Path, id: Uuid, inspect: Inspect) -> Value {
+fn member(root: &Path, base: &Path, id: Uuid, inspect: Inspect, expiry: &mut Option<u64>) -> Value {
     let blocked = |reason: &str| match inspect {
         Inspect::Files { .. } => json!({"id":id,"ok":false,"blocked":reason}),
         Inspect::Exports { .. } => json!({"id":id,"blocked":reason}),
@@ -69,12 +69,10 @@ fn member(root: &Path, base: &Path, id: Uuid, inspect: Inspect) -> Value {
         }
         Inspect::Files { minimum } => minimum,
     };
-    if !matches!(
-        crate::runtime::routes::required_through(&ws, &cfg, minimum),
-        Ok(true)
-    ) {
+    let Ok(window) = crate::runtime::routes::required_expiry(&ws, &cfg, minimum) else {
         return blocked("required_route_unavailable");
-    }
+    };
+    *expiry = window;
     if !cfg.barrier.private_kernel() && crate::tools::check_launch(&ws, Some(&cfg.entry)).is_err() {
         return blocked("tool_unavailable");
     }
@@ -123,11 +121,52 @@ fn member(root: &Path, base: &Path, id: Uuid, inspect: Inspect) -> Value {
 fn sample(root: &Path, group: &Group, inspect: Inspect) -> Result<Vec<Value>> {
     let base = root.join("workspaces");
     store::private(&base)?;
-    Ok(group
-        .members
-        .iter()
-        .map(|&id| member(root, &base, id, inspect))
-        .collect())
+    let mut members = Vec::with_capacity(group.members.len());
+    let mut deadlines = Vec::new();
+    for &id in &group.members {
+        let mut expiry = None;
+        let row = member(root, &base, id, inspect, &mut expiry);
+        if let Some(time) = expiry {
+            deadlines.push((members.len(), time));
+        }
+        members.push(row);
+    }
+    // Fingerprinting a later project may consume an earlier member's lease.
+    if let Inspect::Files { minimum } = inspect {
+        if !deadlines.is_empty() {
+            let through = crate::resource_view::recovery::unix_seconds()? + minimum;
+            close_window(&mut members, deadlines, through);
+        }
+    }
+    Ok(members)
+}
+
+fn close_window(members: &mut [Value], deadlines: Vec<(usize, u64)>, through: u64) {
+    for (index, expiry) in deadlines {
+        if expiry <= through && members[index]["ok"] == true {
+            members[index] = json!({
+                "id":members[index]["id"], "ok":false, "blocked":"required_route_unavailable"
+            });
+        }
+    }
+}
+
+#[test]
+fn final_group_window_excludes_expiry_at_boundary_and_preserves_other_failures() {
+    let mut members = [
+        json!({"id":"a","ok":true,"generation":1}),
+        json!({"id":"b","ok":true}),
+        json!({"id":"c","ok":false,"blocked":"tool_unavailable"}),
+        json!({"id":"d","ok":true}),
+    ];
+    close_window(&mut members, vec![(0, 1800), (1, 1801), (2, 1799)], 1800);
+    assert_eq!(
+        members[0],
+        json!({"id":"a","ok":false,"blocked":"required_route_unavailable"})
+    );
+    assert_eq!(members[1]["ok"], true);
+    assert_eq!(members[2]["blocked"], "tool_unavailable");
+    assert_eq!(members[3]["ok"], true);
 }
 
 pub(super) fn exports(root: &Path, group: &Group, limit: u64) -> Result<Value> {

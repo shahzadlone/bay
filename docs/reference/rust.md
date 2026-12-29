@@ -6141,8 +6141,12 @@ echoes `minimum_remaining_seconds`. A required grant ending at or before
 that horizon counts as `required_route_unavailable`. Optional grants do
 not count. Check `ok`, not just the exit code. Inspect a blocked member
 privately with `bay policy required --min-remaining 1800 --id UUID`.
-Each member is sampled separately. This does not reserve service time,
-contact providers or change the ordinary group's adapter report.
+Each member is sampled separately. Bay checks the earliest observed
+required expiry again against the clock after the last member scan.
+A slow scan can therefore turn a previously eligible member into a
+blocker. This also applies to the ordinary check with a zero-second
+window. It does not re-read every policy, reserve service time, contact
+providers or report grant names and deadlines to the group.
 
 `tool_unavailable` means Bay could not resolve a staged tool or the configured managed entry. Check the host installation against an independently saved [tool recipe](#rebuild-a-toolchain). The check uses the launcher's file and pin validation without running executables. It does not test shared libraries, arbitrary commands or shell startup. VM entries use their guest image, not dormant host tools.
 
