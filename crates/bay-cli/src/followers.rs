@@ -66,20 +66,22 @@ fn eligible(
             pin.clone_into(source);
         }
     }
+    let mut report = Vec::new();
+    if preview {
+        writeln!(
+            report,
+            "Eligible {} {} · {}\n  From: {prior}\n  To:   {pin}",
+            cfg.name,
+            cfg.id,
+            files.join(", ")
+        )?;
+    }
     pin.clone_into(prior);
     cfg.generation += 1;
     require!(cfg == next, "unrelated preference or profile change");
     // Validate even when confirming. Only a complete review may name an
     // eligible follower, and stdout must never own the workspace lock.
-    let mut report = Vec::new();
     if preview {
-        writeln!(
-            report,
-            "Eligible {} {} · {}",
-            cfg.name,
-            cfg.id,
-            files.join(", ")
-        )?;
         if let Some(impact) = cfg.peer_impact() {
             writeln!(report, "{impact}")?;
         }
@@ -156,6 +158,7 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
     let channel = format!("@{name}");
     let pin = bay_profiles::pin(root, &channel)?;
     let mut recipients = Vec::new();
+    let mut excluded = 0usize;
     let mut out = io::stdout().lock();
     for ws in store::workspaces(root)? {
         let cfg = config::load(root, &ws)?;
@@ -165,6 +168,7 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
                 .iter()
                 .any(|p| p.split_once('@').is_some_and(|(n, _)| n == name))
             {
+                excluded += 1;
                 writeln!(out, "Excluded {} {} · pinned", cfg.name, cfg.id)?;
             }
             continue;
@@ -175,7 +179,10 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
                 out.write_all(&report)?;
                 recipients.push(row);
             }
-            Err(e) => writeln!(out, "Excluded {id} · {}", e.to_string().escape_debug())?,
+            Err(e) => {
+                excluded += 1;
+                writeln!(out, "Excluded {id} · {}", e.to_string().escape_debug())?;
+            }
         }
     }
     let purpose = if scope.is_some() {
@@ -188,7 +195,11 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
         "profile-followers-v1"
     };
     let hash = config::digest(&(purpose, &pin, &recipients))?;
-    writeln!(out, "{} eligible · {pin}", recipients.len())?;
+    writeln!(
+        out,
+        "{} eligible · {excluded} excluded · {pin}",
+        recipients.len()
+    )?;
     out.flush()?;
     let Some(confirm) = confirm else {
         if !recipients.is_empty() {

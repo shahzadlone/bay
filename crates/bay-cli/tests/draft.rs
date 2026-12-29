@@ -5991,10 +5991,16 @@ fn group_review_covers_only_the_exact_approved_data_revision_and_recipients() {
     }
     let preview = || f.ok(&["profile", "refresh", "--followers", "team", "-n"]);
     let review = || preview().split_once("Review ID: ").unwrap().1.to_owned();
-    publish("new", "notes.txt");
+    let updated = publish("new", "notes.txt");
     let stale = review();
     let review_text = preview();
-    assert!(review_text.contains("2 eligible"));
+    assert!(review_text.contains("2 eligible · 3 excluded"));
+    assert_eq!(
+        review_text
+            .matches(&format!("From: team@{pin}\n  To:   team@{updated}"))
+            .count(),
+        2
+    );
     assert_eq!(
         review_text
             .matches("Adoption invalidates prior service grants")
@@ -6055,7 +6061,7 @@ fn group_review_covers_only_the_exact_approved_data_revision_and_recipients() {
     ]);
     let stale = review();
     opt_in(&late);
-    publish("latest", "notes.txt");
+    let latest = publish("latest", "notes.txt");
     f.bad(&[
         "profile",
         "refresh",
@@ -6066,6 +6072,7 @@ fn group_review_covers_only_the_exact_approved_data_revision_and_recipients() {
     ]);
     let stale = review();
     let changed = right.join("home/notes.txt");
+    let original_mode = fs::metadata(&changed).unwrap().permissions();
     fs::set_permissions(&changed, fs::Permissions::from_mode(0o600)).unwrap();
     fs::write(&changed, "diverged").unwrap();
     f.bad(&[
@@ -6120,9 +6127,15 @@ fn group_review_covers_only_the_exact_approved_data_revision_and_recipients() {
             .to_owned()
     };
     f.ok(&[&track[..], &["--confirm", &group_id(&track)]].concat());
-    publish("file update", "notes.txt");
+    let file_pin = publish("file update", "notes.txt");
     let report = f.ok(&[&file[..], &["--dry-run"]].concat());
-    assert!(report.contains("2 eligible") && report.contains("notes.txt"));
+    assert!(report.contains("2 eligible · 3 excluded") && report.contains("notes.txt"));
+    assert_eq!(
+        report
+            .matches(&format!("From: team@{latest}\n  To:   team@{file_pin}"))
+            .count(),
+        2
+    );
     assert!(report.contains("individual approval") && report.contains("pinned"));
     let file_id = group_id(&file);
     let confirm = [&file[..], &["--confirm", &file_id]].concat();
@@ -6153,6 +6166,25 @@ fn group_review_covers_only_the_exact_approved_data_revision_and_recipients() {
         assert_eq!(read(&ws.join("home/notes.txt")), "old");
     }
     assert_eq!(read(&changed), "diverged");
+    let mixed = publish("second release", "notes.txt");
+    fs::write(&changed, "old").unwrap();
+    fs::set_permissions(&changed, original_mode).unwrap();
+    let report = preview();
+    for (name, ws, from) in [
+        ("left", &left, &file_pin),
+        ("right", &right, &pin),
+        ("late", &late, &file_pin),
+    ] {
+        let id = ws.file_name().unwrap().to_str().unwrap();
+        assert!(
+            report.contains(&format!(
+                "Eligible {name} {id} · notes.txt\n  From: team@{from}\n  To:   team@{mixed}"
+            )),
+            "{report}"
+        );
+    }
+    assert!(report.contains("3 eligible · 2 excluded"));
+    assert_eq!(read(&changed), "old");
     publish("#!/bin/sh\n", "notes.txt");
     assert!(
         f.ok(&["absorb", "--file", "team", "--id", "left", "-n"])
@@ -6162,7 +6194,8 @@ fn group_review_covers_only_the_exact_approved_data_revision_and_recipients() {
     assert_eq!(read(&left.join("home/notes.txt")), "file update");
     publish("set number", ".vimrc");
     assert!(f.ok(&[&file[..], &["-n"]].concat()).contains("0 eligible"));
-    assert!(preview().contains("0 eligible"));
+    let blocked = preview();
+    assert!(blocked.contains("0 eligible · 5 excluded") && !blocked.contains("Review ID:"));
 }
 
 fn review_words(text: &str) -> String {

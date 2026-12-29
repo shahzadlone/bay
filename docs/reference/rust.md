@@ -2858,6 +2858,13 @@ be stopped before adoption. For new seed files the Review ID also
 covers which destinations would actually be written. If a private file
 appears or disappears and changes that list, preview again.
 
+**Are all followers on the same version?** Check **From** and **To**
+under each eligible name and UUID. Two followers of the same channel
+can start from different revisions. The summary counts eligible and
+excluded Bays for that channel, including pinned copies in the excluded
+count. Unrelated projects don't count. If none qualify, there is no
+Review ID. Group approval covers only the eligible recipients.
+
 The preview checks each home before listing it as eligible and releases
 that workspace before printing its diff. If summary output fails before
 admission, no follower changes. If output fails after updates start,

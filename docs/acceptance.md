@@ -224,6 +224,14 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+**W2 · Partial · Follower revision review.** Linux debug `4d076dab564c`,
+`draft::group_review_covers_only_the_exact_approved_data_revision_and_recipients`.
+Three opted-in followers on two different revisions showed the right
+source and target per UUID. An individual and a pinned Bay were counted
+separately from the eligible set. No Review ID when all five were
+excluded. Profile and tracked-file approvals remained distinct.
+This covers local managed text, not group activation of executable tools.
+
 **W4/W5 · Partial · History file comparison.** Linux debug `b89e50e6a6c5`,
 `rust-palette.py` → `file_comparisons` and `narrow_recovery`. Verified
 the selected file against current Live and Draft work, both saved sides
