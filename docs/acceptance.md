@@ -293,6 +293,15 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+- **D2 · Partial — withdrawal after materialization.** Linux debug
+  `a6561f98f840`, `scripts/rust-clone.py --bay target/debug/bay --interrupt`
+  passed with balanced SHA-1 and restricted SHA-256. At the GDB cut the
+  stage contained the seed, newline path and relative link; the intended
+  destination was empty. Withdrawal prevented installation without
+  changing history or retaining scratch or scope. Restoring access did
+  not revive the interrupted approval: exit 1, stale review, no fetch.
+  A new approval installed the fixture. Not a release or folding-disk run.
+
 - **W1 · Partial — folder changes during cold review.** Linux debug
   `a6561f98f840`, folder Open, palette folder choice and queued approval
   PTYs, 11 Draft default tests, one reconfiguration test, Clippy and

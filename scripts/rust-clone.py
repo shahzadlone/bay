@@ -115,6 +115,27 @@ def recover_clone(bay, base, env, run, ident, oid):
             run(bay, 'emergency-stop', ident)
 
 
+def check_seed(project):
+    assert {p.name for p in project.iterdir()} == {'.git', 'file', 'sub'}
+    assert (project / '.git').is_dir()
+    assert (project / 'file').read_bytes() == b'private clone'
+    nested = project / 'sub'
+    assert {p.name for p in nested.iterdir()} == {'line\nbreak', 'link'}
+    assert (nested / 'line\nbreak').read_bytes() == b'line break'
+    assert os.readlink(nested / 'link') == '../file'
+
+
+def withdraw_staged(bay, *args):
+    """Called by GDB only while the disposable controller is stopped."""
+    root = Path(os.environ['BAY_HOME'])
+    wid = args[-1]
+    stage, = root.glob(f'trial-staging/*/{wid}/project')
+    check_seed(stage)
+    assert not any((root / 'workspaces' / wid / 'project').iterdir())
+    subprocess.run([bay, *args], timeout=5, check=True)
+    print('withdrawn-after-materialization')
+
+
 def exercise(bay, base, private, fmt, interrupt):
     root = base / 'registry'
     repo = base / 'seed'
@@ -294,15 +315,26 @@ def exercise(bay, base, private, fmt, interrupt):
         server.intervene = None
         (project / 'keep').unlink()
         if interrupt:
+            plan = preview(oid)
+            witness = shlex.join([sys.executable, '-IB', '-c',
+                                  'import runpy,sys; runpy.run_path(sys.argv[1])["withdraw_staged"](*sys.argv[2:])',
+                                  str(Path(__file__).resolve()), *map(str, revoke)])
             cut = subprocess.run(
                 ['gdb', '-q', '-nx', '-batch', '-ex', 'set debuginfod enabled off',
                  '-ex', 'break bay_history::fingerprint', '-ex', 'run',
-                 '-ex', 'shell ' + shlex.join(list(map(str, revoke))), '-ex', 'continue',
-                 '--args', *command, oid, '--confirm', preview(oid)],
+                 '-ex', 'shell ' + witness, '-ex', 'continue',
+                 '--args', *command, oid, '--confirm', plan],
                 cwd=base, env=env, timeout=20, text=True, capture_output=True, check=True)
+            assert 'withdrawn-after-materialization' in cut.stdout, cut.stderr
             assert 'fetch approval changed before installation' in cut.stderr
-            assert not list(project.iterdir())
+            assert not list(project.iterdir()) and (ws / 'history/index').read_bytes() == history
+            assert not list((root / 'trial-staging').iterdir()) and not (ws / 'scope').exists()
+            before = len(server.requests)
             authorize(grant)
+            stale = subprocess.run([*command, oid, '--confirm', plan], cwd=base, env=env,
+                                   text=True, capture_output=True, timeout=20)
+            assert stale.returncode == 1 and 'clone review changed; preview again' in stale.stderr
+            assert not list(project.iterdir()) and len(server.requests) == before
         plan = preview(oid)
         recipe = base / 'seed.toml'
         text = json.loads(run(*command, oid, '-n'))['review']['recipe_toml']
@@ -355,7 +387,7 @@ def exercise(bay, base, private, fmt, interrupt):
             assert result['phase'] == 'installed' and result['commit'] == oid
             assert result['checkpoint_created'] is False
         assert (ws / 'history/index').read_bytes() == history
-        assert (project / 'file').read_text() == 'private clone'
+        check_seed(project)
         assert git('rev-parse', 'HEAD', cwd=project) == oid
         assert git('symbolic-ref', 'HEAD', cwd=project) == 'refs/heads/main'
         assert git('rev-parse', '@{u}', cwd=project) == oid
