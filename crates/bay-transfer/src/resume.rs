@@ -369,16 +369,32 @@ impl TransferStep {
     }
 }
 
-enum CopyPass {
+enum CopyPass<'a> {
     Preview,
-    // Scan only bytes already present, including any torn final prefix.
-    AdmitRepair,
-    Write { remaining: u64 },
+    // Remember only damaged offsets, in scan order, including a torn prefix.
+    AdmitRepair(&'a mut Vec<u64>),
+    Write { remaining: u64, damage: &'a [u64] },
 }
 
-impl CopyPass {
+impl CopyPass<'_> {
+    fn observe(&mut self, offset: u64, damaged: bool) -> Result<()> {
+        match self {
+            Self::AdmitRepair(offsets) if damaged => offsets.push(offset),
+            Self::Write { damage, .. } => {
+                if damaged != (damage.first() == Some(&offset)) {
+                    return Err(Error::RepairChanged);
+                }
+                if damaged {
+                    *damage = &damage[1..];
+                }
+            }
+            _ => (),
+        }
+        Ok(())
+    }
+
     fn charge(&mut self, bytes: u64) -> Result<bool> {
-        let Self::Write { remaining } = self else {
+        let Self::Write { remaining, .. } = self else {
             return Ok(false);
         };
         // A second damaged range discovered after admission cannot enlarge
@@ -715,9 +731,14 @@ impl Stage {
         partial: usize,
         buf: &mut [u8],
         args: &Args,
-        pass: &mut CopyPass,
+        pass: &mut CopyPass<'_>,
     ) -> Result<usize> {
         let keep = self.authenticate(source, offset, partial, buf, args)?;
+        // Complete chunks were checked in ranges. Only a torn prefix
+        // needs a comparison against the authenticated source here.
+        if partial > 0 {
+            pass.observe(offset, keep < partial)?;
+        }
         if !pass.charge((buf.len() - keep) as u64)? {
             return Ok(keep);
         }
@@ -747,7 +768,7 @@ impl Stage {
         plan: &Plan,
         args: &Args,
         present: u64,
-        mut pass: CopyPass,
+        mut pass: CopyPass<'_>,
         buf: &mut [u8],
     ) -> Result<Ranges> {
         let mut reused = 0;
@@ -786,7 +807,7 @@ impl Stage {
         } else {
             args.max_chunks.map_or(u64::MAX, NonZeroU64::get)
         };
-        let end = if matches!(pass, CopyPass::AdmitRepair) {
+        let end = if matches!(pass, CopyPass::AdmitRepair(_)) {
             present
         } else {
             plan.size
@@ -797,8 +818,12 @@ impl Stage {
             let before = repaired;
             if verified + n <= present {
                 match self.check(verified, bytes, &self.chunks[(verified / CHUNK) as usize]) {
-                    Ok(()) => reused += n,
+                    Ok(()) => {
+                        pass.observe(verified, false)?;
+                        reused += n;
+                    }
                     Err(Error::Chunk) if args.repair => {
+                        pass.observe(verified, true)?;
                         self.fetch(&plan.source, verified, 0, bytes, args, &mut pass)?;
                         repaired += n;
                         first_damaged_chunk.get_or_insert(verified / CHUNK + 1);
@@ -851,19 +876,30 @@ impl Stage {
         let mut buf = vec![0; CHUNK.min(plan.size) as usize];
         // A rewrite can allocate fresh blocks on sparse or shared staging.
         // Do not assume existing logical length pays for damaged bytes.
+        let mut damage = Vec::new();
         let remaining = if args.repair && (present != 0 || args.expect_repair.is_some()) {
             let before = self.payload.metadata()?;
             if before.len() != present {
                 return Err(Error::Transfer);
             }
-            let admitted = self.ranges(plan, args, present, CopyPass::AdmitRepair, &mut buf)?;
+            let admitted = self.ranges(
+                plan,
+                args,
+                present,
+                CopyPass::AdmitRepair(&mut damage),
+                &mut buf,
+            )?;
             self.check_name(&before, plan)?;
             growth + admitted.repaired
         } else {
             growth
         };
         plan.out.check_space(remaining)?;
-        let ranges = self.ranges(plan, args, present, CopyPass::Write { remaining }, &mut buf)?;
+        let pass = CopyPass::Write {
+            remaining,
+            damage: &damage,
+        };
+        let ranges = self.ranges(plan, args, present, pass, &mut buf)?;
         self.payload.sync_all()?;
         if self.payload.metadata()?.len() != ranges.end {
             return Err(Error::Chunk);
@@ -1365,13 +1401,85 @@ mod tests {
         use super::CopyPass;
         let mut pass = CopyPass::Write {
             remaining: CHUNK + 17,
+            damage: &[],
         };
         assert!(pass.charge(CHUNK)?);
         assert!(matches!(pass.charge(18), Err(crate::Error::Space)));
         assert!(pass.charge(17)?);
         assert!(matches!(pass.charge(1), Err(crate::Error::Space)));
-        assert!(!CopyPass::AdmitRepair.charge(CHUNK)?);
+        assert!(!CopyPass::AdmitRepair(&mut Vec::new()).charge(CHUNK)?);
         assert!(!CopyPass::Preview.charge(CHUNK)?);
+        Ok(())
+    }
+
+    #[test]
+    fn moved_damage_cannot_spend_another_chunks_repair_budget() -> crate::Result<()> {
+        use super::{Binding, CopyPass, Plan, Stage, TransferObserver};
+        use sha2::{Digest, Sha256};
+        use std::fs::{File, Permissions};
+        use std::os::unix::fs::{FileExt, PermissionsExt};
+
+        let lab = tempfile::Builder::new()
+            .permissions(Permissions::from_mode(0o700))
+            .tempdir()?;
+        let mut args = TransferObserver::new(Binding {
+            key: lab.path().join("key"),
+            archive: lab.path().join("archive"),
+            out: lab.path().join("out"),
+            resume: uuid::Uuid::new_v4(),
+            sha256: None,
+        })
+        .0;
+        args.inspect = false;
+        args.repair = true;
+        let total = 2 * CHUNK;
+        File::create(&args.archive)?.set_len(total)?;
+        let registry = lab.path().join("registry");
+        let plan = Plan::new(&registry, &args)?;
+        let mut buf = vec![0; CHUNK as usize];
+        let stage = Stage {
+            dir: File::open(lab.path())?,
+            payload: tempfile::tempfile_in(lab.path())?,
+            manifest: plan.source.metadata()?,
+            chunks: vec![Sha256::digest(&buf).into(); 2],
+            published: false,
+            cancelled: false,
+        };
+        for (old, new, present) in [
+            (Some(CHUNK), 0, total),
+            (Some(0), CHUNK, total),
+            (None, CHUNK, CHUNK + 17),
+        ] {
+            stage.payload.set_len(0)?;
+            stage.payload.set_len(present)?;
+            if let Some(offset) = old {
+                stage.payload.write_all_at(b"x", offset)?;
+            }
+            let mut damage = Vec::new();
+            let budget = stage.ranges(
+                &plan,
+                &args,
+                present,
+                CopyPass::AdmitRepair(&mut damage),
+                &mut buf,
+            )?;
+            if let Some(offset) = old {
+                stage.payload.write_all_at(b"\0", offset)?;
+            }
+            stage.payload.write_all_at(b"x", new)?;
+            let pass = CopyPass::Write {
+                remaining: budget.repaired + total - present,
+                damage: &damage,
+            };
+            assert!(matches!(
+                stage.ranges(&plan, &args, present, pass, &mut buf),
+                Err(crate::Error::RepairChanged)
+            ));
+            let mut byte = [0];
+            stage.payload.read_exact_at(&mut byte, new)?;
+            assert_eq!(byte, *b"x");
+            assert_eq!(stage.payload.metadata()?.len(), present);
+        }
         Ok(())
     }
 

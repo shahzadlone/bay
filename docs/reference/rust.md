@@ -3749,8 +3749,11 @@ The ID covers the whole repair map, even gaps outside the current page.
 It binds the transfer, source, destination, manifest, staged length,
 damaged chunk positions, rate and whether to publish. It describes the
 writes, not the exact contents of already-damaged bytes or available
-space. Bay rechecks capacity separately. A mismatch refuses before
-writing. If interrupted, inspect and preview again: a partially repaired,
+space. Bay rechecks capacity separately. A mismatch at admission refuses
+before writing. During repair Bay also checks each staged chunk against
+the admitted damage map. If damage has moved, it stops at the first
+changed decision, even if the byte total is unchanged. Earlier approved
+writes can remain. If interrupted, inspect and preview again: a partially repaired,
 published or cancelled copy need not match. This optional check is not
 authorization, a reservation, or a replacement for the archive pin.
 

@@ -293,6 +293,12 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+**R1 · Partial · Transfer repair offsets.** Linux debug `68ab15ce5c4a`,
+33 transfer tests, three CLI adapter tests, Clippy and Dylint. Moving
+damage either way between equal chunks after admission, or damaging a
+previously reusable partial prefix, refused the new write. No independent
+device or cross-host writer guarantee.
+
 **W4 · Partial · Preset tool report.** Linux debug `553bba327243`.
 Nine focused Rust tests, Clippy and Dylint passed. `rust-entry-exit.py`
 checked mixed slot absence, broken pins, successful and headless entries,
