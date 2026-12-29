@@ -41,9 +41,21 @@ if [[ -e .git/info/exclude || -L .git/info/exclude ]]; then
     mkdir -p /tmp/source/info
     cp .git/info/exclude /tmp/source/info/exclude
 fi
-git config core.ignorecase "$ignore_case"
+git config core.ignorecase false
 git update-index -z --index-info </tmp/membership
-git add -A -- . 2>/tmp/warnings
+if [[ $ignore_case == true ]]; then
+    # Refresh tracked paths by exact spelling, including force-added files.
+    # Fold only ignore matching: an empty index keeps discovery from
+    # conflating untracked names with differently cased tracked entries.
+    git add -u 2>/tmp/warnings
+    [[ ! -s /tmp/warnings ]]
+    GIT_INDEX_FILE=/tmp/empty-index git -c core.ignorecase=true ls-files \
+        --others --exclude-standard -z 2>/tmp/warnings >/tmp/visible
+    [[ ! -s /tmp/warnings ]]
+    git update-index --add -z --stdin </tmp/visible 2>/tmp/warnings
+else
+    git add -A 2>/tmp/warnings
+fi
 [[ ! -s /tmp/warnings ]]
 git ls-files --stage | awk '/^160000 / {bad=1} END {exit bad}'
 tree=$(git write-tree)

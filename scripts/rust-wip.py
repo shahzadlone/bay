@@ -26,7 +26,7 @@ def exercise(base, bay, live, fmt, cuts):
         return run('/usr/bin/git', '-c', 'user.name=Bay', '-c', 'user.email=test@example.invalid', *args, cwd=cwd)
 
     git('init', '--template=', '-q', '-b', 'main', '--object-format=' + fmt)
-    for name in ('tracked', 'remove', 'script', 'formerly-tracked'):
+    for name in ('tracked', 'remove', 'script', 'formerly-tracked', 'pair', 'PAIR'):
         (project / name).write_text('original\n')
     (project / '.gitignore').write_text('private\n')
     (project / '.git/info').mkdir(exist_ok=True)
@@ -61,6 +61,10 @@ def exercise(base, bay, live, fmt, cuts):
     git('add', '--', 'tracked', cwd=tree)
     index = (tree / '.git/index').read_bytes()
     (tree / 'tracked').write_text('working\n')
+    (tree / 'pair').write_text('lower\n')
+    (tree / 'PAIR').write_text('upper\n')
+    (tree / 'TRACKED').write_text('distinct untracked file')
+    (tree / 'FORCED').write_text('ignored spelling of force-added file')
     (tree / 'remove').unlink()
     (tree / 'script').chmod(0o700)
     (tree / 'new file').write_bytes(b'\x00\xff')
@@ -82,6 +86,10 @@ def exercise(base, bay, live, fmt, cuts):
     assert git('rev-parse', 'HEAD', cwd=recovered) == receipt['git_commit']
     assert git('rev-parse', 'HEAD^', cwd=recovered) == head
     assert (recovered / 'tracked').read_text() == 'working\n'
+    assert (recovered / 'TRACKED').read_text() == 'distinct untracked file'
+    assert (recovered / 'pair').read_text() == 'lower\n'
+    assert (recovered / 'PAIR').read_text() == 'upper\n'
+    assert not (recovered / 'FORCED').exists()
     assert (recovered / 'script').stat().st_mode & 0o100
     assert (recovered / 'new file').read_bytes() == b'\x00\xff'
     assert os.readlink(recovered / 'link') == 'tracked'
@@ -93,6 +101,15 @@ def exercise(base, bay, live, fmt, cuts):
                     remote_checked=False, active=False)
     unchanged = record.read_bytes()
     assert wip('compare') == wip('compare', '1') == expected
+    for name in ('pair', 'PAIR', 'TRACKED'):
+        alias = tree / name
+        saved = alias.read_bytes()
+        alias.write_bytes(b'changed')
+        assert wip('compare') == dict(expected, tree_matches=False)
+        alias.write_bytes(saved)
+    (tree / 'FORCED').write_text('changed ignored alias')
+    assert wip('save', '--if-changed')['outcome'] == 'unchanged'
+    assert record.read_bytes() == unchanged and (tree / '.git/index').read_bytes() == index
     # A different commit can have the same recoverable working tree.
     other = git('commit-tree', 'HEAD^{tree}', '-p', head, '-m', 'new parent', cwd=tree)
     git('update-ref', 'HEAD', other, cwd=tree)
@@ -310,6 +327,18 @@ end'''
             page = wip('list','--before',str(page['next_before']))
     assert page['next_before'] is None and set(archive.iterdir()) == before
     assert not wip('list','--before','1')['archived_candidates']
+    empty_id = run(bay, 'enroll', 'empty-index', '--empty', '--network', 'off', '--yes')
+    empty = root / 'workspaces' / empty_id / 'project'
+    git('init', '--template=', '-q', '-b', 'main', '--object-format=' + fmt, cwd=empty)
+    git('commit', '-qm', 'empty', '--allow-empty', cwd=empty)
+    for fold in ('false', 'true'):
+        git('config', 'core.ignoreCase', fold, cwd=empty)
+        (empty / 'first').write_text(fold)
+        save = json.loads(run(bay, 'wip', 'save', '--id', empty_id))
+        checkout = base / ('first-' + fold)
+        git('clone', '--no-local', '--template=', save['bundle'], str(checkout))
+        assert (checkout / 'first').read_text() == fold
+        assert git('ls-files', cwd=empty) == ''
     print(fmt, 'Live' if live else 'Draft', 'verified independent recovery, retained receipts, active save and corruption refusal')
 
 

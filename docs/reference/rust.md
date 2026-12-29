@@ -4435,6 +4435,11 @@ This does not run `git fsck` on the checkout or verify all older objects.
 
 The offline observer has read-only project access and a private scratch index. It reimports the bundle without the source objects and runs strict Git verification. Capture compares the parent and tree again and rejects a changed run. This is a sampled view, not a freeze of external editors. Stop first for otherwise busy projects. The command also works stopped without starting a run. Unsupported repositories (including shallow clones, linked worktrees, configured filters, hidden index entries and submodules) or bundles over 512 MiB can fail; keep normal checkpoints for complete recovery.
 
+On case-sensitive Linux storage, a checkout with `core.ignoreCase=true`
+can contain both `tracked` and `TRACKED`. Save and Compare match tracked
+files by exact spelling while still honoring case-folded ignore rules for
+new files. Recover onto case-sensitive storage to keep both names distinct.
+
 The JSON result identifies the latest local sequence, commit and digest. `status` checks the local receipt and bundle; it does not contact a remote. `--if-changed` skips rebuilding for the same parent and working tree. Use it for a tick from a trusted host timer. Nothing is scheduled by default. Older bundles stay under `$BAY_HOME/wip/UUID/` independently of rolling checkpoints. They are **not encrypted by this command**. Keep a separate protected copy and its expected SHA-256. To recover, verify the digest, clone the reported absolute bundle path into a fresh folder and compare HEAD with `latest.git_commit`:
 
 ```sh

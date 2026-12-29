@@ -293,6 +293,14 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+- **W6 · Partial — Git WIP case fidelity.** Linux debug `5a2b8958332b`,
+  `rust-wip.py`, `rust-wip-publish.py`, WIP adapter observer, shell syntax,
+  CLI Clippy and Dylint passed. SHA-1 Draft and SHA-256 Live recovered
+  both tracked spellings and an untracked case variant while excluding
+  the ignored alias of a force-added file. Empty-index saves recovered
+  with both `core.ignoreCase` values. Case-sensitive storage and local
+  smart HTTP only, not independent restore or hosted credentials.
+
 - **W4/W6 · Partial — pending Git operations.** Linux debug
   `37c7ab4121ba`, two parser and six Draft, group and adapter tests,
   `rust-resources.py --bay target/debug/bay`, shell syntax, CLI Clippy
