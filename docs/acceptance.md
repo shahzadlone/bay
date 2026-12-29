@@ -293,6 +293,13 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+- **W4b/W6 · Partial — Git WIP comparison in the console.** Linux debug
+  `5fcd1bf5887b`, `rust-wip-publish.py` (80×24 and plain PTYs),
+  `rust-wip.py`, WIP adapter observer, CLI Clippy and Dylint passed.
+  Checked both matching, edits only, HEAD only and replacement of the
+  latest save while the dashboard waited. No private paths or extra HTTP
+  requests in either format. Not a guarantee against concurrent editors.
+
 - **W6 · Partial — Git WIP case fidelity.** Linux debug `5a2b8958332b`,
   `rust-wip.py`, `rust-wip-publish.py`, WIP adapter observer, shell syntax,
   CLI Clippy and Dylint passed. SHA-1 Draft and SHA-256 Live recovered

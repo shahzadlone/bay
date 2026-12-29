@@ -4420,6 +4420,14 @@ bay wip list --id project
 bay wip inspect 1 --id project
 ```
 
+**Compare from the console.** In a Process Bay, pause writers and press
+**W → c**. Bay checks the exact save shown. If another save replaces it
+while the page is open, press **Esc** to refresh rather than comparing
+against an unseen replacement. In `--plain`, type `wip compare` to
+sample the latest save at command time. Both views compare HEAD and the
+working tree separately, without showing paths, commit IDs or contents.
+Neither saves, uploads nor contacts the remote.
+
 **Does this save still match?** Pause writers and run `bay wip compare`
 for the latest save, or `bay wip compare 1` for an earlier one. This
 verifies the local bundle and samples the Process checkout without

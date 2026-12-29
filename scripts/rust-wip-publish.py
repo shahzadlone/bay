@@ -748,6 +748,36 @@ max_ttl_seconds = 600
                    expected='1 disabled, 0 uncertain')
         assert wip('status', ident=c)['schedule']['state'] == 'disabled'
         assert len(server.requests) == before
+        # The pager must not hold the shelf while waiting for a key.
+        check = run(bay, 'enroll', 'compare-wip', '--from', '.', '--quiesced', '--yes')
+        compare_project = root / 'workspaces' / check / 'project'
+        wip('save', ident=check)
+        ui = console(bay, base, dict(env, TERM='xterm', NO_COLOR='1'), '--id', check, size=(80, 24))
+        try:
+            ui.step(None, b'q quit')
+            ui.step(b'W', b'Local save #1 verified', b'c compare')
+            frame = ui.step(b'c', b'BAY / Compare Git WIP', b'HEAD: matches', b'Working tree: matches')
+            assert str(root).encode() not in frame
+            ui.step(b'\x1b', b'c compare')
+            (compare_project / 'private-new-file').write_text('private-text')
+            frame = ui.step(b'c', b'HEAD: matches', b'Working tree: differs')
+            assert b'private-' not in frame
+            ui.step(b'\x1b', b'c compare')
+            wip('save', ident=check)
+            frame = ui.step(b'c', b'Comparison unavailable')
+            assert b'HEAD:' not in frame and b'#2' not in frame
+            ui.step(b'\x1b', b'Local save #2 verified', b'c compare')
+        finally:
+            ui.abort()
+        git('commit', '--allow-empty', '-qm', 'private-new-commit', cwd=compare_project)
+        ui = console(bay, base, dict(env, TERM='xterm'), '--id', check, '--plain')
+        try:
+            ui.step(None, b'| q > ')
+            frame = ui.step(b'wip compare\r', b'Local save #2', b'HEAD: differs', b'Working tree: matches', b'| q > ')
+            assert b'private-' not in frame and b'\x1b' not in frame
+        finally:
+            ui.abort()
+        assert len(server.requests) == before
         server.shutdown()
     print(fmt, 'smart HTTP: exact commit, off, stale approvals, occupied ref, disconnect and no replay passed')
 

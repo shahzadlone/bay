@@ -41,7 +41,7 @@ d   Check which Bay opens here, independent of the highlighted row.
 X   Compare barriers from approved settings. No image or runtime checks.
 T   Inspect transition receipts on a stopped workspace. No private paths.
 V   Check staged tools and their SHA-256 digests while stopped. No launch.
-W   Verify the latest Git WIP save and check local upload records. No network.
+W   Verify the latest Git WIP save. Press c to compare local edits. No network.
 t   List retained Trials for this parent. Press s there for storage estimates.
 o   Inspect peer channels. When paused, v verifies local retirement.
 O   Review checking the peer queue. Can retire expired or revoked offers.
@@ -976,7 +976,7 @@ fn trial_storage(root: &Path, row: &Value, interactive: bool) -> Result<Option<S
     Ok(report)
 }
 
-fn wip(root: &Path, row: &Value) -> Result<String> {
+fn wip(root: &Path, row: &Value) -> Result<(String, Option<crate::wip::ComparisonPin>)> {
     let unavailable = |_| {
         crate::Error::Refused("Git WIP unavailable. Refresh and reselect the workspace.".into())
     };
@@ -984,19 +984,31 @@ fn wip(root: &Path, row: &Value) -> Result<String> {
         .acquire(root)
         .map_err(unavailable)?;
     let cfg = current(root, row).map_err(unavailable)?;
-    let report = match crate::wip::overview(root, &cfg) {
+    let (report, pin) = match crate::wip::overview(root, &cfg) {
         Ok(report) => report,
         Err(error @ crate::Error::Busy(_)) => return Err(unavailable(error)),
-        Err(_) => "Git WIP unavailable. Inspect local receipts in a private host shell.".into(),
+        Err(_) => (
+            "Git WIP unavailable. Inspect local receipts in a private host shell.".into(),
+            None,
+        ),
     };
     require!(
         current(root, row).map_err(unavailable)? == cfg,
         "Workspace changed. Refresh first."
     );
-    Ok(format!(
-        "Bay: {}\n{report}\nEarlier saves: bay wip list --id {}",
-        cfg.id, cfg.id
+    Ok((
+        format!(
+            "Bay: {}\n{report}\nEarlier saves: bay wip list --id {}",
+            cfg.id, cfg.id
+        ),
+        pin,
     ))
+}
+
+fn wip_compare(root: &Path, row: &Value, pin: Option<&crate::wip::ComparisonPin>) -> String {
+    current(root, row)
+        .and_then(|cfg| crate::wip::compare_latest(root, &cfg, pin))
+        .unwrap_or_else(|_| "Comparison unavailable. Refresh the save and workspace, then check bay wip compare in a private host shell.".into())
 }
 
 fn tools(root: &Path, row: &Value) -> Result<String> {
@@ -1284,10 +1296,14 @@ pub(super) fn show(root: &Path, selected: Option<&Value>, action: &str) -> Resul
                 pager("Trial storage", &report)?;
             }
         },
-        ("wip", Some(row)) => {
-            summary = wip(root, row)?;
-            ("Git WIP", summary.as_str())
-        }
+        ("wip", Some(row)) => loop {
+            let (body, pin) = wip(root, row)?;
+            let action = pin.as_ref().map(|_| ('c', "c compare"));
+            if !page("Git WIP", &body, action)? {
+                return Ok(());
+            }
+            pager("Compare Git WIP", &wip_compare(root, row, pin.as_ref()))?;
+        },
         ("tools", Some(row)) => {
             summary = tools(root, row)?;
             ("Staged tools", summary.as_str())

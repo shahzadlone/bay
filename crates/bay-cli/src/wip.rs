@@ -32,7 +32,7 @@ struct Receipt<T> {
     checksum: String,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 struct Save {
     version: u8,
@@ -502,22 +502,27 @@ pub(crate) fn snapshot(root: &Path, cfg: &Config) -> Result<Shelf> {
     Ok(snapshot_locked(root, cfg)?.0)
 }
 
-fn snapshot_locked(root: &Path, cfg: &Config) -> Result<(Shelf, Option<u64>)> {
+pub(crate) struct ComparisonPin(Save);
+
+fn snapshot_locked(
+    root: &Path,
+    cfg: &Config,
+) -> Result<(Shelf, Option<u64>, Option<ComparisonPin>)> {
     let shelf = root.join("wip");
     let dir = shelf.join(cfg.id.to_string());
     for path in [&shelf, &dir] {
         if !workspace::present(path)? {
-            return Ok((Shelf::Empty {}, None));
+            return Ok((Shelf::Empty {}, None, None));
         }
         store::private(path)?;
     }
     let _guard = store::DirectoryLock::Shared.acquire(&dir)?;
     let prior = previous(&dir, cfg)?;
     if missing_baseline(&dir, prior.as_ref())? {
-        return Ok((Shelf::MissingBaseline {}, None));
+        return Ok((Shelf::MissingBaseline {}, None, None));
     }
     let Some(save) = prior else {
-        return Ok((Shelf::Empty {}, None));
+        return Ok((Shelf::Empty {}, None, None));
     };
     let (publication, last_confirmed) =
         publish::observation(&dir, &save).unwrap_or((Publication::Unavailable, None));
@@ -531,16 +536,25 @@ fn snapshot_locked(root: &Path, cfg: &Config) -> Result<(Shelf, Option<u64>)> {
             last_confirmed,
         },
         deadline,
+        Some(ComparisonPin(save)),
     ))
 }
 
-pub(crate) fn overview(root: &Path, cfg: &Config) -> Result<String> {
+pub(crate) fn overview(root: &Path, cfg: &Config) -> Result<(String, Option<ComparisonPin>)> {
     // The console holds the registry lock across both selection checks.
-    let (shelf, deadline) = snapshot_locked(root, cfg)?;
+    let (shelf, deadline, pin) = snapshot_locked(root, cfg)?;
     let (sequence, bytes, publication, schedule, last_confirmed) = match shelf {
-        Shelf::Empty {} => return Ok("No recorded Git WIP save. Checkpoints are separate.".into()),
+        Shelf::Empty {} => {
+            return Ok((
+                "No recorded Git WIP save. Checkpoints are separate.".into(),
+                None,
+            ));
+        }
         Shelf::MissingBaseline {} => {
-            return Ok("Missing baseline. Restore the verified shelf. Do not resend.".into());
+            return Ok((
+                "Missing baseline. Restore the verified shelf. Do not resend.".into(),
+                None,
+            ));
         }
         Shelf::Verified {
             sequence,
@@ -602,7 +616,30 @@ pub(crate) fn overview(root: &Path, cfg: &Config) -> Result<String> {
     }
     report.push_str("Private details: bay wip status --id ");
     report.push_str(&cfg.id.to_string());
-    Ok(report)
+    Ok((report, pin.filter(|_| cfg.barrier.kind == "process")))
+}
+
+pub(crate) fn compare_latest(
+    root: &Path,
+    cfg: &Config,
+    pin: Option<&ComparisonPin>,
+) -> Result<String> {
+    let ws = root.join("workspaces").join(cfg.id.to_string());
+    let row = transact(root, &ws, cfg, &["compare".into()], pin)?;
+    let label = |key: &str| {
+        if row[key] == true {
+            "matches"
+        } else {
+            "differs"
+        }
+    };
+    Ok(format!(
+        "Bay: {}\nLocal save #{}\nHEAD: {}\nWorking tree: {}\nSample only. Pause writers for a stable comparison.\nExcludes ignored extras, private home and staging boundaries. No remote check.",
+        cfg.id,
+        row["sequence"],
+        label("parent_matches"),
+        label("tree_matches")
+    ))
 }
 
 #[derive(Clone, Copy)]
@@ -670,7 +707,7 @@ impl Upload {
 
 pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
     // A stalled consumer must not prevent cancellation or hold the registry.
-    let receipt = transact(root, ws, cfg, args)?;
+    let receipt = transact(root, ws, cfg, args, None)?;
     actions::output(&receipt).map_err(|error| {
         let outcome = match receipt["outcome"].as_str() {
             Some("disabled") => "WIP schedule disabled or absent",
@@ -686,7 +723,13 @@ pub(crate) fn run(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Resu
     })
 }
 
-fn transact(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Result<Value> {
+fn transact(
+    root: &Path,
+    ws: &Path,
+    cfg: &Config,
+    args: &[String],
+    pin: Option<&ComparisonPin>,
+) -> Result<Value> {
     let (status, changed) = match args {
         [s] if s == "list" => (true, false),
         [s, f, _] if s == "list" && f == "--before" => (true, false),
@@ -838,6 +881,10 @@ fn transact(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Result<Val
         let save = prior
             .as_ref()
             .ok_or_else(|| Error::Refused("no recorded Git save to compare".into()))?;
+        require!(
+            pin.is_none_or(|expected| expected.0 == *save),
+            "Git WIP save changed; refresh"
+        );
         let (parent, tree) = sample(ws, cfg)?;
         revalidate()?;
         return Ok(json!({"workspace":cfg.id,"sequence":save.sequence,
