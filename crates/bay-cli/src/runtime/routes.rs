@@ -186,38 +186,83 @@ pub(crate) fn deadlines(root: &Path, args: &[String]) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn required(root: &Path, ws: &Path, check: bool) -> Result<()> {
+fn apply_window(routes: &mut [bay_broker::RouteSummary], now: u64, through: u64) {
+    for route in routes {
+        if route.status == "eligible" && route.expires <= through {
+            route.status = if route.expires <= now {
+                "expired"
+            } else {
+                "expiring"
+            };
+        }
+    }
+}
+
+pub(crate) fn required(root: &Path, ws: &Path, generation: u64, args: &[String]) -> Result<()> {
+    let (check, window) = match args {
+        [] => (false, None),
+        [flag] if flag == "--check" => (true, None),
+        [flag, seconds] if flag == "--min-remaining" => (false, Some(seconds)),
+        [a, b, c] if a == "--check" && b == "--min-remaining" => (true, Some(c)),
+        [a, b, c] if a == "--min-remaining" && c == "--check" => (true, Some(b)),
+        _ => {
+            return Err(Error::Refused(
+                "use bay policy required [--check] [--min-remaining SECONDS]".into(),
+            ));
+        }
+    };
+    let minimum = window
+        .map(|s| {
+            s.parse::<u64>()
+                .ok()
+                .filter(|n| *n <= 86400)
+                .ok_or_else(|| {
+                    Error::Refused("Use a minimum remaining time of 0 to 86400 seconds".into())
+                })
+        })
+        .transpose()?;
     let guard = super::inspect_stopped(ws)?;
     super::require_custody(ws)?;
     let cfg = config::load(root, ws)?;
+    require!(
+        cfg.generation == generation,
+        "Workspace changed; review again"
+    );
     require!(
         !check || !cfg.barrier.private_kernel(),
         "guest network policy is not a Process grant"
     );
     let specs = cfg.network.required.as_deref().unwrap_or_default();
-    let routes = saved(ws, specs)?;
-    if check {
-        require!(
-            specs
-                .iter()
-                .all(|spec| config::route_status(&routes, spec) == "eligible"),
-            "Required service unavailable. Review bay policy required on the host."
-        );
-        return Ok(());
-    }
+    let mut routes = saved(ws, specs)?;
+    let now = wall_seconds()?;
+    let through = now + minimum.unwrap_or(0);
+    apply_window(&mut routes, now, through);
     let mut blocked = false;
     let mut required = BTreeMap::new();
     for spec in specs {
         let status = config::route_status(&routes, spec);
         blocked |= status != "eligible";
-        required.insert(spec, status);
+        if !check {
+            required.insert(spec, status);
+        }
     }
     drop(guard);
-    crate::actions::output(&serde_json::json!({
+    if check {
+        require!(
+            !blocked,
+            "Required service unavailable for the requested interval. Review bay policy required on the host."
+        );
+        return Ok(());
+    }
+    let mut report = serde_json::json!({
         "workspace_id":cfg.id, "generation":cfg.generation,
         "network":cfg.network.mode, "required":required, "blocked":blocked,
         "scope":"saved_requirements_only"
-    }))
+    });
+    if minimum.is_some() {
+        report["required_through_unix_seconds"] = through.into();
+    }
+    crate::actions::output(&report)
 }
 
 #[derive(Serialize, Deserialize)]
@@ -467,6 +512,25 @@ impl Reading {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn eligibility_must_outlast_the_whole_requested_interval() {
+        let mut routes = [99, 100, 101, 200, 201, 150].map(|expires| bay_broker::RouteSummary {
+            name: "local".into(),
+            operation: "model.chat",
+            status: "eligible",
+            withheld_reason: None,
+            expires,
+        });
+        routes[5].status = "withheld";
+        apply_window(&mut routes, 100, 200);
+        assert_eq!(
+            routes.map(|route| route.status),
+            [
+                "expired", "expired", "expiring", "expiring", "eligible", "withheld"
+            ]
+        );
+    }
 
     #[test]
     fn count_must_cover_the_exact_required_operation() {

@@ -4523,6 +4523,28 @@ fn settings_adoption_warns_before_withholding_an_unchanged_required_route() {
     assert!(passed.status.success());
     assert!(passed.stdout.is_empty() && passed.stderr.is_empty());
     assert_eq!(f.ok(&["policy", "required", "--id", "demo", "--check"]), "");
+    assert_eq!(
+        f.ok(&["policy", "required", "--check", "--min-remaining", "0"]),
+        ""
+    );
+    let window = ["policy", "required", "--min-remaining", "3600"];
+    let short = f.json(&window);
+    assert_eq!(short["blocked"], true);
+    assert_eq!(short["required"]["chat:model.chat"], "expiring");
+    assert!(short["required_through_unix_seconds"].is_u64());
+    let silent = f.run(&[&check[..], &["--min-remaining", "3600"]].concat());
+    assert!(!silent.status.success() && silent.stdout.is_empty());
+    let reason = String::from_utf8(silent.stderr).unwrap();
+    assert!(!reason.contains("chat") && !reason.contains("127.0.0.1"));
+    assert_eq!(
+        f.ok(&["policy", "required", "--min-remaining", "60", "--check"]),
+        ""
+    );
+    for bad in ["-1", "86401", "1h", "18446744073709551616"] {
+        f.bad(&["policy", "required", "--min-remaining", bad]);
+    }
+    f.bad(&[&window[..], &["--min-remaining", "0"]].concat());
+    assert_eq!(status()["blocked"], false);
     let lock = fs::File::open(&ws).unwrap();
     rustix::fs::flock(&lock, rustix::fs::FlockOperation::NonBlockingLockExclusive).unwrap();
     f.bad(&check);
@@ -4558,6 +4580,18 @@ fn required_check_is_not_a_test_of_connectivity_or_an_optional_route() {
     f.ok(&["enroll", "offline", "--empty", "--network", "off", "--yes"]);
     assert_eq!(
         f.ok(&["policy", "required", "--check", "--id", "offline"]),
+        ""
+    );
+    assert_eq!(
+        f.ok(&[
+            "policy",
+            "required",
+            "--check",
+            "--min-remaining",
+            "86400",
+            "--id",
+            "offline"
+        ]),
         ""
     );
     let defaults = f.root.join("defaults.toml");

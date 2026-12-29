@@ -208,8 +208,8 @@ const HELP: &str = "Bay · Rust Linux preview
   bay entry inspect UUID                  check one journal without selecting it
   bay entry --preset KIND [--cwd DIR] [--resume-id UUID] VM_ID [-- args...]
   bay policy list | revoke NAME|--account SLOT|--expired|--all
-  bay policy required [--id ID]         stopped: check required routes without endpoint details
-  bay policy required --check [--id ID]  silent success only if all saved requirements pass
+  bay policy required [--min-remaining SECONDS] [--id ID]   check required routes through a deadline
+  bay policy required --check [--min-remaining SECONDS] [--id ID]   silent success if all pass
   bay policy runtime                       this run's route counts, not saved approvals
   bay policy runtime --check RUN_UUID      silent required-route check for this exact run
   bay policy inventory --account SLOT        saved grants and separate WIP schedules
@@ -1105,8 +1105,8 @@ fn selected_action(
             runtime::client(&ws, &cfg, &format!("keep-running {token}"))
         }
         "resources" => resource_view::report(&ws, &cfg, rest),
-        "policy" if rest == ["required"] || rest == ["required", "--check"] => {
-            runtime::routes::required(root, &ws, rest.len() == 2)
+        "policy" if rest.first().is_some_and(|cmd| cmd == "required") => {
+            runtime::routes::required(root, &ws, cfg.generation, &rest[1..])
         }
         "policy" if rest == ["runtime"] => {
             actions::output(&runtime::routes::Reading::read(&ws, &cfg)?)
@@ -1241,9 +1241,13 @@ fn comparisons_reject_reconfiguration_between_selection_and_inspection() -> Resu
     let revised = config::resolve(&root, &input, 2)?;
     store::put(&ws.join("bay.lock"), toml::to_string(&revised)?.as_bytes())?;
     bay_history::save(&ws, "origin", None, None)?;
-    for op in ["changes", "diff"] {
+    for [command, op, value] in [
+        ["checkpoint", "changes", "origin"],
+        ["checkpoint", "diff", "origin"],
+        ["policy", "required", "--check"],
+    ] {
         let selection = config::resolve(&root, &input, 1)?;
-        let args = vec!["checkpoint".into(), op.into(), "origin".into()];
+        let args = vec![command.into(), op.into(), value.into()];
         let err = selected_action(&root, ws.clone(), selection, args, None).unwrap_err();
         assert!(err.to_string().contains("Workspace changed"), "{err}");
     }

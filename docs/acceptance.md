@@ -145,6 +145,13 @@ alone did not establish the outcome in any control.
 
 ### Development checks by feature
 
+**W3 · Required grant lifetime (Partial).** Linux debug `52ec31304a6a`.
+Three unit and three Draft tests covered cutoff equality and adjacent
+seconds, held and changed settings, silent checks, a five-minute local
+grant against shorter and longer windows, invalid durations and offline
+empty requirements. CLI Clippy and Dylint passed. The check reads host
+metadata only; no provider contact or promise of future availability.
+
 **D2 · Read-only comparison custody (Partial).** Linux debug `b789e707a0e0`.
 Both CLI directions refused regular pending records and dangling markers
 for transfers, settings, guest custody, checkpoint capture, Restore,
