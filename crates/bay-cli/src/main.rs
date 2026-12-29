@@ -387,6 +387,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay ancestry diff ID (--parent [--host] | --paired | TO [--host]) [--path PATH | --text FILE]   compare inherited saves
   bay export --key KEY --out ARCHIVE [--verify] [-n]  --dry-run measures space without publishing
   bay export --compare ARCHIVE --key KEY --sha256 DIGEST  match stopped files to a full export
+  bay export --compare DELTA --key KEY --base ARCHIVE --base-sha256 PIN [--sha256 DELTA_PIN]
   bay import [--vm] --key KEY [--sha256 DIGEST] --out NEW_DIR ARCHIVE
   bay export VM_ID [--preserve-guest] --key KEY --out ARCHIVE
   bay import --vm --as NEW_ID --key KEY ARCHIVE

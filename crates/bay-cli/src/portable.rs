@@ -16,7 +16,7 @@ pub(crate) fn archive_receipt(json: &str) -> Result<()> {
 pub(crate) fn delta_receipt(receipt: &bay_transfer::DeltaReceipt) -> Result<()> {
     deliver(
         &serde_json::to_string_pretty(receipt)?,
-        "Delta published but receipt output failed. Keep the base. Use bay combine -n to identify the pair, or export again to a fresh path for a trusted delta pin.",
+        "Delta published but receipt output failed. Keep the base. Match the stopped source with bay export --compare DELTA --base BASE --base-sha256 PIN --key KEY. Without the source, bay combine -n identifies the pair only.",
     )
 }
 
@@ -43,8 +43,12 @@ pub(crate) fn compare_export(
         key: PathBuf,
         #[arg(long)]
         compare: PathBuf,
-        #[arg(long)]
-        sha256: String,
+        #[arg(long, required_unless_present = "base")]
+        sha256: Option<String>,
+        #[arg(long, requires = "base_sha256")]
+        base: Option<PathBuf>,
+        #[arg(long, requires = "base")]
+        base_sha256: Option<String>,
     }
     let opts = Comparison::try_parse_from(args)?;
     crate::runtime::check_binding(ws, cfg)?;
@@ -55,19 +59,31 @@ pub(crate) fn compare_export(
         .transpose()?;
     let points = bay_history::verify_settled(ws)?;
     bay_profiles::verify_pins(ws, &cfg.pins)?;
-    bay_transfer::compare_export(ws,&opts.key,&opts.compare,&opts.sha256,original)
-        .map_err(|_|crate::Error::Refused("Could not match the full export. Check the archive, key and SHA-256 with bay verify; current files, metadata or saved history may differ.".into()))?;
+    let mut report = json!({
+        "comparison":"matched","workspace":cfg.id,"generation":cfg.generation,
+        "verified_points":points,"coverage":["project","home","settings","history"]
+    });
+    if let (Some(base), Some(pin)) = (&opts.base, &opts.base_sha256) {
+        let receipt = bay_transfer::compare_delta_export(
+            ws, &opts.key, base, pin, &opts.compare, opts.sha256.as_deref(), original,
+        ).map_err(|_|crate::Error::Refused("Could not match the incremental export. Check the base, delta, key and pins; current files, metadata or saved history may differ.".into()))?;
+        report["inputs"] = serde_json::to_value(receipt)?;
+        report["delta_pinned"] = opts.sha256.is_some().into();
+    } else {
+        let pin = opts
+            .sha256
+            .ok_or_else(|| crate::Error::Refused("Expected full backup SHA-256".into()))?;
+        bay_transfer::compare_export(ws,&opts.key,&opts.compare,&pin,original)
+            .map_err(|_|crate::Error::Refused("Could not match the full export. Check the archive, key and SHA-256 with bay verify; current files, metadata or saved history may differ.".into()))?;
+        report["backup_sha256"] = pin.into();
+    }
     if let Some(path) = live {
         bay_history::original_directory(ws, path)?;
     }
     drop(_lock);
     drop(guard);
     deliver(
-        &serde_json::to_string(&json!({
-            "comparison":"matched","workspace":cfg.id,"generation":cfg.generation,
-            "backup_sha256":opts.sha256,"verified_points":points,
-            "coverage":["project","home","settings","history"]
-        }))?,
+        &serde_json::to_string(&report)?,
         "Backup comparison output failed; repeat the check.",
     )
 }

@@ -494,7 +494,7 @@ fn reconstruct(
     file: &mut File,
 ) -> Result<(Inventory, Hash)> {
     let mut full = Sealer::new(file, key, Version::Workspace)?;
-    let (inventory, identity, _) = replay(key, base, input, Some(&mut full))?;
+    let (inventory, identity, _) = replay(key, storage::archive(base)?, input, Some(&mut full))?;
     full.finish()?;
     Ok((inventory, identity))
 }
@@ -510,7 +510,7 @@ pub fn compare_incremental(
 ) -> Result<crate::BackupReceipt> {
     let recovery = storage::key(key)?;
     let mut patch = crate::pinned_wire(delta, pin)?;
-    let (inventory, _, expected) = replay(&recovery, base, &mut patch, None)?;
+    let (inventory, _, expected) = replay(&recovery, storage::archive(base)?, &mut patch, None)?;
     patch.check_digest(pin)?;
     let mut wire = Wire {
         file: storage::archive(archive)?,
@@ -534,9 +534,98 @@ pub fn compare_incremental(
     })
 }
 
+struct Payload {
+    hash: Sha256,
+    buffer: zeroize::Zeroizing<Vec<u8>>,
+}
+
+impl workspace::Sink for Payload {
+    fn write(&mut self, data: &[u8]) -> Result<()> {
+        self.hash.update(data);
+        Ok(())
+    }
+
+    fn file(&mut self, input: &mut dyn Read, len: u64) -> Result<Hash> {
+        let digest = blocks(
+            &mut self.buffer,
+            len,
+            &mut |bytes| Ok(input.read_exact(bytes)?),
+            &mut |bytes| {
+                self.hash.update(bytes);
+                Ok(())
+            },
+        )?;
+        if input.read(&mut [0])? != 0 {
+            return Err(Error::Changed);
+        }
+        Ok(digest)
+    }
+}
+
+/// Recover a missing delta receipt by matching the complete reconstructed
+/// stream to a locked workspace. The base must have an independent pin.
+pub fn compare_delta_export(
+    ws: &Path,
+    key: &Path,
+    base: &Path,
+    base_pin: &str,
+    delta: &Path,
+    delta_pin: Option<&str>,
+    original: Option<(&Path, File)>,
+) -> Result<DeltaReceipt> {
+    if !bay_core::valid_digest(base_pin)
+        || delta_pin.is_some_and(|pin| !bay_core::valid_digest(pin))
+    {
+        return Err(Error::WrongDigest);
+    }
+    let root = export_root(ws, key)?;
+    for input in [base, delta] {
+        if input.canonicalize()?.starts_with(root) {
+            return Err(Error::Output);
+        }
+        if let Some((path, _)) = &original {
+            crate::check_original_output(path, key, input)?;
+        }
+    }
+    let recovery = storage::key(key)?;
+    let full = storage::archive(base)?;
+    let full_revision = full.metadata()?;
+    let mut wire = Wire {
+        file: storage::archive(delta)?,
+        hash: Sha256::new(),
+    };
+    let revision = wire.file.metadata()?;
+    let (inventory, identity, target) = replay(&recovery, full, &mut wire, None)?;
+    let base_sha256 = format!("{:x}", sha2::digest::Output::<Sha256>::from(identity));
+    let delta_sha256 = format!("{:x}", wire.hash.finalize());
+    if base_sha256 != base_pin || delta_pin.is_some_and(|pin| pin != delta_sha256) {
+        return Err(Error::WrongDigest);
+    }
+    let workspace_id = inventory.projects.into_iter().next().ok_or(Error::Base)?;
+    if ws.file_name().and_then(|s| s.to_str()) != Some(&workspace_id) {
+        return Err(Error::Base);
+    }
+    let mut payload = Payload {
+        hash: Sha256::new(),
+        buffer: zeroize::Zeroizing::new(vec![0; BLOCK]),
+    };
+    workspace::send(ws, &mut payload, original)?;
+    if Hash::from(payload.hash.finalize()) != target {
+        return Err(Error::CombinedMismatch);
+    }
+    crate::check_verified_input(key, &recovery, delta, &revision)?;
+    crate::PublishedBackup::check_revision(&full_revision, base)?;
+    Ok(DeltaReceipt {
+        workspace_id,
+        base_sha256,
+        delta_sha256,
+        delta_bytes: revision.len(),
+    })
+}
+
 fn replay(
     key: &[u8; 32],
-    base: &Path,
+    base: File,
     input: &mut dyn Read,
     mut output: Option<&mut Sealer<'_>>,
 ) -> Result<(Inventory, Hash, Hash)> {
@@ -545,7 +634,6 @@ fn replay(
         return Err(Error::Unsupported);
     }
     let expected = delta.array::<32>()?;
-    let base = storage::archive(base)?;
     let mut target = Sha256::new();
     let mut total = 0u64;
     let mut emit = |data: &[u8]| {

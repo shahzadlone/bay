@@ -12882,6 +12882,33 @@ fn export_space_preview_measures_stopped_files_without_publication_or_repair() {
     assert!(!dir.join("delta").exists());
     let actual = f.json(&delta[..7]);
     assert_eq!(measured["space"]["archive_bytes"], actual["delta_bytes"]);
+    let compare = [
+        "export",
+        "--key",
+        "../key",
+        "--compare",
+        "../delta",
+        "--base",
+        "../saved",
+        "--base-sha256",
+        full["backup_sha256"].as_str().unwrap(),
+    ];
+    assert_eq!(f.json(&compare)["inputs"], actual);
+    for extra in [
+        &["--out", "../never"][..],
+        &["--verify"],
+        &["--dry-run"],
+        &["--sha256", &"0".repeat(64)],
+    ] {
+        f.bad(&[&compare[..], extra].concat());
+    }
+    f.bad(&compare[..7]);
+    assert!(!dir.join("never").exists());
+    let path = ws.join("home/private");
+    let stamp = path.metadata().unwrap().modified().unwrap();
+    fs::write(&path, vec![8; 290_000]).unwrap();
+    fs::File::open(&path).unwrap().set_modified(stamp).unwrap();
+    f.bad(&compare);
     assert_eq!(fs::read(ws.join("last-export.json")).unwrap(), saved);
 }
 

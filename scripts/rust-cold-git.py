@@ -68,6 +68,12 @@ def drill(bay, base, live, incremental):
             cli('export', '--id', old, '--key', key, '--base', baseline, '--out', disk / 'prior.delta',
                 stdout=blocked, refuse='Delta published but receipt output failed')
         assert (disk / 'prior.delta').is_file()
+        match_delta = ('export', '--id', old, '--key', key, '--base', baseline,
+                       '--base-sha256', full['backup_sha256'], '--compare')
+        prior = disk / 'prior.delta'
+        recovered = json.loads(cli(*match_delta, prior))
+        assert recovered['comparison'] == 'matched' and not recovered['delta_pinned']
+        assert recovered['inputs']['delta_sha256'] == hashlib.sha256(prior.read_bytes()).hexdigest()
     else:
         prior = disk / 'prior.bay'
         with open('/dev/full', 'wb') as blocked:
@@ -105,6 +111,19 @@ def drill(bay, base, live, incremental):
         delta_pin = receipt['delta_sha256']
         assert receipt['delta_bytes'] == delta.stat().st_size
         assert delta_pin == hashlib.sha256(delta.read_bytes()).hexdigest()
+        mismatch = 'Could not match the incremental export'
+        cli(*match_delta, prior, refuse=mismatch)
+        cli(*match_delta, delta, '--sha256', '0' * 64, refuse=mismatch)
+        cli(*match_delta[:-2], '0' * 64, '--compare', delta, refuse=mismatch)
+        for path in (baseline, delta):
+            alias = disk / 'alias'
+            os.link(path, alias)
+            cli(*match_delta, delta, refuse=mismatch)
+            alias.unlink()
+        with open('/dev/full', 'wb') as blocked:
+            cli(*match_delta, delta, stdout=blocked, refuse='Backup comparison output failed')
+        matched = json.loads(cli(*match_delta, delta, '--sha256', delta_pin))
+        assert matched['delta_pinned'] and matched['inputs'] == receipt
         recovery = json.loads(cli('resources', old, '--recovery', '--json'))
         assert recovery['last_verified_export']['backup_sha256'] == full['backup_sha256']
     compare = ('export', '--id', old, '--compare')

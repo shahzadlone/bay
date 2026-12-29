@@ -4306,11 +4306,24 @@ export shown in Resources does not advance.
 
 **If receipt output fails:** a verified full export can still be recorded
 in Resources. Compare its digest with `bay verify --receipt` on the archive
-before using that record. A delta has no registry receipt. With its full
-base, `bay combine -n` can recover the identity of the pair in hand.
-Without a separately trusted pin this cannot prove which version you
-intended. If uncertain, export again to a **new** path while the source
-is still available. The new receipt describes only the new delta.
+before using that record. A delta has no registry receipt. If you still
+have the stopped workspace, pause outside writers and use the independently
+recorded **base** pin:
+
+```sh
+bay export --id demo --compare "$lab/changes.delta" --key "$lab/key" \
+  --base "$lab/demo.bay" --base-sha256 "$backup_sha256"
+```
+
+Bay authenticates the pair and matches the reconstructed stream against
+a fresh full export walk, including private home, metadata and history.
+No output archive, scratch copy, extraction or registry receipt is needed.
+Save `inputs.delta_sha256` independently. Add `--sha256 DELTA_PIN` to
+check a known delta pin too (`delta_pinned: true`). A match proves the
+contents agree, not when the backup was made or which equivalent copy
+was first. If the source has changed, keep the existing pair and export
+to a **new** path. Without the source, `bay combine -n` can identify and
+verify the pair in hand but cannot establish which version you intended.
 
 `--sha256` identifies the exact encrypted **delta**, not the base or the
 newly encrypted result. Without it, another valid delta for the same base

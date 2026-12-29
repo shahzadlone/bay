@@ -76,6 +76,22 @@ fn incremental_reuses_unchanged_blocks_and_recovers_edits_without_registry() -> 
     export_incremental(&f.ws, &f.key, &f.archive, &changed, None)?;
     assert!(changed.metadata()?.len() < 150 << 10);
     assert_eq!(next.archive_bytes, changed.metadata()?.len());
+    let match_source = |archive: &Path| {
+        bay_transfer::compare_delta_export(
+            &f.ws, &f.key, &f.archive, &base_pin, archive, None, None,
+        )
+    };
+    assert_eq!(match_source(&changed)?.delta_bytes, next.archive_bytes);
+    assert!(matches!(
+        match_source(&unchanged),
+        Err(Error::CombinedMismatch)
+    ));
+    let torn = dir.join("torn");
+    let bytes = fs::read(&changed)?;
+    fs::write(&torn, &bytes[..bytes.len() - 1])?;
+    assert!(match_source(&torn).is_err());
+    fs::write(&torn, [&bytes[..], b"x"].concat())?;
+    assert!(match_source(&torn).is_err());
     assert!(
         !fs::read(&changed)?
             .windows(16)

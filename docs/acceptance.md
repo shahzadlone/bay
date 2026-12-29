@@ -293,6 +293,18 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+- **D2/R1 · Partial — missing delta receipt.** Linux debug
+  `87ecbe615d23`, four incremental and five CLI cases, Clippy and Dylint
+  passed. `python3 -IB scripts/rust-cold-git.py --bay target/debug/bay`
+  recovered the delta digest after `/dev/full` lost the reply in Draft
+  and Live. Wrong pins, earlier valid work, extra archive links and lost
+  comparison output refused; repeat inspection matched. Tests covered
+  truncation, trailing bytes and same-size home edits with restored
+  timestamps. After synthetic source removal all four full/incremental
+  forks recovered Git, home, history and tools offline. Same Linux host,
+  not independent media. A match needs the unchanged source and a trusted
+  base digest; it cannot prove the time or identity of a past export.
+
 - **D2/W4 · Partial — first-frame checkpoint.** Linux debug
   `d5ad16877a7d`. Supersedes the initial-key timing limitation below.
   In a disposable 132×35 `bay -i`, stop the `git_report` thread in
