@@ -1,7 +1,8 @@
-use super::{SystemTime, UNIX_EPOCH, review};
+use super::{Horizon, review};
 use crate::{Result, config, store};
 use serde_json::json;
 use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 const ID: &str = "11111111-1111-4111-8111-111111111111";
 
@@ -33,6 +34,7 @@ fn required_window_ignores_optional_leases_and_needs_the_complete_set() {
         name: name.into(),
         operation,
         expires,
+        boot_deadline: None,
         status: "eligible",
         withheld_reason: None,
     });
@@ -85,6 +87,7 @@ fn expiry_during_review_updates_launch_advice_and_counts_withheld() -> Result<()
         name: "test".into(),
         operation: "model.chat",
         expires,
+        boot_deadline: None,
         status,
         withheld_reason,
     };
@@ -94,11 +97,19 @@ fn expiry_during_review_updates_launch_advice_and_counts_withheld() -> Result<()
         route(3610, "withheld", Some("account_binding")),
         route(3611, "eligible", None),
     ];
-    assert_eq!(super::deadlines(&mut rows, 10)?, (2, 1));
+    let clock = |wall| Horizon {
+        wall: std::time::Duration::from_secs(wall),
+        boot: std::time::Duration::from_secs(30),
+        minimum: 0,
+    };
+    rows[3].boot_deadline = Some(std::time::Duration::from_secs(3600));
+    assert_eq!(super::deadlines(&mut rows, clock(10))?, (2, 1));
+    assert_eq!(rows[3].status, "withheld");
+    assert_eq!(rows[3].withheld_reason, Some("grant_clock"));
     assert_eq!(config::route_status(&rows, "test:model.chat"), "expired");
     assert_eq!(rows[1].withheld_reason, None);
     assert_eq!(rows[2].withheld_reason, Some("account_binding"));
-    assert!(super::deadlines(&mut rows, 8).is_err());
+    assert!(super::deadlines(&mut rows, clock(8)).is_err());
     Ok(())
 }
 

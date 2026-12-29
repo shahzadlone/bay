@@ -293,6 +293,17 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+- **W3/D3 · Partial — cold grant lifetime.** Linux debug
+  `dbe908774c13`, 12 broker and 31 CLI cases, Service routes PTY
+  (`NO_COLOR=1`), Clippy and Dylint passed. Two reopened listeners
+  refused an expired route, revocation removed a fresh replacement,
+  and a new approval restored eligibility. Simulated different boots
+  and backward wall corrections withheld access. Group and dashboard
+  clocks were checked again after inspection, without combining time
+  windows from different model routes. No host clock change, reboot,
+  provider request or frozen-kit rerun. An independent D3 successor
+  needs new approval on its own boot; this does not qualify a model.
+
 - **D2/W5 · Partial — pinned extraction source.** Linux debug
   `c2f430d3596f`, 11 Rust cases, History extraction PTYs, CLI and
   history Clippy and Dylint passed. `--expect-source` refused a reused

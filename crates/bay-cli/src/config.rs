@@ -797,7 +797,12 @@ impl RouteCheck {
         if phase != "stopped" {
             return Self::NotChecked;
         }
-        Self::from_saved(required, bay_broker::routes(ws).ok().as_deref())
+        let routes = bay_broker::routes(ws).ok().and_then(|mut routes| {
+            let horizon = crate::runtime::routes::Horizon::read(0).ok()?;
+            crate::runtime::routes::apply_window(&mut routes, horizon);
+            Some(routes)
+        });
+        Self::from_saved(required, routes.as_deref())
     }
 
     pub(crate) fn from_saved(

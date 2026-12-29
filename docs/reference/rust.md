@@ -4761,10 +4761,25 @@ Neither a lease nor a visible reply proves provider success. Inspect
 access. Don't paste a credential into the agent. Rejoining the existing
 terminal doesn't reload grants or repeat a request.
 Running listeners check both the saved Unix expiry and the elapsed
-budget established at admission. Sleep counts against the latter even
-if the host corrects its clock backward on wake. A minimum-remaining
-window must fit strictly inside **both** limits. This is a run-local
-check, not a trusted clock across reboots.
+budget. Sleep counts even if the host corrects its clock backward on
+wake. A minimum-remaining window must fit strictly inside **both** limits.
+
+New Process grants also save a boot identity and elapsed cutoff when
+approved. Stopping and reopening, or adding another grant, does not
+restart that timer. After reboot, or if the clock would give a new run
+more time than remains, `bay policy list` reports `withheld` with
+`grant_clock` while the saved Unix expiry is still in the future.
+Check the host clock. After reboot, revoke the old grant by name and
+review a new one. `--expired` and deadline reports use saved Unix times,
+not early withholding. Older grants without a boot identity still
+use their Unix expiry at cold admission. Revoke and replace them for
+the added check. This is not a trusted clock across reboots.
+
+Group checks repeat the time test after scanning the last workspace.
+If several models are eligible, at least one must cover the entire
+requested window on its own. This checks time, not changes to other
+members' settings after their individual inspections.
+
 Service routes samples the run when you open the report, even if another
 terminal started or stopped the workspace since the library loaded. Reopen
 the report to refresh it. If the run is unknown, saved grants still describe

@@ -3,6 +3,7 @@
 use super::{Config, Error, Path, Result, Scope, Uuid, config, observe, request};
 use bay_execution::resources::now_ms;
 use serde::{Deserialize, Serialize};
+use std::time::Duration;
 use std::{collections::BTreeMap, fmt::Write};
 
 const OPERATIONS: [&str; 4] = ["model.chat", "git.fetch", "git.push", "package.download"];
@@ -34,8 +35,7 @@ pub(crate) fn counts(
     );
     let specs = cfg.network.required.as_deref().unwrap_or_default();
     let mut routes = saved(ws, !specs.is_empty())?;
-    let now = wall_seconds()?;
-    apply_window(&mut routes, now, now + minimum.unwrap_or(0));
+    apply_window(&mut routes, Horizon::read(minimum.unwrap_or(0))?);
     let mut sample = bay_execution::requirements::SavedWindow {
         minimum_remaining_seconds: minimum.unwrap_or(0),
         expiring: 0,
@@ -214,14 +214,51 @@ pub(crate) fn deadlines(root: &Path, args: &[String]) -> Result<()> {
     Ok(())
 }
 
-fn apply_window(routes: &mut [bay_broker::RouteSummary], now: u64, through: u64) {
+#[derive(Clone, Copy)]
+pub(crate) struct Horizon {
+    pub wall: Duration,
+    pub boot: Duration,
+    pub minimum: u64,
+}
+
+impl Horizon {
+    pub(crate) fn read(minimum: u64) -> Result<Self> {
+        let t = rustix::time::clock_gettime(rustix::time::ClockId::Boottime);
+        let boot = Duration::new(t.tv_sec as u64, t.tv_nsec as u32);
+        let wall = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|_| Error::Refused("Check host clock".into()))?;
+        Ok(Self {
+            wall,
+            boot,
+            minimum,
+        })
+    }
+
+    fn status(self, (expires, deadline): Cutoff) -> &'static str {
+        if expires <= self.wall.as_secs() {
+            "expired"
+        } else if deadline.is_some_and(|end| {
+            end.saturating_sub(self.boot) < Duration::from_secs(expires) - self.wall
+        }) {
+            "withheld"
+        } else if expires <= self.wall.as_secs() + self.minimum {
+            "expiring"
+        } else {
+            "eligible"
+        }
+    }
+}
+
+type Cutoff = (u64, Option<Duration>);
+
+pub(crate) fn apply_window(routes: &mut [bay_broker::RouteSummary], horizon: Horizon) {
     for route in routes {
-        if route.status == "eligible" && route.expires <= through {
-            route.status = if route.expires <= now {
-                "expired"
-            } else {
-                "expiring"
-            };
+        if route.status == "eligible" {
+            route.status = horizon.status((route.expires, route.boot_deadline));
+            if route.status == "withheld" {
+                route.withheld_reason = Some("grant_clock");
+            }
         }
     }
 }
@@ -234,14 +271,30 @@ fn model_expiry(routes: &[bay_broker::RouteSummary]) -> Option<u64> {
         .max()
 }
 
-/// All named services must last; any one eligible model can cover an
-/// additional model requirement. Only the combined cutoff stays on the host.
+/// Keep the two cutoffs of each alternative together. The longest UTC
+/// window may belong to a different route than the longest elapsed one.
+#[derive(Default)]
+pub(crate) struct SavedWindow {
+    pub required: Vec<Cutoff>,
+    models: Option<Vec<Cutoff>>,
+}
+
+impl SavedWindow {
+    pub(crate) fn covers(&self, horizon: Horizon) -> bool {
+        let valid = |&entry: &Cutoff| horizon.status(entry) == "eligible";
+        self.required.iter().all(valid)
+            && self
+                .models
+                .as_ref()
+                .is_none_or(|rows| rows.iter().any(valid))
+    }
+}
 pub(crate) fn required_expiry(
     ws: &Path,
     cfg: &Config,
     minimum: u64,
     model: bool,
-) -> Result<Option<u64>> {
+) -> Result<Option<SavedWindow>> {
     let specs = cfg.network.required.as_deref().unwrap_or_default();
     if specs.is_empty() && !model {
         return Ok(None);
@@ -251,22 +304,31 @@ pub(crate) fn required_expiry(
         "model unavailable"
     );
     let routes = saved(ws, true)?;
-    let mut expiry = config::first_expiry(specs, &routes);
-    require!(
-        specs.is_empty() || expiry.is_some(),
-        "required route unavailable"
-    );
-    if model {
-        let until =
-            model_expiry(&routes).ok_or_else(|| Error::Refused("model unavailable".into()))?;
-        expiry = Some(expiry.map_or(until, |deadline| deadline.min(until)));
+    let cutoff = |r: &bay_broker::RouteSummary| (r.expires, r.boot_deadline);
+    let mut required = Vec::with_capacity(specs.len());
+    for spec in specs {
+        let route = routes
+            .iter()
+            .find(|r| {
+                r.status == "eligible"
+                    && spec.split_once(':') == Some((r.name.as_str(), r.operation))
+            })
+            .ok_or_else(|| Error::Refused("required route unavailable".into()))?;
+        required.push(cutoff(route));
     }
-    let through = wall_seconds()? + minimum;
+    let models = model.then(|| {
+        routes
+            .iter()
+            .filter(|r| r.operation == "model.chat" && r.status == "eligible")
+            .map(cutoff)
+            .collect()
+    });
+    let window = SavedWindow { required, models };
     require!(
-        expiry.is_some_and(|time| time > through),
+        window.covers(Horizon::read(minimum)?),
         "required route unavailable"
     );
-    Ok(expiry)
+    Ok(Some(window))
 }
 
 pub(crate) fn minimum_seconds(value: &str) -> Result<u64> {
@@ -358,9 +420,9 @@ pub(crate) fn required(root: &Path, ws: &Path, generation: u64, args: &[String])
     );
     let specs = cfg.network.required.as_deref().unwrap_or_default();
     let mut routes = saved(ws, model || !specs.is_empty())?;
-    let now = wall_seconds()?;
-    let through = now + minimum.unwrap_or(0);
-    apply_window(&mut routes, now, through);
+    let horizon = Horizon::read(minimum.unwrap_or(0))?;
+    let through = horizon.wall.as_secs() + horizon.minimum;
+    apply_window(&mut routes, horizon);
     let mut blocked = recovery;
     let mut required = BTreeMap::new();
     for spec in specs {
@@ -672,15 +734,46 @@ mod tests {
             status: "eligible",
             withheld_reason: None,
             expires,
+            boot_deadline: None,
         });
         routes[5].status = "withheld";
-        apply_window(&mut routes, 100, 200);
+        apply_window(
+            &mut routes,
+            Horizon {
+                wall: Duration::from_secs(100),
+                boot: Duration::ZERO,
+                minimum: 100,
+            },
+        );
         assert_eq!(
             routes.map(|route| route.status),
             [
                 "expired", "expired", "expiring", "expiring", "eligible", "withheld"
             ]
         );
+    }
+
+    #[test]
+    fn optional_model_horizons_cannot_be_combined_across_routes() {
+        let horizon = Horizon {
+            wall: Duration::from_secs(100),
+            boot: Duration::from_secs(30),
+            minimum: 80,
+        };
+        let mut window = SavedWindow {
+            required: vec![],
+            models: Some(vec![
+                (190, Some(Duration::from_secs(100))),
+                (170, Some(Duration::from_secs(200))),
+            ]),
+        };
+        assert!(!window.covers(horizon));
+        window
+            .models
+            .as_mut()
+            .unwrap()
+            .push((190, Some(Duration::from_secs(120))));
+        assert!(window.covers(horizon));
     }
 
     #[test]

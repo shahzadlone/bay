@@ -693,6 +693,97 @@ fn grant_model(ws: &Path, listener: &TcpListener, reference: &Path) -> bay_broke
 }
 
 #[test]
+fn cold_listener_rejects_expiry_and_revocation_until_fresh_review() {
+    let root = tempdir().unwrap();
+    let ws = locked(root.path(), "balanced");
+    let grant = |ttl| {
+        command(
+            &ws,
+            &[
+                "grant-model",
+                "local",
+                "--model",
+                "demo",
+                "--ttl",
+                ttl,
+                "--url",
+                "http://127.0.0.1:8080/v1/chat/completions",
+            ],
+        )
+        .unwrap()
+    };
+    let reopen = || {
+        let broker = bay_broker::start_managed(&ws, 1).unwrap();
+        let mut observed = false;
+        broker
+            .observe_routes(0, |name, op| {
+                assert_eq!((name, op), ("local", "model.chat"));
+                observed = true;
+            })
+            .unwrap();
+        observed
+    };
+    grant("1s");
+    let deadline = bay_broker::routes(&ws).unwrap()[0].expires;
+    thread::sleep(Duration::from_secs(deadline.saturating_sub(now())));
+    assert!(!reopen());
+    assert!(!reopen());
+    command(&ws, &["revoke", "--expired"]).unwrap();
+    grant("5m");
+    assert!(reopen());
+    command(&ws, &["revoke", "local"]).unwrap();
+    assert!(!reopen());
+    grant("5m");
+    assert!(reopen());
+}
+
+#[test]
+fn managed_grants_persist_their_original_budget_when_another_route_is_approved() {
+    let root = tempdir().unwrap();
+    let ws = locked(root.path(), "balanced");
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let (_dir, secret) = ephemeral("Bearer fixture");
+    grant_model(&ws, &listener, &secret).unwrap();
+    let saved =
+        || serde_json::from_slice::<Value>(&fs::read(ws.join("broker.json")).unwrap()).unwrap();
+    let first = saved()["grants"][0]["budget"].clone();
+    assert_eq!(
+        first["boot"],
+        fs::read_to_string("/proc/sys/kernel/random/boot_id")
+            .unwrap()
+            .trim()
+    );
+    command(
+        &ws,
+        &[
+            "grant-git",
+            "read",
+            "--operation",
+            "fetch",
+            "--url",
+            "https://example.org/r.git",
+            "--ttl",
+            "1h",
+        ],
+    )
+    .unwrap();
+    let next = saved();
+    assert_eq!(next["grants"][0]["budget"], first);
+    assert!(
+        next["grants"][1]["budget"]["deadline"]["secs"]
+            .as_u64()
+            .unwrap()
+            > first["deadline"]["secs"].as_u64().unwrap()
+    );
+    assert!(
+        bay_broker::routes(&ws)
+            .unwrap()
+            .iter()
+            .all(|r| r.status == "eligible")
+    );
+}
+
+#[test]
 fn clone_review_cannot_survive_header_rotation_or_replaced_workspace_settings() {
     let root = tempdir().unwrap();
     let ws = locked(root.path(), "balanced");

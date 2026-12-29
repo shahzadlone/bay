@@ -1,12 +1,9 @@
 use super::{current, text};
 use crate::config::first_expiry;
+use crate::runtime::routes::{Horizon, apply_window};
 use crate::{Error, Result};
 use serde_json::Value;
-use std::{
-    fmt::Write,
-    path::Path,
-    time::{SystemTime, UNIX_EPOCH},
-};
+use std::{fmt::Write, path::Path};
 
 pub(crate) fn process_agent(cfg: &crate::config::Config) -> Option<&'static str> {
     match (cfg.barrier.kind.as_str(), cfg.entry.kind.as_str()) {
@@ -101,10 +98,9 @@ pub(crate) fn preview(ws: &Path, cfg: &crate::config::Config, phase: &str) -> Co
         .then(|| bay_broker::routes(ws).ok())
         .flatten();
     if let Some(rows) = &mut routes {
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).ok();
-        if now
-            .and_then(|t| deadlines(rows, t.as_secs()).ok())
-            .is_none()
+        if Horizon::read(0)
+            .and_then(|time| deadlines(rows, time))
+            .is_err()
         {
             routes = None;
         }
@@ -232,7 +228,9 @@ pub(super) fn audit(root: &Path, row: &Value) -> Result<String> {
 
 // A grant may expire while later references are being checked. Use the
 // displayed snapshot time for countdowns, launch guidance and totals alike.
-fn deadlines(routes: &mut [bay_broker::RouteSummary], now: u64) -> Result<(usize, usize)> {
+fn deadlines(routes: &mut [bay_broker::RouteSummary], horizon: Horizon) -> Result<(usize, usize)> {
+    let now = horizon.wall.as_secs();
+    apply_window(routes, horizon);
     let (mut expired, mut soon) = (0, 0);
     for route in routes {
         if route.expires <= now {
@@ -275,10 +273,8 @@ pub(super) fn route_report(root: &Path, row: &Value, plain: bool) -> Result<(Str
     let unknown = phase != "stopped" && !cfg.barrier.private_kernel() && !live;
     let runtime = live.then(|| crate::runtime::routes::Reading::read(&ws, &cfg));
     selected()?;
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|_| Error::Refused("Invalid system clock".into()))?
-        .as_secs();
+    let horizon = Horizon::read(0)?;
+    let now = horizon.wall.as_secs();
     let mut out = format!(
         "{} / {id}\nApproved network: {} · Barrier: {} · Generation: {}\nRead-only snapshot at {now} (Unix seconds), not live access.\n",
         cfg.name, cfg.network.mode, cfg.barrier.kind, cfg.generation
@@ -311,7 +307,7 @@ pub(super) fn route_report(root: &Path, row: &Value, plain: bool) -> Result<(Str
     } else {
         out.push_str("Balanced allows brokered routes, not open Internet.\n");
     }
-    let (expired, soon) = deadlines(&mut routes, now)?;
+    let (expired, soon) = deadlines(&mut routes, horizon)?;
     if expired + soon > 0 {
         writeln!(
             out,
@@ -377,6 +373,9 @@ pub(super) fn route_report(root: &Path, row: &Value, plain: bool) -> Result<(Str
         if let Some(reason) = route.withheld_reason {
             out.push_str(match reason {
                 "account_binding" => "\n  Check account binding and expiry.",
+                "grant_clock" => {
+                    "\n  Check the host clock. After reboot, revoke and approve a new grant."
+                }
                 "credential_reference" => "\n  Check credential file and permissions.",
                 _ => "\n  Check workspace policy and pending changes.",
             });

@@ -259,6 +259,8 @@ impl Grant {
             ("expired", None)
         } else if !approved {
             ("withheld", Some("workspace_policy"))
+        } else if !super::Lease::new(expires, None, self.budget()).is_ok_and(|lease| lease.live()) {
+            ("withheld", Some("grant_clock"))
         } else if let Some(reason) = credential.and_then(Credential::withheld_reason) {
             ("withheld", Some(reason))
         } else {
@@ -292,6 +294,45 @@ impl Grant {
             }
         }
         value
+    }
+}
+
+#[test]
+fn saved_grants_do_not_regain_elapsed_seconds_on_cold_admission() {
+    let current = super::Budget::new(600).unwrap();
+    let old_boot = super::Budget {
+        boot: Uuid::nil(),
+        ..current
+    };
+    let mut short = current;
+    short.deadline -= Duration::from_secs(500);
+    for (budget, seconds, allowed) in [
+        (Some(current), 300, true),
+        (Some(old_boot), 300, false),
+        (Some(short), 300, false),
+        (Some(short), 86_500, false),
+        (Some(short), 30, true),
+        (None, 300, true),
+    ] {
+        let grant = Grant::Model {
+            name: "review".into(),
+            model: "demo".into(),
+            url: "http://127.0.0.1:8080/v1/chat/completions".into(),
+            expires: unix_time() + seconds,
+            budget,
+            credential: None,
+        };
+        let saved = serde_json::to_vec(&grant).unwrap();
+        let cold: Grant = serde_json::from_slice(&saved).unwrap();
+        let expected = if allowed {
+            ("eligible", None)
+        } else {
+            ("withheld", Some("grant_clock"))
+        };
+        assert_eq!(cold.status(true), expected);
+        let endpoint = cold.validate().unwrap();
+        let (_, route) = cold.resolve(endpoint).unwrap();
+        assert_eq!(route.lease.live(), allowed);
     }
 }
 
@@ -479,6 +520,8 @@ impl GrantWithdrawal<'_> {
 /// Saved authority for host displays, without destinations or credential references.
 pub struct RouteSummary {
     pub name: String,
+    /// Local observation only. Never persist this cutoff across boots.
+    pub boot_deadline: Option<Duration>,
     pub operation: &'static str,
     pub expires: u64,
     pub status: &'static str,
@@ -501,11 +544,13 @@ pub fn route_review(ws: &Path) -> Result<(Vec<RouteSummary>, bool)> {
             .map(|grant| {
                 let (_, operation, expires) = grant.scope();
                 let (status, withheld_reason) = grant.status(approved);
+                let boot_deadline = grant.budget().map(|b| b.deadline);
                 let (Grant::Model { name, .. }
                 | Grant::Git { name, .. }
                 | Grant::Package { name, .. }) = grant;
                 RouteSummary {
                     name,
+                    boot_deadline,
                     operation,
                     expires,
                     status,
@@ -824,6 +869,7 @@ fn grant(ws: &Path, command: Command) -> Result<()> {
     } else {
         (None, unix_time().checked_add(seconds).ok_or(Error::Denied)?)
     };
+    let budget = Some(super::Budget::new(seconds)?);
     let guard = direct.then(|| lock(ws)).transpose()?;
     let name = std::mem::take(&mut options.name);
     let url = options
@@ -836,12 +882,14 @@ fn grant(ws: &Path, command: Command) -> Result<()> {
             url,
             sha256,
             expires,
+            budget,
         },
         super::Service::Model(model) => Grant::Model {
             name,
             url,
             model,
             expires,
+            budget,
             credential: None,
         },
         super::Service::Git(operation) => Grant::Git {
@@ -849,6 +897,7 @@ fn grant(ws: &Path, command: Command) -> Result<()> {
             url,
             operation,
             expires,
+            budget,
             credential: None,
         },
     };

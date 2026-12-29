@@ -44,12 +44,16 @@ enum Grant {
         url: String,
         sha256: String,
         expires: u64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        budget: Option<Budget>,
     },
     Model {
         name: String,
         url: String,
         model: String,
         expires: u64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        budget: Option<Budget>,
         #[serde(skip_serializing_if = "Option::is_none")]
         credential: Option<Credential>,
     },
@@ -58,6 +62,8 @@ enum Grant {
         url: String,
         operation: Operation,
         expires: u64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        budget: Option<Budget>,
         #[serde(skip_serializing_if = "Option::is_none")]
         credential: Option<Credential>,
     },
@@ -131,17 +137,56 @@ pub(crate) fn boot_time() -> Duration {
     Duration::new(now.tv_sec as u64, now.tv_nsec as u32)
 }
 
+// Do not replenish the elapsed budget when a new listener opens a saved
+// policy. The Unix cutoff is still used for inventory and withdrawal.
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Budget {
+    boot: Uuid,
+    deadline: Duration,
+}
+
+impl Budget {
+    fn identity() -> Option<Uuid> {
+        static BOOT: std::sync::LazyLock<Option<Uuid>> = std::sync::LazyLock::new(|| {
+            let raw = fs::read_to_string("/proc/sys/kernel/random/boot_id").ok()?;
+            Uuid::parse_str(raw.trim()).ok().filter(|id| !id.is_nil())
+        });
+        *BOOT
+    }
+
+    fn new(seconds: u64) -> Result<Self> {
+        Ok(Self {
+            boot: Self::identity().ok_or(Error::Invalid("grant boot identity unavailable"))?,
+            deadline: boot_time() + Duration::from_secs(seconds),
+        })
+    }
+
+    // Do not promise a Unix window longer than the approval permits.
+    fn permits(self, deadline: Duration) -> bool {
+        Self::identity() == Some(self.boot) && deadline <= self.deadline
+    }
+}
+
 impl Lease {
-    fn new(expires: u64, credential: Option<Credential>) -> Result<Self> {
+    fn new(expires: u64, credential: Option<Credential>, budget: Option<Budget>) -> Result<Self> {
         let end = UNIX_EPOCH
             .checked_add(Duration::from_secs(expires))
             .ok_or(Error::Invalid("invalid grant expiry"))?;
         let now = boot_time();
         let ttl = end.duration_since(SystemTime::now()).unwrap_or_default();
-        verify(ttl <= MAX_TTL, "grant exceeds the 24h limit")?;
+        // A large clock step must not prevent listing or withdrawing a
+        // managed grant. Standalone records still reject excessive TTLs.
+        let deadline = match budget {
+            Some(cap) if ttl > MAX_TTL || !cap.permits(now + ttl) => Duration::ZERO,
+            _ => {
+                verify(ttl <= MAX_TTL, "grant exceeds the 24h limit")?;
+                now + ttl
+            }
+        };
         Ok(Self {
             expires,
-            deadline: now + ttl,
+            deadline,
             credential: credential.map(Arc::new),
         })
     }
@@ -205,6 +250,14 @@ fn route_name(name: &str) -> bool {
 }
 
 impl Grant {
+    fn budget(&self) -> Option<Budget> {
+        match self {
+            Self::Package { budget, .. }
+            | Self::Git { budget, .. }
+            | Self::Model { budget, .. } => *budget,
+        }
+    }
+
     fn fields(&self) -> (&str, &str, u64, Option<&Credential>) {
         match self {
             Self::Package {
@@ -261,6 +314,7 @@ impl Grant {
     }
 
     fn resolve(self, endpoint: Endpoint) -> Result<(String, Route)> {
+        let budget = self.budget();
         let (name, service, expires, credential) = match self {
             Self::Package {
                 name,
@@ -283,12 +337,13 @@ impl Grant {
                 ..
             } => (name, Service::Git(operation), expires, credential),
         };
+        let lease = Lease::new(expires, credential, budget)?;
         Ok((
             name,
             Route {
                 endpoint,
                 service,
-                lease: Lease::new(expires, credential)?,
+                lease,
             },
         ))
     }
@@ -481,7 +536,10 @@ impl Config {
             1 => {
                 config.binding.is_none()
                     && config.revision.is_none()
-                    && config.grants.iter().all(|g| g.fields().3.is_none())
+                    && config
+                        .grants
+                        .iter()
+                        .all(|g| g.fields().3.is_none() && g.budget().is_none())
             }
             2 => {
                 config.binding.is_some()
@@ -511,7 +569,7 @@ impl Config {
         for grant in &self.grants {
             grant.validate()?;
             let (name, _, expires, _) = grant.fields();
-            Lease::new(expires, None)?;
+            Lease::new(expires, None, grant.budget())?;
             verify(names.insert(name), "duplicate grant name")?;
         }
         Ok(())
@@ -679,6 +737,7 @@ impl TrialModel {
             model,
             expires,
             credential: None,
+            ..
         } = &grant
         else {
             return Err(Error::Denied);

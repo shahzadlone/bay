@@ -1,5 +1,6 @@
 //! Per-member observations, not a simultaneous snapshot or an activation grant.
 use super::{Group, backup};
+use crate::runtime::routes::{Horizon, SavedWindow};
 use crate::{Result, config, fork, image, store};
 use serde_json::{Value, json};
 use std::path::Path;
@@ -39,7 +40,13 @@ enum Inspect {
     Exports { now: u64, limit: u64 },
 }
 
-fn member(root: &Path, base: &Path, id: Uuid, inspect: Inspect, expiry: &mut Option<u64>) -> Value {
+fn member(
+    root: &Path,
+    base: &Path,
+    id: Uuid,
+    inspect: Inspect,
+    expiry: &mut Option<SavedWindow>,
+) -> Value {
     let blocked = |reason: &str| match inspect {
         Inspect::Files { .. } => json!({"id":id,"ok":false,"blocked":reason}),
         Inspect::Exports { .. } => json!({"id":id,"blocked":reason}),
@@ -134,16 +141,15 @@ fn sample(root: &Path, group: &Group, inspect: Inspect) -> Result<Vec<Value>> {
     // Fingerprinting a later project may consume an earlier member's lease.
     if let Inspect::Files { minimum, .. } = inspect {
         if !deadlines.is_empty() {
-            let through = crate::resource_view::recovery::unix_seconds()? + minimum;
-            close_window(&mut members, deadlines, through);
+            close_window(&mut members, deadlines, Horizon::read(minimum)?);
         }
     }
     Ok(members)
 }
 
-fn close_window(members: &mut [Value], deadlines: Vec<(usize, u64)>, through: u64) {
-    for (index, expiry) in deadlines {
-        if expiry <= through && members[index]["ok"] == true {
+fn close_window(members: &mut [Value], deadlines: Vec<(usize, SavedWindow)>, horizon: Horizon) {
+    for (index, window) in deadlines {
+        if members[index]["ok"] == true && !window.covers(horizon) {
             members[index] = json!({
                 "id":members[index]["id"], "ok":false, "blocked":"required_route_unavailable"
             });
@@ -159,7 +165,22 @@ fn final_group_window_excludes_expiry_at_boundary_and_preserves_other_failures()
         json!({"id":"c","ok":false,"blocked":"tool_unavailable"}),
         json!({"id":"d","ok":true}),
     ];
-    close_window(&mut members, vec![(0, 1800), (1, 1801), (2, 1799)], 1800);
+    use std::time::Duration;
+    let windows = [1800, 1801, 1799]
+        .into_iter()
+        .enumerate()
+        .map(|(index, expires)| {
+            let mut window = SavedWindow::default();
+            window.required.push((expires, None));
+            (index, window)
+        })
+        .collect();
+    let horizon = Horizon {
+        wall: Duration::from_secs(1720),
+        boot: Duration::from_secs(30),
+        minimum: 80,
+    };
+    close_window(&mut members, windows, horizon);
     assert_eq!(
         members[0],
         json!({"id":"a","ok":false,"blocked":"required_route_unavailable"})
@@ -167,6 +188,12 @@ fn final_group_window_excludes_expiry_at_boundary_and_preserves_other_failures()
     assert_eq!(members[1]["ok"], true);
     assert_eq!(members[2]["blocked"], "tool_unavailable");
     assert_eq!(members[3]["ok"], true);
+    // Ninety Unix seconds remain after a backward correction but only
+    // seventy seconds remain from the original boot-relative approval.
+    let mut window = SavedWindow::default();
+    window.required.push((1810, Some(Duration::from_secs(100))));
+    close_window(&mut members, vec![(1, window)], horizon);
+    assert_eq!(members[1]["blocked"], "required_route_unavailable");
 }
 
 pub(super) fn exports(root: &Path, group: &Group, limit: u64) -> Result<Value> {
