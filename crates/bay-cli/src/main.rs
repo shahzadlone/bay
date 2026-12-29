@@ -254,7 +254,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay image add --oci LAYOUT --digest sha256:HEX
   bay mode draft|live --quiesced --key KEY --out BACKUP -n   review where edits land
   bay migrate check [--id ID]            stopped Bay: local blockers and target comparison, no key needed
-  bay migrate receipts [GENERATION]       list transitions or recover a committed receipt
+  bay migrate receipts [GENERATION] [--redacted]   list transitions or recover a receipt; omit paths and pins with --redacted
   bay migrate verify GENERATION --key KEY ARCHIVE  check rollback bytes against one receipt
   bay migrate identify --key KEY ARCHIVE  find the unique transition for a moved backup
   bay migrate --barrier process|container|gvisor [--oci DIGEST] --key KEY --out BACKUP -n

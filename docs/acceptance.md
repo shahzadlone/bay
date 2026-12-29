@@ -293,6 +293,14 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+**R3 · Partial · Redacted transition reports.** Linux debug
+`82b31a565987`, `draft::transition_receipts` and
+`draft::mode_switch_preserves`. Draft → Live → Draft retained its
+mode effects without printing the workspace ID, private backup location
+or pins. Unknown receipt fields were not copied and invalid records
+produced no JSON. Full receipts still matched after archive removal.
+No VM cutover or rollback availability claim.
+
 **W3 · Partial · Deadlines by operation.** Linux debug `af6853d27762`,
 `rust-routes.py` and `draft::account_grants_bind_each_workspace_to_one_private_operation_and_revision`.
 Separate model, package, Git fetch and Git push deadlines matched the

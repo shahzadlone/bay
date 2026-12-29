@@ -9509,7 +9509,25 @@ fn transition_receipts_refuse_substitution_and_ambiguous_generations() {
     ]);
     let summary = f.json(&list);
     assert_eq!(summary[0]["operation"], "exchange");
+    let redacted = ["migrate", "receipts", "--redacted"];
+    let safe = f.json(&redacted);
+    assert_eq!(
+        safe,
+        serde_json::json!([{"operation":"exchange","generation":2,"archive_pin_recorded":false}])
+    );
+    f.bad(&["migrate", "receipts", "3", "--redacted"]);
+    f.bad(&["migrate", "receipts", "--redacted", "--redacted"]);
     let file = log.join(summary[0]["lock_sha256"].as_str().unwrap());
+    let mut extra = receipt.clone();
+    extra["future_private_field"] = "private-marker".into();
+    fs::write(&file, extra.to_string()).unwrap();
+    assert_eq!(f.json(&["migrate", "receipts", "--redacted", "2"]), safe[0]);
+    fs::write(&file, b"not-json private-marker").unwrap();
+    let failure = f.run(&redacted);
+    assert!(!failure.status.success() && failure.stdout.is_empty());
+    let message = String::from_utf8_lossy(&failure.stderr);
+    assert!(message.contains("Inspect receipts privately"));
+    assert!(!message.contains("private-marker") && !message.contains(file.to_str().unwrap()));
     let mut unrelated = receipt.clone();
     unrelated["backup_sha256"] = "1".repeat(64).into();
     unrelated["backup"] = "unrelated".into();
@@ -11388,6 +11406,25 @@ fn mode_switch_preserves_identity_without_applying_divergent_work() {
     assert_eq!(transitions[0]["operation"], "mode");
     assert_eq!(transitions[0]["backup_sha256"], receipt["backup_sha256"]);
     let number = receipt["generation"].to_string();
+    let redacted = f.json(&["migrate", "receipts", "--redacted", "--id", id]);
+    assert_eq!(redacted.as_array().unwrap().len(), 2);
+    assert_eq!(redacted[0]["effects"]["workspace"], "draft");
+    assert_eq!(redacted[1]["effects"]["workspace"], "live");
+    assert_eq!(redacted[0]["archive_pin_recorded"], true);
+    assert_eq!(
+        redacted[0],
+        f.json(&["migrate", "receipts", &number, "--redacted", "--id", id])
+    );
+    let public = redacted.to_string();
+    for private in [
+        id,
+        base.to_str().unwrap(),
+        "backup_sha256",
+        "lock_sha256",
+        receipt["backup_sha256"].as_str().unwrap(),
+    ] {
+        assert!(!public.contains(private));
+    }
     assert_eq!(
         f.json(&["migrate", "receipts", &number, "--id", id]),
         receipt

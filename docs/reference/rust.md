@@ -6602,6 +6602,15 @@ later transition. It does not verify or restore the rollback archive.
 
 **Lost the terminal after confirmation?** With the Bay stopped, run `bay migrate receipts --id demo`. This lists committed barrier, mode, exchange and shortcut changes newest first. Run `bay migrate receipts 3 --id demo` for the original JSON receipt for generation 3. Generation numbers can have gaps because other settings also advance the generation. A null digest means the record has no archive pin; older receipts are not retroactively verified. The list does not access keys, verify backup availability or restore anything. Full receipts can include private host paths.
 
+**Sharing a transition with a teammate?** Run
+`bay migrate receipts 3 --redacted --id demo` for one generation or
+`bay migrate receipts --redacted --id demo` for the timeline. The JSON
+omits workspace identifiers, names, host paths and digests. It still
+reveals generation numbers, operation types, whether an archive pin
+was recorded and, when known, barrier changes and access and retention
+effects. Check those details before sharing. This is not a rollback
+receipt. Keep the full receipt private for verification.
+
 **What changed at the switch?** In `bay -i`, press **T** or enter
 `transitions` in plain mode. The timeline shows the destination workspace
 mode, previous network policy, required route count and exchange change.

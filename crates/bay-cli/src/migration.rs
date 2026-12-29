@@ -410,7 +410,37 @@ fn verify_rollback(ws: &Path, cfg: &Config, args: &[String]) -> Result<Reply> {
     })))
 }
 
+// Project only typed fields. New receipt fields must not silently become
+// shareable, and a recorded pin is not proof that an archive still exists.
+#[derive(Serialize)]
+struct PublicTransition {
+    generation: u64,
+    operation: &'static str,
+    archive_pin_recorded: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    boundary: Option<Boundary>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    effects: Option<effects::Summary>,
+}
+
+impl From<Transition> for PublicTransition {
+    fn from(entry: Transition) -> Self {
+        Self {
+            generation: entry.generation,
+            operation: entry.operation,
+            archive_pin_recorded: entry.backup_sha256.is_string(),
+            boundary: entry.boundary,
+            effects: entry.effects,
+        }
+    }
+}
+
 fn receipts(ws: &Path, cfg: &Config, args: &[String]) -> Result<Reply> {
+    let (args, redacted) = match args {
+        [rest @ .., flag] if flag == "--redacted" => (rest, true),
+        [flag, rest @ ..] if flag == "--redacted" => (rest, true),
+        _ => (args, false),
+    };
     let wanted = match args {
         [] => None,
         [value] => Some(
@@ -420,10 +450,30 @@ fn receipts(ws: &Path, cfg: &Config, args: &[String]) -> Result<Reply> {
         ),
         _ => {
             return Err(Error::Refused(
-                "usage: bay migrate receipts [GENERATION]".into(),
+                "usage: bay migrate receipts [GENERATION] [--redacted]".into(),
             ));
         }
     };
+    if redacted {
+        let (entries, _) = transition_index(ws, cfg, None).map_err(|_| {
+            Error::Refused("Cannot read transitions. Inspect receipts privately.".into())
+        })?;
+        let mut summaries = entries.into_iter().map(PublicTransition::from);
+        return Ok(Reply::Report(match wanted {
+            Some(generation) => serde_json::to_value(
+                summaries
+                    .find(|row| row.generation == generation)
+                    .ok_or_else(|| {
+                        Error::Refused("no transition receipt for this generation".into())
+                    })?,
+            )?,
+            None => serde_json::Value::Array(
+                summaries
+                    .map(serde_json::to_value)
+                    .collect::<serde_json::Result<_>>()?,
+            ),
+        }));
+    }
     let (entries, detail) = transition_index(ws, cfg, wanted)?;
     if wanted.is_some() {
         return detail
