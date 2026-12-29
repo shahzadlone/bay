@@ -394,6 +394,20 @@ fn private_defra_scoped_projection() -> Result<()> {
         assert_ne!(id, other);
         verify(root, &journal::read(root, true, Some(other))?, Some(other))?;
         assert!(matches!(
+            crate::sampled_coverage(
+                root,
+                &[other],
+                u64::MAX,
+                true,
+                crate::Cutoff {
+                    at: Some(1),
+                    at_ms: None,
+                },
+                Some(crate::CoverageSample::Git),
+            ),
+            Err(Error::Stale)
+        ));
+        assert!(matches!(
             crate::coverage(root, &[other], u64::MAX, true, crate::Cutoff::default()),
             Err(Error::Stale)
         ));
@@ -680,6 +694,22 @@ fn private_defra_scoped_projection() -> Result<()> {
         } else {
             assert_eq!(member["freshness"], "missing");
         }
+    }
+    for sample in [crate::CoverageSample::Git, crate::CoverageSample::Recovery] {
+        let read = |defra| {
+            crate::sampled_coverage(
+                root,
+                &ids,
+                u64::MAX,
+                defra,
+                crate::Cutoff::default(),
+                Some(sample),
+            )
+        };
+        let projected = serde_json::to_value(read(true)?)?;
+        let local = serde_json::to_value(read(false)?)?;
+        assert_eq!(projected["members"], local["members"]);
+        assert_eq!(projected["cursor"], report["cursor"]);
     }
     assert_eq!(report["source"], "defra");
     assert_eq!(report["all_recent"], false);

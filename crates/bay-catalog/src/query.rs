@@ -275,10 +275,33 @@ struct Member {
     staged: Option<String>,
 }
 
+/// Operational samples visible to a group. Identity evidence is separate.
+#[derive(Clone, Copy, clap::ValueEnum, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum CoverageSample {
+    Git,
+    Recovery,
+    Profiles,
+    Barrier,
+}
+
+impl CoverageSample {
+    fn kind(self) -> journal::Sample {
+        match self {
+            Self::Git => journal::Sample::Git,
+            Self::Recovery => journal::Sample::Recovery,
+            Self::Profiles => journal::Sample::Profiles,
+            Self::Barrier => journal::Sample::Barrier,
+        }
+    }
+}
+
 /// Last-observed evidence only; it does not check registration or live state.
 #[derive(Serialize)]
 pub struct Coverage {
     source: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sample: Option<CoverageSample>,
     cursor: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     as_of_sequence: Option<u64>,
@@ -355,14 +378,30 @@ pub fn coverage(
     defra: bool,
     cutoff: Cutoff,
 ) -> Result<Coverage> {
+    sampled_coverage(root, ids, max_age_ms, defra, cutoff, None)
+}
+
+/// Select the last complete event containing the requested sample per ID.
+/// Never combine fields from different sequences or advance a sample's age.
+pub fn sampled_coverage(
+    root: &Path,
+    ids: &[Uuid],
+    max_age_ms: u64,
+    defra: bool,
+    cutoff: Cutoff,
+    sample: Option<CoverageSample>,
+) -> Result<Coverage> {
     if ids.is_empty() || ids.windows(2).any(|pair| pair[0] >= pair[1]) {
         return Err(Error::Observation);
     }
-    let selection = (cutoff.at.is_some() || cutoff.at_ms.is_some()).then_some(journal::Selection {
-        at: cutoff.at,
-        at_ms: cutoff.at_ms,
-        ..Default::default()
-    });
+    let selection = (sample.is_some() || cutoff.at.is_some() || cutoff.at_ms.is_some()).then_some(
+        journal::Selection {
+            at: cutoff.at,
+            at_ms: cutoff.at_ms,
+            sample: sample.map(CoverageSample::kind),
+            ..Default::default()
+        },
+    );
     let mut snapshot = journal::replay(root, defra, None, selection)?;
     if defra {
         defra::verify(root, &snapshot, None)?;
@@ -393,6 +432,7 @@ pub fn coverage(
         .collect();
     Ok(Coverage {
         source: if defra { "defra" } else { "journal" },
+        sample,
         cursor: snapshot.cursor,
         as_of_sequence: snapshot.as_of_sequence,
         cutoff_ms: cutoff.at_ms,
@@ -1634,6 +1674,46 @@ mod tests {
         assert!(
             matches!(report.observations.as_slice(), [row] if row.id == id && matches!(row.git, Some(journal::Git::Unknown {})))
         );
+        Ok(())
+    }
+
+    #[test]
+    fn coverage_sample_does_not_merge_or_refresh_an_older_event() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let id = Uuid::new_v4();
+        let root = dir.path();
+        crate::observe_git(root, &id.to_string(), Some(4), journal::Git::Unknown {})?;
+        observe(root, &id.to_string(), "running", Some(2))?;
+        let git = |at| {
+            sampled_coverage(
+                root,
+                &[id],
+                u64::MAX,
+                false,
+                Cutoff { at, at_ms: None },
+                Some(CoverageSample::Git),
+            )
+        };
+        let first = git(None)?;
+        assert_eq!(first.cursor, 2);
+        assert_eq!(first.members[0].sequence, Some(1));
+        assert_eq!(first.members[0].unapplied_paths, Some(4));
+        assert!(matches!(
+            first.members[0].git,
+            Some(journal::Git::Unknown {})
+        ));
+        crate::observe_git(root, &id.to_string(), Some(0), journal::Git::NotGit {})?;
+        assert_eq!(git(None)?.members[0].sequence, Some(3));
+        assert_eq!(git(Some(2))?.members[0].sequence, Some(1));
+        let missing = sampled_coverage(
+            root,
+            &[id],
+            u64::MAX,
+            false,
+            Cutoff::default(),
+            Some(CoverageSample::Recovery),
+        )?;
+        assert!(!missing.all_recent && missing.members[0].sequence.is_none());
         Ok(())
     }
 

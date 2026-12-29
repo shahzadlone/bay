@@ -428,6 +428,35 @@ fn observation_coverage_includes_missing_members_and_excludes_other_projects() {
         "--confirm",
         trash["plan_id"].as_str().unwrap(),
     ]);
+    h.ok(&["observe", "--id", &second]);
+    for sample in ["git", "recovery", "barrier", "profiles"] {
+        let selected = past(&["--sample", sample]);
+        let coverage = &selected["coverage"];
+        assert_eq!(coverage["sample"], sample);
+        assert_eq!(coverage["cursor"], 4);
+        assert_eq!(coverage["all_recent"], false);
+        let row = coverage["members"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["id"] == second)
+            .unwrap();
+        if sample == "profiles" {
+            assert_eq!(row["freshness"], "missing");
+        } else {
+            assert_eq!(row["sequence"], 3);
+            assert_eq!(row["observed_at_ms"].to_string(), latest);
+        }
+        assert!(!selected.to_string().contains(&outside));
+    }
+    assert!(
+        past(&["--sample", "git", "--at", "2"])["coverage"]["members"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|row| row["freshness"] == "missing")
+    );
+    h.reject(&[&["group"][..], &args, &["--sample", "peer-identity"]].concat());
     let prior = h.group(&args);
     assert_eq!(prior["coverage"]["all_recent"], true);
     assert!(
@@ -449,6 +478,14 @@ fn observation_coverage_includes_missing_members_and_excludes_other_projects() {
     let signed = fs::read(&tail).unwrap();
     fs::write(&tail, "broken").unwrap();
     h.reject(&[&["group"][..], &args, &["--at", "2"]].concat());
+    h.reject(
+        &[
+            &["group"][..],
+            &args,
+            &["--sample", "profiles", "--at", "2"],
+        ]
+        .concat(),
+    );
     fs::write(&tail, signed).unwrap();
     fs::remove_file(h.root.join("catalog/00000000000000000001")).unwrap();
     h.reject(&["group", "observations", "space", "--max-age-ms", "60000"]);

@@ -8621,6 +8621,16 @@ to record a fresh sample separately. `--defra` requires a match for the
 entire private operator projection, including rows outside the group;
 it does not fall back to local results. No peer receives this report.
 
+**When did we last check Git?** Add `--sample git` to find each member's
+last observation containing Git evidence. Other group choices are
+`recovery`, `profiles` and `barrier`. An explicit unknown counts; no
+matching event means missing. Each member reports one complete group
+row from that event, not a blend with newer phase or file counts.
+Freshness uses that event's own timestamp. A later plain observation
+does not refresh the sample. `coverage.sample` echoes the selection.
+Without the option, the latest observation still wins even if unsampled.
+Cutoffs work in either mode and `--defra` still verifies the full projection.
+
 To compare the **same selected membership** against earlier evidence:
 
 ```sh

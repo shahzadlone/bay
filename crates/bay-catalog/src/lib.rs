@@ -336,7 +336,9 @@ pub use journal::{
     Barrier, Export, Git, PeerIdentity, Policy, ProfileHead, ProfileRevision, Profiles,
     ReceiptSource, Recovery, Samples, Tracking, VerifiedPoint, VerifiedReceipt,
 };
-pub use query::{Counts, Coverage, Cutoff, Review, coverage, review_signal};
+pub use query::{
+    Counts, Coverage, CoverageSample, Cutoff, Review, coverage, review_signal, sampled_coverage,
+};
 
 /// Explicitly record a host observation. `dirty` counts paths changed from the
 /// reconciliation base (not Git status); pass `None` for unavailable evidence.

@@ -734,6 +734,7 @@ pub(crate) fn replay(
     let anchoring = selection.as_ref().is_some_and(|s| s.anchor);
     let lookup = selection.as_ref().and_then(|s| s.lookup);
     let timeline = selection.as_ref().and_then(|s| s.timeline_limit);
+    let sample = selection.as_ref().and_then(|s| s.sample);
     let path = root.join(JOURNAL);
     let lock = match directory(&path, false) {
         Ok(dir) => dir,
@@ -792,14 +793,13 @@ pub(crate) fn replay(
         let selected = timeline.is_some()
             && id == Some(record.observation.id)
             && since.is_none_or(|(position, _)| position < sequence)
-            && selection
-                .as_ref()
-                .and_then(|s| s.sample)
-                .is_none_or(|kind| kind.present(&record.observation));
-        if let Some(scope) = selection
-            .as_ref()
-            .filter(|_| !historical && !anchoring && lookup.is_none())
-        {
+            && sample.is_none_or(|kind| kind.present(&record.observation));
+        if let Some(scope) = selection.as_ref().filter(|_| {
+            !historical
+                && !anchoring
+                && lookup.is_none()
+                && (timeline.is_some() || sample.is_none())
+        }) {
             let previous = since.filter(|(position, _)| *position == sequence);
             // Pin the last returned event if another matching event exists.
             // Still authenticate every later record and projection document.
@@ -872,6 +872,9 @@ pub(crate) fn replay(
             if selected && !snapshot.more {
                 snapshot.timeline.push(record.observation);
             }
+            continue;
+        }
+        if sample.is_some_and(|kind| !kind.present(&record.observation)) {
             continue;
         }
         if let Some(Lookup::Profile(approved)) = lookup {

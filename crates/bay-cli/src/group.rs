@@ -72,6 +72,9 @@ enum Command {
         max_age_ms: u64,
         #[command(flatten)]
         cutoff: bay_catalog::Cutoff,
+        /// Select each member's last observation containing this sample.
+        #[arg(long)]
+        sample: Option<bay_catalog::CoverageSample>,
         #[arg(long)]
         defra: bool,
     },
@@ -237,15 +240,17 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
                 max_age_ms,
                 defra,
                 cutoff,
+                sample,
                 ..
             } = command
             {
-                response["coverage"] = serde_json::to_value(bay_catalog::coverage(
+                response["coverage"] = serde_json::to_value(bay_catalog::sampled_coverage(
                     root,
                     &selected.members,
                     max_age_ms,
                     defra,
                     cutoff,
+                    sample,
                 )?)?;
             } else if matches!(command, Command::Tools(_)) {
                 let members = crate::tools::group_staged(root, &registry.owner, &selected.members);

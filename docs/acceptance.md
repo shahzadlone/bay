@@ -293,6 +293,14 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+- **X2 · Partial — last sampled group evidence.** Linux debug
+  `17f7f02d841f`, three catalog unit cases, group observation CLI,
+  `private_defra_scoped_projection` and both packages' Clippy and Dylint.
+  Compared explicit Git and recovery evidence across synthetic isolated
+  native stores, including missing rows. A later unfiltered observation
+  did not change a Git sample's timestamp. A stale outside projection
+  blocked a historical sample. No real peer audience or custody change.
+
 - **W5 · Partial — checkpoint clock.** Linux debug `58c8f757f456`,
   `rust-grace.py`, two cleanup unit tests, CLI Clippy and Dylint passed.
   A failed automatic Stop restarted the clock. A separate offline Process
