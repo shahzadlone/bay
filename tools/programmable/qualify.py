@@ -197,6 +197,45 @@ class FreshTurn:
         return self.node.calls(*commands)
 
 
+def cancel_turn(host, ident, evidence, pending):
+    data = data_draft(host, f'cancel-{pending}', -3)
+    ws = host.root / 'workspaces' / data
+    output = ws / 'project/result.json'
+    with host.connect() as pipe:
+        with host.resident(ident, interrupt=True) as node:
+            assert node.issuer == evidence['issuer']
+            grant = Grant(host, pipe, data, -3)
+            payload = dict(step='start', grant=grant.token)
+            try:
+                for step in ('read', 'write', 'checkpoint'):
+                    request = invoke(node, evidence['artifact_digest'], payload, more=True)
+                    assert request['op'] == step and request['grant'] == grant.token
+                    if step == pending:
+                        break
+                    payload = grant.advance(request)
+            finally:
+                grant.revoke()
+        with refused(PermissionError):
+            grant.advance(request)
+    assert not (host.root / 'workspaces' / ident / 'scope').exists()
+    # Reopen the same node before inspecting effects; the unacknowledged
+    # request must not be sent or acted on by the next conversation.
+    with host.resident(ident) as node:
+        assert node.issuer == evidence['issuer']
+        header, = node.calls(source('get'))
+        assert header['build']['receipt_id'] == evidence['receipt_id']
+    assert host.head(data) == grant.head
+    assert (ws / 'project/input.json').read_bytes() == encode({'n': -3})
+    operation = uuid.uuid5(grant.run, 'upload' if pending == 'write' else 'checkpoint')
+    assert not (ws / 'operations' / str(operation)).exists()
+    if pending == 'write':
+        assert not output.exists() and not intent(host, grant.run).exists()
+    else:
+        assert output.read_bytes() == encode({'n': -6})
+        with refused(ValueError):
+            reconcile(host, grant.run, data, -3)
+
+
 def restart(host, gents):
     ident = runtime(host, 'recovery', gents)
     with host.resident(ident, interrupt=True) as node:
@@ -204,6 +243,8 @@ def restart(host, gents):
         inp = dict(step='read', value={'n': -3}, grant='test')
         with refused(ValueError):
             invoke(node, 'sha256:' + '0' * 64, inp)
+    for pending in ('write', 'checkpoint'):
+        cancel_turn(host, ident, evidence, pending)
     cold = ColdNode(host, ident, evidence['issuer'])
     baseline = execute(host, cold, evidence['artifact_digest'], 'cold', -3)
     with host.resident(ident) as node:

@@ -142,6 +142,14 @@ class Host:
                                         control, dict(op='cancel', target=target, operation=operation))
                                     if cancelled['state'] != 'cancel_requested':
                                         raise RuntimeError('running node was not cancelled')
+                                    # Keep the conversation channel open until the
+                                    # controller exits: EOF must not cause the stop.
+                                    final, _, _ = future.result(timeout=15)
+                                    observed, _, _ = PROTOCOL['call'](
+                                        control, dict(op='receipt', workspace=ident, operation=operation))
+                                    if (observed['state'] != 'cancelled' or not observed['replay']
+                                            or observed['receipt'] != final['receipt']):
+                                        raise RuntimeError('cancellation receipt was not retained')
                             else:
                                 channel.shutdown(socket.SHUT_WR)
                         break

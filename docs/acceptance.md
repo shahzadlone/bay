@@ -293,6 +293,15 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+**I1 · Partial · Cancel a pending Gents turn.** Offline Gents rc8,
+Linux debug `c706980cafc7`, `qualify.py --number -3 --rounds 1` passed.
+A separate pipe cancelled a live conversation before accepting Write
+and, separately, before accepting Save. The original channel stayed
+open until the final receipt. Both cold restarts retained identity and
+build receipt. Only the previously accepted file survived; no new data
+checkpoint was made. This does not interrupt an executing filesystem
+commit or a remote model.
+
 **I1 · Partial · Read-only effect reconciliation.** Offline Gents rc8,
 Linux debug `c706980cafc7`, `qualify.py --number -3 --rounds 1` passed.
 A separate driver dropped the checkpoint reply and exited. Its parent
