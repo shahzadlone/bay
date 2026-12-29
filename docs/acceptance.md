@@ -293,6 +293,15 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+**I3/I4 · Partial · Local install-only drift.** Gents rc8 in disposable
+Process Drafts on Linux debug `a215288ba619`, offline `qualify.py
+--number -3 --rounds 1`. The previous preview failed after a rebuild.
+A fresh preview installed `node/bayapp` without moving pins. The earlier
+uninstalled workflow failed before changing the data Draft. The same
+installation receipt, reference and digests survived restart. Build
+linkage was verified on the install response, not inferred from the
+shorter persisted summary. No wiring, rollback or model run here.
+
 **I1/I4 · Partial · Gents build continuity.** Offline Linux Process debug
 `a215288ba619`, Gents rc8, `qualify.py --number -3 --rounds 1`.
 Four managed calls and four build observations yielded −6 and one
