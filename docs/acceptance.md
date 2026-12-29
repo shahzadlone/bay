@@ -145,6 +145,85 @@ alone did not establish the outcome in any control.
 
 ### Development checks by feature
 
+#### Independent TestShield field retest · af14ca89cf · Partial
+
+Linux x86-64 Process Draft, fresh `HOME` and `BAY_HOME`, GitHub revision
+`af14ca89cff198d1e00c94ca3dd3bf4e3699d58a`. TestShield built
+`cargo build -j 3 --locked --release -p bay-cli --bin bay`:
+SHA-256 `6bd38a1416349b76aa4188b80b8aa7ba9b760b3c4383c6969332bebc99986a42`.
+Native OMP 19.8.14 `91383cac9bee60ff5c4c8434a4121766828c4b1e2639c5ef4e0a85637c6a725a`,
+CPU loopback llama.cpp b13718, Qwen2.5-0.5B Instruct Q4_K_M. Three writers
+and one Watch. Amber and Birch shared a synthetic original, Cobalt used
+a separate one. No personal registry, project or credentials.
+
+TestShield used a delegated 5 GiB scope with swap disabled, 512 tasks,
+300% CPU, CPU weight 20 and I/O weight 25. Admission required available
+memory above 7,600 MiB, host full memory PSI avg10 below 0.8%, one-minute
+load below 16 and scope usage below 3,900 MiB. Peak 2,372 MiB; no OOM.
+Pressure interrupted the long answer and prevented another inference
+round. The remaining checks used denied routes and stopped data.
+
+**BAY-11/21 · streaming writer loss.** Sanitized sequence inside the
+private lab with the reviewed candidate first on PATH. The operator
+provisioned a private model configuration and reviewed loopback grant
+before opening the terminal. OMP was invoked with `--no-tools`.
+
+```sh
+bay enroll amber --from shared --quiesced --allow-exchange --omp-binary "$OMP" \
+  --entry omp --confirm "$ENROLLMENT_REVIEW" -- omp --model inference/qwen \
+  --thinking off --no-tools --no-context-files --no-skills --no-rules \
+  --no-extensions --system-prompt-template /home/dev/.omp/agent/simple.md
+bay open --id amber       # Writer, 100×30
+bay open --id amber       # Separate 100×30 PTY: choose Watch
+bay terminals --id amber  # Record primary launch
+bay open --id amber       # Fresh 100×30 PTY after closing stalled master
+```
+
+All PTYs used `TERM=xterm-256color`. On a 384-token route the controller
+asked for a numbered list of 250 planets. At 8.431 s after the primary
+request, generation was visible and the controller stopped reading only
+the writer. At 13.405 s, 4,095 bytes were unread; Watch had received
+39,572 additional bytes and 12 primary chunks arrived during the 4.974 s
+stall. The controller closed the stalled master without draining it.
+The new writer started at 13.562 s and displayed the model label at
+13.611 s during the same stream, launch and OMP PID. Escape ended the
+stream at 23.254 s. OMP recorded the partial answer as `aborted`.
+
+Simultaneous Watch and rejoin frames matched all rows and visible cursor
+`(3, 23)` zero-based in both pyte 0.8.2 and headless xterm.js, without
+resizing. Frames also matched after interruption and idle detach/rejoin.
+An unsent marker and suffix appeared once, not in the journal. The primary
+and two auxiliary title requests all began before client loss; no replay.
+A second cold launch made no request before input. All 101 sampled writer
+titles identified the Draft; Watch labeled input disabled. **OMP-02 remains
+open:** no completed composer prediction. Not a viewer-load qualification.
+
+- **BAY-18/20:** Ten three-way waves per command passed 30/30 complete and
+  30/30 selected-point `checkpoint verify` checks with `--include-session`.
+  Shared locks allowed verification; exclusive workspace and history locks
+  gave distinct retry guidance. Shell-only Stops without a first turn were
+  files-only, not counted as session passes. Three denied requests recorded
+  `error`; entry verification, saved journal and session-only Restore agreed,
+  including Birch at 60×12. An intervening shell command yielded an unknown
+  last ending, not evidence of the earlier abort. Not a four-ending rerun.
+- **BAY-23:** 18/18 fresh imports across six three-way rounds, one journal
+  per reviewed ID and unchanged original selections. Occupied IDs refused
+  stale CLI and 60×12 approvals. Inspect and Compare verified the imported
+  journal without printing transcripts or changing post-import inventories.
+- **BAY-12/19/24:** Private changed-file previews hid contents until requested.
+  Among three simultaneous approvals the shared loser got a scoped busy
+  hint, no receipt and a fresh conflict; it could not inspect or undo the
+  winner's write. One shared write and two separate writes committed, with
+  correct singular/plural receipts. Both Undos restored the originals
+  byte-for-byte. The 60×12 conversation review kept instructions intact.
+- **BAY-25:** At 80×24 both shared Apply reviews split the encrypted-session
+  expiry notice mid-word. This is separate from the 60×12 recovery review.
+
+This is independently reported field evidence on the stated revision,
+not a frozen kit, a D6 control, independent-host recovery or a release approval.
+
+#### Additional local controls
+
 **W5/D2 · Partial · explicit file diffs.** Linux debug `04bdb85ecaa9`,
 four history and eleven CLI cases. Compared the selected current bytes
 against a retained point in both directions and compared saved Host,
