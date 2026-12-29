@@ -119,6 +119,14 @@ pub enum Error {
     Incremental,
     #[error("incremental transfer requires the matching full archive of the same workspace UUID")]
     Base,
+    #[error(
+        "incremental input changed or is not a stable single-link file; check the base and delta"
+    )]
+    IncrementalChanged,
+    #[error(
+        "Output published but an incremental input changed. Preserve the files and verify against the original inputs before relying on the result."
+    )]
+    IncrementalPublished,
     #[error("full archive does not match the pinned incremental result")]
     CombinedMismatch,
     #[error("archive SHA-256 differs from the supplied receipt")]

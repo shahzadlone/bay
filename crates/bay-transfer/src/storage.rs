@@ -11,6 +11,8 @@ use zeroize::Zeroizing;
 
 use crate::{Error, Result, stream::MAX_PLAIN};
 
+pub(super) type InputCheck<'inputs> = dyn Fn() -> Result<()> + 'inputs;
+
 fn open(path: &Path) -> Result<File> {
     Ok(OpenOptions::new()
         .read(true)
@@ -314,7 +316,7 @@ impl Output {
     }
 
     pub(crate) fn publish_open(self, pending: Pending) -> Result<File> {
-        self.commit(pending, None)
+        self.commit(pending, None, None)
     }
 
     pub(super) fn publish_archive(
@@ -323,10 +325,25 @@ impl Output {
         path: &Path,
         expected: &[u8; 32],
     ) -> Result<File> {
-        self.commit(pending, Some((path, expected)))
+        self.commit(pending, Some((path, expected)), None)
     }
 
-    fn commit(self, pending: Pending, recovery: Option<(&Path, &[u8; 32])>) -> Result<File> {
+    pub(super) fn publish_incremental(
+        self,
+        pending: Pending,
+        path: &Path,
+        expected: &[u8; 32],
+        inputs: &InputCheck<'_>,
+    ) -> Result<File> {
+        self.commit(pending, Some((path, expected)), Some(inputs))
+    }
+
+    fn commit(
+        self,
+        pending: Pending,
+        recovery: Option<(&Path, &[u8; 32])>,
+        inputs: Option<&InputCheck<'_>>,
+    ) -> Result<File> {
         let stable = || {
             recovery
                 .is_none_or(|(path, expected)| key(path).is_ok_and(|current| *current == *expected))
@@ -334,6 +351,9 @@ impl Output {
         pending.temp.as_file().sync_all()?;
         let published = pending.temp.as_file().try_clone()?;
         let staged = self.check_pending(&pending)?;
+        if let Some(check) = inputs {
+            check()?;
+        }
         if !stable() {
             return Err(Error::RecoveryKeyChanged);
         }

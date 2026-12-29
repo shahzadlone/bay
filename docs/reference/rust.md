@@ -4284,6 +4284,14 @@ bay verify --key "$lab/key" --sha256 "$new_pin" "$lab/new.bay"
 
 `combine` produces a new encrypted archive, not another writer. Never discard the base until the new archive has passed recovery. A migration still requires its own full rollback backup.
 
+Keep the base and delta at stable paths as separate regular files with
+one hard link each. Bay checks the input files again before publishing
+and after readback. A byte-for-byte replacement **during** a command
+still invalidates that run. If the output was already published, keep
+it. Restore the original inputs or independently verified copies and
+use the relevant `--compare` command below instead of overwriting the
+output. A matching digest alone cannot make a missing base recoverable.
+
 **Check the pair before publishing.** Replace `--receipt` with `-n`.
 Bay reconstructs and verifies the entire inventory using an unnamed
 encrypted scratch file beside the proposed output. Allow space for a

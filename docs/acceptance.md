@@ -293,6 +293,20 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+- **R1 · Partial — stable incremental inputs.** Linux debug
+  `4081e18ca139`, private stopped Draft. GDB replaced an input with
+  byte-identical ciphertext on a different inode. At `check_pending`
+  after stage sync, replacing the base on incremental export or either
+  input on Combine prevented publication. At `check_publication` the
+  same three substitutions kept the output but withheld success.
+  Replacing either input during Combine preview (`verify_rebuilt`) or
+  comparison (`check_verified_input`) refused a result. All ten cases
+  preserved the last full-export receipt and passed a fresh comparison
+  with the original pair restored. Rust coverage rejects extra hard
+  links and checks malformed pins before missing inputs or destinations.
+  This is local path stability, not media retention or a restore drill
+  on independent hardware.
+
 - **R1 · Partial — key changes during capture.** Linux debug
   `281c1f07a4f8`, private synthetic Draft, no real credentials. Under
   GDB, separately replace the generated key with a second key and

@@ -192,6 +192,47 @@ fn incremental_reuses_unchanged_blocks_and_recovers_edits_without_registry() -> 
 }
 
 #[test]
+fn incremental_receipts_require_standalone_inputs() -> Result<()> {
+    let f = Fixture::new()?;
+    f.backup()?;
+    let delta = f._temp.path().join("delta");
+    let alias = f._temp.path().join("alias");
+    let full = f._temp.path().join("combined");
+    let receipt = export_incremental(&f.ws, &f.key, &f.archive, &delta, None)?;
+    let combine =
+        |out: &Path| materialize_incremental(&f.root, &f.key, &f.archive, &delta, out, None, true);
+    combine(&full)?;
+    for input in [&f.archive, &delta] {
+        fs::hard_link(input, &alias)?;
+        if input == &f.archive {
+            assert!(matches!(
+                export_incremental(&f.ws, &f.key, input, &f.dest, None),
+                Err(Error::IncrementalChanged)
+            ));
+        }
+        assert!(matches!(combine(&f.dest), Err(Error::IncrementalChanged)));
+        assert!(matches!(
+            bay_transfer::preview_incremental(&f.root, &f.key, &f.archive, &delta, &f.dest, None),
+            Err(Error::IncrementalChanged)
+        ));
+        assert!(matches!(
+            bay_transfer::compare_incremental(
+                &f.key,
+                &f.archive,
+                &delta,
+                &receipt.delta_sha256,
+                &full
+            ),
+            Err(Error::IncrementalChanged)
+        ));
+        assert!(!f.dest.exists());
+        fs::remove_file(&alias)?;
+    }
+    bay_transfer::compare_incremental(&f.key, &f.archive, &delta, &receipt.delta_sha256, &full)?;
+    Ok(())
+}
+
+#[test]
 fn incremental_requires_exact_full_base_key_and_draft() -> Result<()> {
     let f = Fixture::new()?;
     let dir = f._temp.path();
@@ -204,6 +245,30 @@ fn incremental_requires_exact_full_base_key_and_draft() -> Result<()> {
     export(&f.ws, &f.key, &other)?;
     assert!(matches!(
         bay_transfer::preview_export(&f.ws, &f.key, &delta, Some((&absent, Some("bad"))), None),
+        Err(Error::WrongDigest)
+    ));
+    let invalid_destination = absent.join("missing-parent");
+    assert!(matches!(
+        materialize_incremental(
+            &f.root,
+            &f.key,
+            &absent,
+            &delta,
+            &invalid_destination,
+            Some("bad"),
+            true
+        ),
+        Err(Error::WrongDigest)
+    ));
+    assert!(matches!(
+        bay_transfer::preview_incremental(
+            &f.root,
+            &f.key,
+            &absent,
+            &delta,
+            &invalid_destination,
+            Some("bad")
+        ),
         Err(Error::WrongDigest)
     ));
     let pin = format!("{:x}", Sha256::digest(fs::read(&f.archive)?));

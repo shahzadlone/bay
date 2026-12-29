@@ -17,6 +17,48 @@ const COPY: u32 = 1 << 31;
 const BLOCK: usize = 128 << 10;
 type Hash = [u8; 32];
 
+// A valid stream on an open descriptor is not proof the operator can
+// still recover the same base or update by name.
+struct Input<'a> {
+    path: &'a Path,
+    revision: std::fs::Metadata,
+}
+
+impl<'a> Input<'a> {
+    fn open(path: &'a Path) -> Result<(Self, File)> {
+        let file = storage::archive(path)?;
+        let input = Self {
+            path,
+            revision: file.metadata()?,
+        };
+        input.check()?;
+        Ok((input, file))
+    }
+
+    fn check(&self) -> Result<()> {
+        crate::PublishedBackup::check_revision(&self.revision, self.path)
+            .map_err(|_| Error::IncrementalChanged)
+    }
+}
+
+struct Pair<'a> {
+    base: Input<'a>,
+    delta: Input<'a>,
+}
+
+impl<'a> Pair<'a> {
+    fn open(base: &'a Path, delta: &'a Path) -> Result<(Self, File, File)> {
+        let (base, full) = Input::open(base)?;
+        let (delta, patch) = Input::open(delta)?;
+        Ok((Self { base, delta }, full, patch))
+    }
+
+    fn check(&self) -> Result<()> {
+        self.base.check()?;
+        self.delta.check()
+    }
+}
+
 type ReadBlock<'input> = dyn FnMut(&mut [u8]) -> Result<()> + 'input;
 type VisitBlock<'output> = dyn FnMut(&[u8]) -> Result<()> + 'output;
 type VisitBase<'index> = dyn FnMut(u32, &[u8]) -> Result<()> + 'index;
@@ -197,7 +239,7 @@ fn capture(
     let root = export_root(ws, key)?;
     let recovery = storage::key(key)?;
     let output = storage::Output::new(root, dest, false)?;
-    let input = index_base(ws, &recovery, base, expected_base)?;
+    let (source, input) = index_base(ws, &recovery, base, expected_base)?;
     let mut file = output.temporary()?;
     let mut sealed = DeltaWriter {
         file: file.temp.as_file_mut(),
@@ -217,7 +259,7 @@ fn capture(
     if staged.len() != receipt.delta_bytes {
         return Err(Error::BackupChanged);
     }
-    let published = output.publish_archive(file, key, &recovery)?;
+    let published = output.publish_incremental(file, key, &recovery, &|| source.check())?;
     crate::PublishedBackup::check_publication(
         published,
         dest,
@@ -225,6 +267,7 @@ fn capture(
         Some(&receipt.delta_sha256),
         (key, &recovery),
     )?;
+    source.check().map_err(|_| Error::IncrementalPublished)?;
     Ok(receipt)
 }
 
@@ -235,12 +278,18 @@ struct BaseIndex {
     blocks: Vec<(Hash, u32)>,
 }
 
-fn index_base(ws: &Path, key: &[u8; 32], base: &Path, expected: Option<&str>) -> Result<BaseIndex> {
+fn index_base<'a>(
+    ws: &Path,
+    key: &[u8; 32],
+    base: &'a Path,
+    expected: Option<&str>,
+) -> Result<(Input<'a>, BaseIndex)> {
     if expected.is_some_and(|pin| !bay_core::valid_digest(pin)) {
         return Err(Error::WrongDigest);
     }
     let mut index = Vec::new();
-    let (inventory, identity) = scan(storage::archive(base)?, key, &mut |ordinal, bytes| {
+    let (source, file) = Input::open(base)?;
+    let (inventory, identity) = scan(file, key, &mut |ordinal, bytes| {
         index.push((Sha256::digest(bytes).into(), ordinal));
         Ok(())
     })?;
@@ -252,12 +301,15 @@ fn index_base(ws: &Path, key: &[u8; 32], base: &Path, expected: Option<&str>) ->
         return Err(Error::WrongDigest);
     }
     index.sort_unstable();
-    Ok(BaseIndex {
-        workspace: inventory.projects.into_iter().next().ok_or(Error::Base)?,
-        identity,
-        digest: base_sha256,
-        blocks: index,
-    })
+    Ok((
+        source,
+        BaseIndex {
+            workspace: inventory.projects.into_iter().next().ok_or(Error::Base)?,
+            identity,
+            digest: base_sha256,
+            blocks: index,
+        },
+    ))
 }
 
 impl BaseIndex {
@@ -350,11 +402,12 @@ pub fn preview_export(
         }
     }
     let output = storage::Output::new(export_root(ws, key)?, dest, false)?;
-    let key = storage::key(key)?;
+    let recovery = storage::key(key)?;
     let mut measure = Measure::default();
     let (version, total, base_sha256) = if let Some((base, pin)) = base {
-        let input = index_base(ws, &key, base, pin)?;
+        let (source, input) = index_base(ws, &recovery, base, pin)?;
         let (_, digest, total) = input.emit(ws, &mut measure, original)?;
+        source.check()?;
         (Version::Incremental, total, Some(digest))
     } else {
         workspace::send(ws, &mut measure, original)?;
@@ -363,6 +416,9 @@ pub fn preview_export(
     let archive_bytes =
         version.packed_len(usize::try_from(measure.0).map_err(|_| Error::StreamLimit)?);
     let available_bytes = output.available_bytes()?;
+    if !storage::key(key).is_ok_and(|current| *current == *recovery) {
+        return Err(Error::RecoveryKeyChanged);
+    }
     Ok(ExportPreview {
         archive_bytes,
         full_bytes: Version::Workspace
@@ -407,27 +463,29 @@ pub fn materialize_incremental(
     receipt: bool,
 ) -> Result<Option<crate::BackupReceipt>> {
     let recovery = storage::key(key)?;
-    let mut pinned = delta_sha256
-        .map(|pin| crate::pinned_wire(delta, pin))
-        .transpose()?;
-    let mut plain;
-    let input: &mut dyn Read = if let Some(wire) = &mut pinned {
-        wire
-    } else {
-        plain = storage::archive(delta)?;
-        &mut plain
-    };
+    if delta_sha256.is_some_and(|pin| !bay_core::valid_digest(pin)) {
+        return Err(Error::WrongDigest);
+    }
+    let (inputs, source, mut patch) = Pair::open(base, delta)?;
     let output = storage::Output::new(root, dest, false)?;
     let mut file = output.temporary()?;
-    let (inventory, _) = reconstruct(&recovery, base, input, file.temp.as_file_mut())?;
-    if let (Some(wire), Some(pin)) = (pinned, delta_sha256) {
+    let (inventory, _) = if let Some(pin) = delta_sha256 {
+        let mut wire = Wire {
+            file: patch,
+            hash: Sha256::new(),
+        };
+        let result = reconstruct(&recovery, source, &mut wire, file.temp.as_file_mut())?;
         wire.check_digest(pin)?;
-    }
+        result
+    } else {
+        reconstruct(&recovery, source, &mut patch, file.temp.as_file_mut())?
+    };
     let staged = file.temp.as_file().metadata()?;
     let result = verify_rebuilt(&recovery, file.temp.as_file_mut(), &inventory, receipt)?;
     let pin = result.as_ref().map(|r| r.backup_sha256.as_str());
-    let published = output.publish_archive(file, key, &recovery)?;
+    let published = output.publish_incremental(file, key, &recovery, &|| inputs.check())?;
     crate::PublishedBackup::check_publication(published, dest, &staged, pin, (key, &recovery))?;
+    inputs.check().map_err(|_| Error::IncrementalPublished)?;
     Ok(result)
 }
 
@@ -449,31 +507,36 @@ pub fn preview_incremental(
     dest: &Path,
     delta_sha256: Option<&str>,
 ) -> Result<CombinePreview> {
-    let key = storage::key(key)?;
-    let mut wire = match delta_sha256 {
-        Some(pin) => crate::pinned_wire(delta, pin)?,
-        None => Wire {
-            file: storage::archive(delta)?,
-            hash: Sha256::new(),
-        },
-    };
+    let recovery = storage::key(key)?;
+    if delta_sha256.is_some_and(|pin| !bay_core::valid_digest(pin)) {
+        return Err(Error::WrongDigest);
+    }
+    let (inputs, source, patch) = Pair::open(base, delta)?;
     let output = storage::Output::new(root, dest, false)?;
     let parent = output.path().parent().ok_or(Error::Output)?;
     let mut scratch = tempfile::tempfile_in(parent)?;
-    let (inventory, identity) = reconstruct(&key, base, &mut wire, &mut scratch)?;
+    let mut wire = Wire {
+        file: patch,
+        hash: Sha256::new(),
+    };
+    let (inventory, identity) = reconstruct(&recovery, source, &mut wire, &mut scratch)?;
     let digest = format!("{:x}", wire.hash.finalize());
     if delta_sha256.is_some_and(|pin| digest != pin) {
         return Err(Error::WrongDigest);
     }
     scratch.sync_data()?;
-    verify_rebuilt(&key, &mut scratch, &inventory, false)?;
+    verify_rebuilt(&recovery, &mut scratch, &inventory, false)?;
     output.require_new()?;
+    inputs.check()?;
+    if !storage::key(key).is_ok_and(|current| *current == *recovery) {
+        return Err(Error::RecoveryKeyChanged);
+    }
     Ok(CombinePreview {
         inputs: DeltaReceipt {
             workspace_id: inventory.projects.into_iter().next().ok_or(Error::Base)?,
             base_sha256: format!("{:x}", sha2::digest::Output::<Sha256>::from(identity)),
             delta_sha256: digest,
-            delta_bytes: wire.file.stream_position()?,
+            delta_bytes: inputs.delta.revision.len(),
         },
         archive_bytes: scratch.metadata()?.len(),
         pinned: delta_sha256.is_some(),
@@ -482,12 +545,12 @@ pub fn preview_incremental(
 
 fn reconstruct(
     key: &[u8; 32],
-    base: &Path,
+    base: File,
     input: &mut dyn Read,
     file: &mut File,
 ) -> Result<(Inventory, Hash)> {
     let mut full = Sealer::new(file, key, Version::Workspace)?;
-    let (inventory, identity, _) = replay(key, storage::archive(base)?, input, Some(&mut full))?;
+    let (inventory, identity, _) = replay(key, base, input, Some(&mut full))?;
     full.finish()?;
     Ok((inventory, identity))
 }
@@ -502,8 +565,15 @@ pub fn compare_incremental(
     archive: &Path,
 ) -> Result<crate::BackupReceipt> {
     let recovery = storage::key(key)?;
-    let mut patch = crate::pinned_wire(delta, pin)?;
-    let (inventory, _, expected) = replay(&recovery, storage::archive(base)?, &mut patch, None)?;
+    if !bay_core::valid_digest(pin) {
+        return Err(Error::WrongDigest);
+    }
+    let (inputs, full, delta_file) = Pair::open(base, delta)?;
+    let mut patch = Wire {
+        file: delta_file,
+        hash: Sha256::new(),
+    };
+    let (inventory, _, expected) = replay(&recovery, full, &mut patch, None)?;
     patch.check_digest(pin)?;
     let mut wire = Wire {
         file: storage::archive(archive)?,
@@ -521,6 +591,7 @@ pub fn compare_incremental(
         return Err(Error::CombinedMismatch);
     }
     crate::check_verified_input(key, &recovery, archive, &revision)?;
+    inputs.check()?;
     Ok(crate::BackupReceipt {
         verified,
         backup_sha256: format!("{:x}", wire.hash.finalize()),
@@ -581,13 +652,11 @@ pub fn compare_delta_export(
         }
     }
     let recovery = storage::key(key)?;
-    let full = storage::archive(base)?;
-    let full_revision = full.metadata()?;
+    let (inputs, full, patch) = Pair::open(base, delta)?;
     let mut wire = Wire {
-        file: storage::archive(delta)?,
+        file: patch,
         hash: Sha256::new(),
     };
-    let revision = wire.file.metadata()?;
     let (inventory, identity, target) = replay(&recovery, full, &mut wire, None)?;
     let base_sha256 = format!("{:x}", sha2::digest::Output::<Sha256>::from(identity));
     let delta_sha256 = format!("{:x}", wire.hash.finalize());
@@ -606,13 +675,15 @@ pub fn compare_delta_export(
     if Hash::from(payload.hash.finalize()) != target {
         return Err(Error::CombinedMismatch);
     }
-    crate::check_verified_input(key, &recovery, delta, &revision)?;
-    crate::PublishedBackup::check_revision(&full_revision, base)?;
+    inputs.check()?;
+    if !storage::key(key).is_ok_and(|current| *current == *recovery) {
+        return Err(Error::VerificationChanged);
+    }
     Ok(DeltaReceipt {
         workspace_id,
         base_sha256,
         delta_sha256,
-        delta_bytes: revision.len(),
+        delta_bytes: inputs.delta.revision.len(),
     })
 }
 
