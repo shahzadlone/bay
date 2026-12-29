@@ -200,11 +200,11 @@ const HELP: &str = "Bay · Rust Linux preview
   bay checkpoint retain N|all [-n | --confirm PLAN]  change rolling count at the next save
   bay checkpoint frequency PRESET [-n | --confirm PLAN]  manual, minimal, balanced or frequent
   bay checkpoint budget BYTES|10GiB|unlimited [-n | --confirm PLAN]
-  bay restore POINT [--path RELATIVE] [-n | --confirm PLAN]
+  bay restore POINT [--path RELATIVE] [-n [--text FILE] | --confirm PLAN]
   bay restore POINT --session-only [--ancestry] [--adapter omp|pi --cwd project:/PATH] [--key KEY] [-n | --confirm PLAN]
   bay restore POINT --include-session [--key KEY] [-n | --confirm PLAN]
   bay restore POINT --new-bay NAME [--key KEY] [-n | --confirm PLAN]
-  bay restore --undo RECEIPT [-n | --confirm PLAN]
+  bay restore --undo RECEIPT [-n [--text FILE] | --confirm PLAN]
   bay entry status | reset | select UUID  changes accept -n or --confirm PLAN
   bay entry list                         list approved presets without arguments
   bay entry list --receipts              stopped: named command outcomes and cold replay policy
@@ -1190,6 +1190,7 @@ fn selected_action(
             );
             runtime::execute(&ws, &cfg, &rest[1..])
         }
+        "restore" => actions::stopped_at(root, &ws, &args, Some(cfg.generation)),
         "checkpoint" if matches!(rest, [op, ..] if matches!(op.as_str(), "changes" | "diff")) => {
             actions::stopped_at(root, &ws, &args, Some(cfg.generation))
         }
@@ -1264,6 +1265,7 @@ fn comparisons_reject_reconfiguration_between_selection_and_inspection() -> Resu
     for [command, op, value] in [
         ["checkpoint", "changes", "origin"],
         ["checkpoint", "diff", "origin"],
+        ["restore", "origin", "-n"],
         ["policy", "required", "--check"],
     ] {
         let selection = config::resolve(&root, &input, 1)?;

@@ -293,6 +293,14 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+**W5/D2 · Partial — Restore CLI inspection** (Linux debug `f4271313ff01`).
+Five `draft` tests and the selection-generation regression passed.
+`-n --text FILE` preserved Live, selected Draft and Undo plan IDs;
+an out-of-scope file, ambiguous flag, changed generation and combined
+inspection/confirmation were refused. Explicit `--text=--confirm` read
+the named fixture. Help, Clippy and Dylint passed. This is a local text
+review, not a history export or a limit on the scope of a confirmed write.
+
 **W5/D2 · Partial — inspect Restore before writing** (Linux debug
 `35090ab19f0c`). `rust-palette.py`’s `narrow_recovery` PTY drill showed
 current → proposed text for whole-project Restore, selected-path Restore

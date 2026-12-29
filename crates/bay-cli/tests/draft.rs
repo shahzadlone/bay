@@ -12190,6 +12190,10 @@ fn live_restore_requires_the_approved_original_and_current_contents() {
     let file = f.src.join("hello");
     fs::write(&file, "change").unwrap();
     let plan = f.json(&["restore", "origin", "-n"]);
+    let text = f.json(&["restore", "origin", "-n", "--text", "hello"]);
+    assert_eq!(text["plan_id"], plan["plan_id"]);
+    assert!(text["diff"].as_str().unwrap().contains("-change"));
+    assert_eq!(read(&file), "change");
     assert!(
         plan["target"]
             .as_str()
@@ -13702,6 +13706,10 @@ fn selective_restore_is_exact_inside_scope_and_keeps_unrelated_work() {
     fs::write(p.join("src/file"), "changed").unwrap();
     fs::write(p.join("src/new"), "later").unwrap();
     fs::write(p.join("src-sibling"), "untouched").unwrap();
+    fs::write(p.join("--confirm"), "private file").unwrap();
+    f.bad(&["restore", "origin", "-n", "--text", "--confirm"]);
+    let named = f.json(&["restore", "origin", "-n", "--text=--confirm"]);
+    assert!(named["diff"].as_str().unwrap().contains("-private file"));
     let review = |scope| f.json(&["restore", "origin", "--path", scope, "-n"]);
     let confirm = |scope, plan: &Value| {
         f.run(&[
@@ -13718,6 +13726,32 @@ fn selective_restore_is_exact_inside_scope_and_keeps_unrelated_work() {
     }
     let file = review("src/file");
     assert_eq!(file["changes"]["modified"], serde_json::json!(["src/file"]));
+    let inspect = |path| {
+        f.run(&[
+            "restore", "origin", "--path", "src/file", "-n", "--text", path,
+        ])
+    };
+    let result = inspect("src/file");
+    assert!(result.status.success());
+    let report: Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(report["plan_id"], file["plan_id"]);
+    assert_eq!(report["changes"], file["changes"]);
+    assert_eq!(report["diff_path"], "src/file");
+    let diff = report["diff"].as_str().unwrap();
+    assert!(diff.contains("-changed") && diff.contains("+original"));
+    assert!(file.get("diff").is_none());
+    assert!(!inspect("src/new").status.success());
+    f.bad(&[
+        "restore",
+        "origin",
+        "--path",
+        "src/file",
+        "--confirm",
+        file["plan_id"].as_str().unwrap(),
+        "--text",
+        "src/file",
+    ]);
+    assert_eq!(read(&p.join("src/file")), "changed");
     assert!(!confirm("src", &file).status.success());
     fs::write(p.join("hello"), "new outside edit").unwrap();
     assert!(!confirm("src/file", &file).status.success());
@@ -13735,6 +13769,17 @@ fn selective_restore_is_exact_inside_scope_and_keeps_unrelated_work() {
     let receipt = receipts[0]["id"].as_str().unwrap();
     let undo = f.json(&["restore", "--undo", receipt, "-n"]);
     assert_eq!(undo["source"], "selected:origin:src");
+    let report = f.json(&[
+        "restore",
+        "--undo",
+        receipt,
+        "--dry-run",
+        "--text",
+        "src/new",
+    ]);
+    assert_eq!(report["plan_id"], undo["plan_id"]);
+    assert!(report["diff"].as_str().unwrap().contains("+later"));
+    f.bad(&["restore", "--undo", receipt, "--text", "src/new"]);
     f.ok(&["observe", "--restore-receipt", receipt]);
     let recorded = f.json(&["catalog", "query", "--json"]);
     let evidence = &recorded["observations"][0]["verified_receipt"];

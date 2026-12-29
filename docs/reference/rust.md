@@ -2228,6 +2228,21 @@ text. Each side is limited to 64 KiB; links and Git administration files
 are excluded. Inspection ends the review without writing. Start a fresh
 review to confirm. Even an unrelated edit invalidates the preview.
 
+The same file inspection is available in JSON from a host terminal:
+
+```sh
+bay restore origin -n --text src/parser.rs
+bay restore origin --path src -n --text src/parser.rs
+bay restore --undo "$receipt" -n --text src/parser.rs
+```
+
+`diff_path` and `diff` appear only on explicit inspection. `--text`
+does **not** narrow the operation: the first command still previews the
+whole project, the second the whole `src` directory, and the third the
+entire reversal. Check `changes` and `target` before using `--confirm`
+without `-n --text FILE`. The plan ID covers the full reviewed scope.
+For a filename starting with a dash, use `--text=-name`.
+
 To reverse a restore, find its ID with `bay checkpoint receipts`. Run `bay restore --undo RECEIPT -n` to see the original operation, destination and exact path changes. Replace `-n` with `--confirm PLAN_ID` only after checking those changes. Undo refuses to overwrite newer edits anywhere in the tree. `bay undo` is separate: it reverses Apply or Absorb.
 
 When the approved policy saves before Restore, Bay stages the current tree before changing files. The new `restore` checkpoint and its Undo receipt appear together after the exchange is verified. With `retain = 1`, this keeps the work just replaced, not an older rolling point you restored from. Pin the older point first if you need both. This also applies to path restore and Undo. If the new save cannot fit, the restore stops without expiring the selected point. No temporary user pin is needed.

@@ -556,7 +556,7 @@ fn restore(ws: &Path, cfg: &Config, args: &[String], guard: runtime::Locks) -> R
         .split_first()
         .ok_or_else(|| Error::Refused("restore CHECKPOINT [-n | --confirm PLAN]".into()))?;
     let undo = id == "--undo";
-    let (id, path, review) = if undo {
+    let (id, path, options, original) = if undo {
         let (receipt, options) = options
             .split_first()
             .ok_or_else(|| Error::Refused("restore --undo RECEIPT [-n | --confirm PLAN]".into()))?;
@@ -564,28 +564,50 @@ fn restore(ws: &Path, cfg: &Config, args: &[String], guard: runtime::Locks) -> R
             .into_iter()
             .find(|r| r.id == *receipt)
             .ok_or_else(|| Error::Refused("missing receipt".into()))?;
-        let review = RestoreReview::undo(ws, cfg, &original)?;
-        if preview(options, &review.plan_id)? {
-            return snapshot(
-                &serde_json::json!({"plan_id":review.plan_id,"undo":receipt,"source":original.source,"target":target(),"before":original.after_sha256,"after":original.before_sha256,"changes":review.changes,"before_save":review.before_save}),
-                guard,
-            );
-        }
-        (receipt, None, review)
+        (receipt, None, options, Some(original))
     } else {
         let (path, options) = match options {
             [flag, path, tail @ ..] if flag == "--path" => (Some(path.as_str()), tail),
             _ => (None, options),
         };
-        let review = RestoreReview::restore(ws, cfg, id, path)?;
-        if preview(options, &review.plan_id)? {
-            return snapshot(
-                &serde_json::json!({"plan_id":review.plan_id,"changes":review.changes,"target":target(),"path":path,"before_save":review.before_save}),
-                guard,
-            );
-        }
-        (id, path, review)
+        (id, path, options, None)
     };
+    let (options, text) = match comparison_scope(options) {
+        (dry @ [flag], bay_history::DiffScope::Text(file))
+            if matches!(flag.as_str(), "-n" | "--dry-run") =>
+        {
+            (dry, Some(file))
+        }
+        _ => (options, None),
+    };
+    let review = match &original {
+        Some(receipt) => RestoreReview::undo(ws, cfg, receipt)?,
+        None => RestoreReview::restore(ws, cfg, id, path)?,
+    };
+    if preview(options, &review.plan_id)? {
+        let file = text
+            .map(|file| bay_history::restore_text(ws, id, undo, &review.changes, file))
+            .transpose()?;
+        drop(guard);
+        let mut report = serde_json::json!({
+            "plan_id": review.plan_id, "changes": review.changes,
+            "target": target(), "before_save": review.before_save
+        });
+        if let Some(original) = original {
+            report["undo"] = id.as_str().into();
+            report["source"] = original.source.into();
+            report["before"] = original.after_sha256.into();
+            report["after"] = original.before_sha256.into();
+        } else {
+            report["path"] = path.into();
+        }
+        if let Some(file) = file {
+            report["diff_path"] = text.into();
+            report["diff"] =
+                bay_reconcile::content_diff(file.previous.as_deref(), file.next.as_deref()).into();
+        }
+        return output(&report);
+    }
 
     let receipt = review.execute(ws, cfg, id, path, undo, guard)?;
     restore_result(cfg, receipt, path, undo)
