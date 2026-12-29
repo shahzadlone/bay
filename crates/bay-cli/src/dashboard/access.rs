@@ -63,23 +63,70 @@ fn readiness(
     state
 }
 
-pub(crate) fn preview(
-    ws: &Path,
-    cfg: &crate::config::Config,
-    phase: &str,
-) -> (crate::config::RouteCheck, Option<(&'static str, Readiness)>) {
+pub(crate) struct ColdAccess {
+    pub routes: crate::config::RouteCheck,
+    pub agent: Option<(&'static str, Readiness)>,
+    pub first_expiry: Option<u64>,
+}
+
+fn first_expiry(required: &[String], routes: &[bay_broker::RouteSummary]) -> Option<u64> {
+    // The complete set must be eligible before we report a useful window.
+    let mut first = None;
+    for spec in required {
+        let (name, operation) = spec.split_once(':')?;
+        let route = routes
+            .iter()
+            .find(|r| r.name == name && r.operation == operation && r.status == "eligible")?;
+        first = Some(first.map_or(route.expires, |previous: u64| previous.min(route.expires)));
+    }
+    first
+}
+
+pub(crate) fn preview(ws: &Path, cfg: &crate::config::Config, phase: &str) -> ColdAccess {
     use crate::config::RouteCheck;
-    let Some(agent) = process_agent(cfg).filter(|_| phase == "stopped") else {
-        return (RouteCheck::inspect(ws, cfg, phase), None);
-    };
-    let routes = (cfg.network.mode != "off")
+    let required = cfg.network.required.as_deref().unwrap_or_default();
+    let agent = process_agent(cfg);
+    if phase != "stopped" || (required.is_empty() && agent.is_none()) {
+        return ColdAccess {
+            routes: RouteCheck::inspect(ws, cfg, phase),
+            agent: None,
+            first_expiry: None,
+        };
+    }
+    // A phase sampled by the library does not keep a stopped run stopped.
+    // Hold the workspace for this observation only, never for panel output.
+    let lease = crate::runtime::inspect_stopped(ws).ok();
+    if lease.is_none()
+        || crate::runtime::require_custody(ws).is_err()
+        || !ws
+            .parent()
+            .and_then(Path::parent)
+            .is_some_and(|root| crate::config::load(root, ws).is_ok_and(|current| current == *cfg))
+    {
+        return ColdAccess {
+            routes: RouteCheck::from_saved(required, None),
+            agent: None,
+            first_expiry: None,
+        };
+    }
+    let mut routes = (cfg.network.mode != "off")
         .then(|| bay_broker::routes(ws).ok())
         .flatten();
-    let required = cfg.network.required.as_deref().unwrap_or_default();
-    (
-        RouteCheck::from_saved(required, routes.as_deref()),
-        Some((agent, readiness(ws, cfg, routes.as_deref()))),
-    )
+    if let Some(rows) = &mut routes {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).ok();
+        if now
+            .and_then(|t| deadlines(rows, t.as_secs()).ok())
+            .is_none()
+        {
+            routes = None;
+        }
+    }
+    let rows = routes.as_deref();
+    ColdAccess {
+        routes: RouteCheck::from_saved(required, rows),
+        agent: agent.map(|name| (name, readiness(ws, cfg, rows))),
+        first_expiry: rows.and_then(|items| first_expiry(required, items)),
+    }
 }
 
 // No probing the provider, consulting saved replacements, or changing

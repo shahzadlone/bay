@@ -145,6 +145,14 @@ alone did not establish the outcome in any control.
 
 ### Development checks by feature
 
+**W3/W4 · First required expiry (Partial).** Linux debug `d6ea1b9ea091`.
+Plan, Status and Next open agreed on the required grant's UTC expiry.
+Optional earlier grants did not shorten the estimate. Cold contention,
+changed settings, startup, withheld access and live runs suppressed it.
+Seven access tests, three Draft cases, route PTYs and active supervisor
+drills (`rust-routes.py` with and without `--runtime`), Clippy and Dylint
+passed. No provider call, credential release or guarantee of future use.
+
 **W3 · Required grant lifetime (Partial).** Linux debug `52ec31304a6a`.
 Three unit and three Draft tests covered cutoff equality and adjacent
 seconds, held and changed settings, silent checks, a five-minute local

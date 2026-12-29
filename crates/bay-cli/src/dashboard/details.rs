@@ -340,7 +340,11 @@ fn plan(root: &Path, row: &Value, plain: bool) -> Result<(String, Option<String>
     let block = super::exchange_block(&ws, &cfg, &phase);
     let managed = super::Managed::inspect(root, &ws, &cfg, &phase);
     let guidance;
-    let (routes, agent) = super::access::preview(&ws, &cfg, &phase);
+    let super::access::ColdAccess {
+        routes,
+        agent,
+        first_expiry,
+    } = super::access::preview(&ws, &cfg, &phase);
     let operator = crate::operator::Readiness::inspect(root, &cfg);
     let mut entry = super::cold_entry(root, &ws, &cfg, &phase, true)?;
     let next: &str = if let Some(code) = super::guest_recovery(&ws, &cfg, &phase) {
@@ -393,6 +397,10 @@ fn plan(root: &Path, row: &Value, plain: bool) -> Result<(String, Option<String>
     if let Some(message) = routes.message() {
         next.push('\n');
         next.push_str(message);
+    }
+    if let Some(expiry) = first_expiry {
+        next.push_str("\nFirst required grant expires:");
+        super::history::write_time(&mut next, expiry);
     }
     if let Some((name, readiness)) = agent {
         write!(next, "\n{name} {readiness}").unwrap();

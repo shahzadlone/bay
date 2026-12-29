@@ -751,7 +751,7 @@ fn help(root: &Path, row: &Value, ws: &Path, point: &Point) -> Result<()> {
     pager("History / Keys", &keys)
 }
 
-fn write_time(out: &mut String, seconds: u64) {
+pub(super) fn write_time(out: &mut String, seconds: u64) {
     match i64::try_from(seconds)
         .ok()
         .and_then(|seconds| OffsetDateTime::from_unix_timestamp(seconds).ok())

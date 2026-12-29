@@ -1167,7 +1167,8 @@ fn client_with_stream(ws: &Path, cfg: &Config, op: &str, stream: Option<UnixStre
         && crate::dashboard::process_agent(cfg).is_some()
         && state(ws) == "stopped"
     {
-        if let (_, Some((agent, readiness))) = crate::dashboard::route_preview(ws, cfg, "stopped") {
+        if let Some((agent, readiness)) = crate::dashboard::route_preview(ws, cfg, "stopped").agent
+        {
             eprintln!(
                 "{agent} {readiness}\nHost: bay -i → r for routes. Private provider: docs/reference/rust.md.\nWhen stopped: bay shell --id {} skips {agent}, not the approved network policy.",
                 cfg.id

@@ -238,7 +238,11 @@ pub(crate) fn describe(
     let phase = text(&value, "phase");
     let block = exchange_block(ws, cfg, phase);
     let managed = Managed::inspect(root, ws, cfg, phase);
-    let (routes, agent) = access::preview(ws, cfg, phase);
+    let access::ColdAccess {
+        routes,
+        agent,
+        first_expiry,
+    } = access::preview(ws, cfg, phase);
     let run_model = access::run_model(ws, cfg, phase);
     let operator = crate::operator::Readiness::inspect(root, cfg);
     let recovery = guest_recovery(ws, cfg, phase);
@@ -276,6 +280,9 @@ pub(crate) fn describe(
     }
     value["operator"] = json!(&operator);
     value["required_routes"] = json!(routes);
+    if let Some(expiry) = first_expiry {
+        value["first_required_expiry_unix_seconds"] = expiry.into();
+    }
     if let Some((_, readiness)) = agent {
         value["agent_readiness"] = json!(readiness);
     }
@@ -343,6 +350,11 @@ pub(crate) fn describe(
     }
     if let Some(model) = run_model {
         println!("{model}");
+    }
+    if let Some(expiry) = first_expiry {
+        let mut line = String::from("First required grant expires:");
+        history::write_time(&mut line, expiry);
+        println!("{line}");
     }
     if let Some(message) = routes.message() {
         println!("{message}");

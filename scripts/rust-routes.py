@@ -107,8 +107,14 @@ max_ttl_seconds = 3600
 
     try:
         library(b'', ident, '> project')
-        assert json.loads(run('plan', '--id', ident))['required_routes'] == 'eligible'
-        frame(b'p', 'BAY / Next open', 'eligible for launch checks', 'Provider not verified.')
+        expiry = next(route['expires'] for route in routes if route['name'] == 'local')
+        for cmd in [('plan',), ('status', '--json')]:
+            info = json.loads(run(*cmd, '--id', ident))
+            assert info['required_routes'] == 'eligible'
+            assert info['first_required_expiry_unix_seconds'] == expiry
+        expected = time.strftime('First required grant expires: %Y-%m-%d %H:%M:%S UTC', time.gmtime(expiry))
+        assert expected in run('status', '--id', ident)
+        frame(b'p', 'BAY / Next open', 'eligible for launch checks', 'Provider not verified.', expected)
         library(b'q', ident)
         help_page = frame(b'?', 'Select a workspace', 'Esc back')
         if b'Review model, Git and package routes' not in help_page:
@@ -139,6 +145,7 @@ max_ttl_seconds = 3600
         assert changed[1]['withheld_reason'] == 'account_binding'
         report = json.loads(run('plan', '--id', ident))
         assert report['decision'] == 'inspect_routes_before_open' and report['required_routes'] == 'blocked'
+        assert 'first_required_expiry_unix_seconds' not in report
         assert 'Cold open blocked' in run('status', '--id', ident)
         frame(b'p', 'BAY / Next open', 'Cold open blocked', 'Esc, then r', 'Required route missing')
         library(b'\x1b', ident)
@@ -509,6 +516,7 @@ def runtime(bay, base, private):
         for verb in ('plan', 'status'):
             data = json.loads(run(verb, ident, '--json'))
             assert 'agent_readiness' not in data
+            assert 'first_required_expiry_unix_seconds' not in data
             want = dict(state=expected)
             if expected != 'unknown':
                 want['run_epoch'] = epoch

@@ -19,6 +19,67 @@ fn workspace(root: &Path) -> Result<(PathBuf, serde_json::Value)> {
 }
 
 #[test]
+fn required_window_ignores_optional_leases_and_needs_the_complete_set() {
+    let required = [
+        "primary:model.chat".to_owned(),
+        "source:git.fetch".to_owned(),
+    ];
+    let mut rows = [
+        ("primary", "model.chat", 80),
+        ("extra", "git.push", 10),
+        ("source", "git.fetch", 40),
+    ]
+    .map(|(name, operation, expires)| bay_broker::RouteSummary {
+        name: name.into(),
+        operation,
+        expires,
+        status: "eligible",
+        withheld_reason: None,
+    });
+    assert_eq!(super::first_expiry(&required, &rows), Some(40));
+    assert_eq!(super::first_expiry(&[], &rows), None);
+    assert_eq!(super::first_expiry(&required, &rows[..2]), None);
+    rows[2].status = "withheld";
+    assert_eq!(super::first_expiry(&required, &rows), None);
+    rows[2].status = "eligible";
+    rows[2].operation = "git.push";
+    assert_eq!(super::first_expiry(&required, &rows), None);
+}
+
+#[test]
+fn stale_cold_selection_cannot_report_a_replacement_deadline() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path().canonicalize()?.join("state");
+    let (ws, _) = workspace(&root)?;
+    let input = format!(
+        "id='{ID}'\nname='sample'\n[workspace]\nmode='copy'\nseed='empty'\n[network]\nmode='balanced'\nrequired=['local:model.chat']\n"
+    );
+    let cfg = config::resolve(&root, &input, 1)?;
+    store::put(&ws.join("bay.lock"), toml::to_string(&cfg)?.as_bytes())?;
+    store::dir(&ws.join("project"))?;
+    bay_history::save(&ws, "origin", None, None)?;
+    assert!(matches!(
+        super::preview(&ws, &cfg, "stopped").routes,
+        config::RouteCheck::Blocked
+    ));
+    let blocked = || {
+        let sample = super::preview(&ws, &cfg, "stopped");
+        assert!(matches!(sample.routes, config::RouteCheck::Unavailable));
+        assert!(sample.first_expiry.is_none());
+    };
+    let lock = store::lock(&ws)?;
+    blocked();
+    drop(lock);
+    store::put(&ws.join("scope"), b"starting")?;
+    blocked();
+    std::fs::remove_file(ws.join("scope"))?;
+    let revised = config::resolve(&root, &input, 2)?;
+    store::put(&ws.join("bay.lock"), toml::to_string(&revised)?.as_bytes())?;
+    blocked();
+    Ok(())
+}
+
+#[test]
 fn expiry_during_review_updates_launch_advice_and_counts_withheld() -> Result<()> {
     let route = |expires, status, withheld_reason| bay_broker::RouteSummary {
         name: "test".into(),

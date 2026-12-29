@@ -4159,6 +4159,13 @@ The window is 0–86400 seconds from inspection, not from a future launch.
 Optional grants don't count. This does not extend, reserve or renew any
 grant. A later withdrawal can still interrupt work.
 
+For a stopped Bay with all required grants eligible, **Next open** and
+`bay status` show when the first required grant expires in UTC.
+In `bay plan` and `bay status --json` read `first_required_expiry_unix_seconds`.
+Optional grants never shorten it. The field is omitted for no requirements,
+blocked or unknown access, and running Bays. Do not use a saved replacement
+to estimate how long a running job has left.
+
 `bay plan` and full `bay status --json` show `required_routes`: `not_required`, `eligible`, `blocked`, `unavailable` or `not_checked`. The last means the workspace isn't known to be stopped. Saved routes can't tell you what an existing supervisor admitted. **Next open** (`p`) points to **Service routes** (`r`) when a cold launch is blocked. Resolve interrupted exchanges and managed file conflicts first.
 
 Before a fresh launch or new terminal, Bay checks the run's actual broker policy and credential pins. A missing, expired, revoked or wrong-operation route blocks launch even for shell and batch commands. Press **r** in `bay -i` to check saved eligibility without reading credential contents. This does not test the provider. Revocation cuts off requests, not an existing process; reattaching does not reissue a grant. For offline recovery, stop first, explicitly clear the requirements and set `mode = "off"` in private preferences, then review and confirm `bay config refresh` from the host.
