@@ -209,6 +209,23 @@ fn group_git_reviews_only_selected_checkouts_and_never_treats_missing_as_clean()
     git(&["config", "--unset", "core.worktree"]);
     fs::remove_dir_all(alternate).unwrap();
     assert_eq!(review()["needs_review"], 0);
+    for name in [
+        "sequencer",
+        "rebase-merge",
+        "rebase-apply",
+        "CHERRY_PICK_HEAD",
+        "REVERT_HEAD",
+        "BISECT_START",
+        "BISECT_LOG",
+    ] {
+        let path = project.join(".git").join(name);
+        std::os::unix::fs::symlink("missing", &path).unwrap();
+        let pending = review();
+        assert_eq!(pending["needs_review"], 1, "{name}");
+        assert!(member(&pending, &repo)["git"].is_null());
+        fs::remove_file(path).unwrap();
+    }
+    assert_eq!(review()["needs_review"], 0);
     let marker = h.root.join("workspaces").join(&repo).join("machine.json");
     fs::write(&marker, "{}").unwrap();
     let held = review();

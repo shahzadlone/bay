@@ -770,6 +770,12 @@ def exercise(bay, root, delegated):
         assert clean['kind'] == 'github' and clean['tracking'] == 'tracked' and clean['observed_at']
         assert clean['source'] == 'local'
         assert clean['dirty'] == clean['ahead'] == clean['behind'] == 0
+        # The log can survive without BISECT_START. No worktree changes.
+        bisect = original / '.git/BISECT_LOG'
+        bisect.write_text('private-marker')
+        assert live_indicator()['git_state'] == 'unavailable'
+        bisect.unlink()
+        assert live_indicator()['git']['dirty'] == 0
         for flag in ('skip-worktree', 'assume-unchanged'):
             git('update-index', '--' + flag, 'work')
             (original / 'work').write_text('not visible to status')

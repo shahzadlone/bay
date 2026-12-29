@@ -609,6 +609,58 @@ fn removed_named_entry_explains_only_the_exact_approved_name() {
 }
 
 #[test]
+fn git_reftable_operations_block_clean_review_without_loose_markers() {
+    let help = Command::new("/usr/bin/git")
+        .env_clear()
+        .args(["init", "-h"])
+        .output()
+        .unwrap();
+    if ![help.stdout, help.stderr]
+        .iter()
+        .any(|data| String::from_utf8_lossy(data).contains("--ref-format"))
+    {
+        eprintln!("Git lacks reftable initialization; only loose markers supported");
+        return;
+    }
+    let f = Fixture::new();
+    let project = f.enroll().join("project");
+    let git = |args: &[&str]| {
+        let result = Command::new("/usr/bin/git")
+            .env_clear()
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .current_dir(&project)
+            .args(["-c", "user.name=Test", "-c", "user.email=t@example.invalid"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+    };
+    git(&["init", "--template=", "--ref-format=reftable", "-b", "main"]);
+    git(&["add", "hello"]);
+    git(&["commit", "-qm", "base"]);
+    git(&["remote", "add", "origin", "https://example.org/repo"]);
+    git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    git(&["branch", "-u", "origin/main"]);
+    let review = || f.json(&["list", "--git-review", "--json"]);
+    assert_eq!(review(), serde_json::json!([]));
+    for marker in ["CHERRY_PICK_HEAD", "REVERT_HEAD"] {
+        git(&["branch", marker, "HEAD"]);
+        assert_eq!(review(), serde_json::json!([]));
+        git(&["update-ref", marker, "HEAD"]);
+        assert!(!project.join(".git").join(marker).exists());
+        let rows = review();
+        assert_eq!(rows.as_array().unwrap().len(), 1);
+        assert!(rows[0]["git_report"].is_null());
+        git(&["update-ref", "-d", marker]);
+        assert_eq!(review(), serde_json::json!([]));
+    }
+}
+
+#[test]
 fn git_counts_distinguish_dirty_from_unpushed_without_disclosing_refs() {
     let f = Fixture::new();
     let ws = f.enroll();
@@ -675,6 +727,25 @@ fn git_counts_distinguish_dirty_from_unpushed_without_disclosing_refs() {
     git(&["branch", "-u", "origin/private-ref"]);
     assert_eq!(review(), serde_json::json!([]));
     desktop(false);
+    // An empty merge can have matching HEAD/upstream and zero status
+    // records while Git still waits for a commit or abort.
+    git(&["switch", "-qc", "private-topic"]);
+    git(&["commit", "--allow-empty", "-qm", "topic"]);
+    git(&["switch", "-q", "private-ref"]);
+    git(&["merge", "--no-ff", "--no-commit", "private-topic"]);
+    git(&["diff", "--quiet", "HEAD"]);
+    let merge = project.join(".git/MERGE_HEAD");
+    let expected = fs::read(&merge).unwrap();
+    let unresolved = review();
+    assert_eq!(unresolved.as_array().unwrap().len(), 1);
+    assert!(unresolved[0]["git_report"].is_null());
+    let indicator = f.json(&["status", "--compact", "--git", "--json"]);
+    assert_eq!(indicator["git_state"], "unavailable");
+    assert!(indicator["git"].is_null());
+    desktop(true);
+    assert_eq!(fs::read(&merge).unwrap(), expected);
+    git(&["merge", "--quit"]);
+    assert_eq!(review(), serde_json::json!([]));
     let tracked = project.join("hello");
     let original = fs::metadata(&tracked).unwrap().permissions();
     // A clean sibling tree is not evidence about the selected checkout.

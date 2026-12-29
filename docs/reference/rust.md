@@ -667,6 +667,13 @@ the second behind. This does not remove replacement refs or fetch updates.
 
 A partial inspection is not a clean result. Bay reports `unknown` for submodules, tracked paths marked `assume-unchanged` or `skip-worktree` (including sparse checkouts), and warnings during `git status`, such as an unreadable subtree. Inspect those cases separately. Bay never clears index flags or changes permissions to obtain a result.
 
+**Why does a clean diff still need review?** A merge can be waiting for
+a commit even when its result matches the original tree. Bay withholds
+the counters while it sees markers for a merge, rebase, `git am`,
+cherry-pick, revert, bisect or pending sequencer steps. Run `git status`
+inside the Bay to inspect the operation. Bay never finishes or cancels
+it for you. Refresh after resolving it.
+
 If Git selects a different working directory (for example, a copied
 `core.worktree` setting), Bay withholds the counters even if that other
 checkout is clean. Check `git rev-parse --show-toplevel` inside the Bay

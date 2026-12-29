@@ -293,6 +293,14 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+- **W4/W6 · Partial — pending Git operations.** Linux debug
+  `37c7ab4121ba`, two parser and six Draft, group and adapter tests,
+  `rust-resources.py --bay target/debug/bay`, shell syntax, CLI Clippy
+  and Dylint passed. A clean-diff merge remained visible in Git review.
+  Reftable operation refs blocked a clean reading, same-named branches
+  did not. Bisect log alone blocked a Live reading until removal. Local
+  observations only; no guest, remote fetch or push.
+
 - **R2/X1 · Partial — stopped Trial deadlines.** Linux debug
   `598a5fc3a870`, one clock unit, three Draft and four adapter tests,
   `verdict_requires_matched_typed_consent_and_exact_encoded_budget`,

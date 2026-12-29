@@ -14,6 +14,37 @@ ro() { git -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@"; }
 root=$(ro rev-parse --show-toplevel && printf .)
 here=$(pwd -P && printf .)
 [ "$root" = "$here" ] || exit 1
+# Porcelain can be empty after resolving a merge to our own tree, or
+# while a sequencer waits for the next step. Inspect this worktree's
+# administrative directory, not the shared repository or a sibling.
+admin=$(ro rev-parse --absolute-git-dir && printf .)
+admin=${admin%??}
+[ -d "$admin" ] && [ -x "$admin" ] || exit 1
+backend=$(ro rev-parse --show-ref-format)
+settled() {
+    for marker in MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD BISECT_START BISECT_LOG \
+                  rebase-apply rebase-merge sequencer
+    do
+        if [ -e "$admin/$marker" ] || [ -L "$admin/$marker" ]; then
+            exit 1
+        fi
+    done
+    # Older Git echoes the unrecognized option and only supports files.
+    # A single cherry-pick/revert need not leave a sequencer directory.
+    case "$backend" in
+        files|--show-ref-format) ;;
+        reftable)
+            for ref in CHERRY_PICK_HEAD REVERT_HEAD; do
+                if ro show-ref --exists "$ref" >/dev/null 2>&1; then
+                    exit 1
+                else
+                    [ "$?" = 2 ] || exit 1
+                fi
+            done ;;
+        *) exit 1 ;;
+    esac
+}
+settled
 if ro config --get-regexp '^filter\..*\.(clean|process)$' >/dev/null; then
     exit 1
 else
@@ -38,4 +69,5 @@ fi
 printf '\0'
 ro rev-parse --is-shallow-repository
 ro config -z --get-regexp '^(remote\..*\.(url|pushurl)|branch\..*\.remote)$' || [ "$?" = 1 ]
+settled
 printf '\0'
