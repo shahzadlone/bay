@@ -4529,6 +4529,36 @@ the checkout is refused. Use case-sensitive storage for projects with
 case-distinct names. This is a path check, not a content comparison
 after Git's checkout conversions.
 
+<a id="folding-clone-lab"></a>
+<details>
+<summary>Test a case-folding checkout without changing the host filesystem</summary>
+
+On a trusted Arch-style Linux x86-64 test machine with KVM, the
+[clone lab](../../scripts/rust-clone-fold.py) runs the normal Process
+controller inside a disposable computer. This is **not** a new barrier
+or a requirement for ordinary clones. Use a reviewed
+[Q35 boot directory](#full-vm--q35-on-linux), a kernel with built-in
+Unicode, tmpfs case folding, user namespaces and cgroup v2, the system
+Python, Git and the usual Process tools. The lab uses the distribution's
+`/usr` layout and `ldd` on installed system tools. Supply a trusted Bay
+executable and its independently recorded SHA-256.
+
+```sh
+systemd-run --user --scope -q -p Delegate=yes -p MemoryMax=10G \
+  -p MemorySwapMax=0 -p TasksMax=2048 \
+  /usr/bin/python3 -IBu scripts/rust-clone-fold.py \
+    --bay "$bay" --sha256 "$host_pin" --boot "$boot" --kernel "$kernel"
+```
+
+The guest has no attached disk, network card or shared host folder.
+Its Git server uses loopback. Only the fresh staging directory inside
+the guest gets `+F`. Require both Balanced and Restricted collision
+refusals and both ordinary checkout and recovery results. A setup
+failure is not a refusal by Bay. This does not test the storage backing
+your own workspace.
+
+</details>
+
 An **installed but output failed** message means the checkout already
 landed; do not repeat confirmation. **Durability uncertain** means it
 landed but a directory sync failed. Keep the source and check storage

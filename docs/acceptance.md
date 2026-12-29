@@ -430,6 +430,35 @@ compare_export_checks fork_approval_cannot private_imports_share_registry
 This is one machine and login, not an independent operator, independent
 media, a native conversation resume or a D6 qualification.
 
+#### D2 · Folding clone destination · Partial
+
+The [diskless clone control](reference/rust.md#folding-clone-lab)
+used the same `7ccd271596e0` extraction, QEMU, kernel, BIOS and base
+initrd as the W5 control above. The host `/tmp` still cannot set `+F`.
+Instead a separate Q35 boot ran the unmodified `rust-clone.py --bay
+/bay --casefold /tmp` as UID 1000 with normal Bubblewrap checks, a
+delegated cgroup and a private `casefold=utf8-12.1.0` tmpfs. The guest
+had only loopback and ran its own synthetic Git server. No host mount,
+shared directory, disk or external service.
+
+Balanced SHA-1 and Restricted SHA-256 both proved inherited folding,
+then refused `Readme`/`README`, composed/decomposed `café` and an
+omitted empty subtree. Neither spelling collision installed files,
+changed history or left staging behind. Ordinary nested names, a newline
+and a symlink installed correctly. Both passed controller loss, cold
+Stop and extraction of Beginning, checkout and later work. The
+Restricted blocked-reply case verified the installed commit offline.
+Wrong CLI digest refused before assembly. No debugger cut, host-volume
+qualification, D5 exchange, barrier migration or independent machine.
+
+| Supplemental input | SHA-256 |
+|---|---|
+| [Host runner](../scripts/rust-clone-fold.py) | `f15adec04c657e1d3ac6932d9814abc037bc573393b551f5cdc632c2d35a4bcb` |
+| [Guest init](../tests/recovery/clone-fold.sh) | `46393ff78e4ea4e04dd3d1e77679296ab8b6241988eb07106f8ba4b7daa13e80` |
+| [Clone drill](../scripts/rust-clone.py) | `007d8604437fe2a243c6dc42e0c00403ff5a9a9a31f8ccbffda72eefd17630de` |
+| Boot ROM | `9c49e255340c78fc12e54ed043462bca02fb7fca29b7cfab62ff88a5344b6950` |
+| Assembled initrd | `f69781c6f03ce370410b29fce54a38c51f959b90563a65fcfe72635f779b8cd2` |
+
 #### Additional local controls
 
 - **R1 · Partial — stable incremental inputs.** Linux debug
@@ -633,7 +662,8 @@ media, a native conversation resume or a D6 qualification.
   sensitive tmpfs, each case pair and composed/decomposed Unicode
   pair retained both spellings with distinct bytes, unchanged history
   and no leftover staging. `--casefold /tmp` refused before cloning:
-  this mount cannot set `+F`. The folding controller remains unqualified.
+  this mount cannot set `+F`. See the later
+  [guest-hosted control](#d2--folding-clone-destination--partial).
 
 - **D2 · Partial — withdrawal after materialization.** Linux debug
   `a6561f98f840`, `scripts/rust-clone.py --bay target/debug/bay --interrupt`
