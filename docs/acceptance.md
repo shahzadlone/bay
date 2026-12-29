@@ -293,6 +293,15 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+- **D2/W6 · Partial — exact checkout paths.** Linux debug `52a733c94d98`,
+  `rust-clone.py`, `rust-wip.py --casefold`, shell syntax, CLI Clippy
+  and Dylint passed. SHA-1 and SHA-256 remote clones refused a missing
+  empty subtree and installed nested names with LF and a symlink. The
+  shared checkout script rejected merged spellings on private casefold
+  tmpfs after Git reported success. Full Bay in that user namespace
+  refused `/usr` ownership; full WIP recovery ran on case-sensitive
+  storage. Not a disk-backed or full casefold launcher qualification.
+
 - **R1/W7 · Partial — delegated single-step review.** Linux debug
   `f3e212dd8a4c`, five transfer and three adapter tests, CLI and transfer
   Clippy/Dylint passed. Used CLI previews for Advance, Stage and Publish,

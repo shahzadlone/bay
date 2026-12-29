@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 
 
-def exercise(base, bay, live, fmt, cuts):
+def exercise(base, bay, live, fmt, cuts, casefold):
     root = base / 'private'
     project = base / 'repo'
     project.mkdir(parents=True)
@@ -293,6 +293,33 @@ end'''
     first.write_bytes(prior)
     run(*recover, '--confirm', mixed_plan, denied=True)
     plan = json.loads(run(*recover, '-n'))['plan_id']
+    if casefold:
+        # A user namespace changes /usr ownership, so exercise only the
+        # checkout stage there. Feed the actual synthetic bundle by fd.
+        materialize = (Path(__file__).resolve().parents[1] /
+                       'crates/bay-cli/src/runtime/materialize.sh').read_text()
+        probe = r'''
+mount -t tmpfs -o size=128m,casefold=utf8-12.1.0 tmpfs /tmp
+cat >/tmp/save.bundle
+mkdir /tmp/folded
+chattr +F /tmp/folded
+cd /tmp/folded
+git init --template= -q -b main --object-format="$1" .
+git bundle unbundle /tmp/save.bundle >/dev/null
+git update-ref refs/heads/main "$2"
+if sh -eu -c "$3"; then exit 1; fi
+test -s /tmp/expected && test -s /tmp/actual || exit 1
+test pair -ef PAIR
+! cmp -s /tmp/expected /tmp/actual
+'''
+        with bundle.open('rb') as source:
+            subprocess.run(['unshare', '--map-current-user', '--keep-caps', '-m',
+                            '--propagation', 'private', 'sh', '-eu', '-c', probe,
+                            'checkout', fmt, receipt['git_commit'], materialize],
+                           cwd='/', stdin=source, check=True, timeout=14,
+                           env=dict(PATH='/usr/bin:/bin', HOME='/tmp', GIT_CONFIG_NOSYSTEM='1',
+                                    GIT_CONFIG_GLOBAL='/dev/null'))
+        print(fmt, 'casefold checkout rejected collapsed tracked spellings')
     installed = json.loads(run(*recover, '--confirm', plan))
     assert installed['phase'] == 'installed' and not installed['checkpoint_created']
     run(*recover, '--confirm', plan, denied=True)
@@ -346,10 +373,11 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bay', type=lambda p: Path(p).resolve(strict=True), required=True)
     parser.add_argument('--cuts', action='store_true', help='GDB: restart and capacity-boundary faults (debug host)')
+    parser.add_argument('--casefold', action='store_true', help='also test checkout on private casefold tmpfs')
     args = parser.parse_args()
     if not __debug__ or not os.getuid():
         parser.error('requires unprivileged Linux and asserts')
     os.umask(0o077)
     with tempfile.TemporaryDirectory(prefix='bay-wip-', dir='/tmp') as lab:
-        exercise(Path(lab) / 'a', args.bay, False, 'sha1', args.cuts)
-        exercise(Path(lab) / 'b', args.bay, True, 'sha256', False)
+        exercise(Path(lab) / 'a', args.bay, False, 'sha1', args.cuts, args.casefold)
+        exercise(Path(lab) / 'b', args.bay, True, 'sha256', False, args.casefold)

@@ -59,7 +59,6 @@ test "$(/usr/bin/git symbolic-ref -q refs/remotes/origin/HEAD)" = "$remote"
 test "$(/usr/bin/git rev-parse --verify "$remote^{commit}")" = "$2"
 test "$(/usr/bin/git rev-parse --verify HEAD^{commit})" = "$2"
 /usr/bin/git fsck --strict --no-dangling
-/usr/bin/git -c core.hooksPath=/dev/null reset --hard HEAD
 "#;
 
 // Import objects, never a remote, the source's index, config or hooks.
@@ -77,8 +76,12 @@ test "$(/usr/bin/git rev-parse --verify "$1^{tree}")" = "$2"
 # fsck reports unreachable objects on stdout with a successful exit code.
 /usr/bin/git fsck --strict --no-reflogs --unreachable "$1" >/tmp/unreachable
 test ! -s /tmp/unreachable
-/usr/bin/git -c core.hooksPath=/dev/null reset --hard HEAD
 "#;
+
+// Git can report a successful reset when two paths share one directory
+// entry. Compare actual names, including parent directories, inside the
+// disposable environment before allowing either checkout to be installed.
+const MATERIALIZE: &str = include_str!("materialize.sh");
 
 fn empty(root: &Path, ws: &Path, cfg: &Config) -> Result<(u64, u64, i64, i64)> {
     super::require_custody(ws)?;
@@ -113,7 +116,7 @@ fn checkout(
         Source::Local(bundle) => {
             let [tree, parent] = bundle.prepare(stage)?;
             argv.extend([
-                RECOVER.into(),
+                format!("{RECOVER}{MATERIALIZE}"),
                 "bay-recover".into(),
                 commit.into(),
                 tree,
@@ -123,7 +126,7 @@ fn checkout(
         }
         Source::Remote(fetch) => {
             argv.extend([
-                CHECKOUT.into(),
+                format!("{CHECKOUT}{MATERIALIZE}"),
                 "bay-clone".into(),
                 fetch.local_url()?,
                 commit.into(),

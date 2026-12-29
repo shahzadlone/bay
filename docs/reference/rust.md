@@ -4369,6 +4369,12 @@ a trust decision about project code.
 
 The project must still be empty when Bay installs the staged checkout.
 A moved branch, expired route or competing file prevents installation.
+For both remote clones and local WIP recovery, Bay compares the actual
+file and directory names with the pinned Git tree before installation.
+If the filesystem combines two spellings, or Git omits a tree entry,
+the checkout is refused. Use case-sensitive storage for projects with
+case-distinct names. This is a path check, not a content comparison
+after Git's checkout conversions.
 After a lost reply, check `bay clone --id project --verify --commit "$commit"`
 before retrying. This compares the stopped Draft's local HEAD offline, even
 after withdrawal. A match can still report dirty files. It does not verify

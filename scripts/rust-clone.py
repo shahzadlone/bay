@@ -139,7 +139,10 @@ def exercise(bay, base, private, fmt, interrupt):
         git('init', '--template=', '-q', '-b', 'main', '--object-format=' + fmt,
             *(['--bare'] if path == upstream else []), cwd=path)
     (repo / 'file').write_text('private clone')
-    git('add', 'file')
+    (repo / 'sub').mkdir()
+    (repo / 'sub/line\nbreak').write_bytes(b'line break')
+    (repo / 'sub/link').symlink_to('../file')
+    git('add', 'file', 'sub')
     git('commit', '-qm', 'seed')
     git('push', upstream, 'HEAD:main')
     oid = git('rev-parse', 'HEAD')
@@ -217,6 +220,17 @@ def exercise(bay, base, private, fmt, interrupt):
         run(*command, oid, '--confirm', preview(oid), denied=True)
         assert not list(project.iterdir())
         git('symbolic-ref', 'HEAD', 'refs/heads/main', cwd=upstream)
+        # A valid Git tree can contain an empty subtree. reset --hard
+        # succeeds without materializing it; Bay must not publish that copy.
+        def mktree(data):
+            return subprocess.check_output(['git', 'mktree'], input=data, cwd=upstream,
+                                           env=env, text=True).strip()
+        nested = mktree('040000 tree ' + mktree('') + '\tempty\n')
+        partial = git('commit-tree', nested, '-m', 'empty subtree', cwd=upstream)
+        git('update-ref', 'refs/heads/main', partial, cwd=upstream)
+        run(*command, partial, '--confirm', preview(partial), denied=True)
+        assert not list(project.iterdir())
+        git('update-ref', 'refs/heads/main', git('rev-parse', 'HEAD'), cwd=upstream)
         git('push', upstream, 'HEAD:refs/heads/release/HEAD')
         oid = git('rev-parse', 'HEAD')
         before = len(server.requests)
