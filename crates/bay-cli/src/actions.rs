@@ -2311,14 +2311,19 @@ impl CommandReceipt {
     }
 }
 
-pub(crate) fn inspect_presets(root: &Path, ws: &Path, cfg: &Config) -> Result<runtime::Locks> {
-    let guard = runtime::inspect_stopped(ws)?;
+fn require_entry_custody(ws: &Path, cfg: &Config) -> Result<()> {
     runtime::require_custody(ws)?;
     require!(
         !runtime::endpoints_present(ws)?,
-        "Controller endpoints remain. Review bay status --id {} before checking presets.",
+        "Controller endpoints remain. Review bay status --id {} before using cold entry records.",
         cfg.id
     );
+    Ok(())
+}
+
+pub(crate) fn inspect_presets(root: &Path, ws: &Path, cfg: &Config) -> Result<runtime::Locks> {
+    let guard = runtime::inspect_stopped(ws)?;
+    require_entry_custody(ws, cfg)?;
     require!(
         !cfg.barrier.private_kernel(),
         "Named entries are inactive on VM barriers"
@@ -2533,7 +2538,7 @@ fn change_entry(ws: &Path, cfg: &Config, args: &[String], guard: runtime::Locks)
             operator::disclosure(ws, cfg, action, Some(&plan))? == signer,
             "Entry approval changed. Review again."
         );
-        runtime::require_custody(ws)?;
+        require_entry_custody(ws, cfg)?;
         if cfg.workspace.exchange {
             bay_reconcile::ensure_ready(ws)?;
         }
@@ -2578,6 +2583,7 @@ enum Journal<'a> {
 // Rehearse only the native package, without a project walk, key creation,
 // retention preview, or mutation of the active session breadcrumb.
 fn entry_package(ws: &Path, cfg: &Config, journal: Journal<'_>) -> Result<serde_json::Value> {
+    require_entry_custody(ws, cfg)?;
     let kind = &cfg.entry.kind;
     require!(
         matches!(kind.as_str(), "omp" | "pi"),
@@ -2986,6 +2992,10 @@ pub(crate) fn stopped_at(
     }
     let cmd = args[0].as_str();
     let rest = &args[1..];
+    // Journal reads check custody in entry_package for both CLI and dashboard.
+    if cmd == "entry" && !matches!(rest, [op, ..] if matches!(op.as_str(), "verify" | "inspect")) {
+        require_entry_custody(ws, &cfg)?;
+    }
     if cfg.workspace.exchange && !recovering_settings {
         bay_reconcile::ensure_ready(ws)?;
     }

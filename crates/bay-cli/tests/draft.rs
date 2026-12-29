@@ -2278,6 +2278,48 @@ fn entry_verification_reads_the_private_journal_without_touching_project_or_hist
 }
 
 #[test]
+fn cold_entry_records_stay_untouched_until_controller_and_transfer_custody_settle() {
+    let f = Fixture::in_dir(tempfile::tempdir_in("/tmp").unwrap());
+    let (uuid, id, journal, bytes) = managed_pi(&f);
+    let ws = f.root.join("workspaces").join(uuid);
+    let record = ws.join("entry-pi.json");
+    let before = fs::read(&record).unwrap();
+    let preview = f.json(&["entry", "reset", "-n"]);
+    let plan = preview["plan_id"].as_str().unwrap();
+    for name in [
+        "control.sock",
+        "batch.sock",
+        "batch-metrics.sock",
+        "broker.sock",
+        "transfer.hold",
+    ] {
+        let marker = ws.join(name);
+        std::os::unix::fs::symlink("unresolved", &marker).unwrap();
+        for args in [
+            &["entry", "status"][..],
+            &["entry", "inspect", id],
+            &["entry", "verify"],
+            &["entry", "select", id],
+            &["entry", "reset", "-n"],
+            &["entry", "reset", "--confirm", plan],
+            &["entry", "reset"],
+        ] {
+            let result = f.run(args);
+            assert!(
+                !result.status.success() && result.stdout.is_empty(),
+                "{name} {args:?}"
+            );
+            assert!(!String::from_utf8_lossy(&result.stderr).contains(id));
+            assert_eq!(fs::read_link(&marker).unwrap(), Path::new("unresolved"));
+            assert_eq!(fs::read(&record).unwrap(), before);
+        }
+        fs::remove_file(marker).unwrap();
+    }
+    assert_eq!(f.json(&["entry", "verify"])["id"], id);
+    assert_eq!(read(&journal), bytes);
+}
+
+#[test]
 fn entry_verification_respects_disabled_capture_and_unsupported_entries() {
     let f = Fixture::in_dir(tempfile::tempdir_in("/tmp").unwrap());
     let defaults = f.root.join("defaults.toml");

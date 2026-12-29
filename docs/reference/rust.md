@@ -905,6 +905,12 @@ Escape leaves the import refused even when the comparison succeeds.
 
 Neither `entry status` nor `entry verify` finishes an interrupted Restore for you. If recovery is pending, preserve both trees before requesting recovery. Don't delete a restore stage to unblock inspection.
 
+While ownership transfer or controller cleanup is pending, Bay also
+withholds cold entry records. `entry status`, `verify`, `inspect`, `reset`
+and `select` won't clean up a socket or change a selection to proceed.
+Check `bay status --id UUID` first. `entry list` without flags still
+describes the approved presets, not whether they can start.
+
 Keep the damaged file. To recover from an earlier session-inclusive checkpoint, run `bay restore POINT --session-only --key KEY -n`, review the inventory, then repeat with `--confirm PLAN_ID` instead of `-n`. This imports a new conversation without rewinding your project. Run `bay entry select NEW_UUID` to use it, or explicitly select another complete conversation. A project-only checkpoint has no conversation to import.
 
 **Before relying on a conversation checkpoint**, pin it in History or review `bay checkpoint pin POINT -n` and confirm with `bay checkpoint pin POINT --confirm PLAN_ID`. Normal Stop points, including those from batch commands, can otherwise push the only conversation checkpoint out of rolling retention. Newer project-only points do not replace that conversation. Keep a separate verified backup and its key outside the Bay.

@@ -293,6 +293,14 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+**W4/D2 · Partial · Cold entry custody.** Linux debug `c6614a352798`,
+seven Draft tests, `scripts/rust-entry-exit.py`, Clippy and Dylint.
+The four endpoint names and transfer hold blocked cold inspection, selection
+and reset, including a previously reviewed reset. The selected Pi journal
+verified after marker removal. An initial PTY run hit contention after
+killing the picker; the drill now waits for normal observer exit before
+reading history. No independent-machine recovery claim.
+
 **W4 · Partial · Combined preset inspection.** Linux debug `bd0ce2aef349`,
 `scripts/rust-entry-exit.py`, Clippy and Dylint. `entry list --check`
 distinguished alias replay policies, unreadable claims, invalid Pi state,

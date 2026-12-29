@@ -1149,8 +1149,12 @@ def exercise(bay, base, runsc):
             picker.step(b'P', b'Approved presets', b'> staged')
             frame = picker.step(b'\r', b'No launch or reset.', guidance.encode())
             assert b'Confirm preset?' not in frame and b'private-argument' not in frame
-        finally:
+            picker.step(b'\x1b', b'Workspaces')
+        except BaseException:
             picker.abort()
+            raise
+        # Join the normal observer before opening history for the next drill.
+        picker.close()
         descriptor = ws / 'tools/pi'
         obj = state / 'tool-store' / json.loads(descriptor.read_bytes())['sha256']
         saved = base / 'withheld'
