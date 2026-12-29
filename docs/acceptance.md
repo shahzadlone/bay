@@ -293,6 +293,12 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+- **W1/W4 · Partial — idle vs verified empty.** Linux debug `e043f1f0694b`,
+  `rust-routes.py` Settings review, `rust-palette.py` `idle_review`
+  for approved Stop and Keep, four runtime empty-clock tests and CLI
+  Clippy/Dylint passed. A one-minute startup timeout did not shorten
+  simulated ten-minute grace. No new real-time shutdown qualification.
+
 - **W4 · Partial — preset inheritance.** Linux debug `c01ea812e102`,
   four History PTYs below plus CLI Clippy and Dylint passed. Keyboard
   cancellation at 60×12, pointer hover and preview at 100×32, matching

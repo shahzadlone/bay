@@ -476,7 +476,8 @@ fn plan(root: &Path, row: &Value, plain: bool) -> Result<(String, NextOpen)> {
     };
     let idle = match policy.idle_shutdown_minutes {
         0 => "off".into(),
-        n => format!("{n} min"),
+        n if policy.on_empty == "stop" => format!("{n} min before first workload only"),
+        n => format!("{n} min while empty, including after work"),
     };
     let follow = match cfg.entry.on_exit.unwrap_or_default() {
         crate::config::OnExit::Shell => match policy.shell() {
@@ -607,7 +608,16 @@ fn empty_delay(policy: &Value, origins: &Value) -> String {
             _ => "empty rule disabled".into(),
         },
     };
-    format!("{effect} ({rule} [{}])", source.escape_default())
+    let summary = format!("{effect} ({rule} [{}])", source.escape_default());
+    match (
+        policy["effective_seconds"].as_u64(),
+        policy["idle_shutdown_minutes"].as_u64(),
+    ) {
+        (Some(_), Some(minutes)) if minutes > 0 => {
+            format!("{summary}\n  Idle Stop after {minutes} min before first workload only.")
+        }
+        _ => summary,
+    }
 }
 
 fn profile_revisions(out: &mut String, label: &str, settings: &Value) {

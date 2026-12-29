@@ -3144,6 +3144,15 @@ For a microVM or full VM, `on_open` captures the cold files after the guest acce
 
 **Verified-empty grace.** In `[lifecycle]`, set `empty_grace_seconds = 30` to wait 30 continuously observed empty seconds before automatic Stop. The standalone default is zero. The optional `empty_preset = "gentrix"` selects 600 seconds when no explicit duration was approved. It is a host setting, not a client override. Explicit seconds (including zero) take precedence. Only whole seconds from 0 to 31,536,000 are accepted. `on_empty = "keep"` disables this rule. A separate idle rule may still apply. VM providers reject nonzero grace.
 
+**Which timer wins?** Start an empty Process Bay with a one-minute idle
+timeout and the ten-minute Gentrix grace. If no workload ever starts,
+the idle timeout can stop it after one minute. Once work has run,
+`on_empty = "stop"` uses the full ten minutes after verified exit,
+not the shorter idle timeout. With `on_empty = "keep"`, the one-minute
+idle rule applies both before and after work. For no automatic Stop
+while empty, select Keep **and** set `idle_shutdown_minutes = 0`.
+Neither rule counts time while a detached workload is still running.
+
 Press **i** in the library or type `settings` in the plain console to compare approved and proposed behavior after verified empty. `bay config explain --sources` reports `active_shutdown` and `candidate_shutdown`. A null `effective_seconds` means the empty rule is inactive, not immediate Stop. Check `inactive_reason`: `on_empty=keep` still allows a separate idle timeout; `guest_managed` means the host does not monitor the VM for empty workloads. A change to the preset alone cannot override an explicit duration. Review pending changes before adopting them; inspecting them never starts a countdown.
 
 `bay plan` shows `lifecycle` with preset, source and effective delay. `bay terminals` includes `shutdown` with the run epoch, reason, remaining seconds or null, and interruption status. An empty `bay start` does not arm the empty rule. Closing a tab or detaching does not stop a quiet program. Only the last workload exiting and a verified empty workload cgroup start the countdown. New work cancels it. A long monitoring gap, detected suspend or unavailable occupancy evidence cancels automatic shutdown until fresh work. A failed pre-stop save leaves the supervisor available for repair and explicit Stop.

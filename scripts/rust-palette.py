@@ -1773,6 +1773,27 @@ def history_estimates(bay, base, env, run):
         ui.abort()
 
 
+def idle_review(bay, base, env, run):
+    ident = run('enroll', 'idle-review', '--empty', '--yes')
+    path = Path(env['BAY_HOME']) / 'workspaces' / ident.decode() / 'bay.toml'
+    original = path.read_bytes()
+    args = ('config', 'refresh', '--id', ident)
+    for mode, empty, idle in [
+            ('stop', b'stop after 600 s', b'1 min before first workload only'),
+            ('keep', b'empty rule disabled', b'1 min while empty, including after work')]:
+        path.write_bytes(original + b'\n[lifecycle]\nempty_preset="gentrix"\nidle_shutdown_minutes=1\n'
+                         + f'on_empty="{mode}"\n'.encode())
+        plan = run(*args, '-n').split(b'Review ID: ')[1].split()[0]
+        run(*args, '--confirm', plan)
+        ui = Console(bay, base, env, '--id', ident, size=(132, 48))
+        try:
+            ui.step(None, QUIT)
+            ui.step(b'p', b'Next open', b'Empty: ' + empty, b'Idle shutdown: ' + idle, BACK)
+        finally:
+            ui.abort()
+    assert json.loads(run('plan', ident))['phase'] == 'stopped'
+
+
 def history_timer(bay, base, env, run):
     ident = run('enroll', 'timer-review', '--empty', '--yes')
     def cp(*args):
@@ -4161,6 +4182,7 @@ def exercise(bay, base):
     history_estimates(bay, base, env, run)
     if os.getenv('BAY_TEST_AGE_DIR'):
         history_inputs(bay, base, env, run)
+    idle_review(bay, base, env, run)
     history_timer(bay, base, env, run)
     history_frequency(bay, base, env, run)
     history_retention(bay, base, env, run)
