@@ -538,6 +538,14 @@ fn transition_index(
                     );
                 }
                 "frequency"
+            } else if value.get("previous_interval_minutes").is_some() {
+                for key in ["previous_interval_minutes", "interval_minutes"] {
+                    require!(
+                        value[key].as_u64().is_some_and(|n| n <= 525600),
+                        "invalid checkpoint interval receipt"
+                    );
+                }
+                "interval"
             } else if value.get("strategy").is_some() {
                 "migrate"
             } else if value.get("approve_live").is_some() {

@@ -1069,7 +1069,7 @@ def exercise(bay, base, races):
                     plan = args[args.index('--confirm') + 1] if '--confirm' in args else args[-1].split('=', 1)[1]
                     if source_only:
                         verb = 'key-export-source'
-                    elif args[0] == 'checkpoint' and args[1] in ('retain', 'frequency'):
+                    elif args[0] == 'checkpoint' and args[1] in ('retain', 'frequency', 'interval'):
                         verb = args[1]
                     elif args[:2] == ['checkpoint', 'key'] and args[2] in ('recover', 'rotate'):
                         verb = 'key-' + args[2]
@@ -1333,8 +1333,9 @@ def exercise(bay, base, races):
             return command
 
         rolling = run('enroll', 'signed-retention', '--empty', '--yes')
-        for field, before, after in [('retain', 3, 'all'), ('frequency', 'minimal', 'frequent')]:
-            change = transition(['checkpoint', field, after, '--id', rolling])
+        for field, before, after in [('retain', 3, 'all'), ('frequency', 'minimal', 'frequent'),
+                                     ('interval_minutes', 0, 7)]:
+            change = transition(['checkpoint', field.removesuffix('_minutes'), str(after), '--id', rolling])
             run(*change, ok=False)
             interactive(change, 'wrong')
             assert json.loads(run('plan', rolling))['checkpoints'][field] == before

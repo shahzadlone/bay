@@ -2118,6 +2118,29 @@ This sets one workspace override without adopting pending defaults or
 profiles. It does not create a checkpoint. Renew generation-bound routes
 afterward. Check `bay migrate receipts` before retrying a lost reply.
 
+**Schedule saves without changing events.** Stop a Process, Container
+or gVisor workspace. Use whole minutes (1–525600) or `0` to turn off
+the timer. The default is off. This changes only the workspace's
+`checkpoints.interval_minutes`, not its preset or explicit triggers.
+
+```sh
+bay checkpoint interval 15 -n
+bay checkpoint interval 15 --confirm PLAN_ID
+bay config explain checkpoints.interval_minutes
+bay checkpoint interval 0 -n
+```
+
+Review `interval.trigger_changes`, `interval.effective` and `next_save`
+before confirming. Shorter intervals can retire older manual saves.
+The clock starts with the supervisor and restarts after each timer
+attempt or failed Stop. A manual or event save does not restart it:
+a timed save can follow immediately. The timer requires a primary or
+extra shell, including detached terminals. An empty Start doesn't save,
+but the first terminal can find the timer already due. Disabling the
+timer doesn't cancel event saves. Renew routes
+after a change; find a lost reply in `bay migrate receipts`. A VM
+cannot enable this host timer.
+
 **Keep newest N or keep all.** Stop the Bay. Press **h → s → T** in
 `bay -i`, or use the host CLI (required for signed settings). Enter a
 positive count or `all`. This changes only this Bay’s `checkpoints.retain`

@@ -1951,9 +1951,13 @@ fn checkpoint(
         [cmd,flags @ ..] if cmd=="list"=>return snapshot(&history_listing(ws,flags,false)?,guard),
         [cmd,flags @ ..] if cmd=="receipts"=>return snapshot(&receipt_listing(ws,flags,false)?,guard),
         [cmd] if cmd=="usage"=>return snapshot(&bay_history::usage(ws)?,guard),
-        [cmd,amount,options @ ..] if cmd=="retain" || cmd=="frequency"=>{
+        [cmd,amount,options @ ..] if matches!(cmd.as_str(), "retain" | "frequency" | "interval")=>{
             use crate::migration::retention::{self, Setting};
-            let setting = if cmd == "retain" { Setting::Retain(amount) } else { Setting::Frequency(amount) };
+            let setting = match cmd.as_str() {
+                "retain" => Setting::Retain(amount),
+                "frequency" => Setting::Frequency(amount),
+                _ => Setting::Interval(amount),
+            };
             if let [flag, plan] = options {
                 if flag == "--confirm" {
                     let receipt = retention::commit(ws,cfg,setting,plan,false)?;

@@ -8272,6 +8272,61 @@ fn frequency_override_preserves_explicit_triggers_and_rechecks_history() {
 }
 
 #[test]
+fn interval_override_is_separate_from_event_saves_and_pending_defaults() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let path = ws.join("bay.toml");
+    let initial = read(&path);
+    let command = ["checkpoint", "interval", "1", "-n"];
+    fs::write(&path, format!("{initial}\n# pending\n")).unwrap();
+    f.bad(&command);
+    fs::write(&path, initial).unwrap();
+    for bad in ["0", "01", "+1", "525601", "1m", "-1"] {
+        f.bad(&["checkpoint", "interval", bad, "-n"]);
+    }
+    let maximum = f.json(&["checkpoint", "interval", "525600", "--dry-run"]);
+    assert_eq!(maximum["interval"]["effective"]["interval_minutes"], 525600);
+    let pending = f.root.join("defaults.toml");
+    fs::write(&pending, "[checkpoints]\non_stop=false\n").unwrap();
+    fs::set_permissions(&pending, fs::Permissions::from_mode(0o600)).unwrap();
+    let stale = f.json(&command);
+    let confirm = |plan: &Value, n: &str| {
+        f.run(&[
+            "checkpoint",
+            "interval",
+            n,
+            "--confirm",
+            plan["plan_id"].as_str().unwrap(),
+        ])
+    };
+    let point = f.ok(&["checkpoint"]);
+    assert!(!confirm(&stale, "1").status.success());
+    let before = f.json(&["checkpoint", "list"]);
+    let review = f.json(&command);
+    assert_eq!(review["interval"]["effective"]["on_stop"], true);
+    assert!(
+        review["interval"]["trigger_changes"]
+            .to_string()
+            .contains("retire older manual")
+    );
+    assert!(!confirm(&review, "2").status.success());
+    assert!(confirm(&review, "1").status.success());
+    assert_eq!(
+        f.json(&["plan"])["checkpoints"],
+        review["interval"]["effective"]
+    );
+    let generation = review["transition"]["generation"].to_string();
+    let receipt = f.json(&["migrate", "receipts", &generation]);
+    assert_eq!(receipt["previous_interval_minutes"], 0);
+    assert_eq!(receipt["interval_minutes"], 1);
+    let disable = f.json(&["checkpoint", "interval", "0", "-n"]);
+    assert!(confirm(&disable, "0").status.success());
+    assert_eq!(f.json(&["plan"])["checkpoints"]["interval_minutes"], 0);
+    assert_eq!(before, f.json(&["checkpoint", "list"]));
+    f.ok(&["checkpoint", "verify", &point]);
+}
+
+#[test]
 fn rolling_override_defers_expiry_and_preserves_the_reviewed_scope() {
     let f = Fixture::new();
     let ws = f.enroll();

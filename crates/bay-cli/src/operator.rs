@@ -329,6 +329,7 @@ fn authenticate_settings(
                     | "rename"
                     | "retain"
                     | "frequency"
+                    | "interval"
                     | "default"
                     | "recipe"
                     | "recipe-add"

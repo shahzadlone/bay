@@ -20,6 +20,7 @@ fn parse(amount: &str) -> Result<Retain> {
 pub(crate) enum Setting<'a> {
     Retain(&'a str),
     Frequency(&'a str),
+    Interval(&'a str),
 }
 
 impl Setting<'_> {
@@ -27,6 +28,7 @@ impl Setting<'_> {
         match self {
             Self::Retain(_) => "retain",
             Self::Frequency(_) => "frequency",
+            Self::Interval(_) => "interval",
         }
     }
 }
@@ -71,7 +73,12 @@ impl Review {
             "retiring_charge_bytes":self.losses.retiring_charge_bytes,
             "retained_by_undo_bytes":self.losses.retained_by_undo_bytes,
             "effect":"Workspace override. Nothing expires now. Next ordinary save applies the count, excluding protected and pinned points. A byte budget may expire more."});
-        if let Some(frequency) = self.frequency {
+        if report["transition"].get("interval_minutes").is_some() {
+            report["interval"] = json!(self.frequency);
+            report["effect"] = json!(
+                "Workspace timer only. No save now. Event triggers remain. Timed saves while a terminal runs use existing retention, session policy and byte budget."
+            );
+        } else if let Some(frequency) = self.frequency {
             report["frequency"] = frequency;
             report["effect"] = json!(
                 "Workspace preset only. Explicit triggers and timer remain. No save now. Future saves use existing retention and byte budget."
@@ -119,10 +126,32 @@ pub(crate) fn review(ws: &Path, cfg: &Config, setting: Setting<'_>) -> Result<Re
             preset.clone_into(&mut updated.checkpoints.frequency);
             toml_edit::Value::from(preset)
         }
+        Setting::Interval(raw) => {
+            let minutes = raw
+                .parse::<u64>()
+                .ok()
+                .filter(|n| *n <= 525600 && n.to_string() == raw)
+                .ok_or_else(|| {
+                    Error::Refused("Expected whole minutes from 0 (off) to 525600".into())
+                })?;
+            require!(
+                minutes != cfg.checkpoints.interval_minutes,
+                "Already using this checkpoint interval"
+            );
+            receipt["previous_interval_minutes"] = json!(cfg.checkpoints.interval_minutes);
+            receipt["interval_minutes"] = json!(minutes);
+            updated.checkpoints.interval_minutes = minutes;
+            toml_edit::Value::from(minutes as i64)
+        }
     };
-    let next = edit(&prior, key, value)?;
+    let field = if matches!(setting, Setting::Interval(_)) {
+        "interval_minutes"
+    } else {
+        key
+    };
+    let next = edit(&prior, field, value)?;
     if let Some(origins) = &mut updated.origins {
-        origins.insert(format!("checkpoints.{key}"), "bay.toml".into());
+        origins.insert(format!("checkpoints.{field}"), "bay.toml".into());
     }
     updated.digest = config::digest_source(&next);
     updated.validate()?;
@@ -155,7 +184,7 @@ pub(crate) fn review(ws: &Path, cfg: &Config, setting: Setting<'_>) -> Result<Re
             losses.retained_by_undo_bytes,
         ),
     )?;
-    let frequency = matches!(setting, Setting::Frequency(_)).then(|| {
+    let frequency = (!matches!(setting, Setting::Retain(_))).then(|| {
         let guest = cfg.barrier.private_kernel();
         json!({"effective":updated.checkpoints.effective(),
             "trigger_changes":cfg.checkpoints.trigger_changes(&updated.checkpoints,guest,guest)})

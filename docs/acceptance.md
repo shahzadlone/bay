@@ -293,6 +293,16 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+- **W5/W1 · Partial — workspace checkpoint interval.** Linux debug
+  `1b3c0d8993fe`, three override tests, settings edit unit test and
+  `scripts/rust-operator.py`: stale history, changed minutes, pending
+  edits, inherited settings isolation, signature refusal, acceptance,
+  replay and zero/off passed. In an empty offline Process Draft confirm
+  `bay checkpoint interval 1`, write a note, detach, wait for the history
+  index replacement and Stop. Observed Stop, Timer, Beginning in order;
+  extracting Timer returned the exact note. CLI Clippy and Dylint passed.
+  No sleep-based production guarantee or guest timer qualification.
+
 - **W4/W6 · Partial — Git working directory.** Linux debug
   `26e31c17e872`: real clean alternate trees selected by `core.worktree`
   raised attention in `git_counts_` and `group_git_` rather than

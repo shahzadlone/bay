@@ -200,6 +200,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay checkpoint reset [--include-session --key KEY --quiesced] [--sealed REVISION] [-n | --confirm PLAN]
   bay checkpoint retain N|all [-n | --confirm PLAN]  change rolling count at the next save
   bay checkpoint frequency PRESET [-n | --confirm PLAN]  manual, minimal, balanced or frequent
+  bay checkpoint interval MINUTES [-n | --confirm PLAN]  0 disables timed saves; event triggers remain
   bay checkpoint budget BYTES|10GiB|unlimited [-n | --confirm PLAN]
   bay restore POINT [--path RELATIVE] [-n [--text FILE] | --confirm PLAN]
   bay restore POINT --session-only [--ancestry] [--adapter omp|pi --cwd project:/PATH] [--key KEY] [-n | --confirm PLAN]
