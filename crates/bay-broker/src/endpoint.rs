@@ -1,3 +1,6 @@
+#[cfg(test)]
+mod tls_tests;
+
 use crate::{Error, Result, verify};
 use hyper::http::uri::Authority;
 use nix::ifaddrs::getifaddrs;

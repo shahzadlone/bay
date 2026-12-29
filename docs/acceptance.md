@@ -293,6 +293,17 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+- **D3 · Partial — backpressured TLS.** Linux broker source test,
+  ordinary socket expiry case, Clippy and Dylint passed. The opt-in
+  test requires `/usr/bin/openssl` for an ephemeral local certificate.
+  Run `cargo test --locked -p bay-broker --lib pending_tls -- --ignored --nocapture`.
+  Each unnamed socket had 213,278 bytes of ciphertext already queued.
+  After draining exactly those bytes, the next TLS flush admitted
+  65,558 bytes on the active control and zero on the expired one
+  (`TimedOut`). Counts vary with buffering. The fixture sets the
+  transport deadline, not the system clock. This does not qualify TCP,
+  physical suspend, a packaged controller or an actual 120-second send.
+
 - **D0/D1 · Partial — full-controller folder launch.** Linux debug
   `ad28a35bec6a`, [folder Open drill](../scripts/rust-folder-open.py)
   and `rust-palette.py` folder-choice PTYs passed. Seven attachments
