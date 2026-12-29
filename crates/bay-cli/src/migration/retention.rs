@@ -24,6 +24,13 @@ pub(crate) enum Setting<'a> {
 }
 
 impl Setting<'_> {
+    fn inherit(self) -> bool {
+        matches!(
+            self,
+            Self::Retain("inherit") | Self::Frequency("inherit") | Self::Interval("inherit")
+        )
+    }
+
     pub(crate) fn key(self) -> &'static str {
         match self {
             Self::Retain(_) => "retain",
@@ -84,7 +91,23 @@ impl Review {
                 "Workspace preset only. Explicit triggers and timer remain. No save now. Future saves use existing retention and byte budget."
             );
         }
+        if report["transition"].get("inherited_from").is_some() {
+            report["effect"] = json!(
+                "Remove this workspace override and use the reviewed lower layer. No save or expiry now. Future saves use the resulting policy and existing byte budget."
+            );
+        }
         report
+    }
+
+    pub(crate) fn inheritance(&self) -> Option<String> {
+        let row = &self.intent.receipt;
+        let source = row.get("inherited_from")?.as_str()?;
+        let field = row["inherited_field"].as_str()?;
+        Some(format!(
+            "Inherit {field}: {} from {}",
+            row[field],
+            source.escape_default()
+        ))
     }
 }
 
@@ -101,62 +124,90 @@ pub(crate) fn review(ws: &Path, cfg: &Config, setting: Setting<'_>) -> Result<Re
         .checked_add(1)
         .ok_or_else(|| Error::Refused("Settings generation exhausted".into()))?;
     let mut receipt = json!({"workspace":cfg.id,"generation":updated.generation});
-    let value = match setting {
-        Setting::Retain(amount) => {
-            let retain = parse(amount)?;
-            require!(
-                cfg.checkpoints.retain != retain,
-                "Already using this rolling limit"
-            );
-            receipt["previous_retain"] = json!(cfg.checkpoints.retain);
-            receipt["retain"] = json!(retain);
-            updated.checkpoints.retain = retain;
-            match &updated.checkpoints.retain {
-                Retain::Count(n) => toml_edit::Value::from(*n as i64),
-                Retain::All(s) => toml_edit::Value::from(s.as_str()),
-            }
-        }
-        Setting::Frequency(preset) => {
-            require!(
-                cfg.checkpoints.frequency != preset,
-                "Already using this preset"
-            );
-            receipt["previous_frequency"] = json!(cfg.checkpoints.frequency);
-            receipt["frequency"] = json!(preset);
-            preset.clone_into(&mut updated.checkpoints.frequency);
-            toml_edit::Value::from(preset)
-        }
-        Setting::Interval(raw) => {
-            let minutes = raw
-                .parse::<u64>()
-                .ok()
-                .filter(|n| *n <= 525600 && n.to_string() == raw)
-                .ok_or_else(|| {
-                    Error::Refused("Expected whole minutes from 0 (off) to 525600".into())
-                })?;
-            require!(
-                minutes != cfg.checkpoints.interval_minutes,
-                "Already using this checkpoint interval"
-            );
-            receipt["previous_interval_minutes"] = json!(cfg.checkpoints.interval_minutes);
-            receipt["interval_minutes"] = json!(minutes);
-            updated.checkpoints.interval_minutes = minutes;
-            toml_edit::Value::from(minutes as i64)
-        }
-    };
     let field = if matches!(setting, Setting::Interval(_)) {
         "interval_minutes"
     } else {
         key
     };
-    let next = edit(&prior, field, value)?;
-    if let Some(origins) = &mut updated.origins {
-        origins.insert(format!("checkpoints.{field}"), "bay.toml".into());
-    }
-    updated.digest = config::digest_source(&next);
+    let root = ws.parent().unwrap().parent().unwrap();
+    let next = if setting.inherit() {
+        let mut doc = prior
+            .parse::<DocumentMut>()
+            .map_err(|_| Error::Refused("Cannot edit workspace preferences".into()))?;
+        require!(
+            doc.get_mut("checkpoints")
+                .and_then(Item::as_table_like_mut)
+                .and_then(|table| table.remove(field))
+                .is_some(),
+            "No local checkpoint override to remove"
+        );
+        let text = doc.to_string();
+        updated = config::inherit_checkpoint(root, ws, cfg, &prior, &text, updated.generation)?;
+        let source = updated
+            .origins
+            .as_ref()
+            .and_then(|origins| origins.get(&format!("checkpoints.{field}")))
+            .ok_or_else(|| Error::Refused("Inherited checkpoint source unavailable".into()))?;
+        receipt["inherited_field"] = json!(field);
+        receipt["inherited_from"] = json!(source);
+        receipt["effective_interval_minutes"] = json!(updated.checkpoints.interval_minutes);
+        receipt["effective_retain"] = json!(updated.checkpoints.retain);
+        receipt[format!("previous_{field}")] = cfg.checkpoints.effective()[field].take();
+        receipt[field] = updated.checkpoints.effective()[field].take();
+        text
+    } else {
+        let value = match setting {
+            Setting::Retain(amount) => {
+                let retain = parse(amount)?;
+                require!(
+                    cfg.checkpoints.retain != retain,
+                    "Already using this rolling limit"
+                );
+                receipt["previous_retain"] = json!(cfg.checkpoints.retain);
+                receipt["retain"] = json!(retain);
+                updated.checkpoints.retain = retain;
+                match &updated.checkpoints.retain {
+                    Retain::Count(n) => toml_edit::Value::from(*n as i64),
+                    Retain::All(s) => toml_edit::Value::from(s.as_str()),
+                }
+            }
+            Setting::Frequency(preset) => {
+                require!(
+                    cfg.checkpoints.frequency != preset,
+                    "Already using this preset"
+                );
+                receipt["previous_frequency"] = json!(cfg.checkpoints.frequency);
+                receipt["frequency"] = json!(preset);
+                preset.clone_into(&mut updated.checkpoints.frequency);
+                toml_edit::Value::from(preset)
+            }
+            Setting::Interval(raw) => {
+                let minutes = raw
+                    .parse::<u64>()
+                    .ok()
+                    .filter(|n| *n <= 525600 && n.to_string() == raw)
+                    .ok_or_else(|| {
+                        Error::Refused("Expected whole minutes from 0 (off) to 525600".into())
+                    })?;
+                require!(
+                    minutes != cfg.checkpoints.interval_minutes,
+                    "Already using this checkpoint interval"
+                );
+                receipt["previous_interval_minutes"] = json!(cfg.checkpoints.interval_minutes);
+                receipt["interval_minutes"] = json!(minutes);
+                updated.checkpoints.interval_minutes = minutes;
+                toml_edit::Value::from(minutes as i64)
+            }
+        };
+        let next = edit(&prior, field, value)?;
+        if let Some(origins) = &mut updated.origins {
+            origins.insert(format!("checkpoints.{field}"), "bay.toml".into());
+        }
+        updated.digest = config::digest_source(&next);
+        next
+    };
     updated.validate()?;
     let lock = toml::to_string_pretty(&updated)?;
-    let root = ws.parent().unwrap().parent().unwrap();
     let (active, old) = config::load_source(root, ws)?;
     require!(active == *cfg, "Workspace changed; review again");
     let intent = Intent {
@@ -241,6 +292,15 @@ pub(crate) fn commit(
             && config::digest_source(&store::read(&ws.join("bay.lock"))?) == change.intent.before,
         "Workspace changed during checkpoint settings review; preview again"
     );
+    if setting.inherit() {
+        require!(
+            config::read_defaults(root)?
+                .as_deref()
+                .map(config::digest_source)
+                == cfg.defaults_sha256,
+            "Global defaults changed during checkpoint settings review; preview again"
+        );
+    }
     publish(ws, &change.lock, &bytes)?;
     Ok(change.intent.receipt)
 }

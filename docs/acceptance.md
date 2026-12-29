@@ -293,6 +293,16 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+- **W1/W5 · Partial — remove one checkpoint override.** Linux debug
+  `24ab34ab3c90`: five Draft tests (inheritance, profile absorption and
+  three overrides), retention edit unit, `rust-operator.py`, four History
+  PTYs below, CLI Clippy and Dylint passed. Changed defaults blocked
+  confirmation; a pending profile head stayed pending. Removing an
+  explicit zero exposed the built-in zero and advanced generation with
+  a receipt, without changing history. At 60×12 the review showed
+  override removal, source and rolling limit before cancellation.
+  This does not qualify external file edits concurrent with publication.
+
 - **W4/W5 · Partial — History timer.** Linux debug `9e801431499b`,
   disposable `scripts/rust-palette.py` PTYs (`history_timer`,
   `history_frequency`, `history_retention`, `narrow_recovery`). At

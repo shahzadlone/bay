@@ -944,24 +944,7 @@ pub(crate) fn profile_candidate(
         }
     }
     let slot = slot.ok_or_else(|| Error::Refused("expected one followed profile name".into()))?;
-    bay_profiles::verify_pins(ws, &active.pins)?;
-    // Older locks did not fingerprint defaults. Missing defaults today
-    // must not silently undo inherited settings from that earlier approval.
-    let mut baseline = read_preferences(
-        root,
-        &text,
-        active.generation,
-        &mut Sources::default(),
-        Some((active, None)),
-    )?;
-    baseline
-        .barrier
-        .inventory
-        .clone_from(&active.barrier.inventory);
-    require!(
-        baseline == *active,
-        "approved settings cannot be reconstructed; review bay config refresh -n first"
-    );
+    verify_baseline(root, ws, &text, active)?;
     let generation = active
         .generation
         .checked_add(1)
@@ -978,6 +961,44 @@ pub(crate) fn profile_candidate(
         "profile already current"
     );
     resolve_image(root, candidate, None)
+}
+
+fn pinned_preferences(root: &Path, text: &str, active: &Config, generation: u64) -> Result<Config> {
+    let mut next = read_preferences(
+        root,
+        text,
+        generation,
+        &mut Sources::default(),
+        Some((active, None)),
+    )?;
+    next.barrier.inventory.clone_from(&active.barrier.inventory);
+    Ok(next)
+}
+
+fn verify_baseline(root: &Path, ws: &Path, text: &str, active: &Config) -> Result<()> {
+    require!(
+        active.profiles.len() == active.pins.len(),
+        "incomplete profile pins"
+    );
+    bay_profiles::verify_pins(ws, &active.pins)?;
+    // Missing defaults today must not undo settings inherited by an older lock.
+    require!(
+        pinned_preferences(root, text, active, active.generation)? == *active,
+        "approved settings cannot be reconstructed; review bay config refresh -n first"
+    );
+    Ok(())
+}
+
+pub(crate) fn inherit_checkpoint(
+    root: &Path,
+    ws: &Path,
+    active: &Config,
+    prior: &str,
+    next: &str,
+    generation: u64,
+) -> Result<Config> {
+    verify_baseline(root, ws, prior, active)?;
+    pinned_preferences(root, next, active, generation)
 }
 
 fn preferences(root: &Path, text: &str, generation: u64) -> Result<Config> {
@@ -1025,6 +1046,15 @@ fn note_sources(sources: &mut Sources, name: &str, layer: &toml::Table) {
     }
 }
 
+pub(crate) fn read_defaults(root: &Path) -> Result<Option<String>> {
+    // Only absence means no defaults; never follow a link to probe its target.
+    match store::read(&root.join("defaults.toml")) {
+        Ok(text) => Ok(Some(text)),
+        Err(Error::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
 fn read_preferences(
     root: &Path,
     text: &str,
@@ -1035,14 +1065,7 @@ fn read_preferences(
     let local: toml::Table = toml::from_str(text)?;
     let mut table: toml::Table = toml::from_str(BASE)?;
     note_sources(trace, "built-in", &table);
-    // Only an absent file means no defaults. Open without following links
-    // rather than probing a link target and silently skipping a broken one.
-    let defaults = match store::read(&root.join("defaults.toml")) {
-        Ok(text) => Some(text),
-        Err(Error::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => None,
-        Err(e) => return Err(e),
-    };
-    if let Some(text) = defaults {
+    if let Some(text) = read_defaults(root)? {
         let overlay: toml::Table = toml::from_str(&text)?;
         // Commit to the same bytes we parsed, including shadowed preferences.
         // Do not copy unrelated commands or comments into portable locks.

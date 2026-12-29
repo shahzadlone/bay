@@ -131,7 +131,7 @@ pub(super) fn settings(root: &Path, row: &Value, ws: &Path, op: char, title: &st
         let Some(next) = prompt(
             "Checkpoint timer",
             &format!("Now: {old} min. Detached terminals count. Events stay."),
-            "Minutes 0-525600 (0 off)",
+            "Minutes 0-525600 (0 off) or inherit",
         )?
         else {
             return Ok(false);
@@ -160,7 +160,7 @@ pub(super) fn settings(root: &Path, row: &Value, ws: &Path, op: char, title: &st
         let Some(next) = prompt(
             "Rolling retention",
             &format!("Now: {old}. Excludes pins and protection."),
-            "Keep newest N or all",
+            "Keep newest N or all, or inherit",
         )?
         else {
             return Ok(false);
@@ -187,16 +187,31 @@ pub(super) fn settings(root: &Path, row: &Value, ws: &Path, op: char, title: &st
     );
     let size = terminal::size()?;
     let impact = &review.losses.impact;
-    let mut lines = vec![
-        format!("Bay: {}", cfg.id),
-        change,
+    let mut lines = vec![format!("Bay: {}", cfg.id)];
+    if let Some(from) = review.inheritance() {
+        lines.push("Remove local override.".into());
+        lines.push(from);
+    } else {
+        lines.push(change);
+    }
+    lines.extend([
         "No points removed now. Protection and pins stay.".into(),
         "Fresh route approvals required after this change.".into(),
         format!(
             "Next ordinary save expires by count: {}",
             impact.expiring.len()
         ),
-    ];
+    ]);
+    if op == 'T' {
+        let minutes = cfg.checkpoints.interval_minutes;
+        lines.push(format!("Unchanged timer: {minutes} min (0 off)."));
+    } else {
+        let retain = cfg
+            .checkpoints
+            .limit()
+            .map_or_else(|| "all".into(), |n| n.to_string());
+        lines.push(format!("Unchanged rolling limit: {retain}."));
+    }
     if let Some(policy) = &review.frequency {
         let effective = &policy["effective"];
         for line in policy["trigger_changes"].as_array().unwrap() {

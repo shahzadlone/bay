@@ -6715,6 +6715,27 @@ fn absorb_one_profile_preserves_sibling_pins_and_rejects_stale_or_mixed_reviews(
         text.split_once("Review ID: ").unwrap().1.trim().to_owned()
     };
     f.bad(&["absorb", "--profile", "editor", "--id", "multi", "-n"]);
+    let follower = f.ok(&[
+        "enroll",
+        "timer-follower",
+        "--empty",
+        "--yes",
+        "--profile",
+        "editor",
+    ]);
+    let interval = |value: &str| {
+        let plan = f.json(&["checkpoint", "interval", value, "--id", &follower, "-n"]);
+        f.ok(&[
+            "checkpoint",
+            "interval",
+            value,
+            "--id",
+            &follower,
+            "--confirm",
+            plan["plan_id"].as_str().unwrap(),
+        ]);
+    };
+    interval("30");
     publish("editor", "second");
     publish("style", "pending");
     let stale = review("editor");
@@ -6728,6 +6749,14 @@ fn absorb_one_profile_preserves_sibling_pins_and_rejects_stale_or_mixed_reviews(
         "--confirm",
         &stale,
     ]);
+    interval("inherit");
+    let follower_ws = f.root.join("workspaces").join(&follower);
+    assert_eq!(read(&follower_ws.join("home/editor")), "original");
+    assert!(read(&follower_ws.join("bay.lock")).contains(&first));
+    assert_eq!(
+        f.json(&["plan", &follower])["checkpoints"]["interval_minutes"],
+        0
+    );
     f.bad(&["absorb", "--profile", "editor", "--id", "fixed", "-n"]);
     f.bad(&["absorb", "--profile", "missing", "--id", "multi", "-n"]);
     f.bad(&[
@@ -8269,6 +8298,93 @@ fn frequency_override_preserves_explicit_triggers_and_rechecks_history() {
     );
     assert!(confirm(&manual, "manual").status.success());
     f.ok(&["checkpoint", "verify", &held]);
+}
+
+#[test]
+fn inherit_override_rechecks_defaults_and_removes_only_selected_fields() {
+    let f = Fixture::new();
+    let defaults = f.root.join("defaults.toml");
+    let original = "[checkpoints]\nretain=2\nfrequency='balanced'\n";
+    fs::write(&defaults, original).unwrap();
+    fs::set_permissions(&defaults, fs::Permissions::from_mode(0o600)).unwrap();
+    let ws = f.enroll();
+    let review = |key: &str, value: &str| f.json(&["checkpoint", key, value, "-n"]);
+    let approve = |key: &str, value: &str, plan: &Value| {
+        f.ok(&[
+            "checkpoint",
+            key,
+            value,
+            "--confirm",
+            plan["plan_id"].as_str().unwrap(),
+        ])
+    };
+    for (key, value) in [
+        ("retain", "all"),
+        ("interval", "30"),
+        ("frequency", "manual"),
+    ] {
+        approve(key, value, &review(key, value));
+    }
+    let stale = review("retain", "inherit");
+    let prior = read(&ws.join("bay.toml"));
+    fs::write(&defaults, "[checkpoints]\nretain=1\n").unwrap();
+    f.bad(&[
+        "checkpoint",
+        "retain",
+        "inherit",
+        "--confirm",
+        stale["plan_id"].as_str().unwrap(),
+    ]);
+    assert_eq!(read(&ws.join("bay.toml")), prior);
+    fs::write(&defaults, original).unwrap();
+    let before = f.json(&["checkpoint", "list"]);
+    for (key, field, source, expected) in [
+        ("retain", "retain", "defaults.toml", serde_json::json!(2)),
+        (
+            "interval",
+            "interval_minutes",
+            "built-in",
+            serde_json::json!(0),
+        ),
+        (
+            "frequency",
+            "frequency",
+            "defaults.toml",
+            serde_json::json!("balanced"),
+        ),
+    ] {
+        let plan = review(key, "inherit");
+        assert_eq!(plan["transition"]["inherited_from"], source);
+        assert_eq!(plan["transition"][field], expected);
+        assert_eq!(plan["transition"]["effective_retain"], 2);
+        assert_eq!(
+            plan["transition"]["effective_interval_minutes"],
+            if key == "retain" { 30 } else { 0 }
+        );
+        approve(key, "inherit", &plan);
+        let policy = &f.json(&["plan"])["checkpoints"];
+        assert_eq!(policy[field], expected);
+        if key != "frequency" {
+            assert_eq!(policy["frequency"], "manual");
+        }
+        f.bad(&["checkpoint", key, "inherit", "-n"]);
+    }
+    for n in ["1", "0"] {
+        approve("interval", n, &review("interval", n));
+    }
+    let prior = f.json(&["config", "explain", "checkpoints.interval_minutes"]);
+    assert_eq!(prior["source"], "bay.toml");
+    let plan = review("interval", "inherit");
+    approve("interval", "inherit", &plan);
+    let after = f.json(&["config", "explain", "checkpoints.interval_minutes"]);
+    assert_eq!(after["source"], "built-in");
+    let generation = prior["generation"].as_u64().unwrap() + 1;
+    assert_eq!(after["generation"], generation);
+    let receipt = f.json(&["migrate", "receipts", &generation.to_string()]);
+    assert_eq!(receipt["previous_interval_minutes"], 0);
+    assert_eq!(receipt["interval_minutes"], 0);
+    assert_eq!(receipt["inherited_from"], "built-in");
+    assert_eq!(before, f.json(&["checkpoint", "list"]));
 }
 
 #[test]

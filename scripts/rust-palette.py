@@ -1810,6 +1810,12 @@ def history_timer(bay, base, env, run):
         ui.step(b'Y', b'Timer saved')
         assert json.loads(run('plan', ident))['checkpoints']['interval_minutes'] == 1
         assert cp('list') == before
+        ui.step(ESC, QUIT)
+        ui.step(b'h', b'BAY / History')
+        ui.step(b'M', b'Checkpoint timer', b'or inherit')
+        ui.step(b'inherit\r', b'Remove local override.', b'from built-in', b'Unchanged rolling limit: 3.', b'Space next page')
+        ui.step(ESC, b'Cancelled')
+        assert json.loads(run('plan', ident))['checkpoints']['interval_minutes'] == 1
     finally:
         ui.abort()
 

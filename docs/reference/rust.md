@@ -2143,6 +2143,27 @@ timer doesn't cancel event saves. Renew routes
 after a change; find a lost reply in `bay migrate receipts`. A VM
 cannot enable this host timer.
 
+**Return one setting to its inherited value.** Use `inherit` instead
+of a count, preset or interval. Unlike setting the same value yourself,
+this removes the override from `bay.toml`. Changes to the supplying
+layer can then appear as future proposals. In History, the retention
+and timer prompts also accept `inherit`.
+
+```sh
+bay checkpoint retain inherit -n
+bay checkpoint retain inherit --confirm PLAN_ID
+bay checkpoint interval inherit -n
+bay checkpoint frequency inherit -n
+```
+
+Check `transition.inherited_from`, the previous and new value,
+`effective_retain`, `effective_interval_minutes` and `next_save` before
+approval. Bay uses approved profile revisions, not
+newer channel heads. If defaults or workspace edits are pending or the
+approved sources cannot be reconstructed, resolve them first. A change
+of source alone still advances the settings generation. No history
+expires just by removing an override. Reapprove affected routes.
+
 **Keep newest N or keep all.** Stop the Bay. Press **h → s → T** in
 `bay -i`, or use the host CLI (required for signed settings). Enter a
 positive count or `all`. This changes only this Bay’s `checkpoints.retain`
