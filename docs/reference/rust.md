@@ -8526,6 +8526,22 @@ to record a fresh sample separately. `--defra` requires a match for the
 entire private operator projection, including rows outside the group;
 it does not fall back to local results. No peer receives this report.
 
+To compare the **same selected membership** against earlier evidence:
+
+```sh
+bay group observations "$group_uuid" --revision 7 --max-age-ms 60000 --at 12
+bay group observations "$group_uuid" --revision 7 --max-age-ms 60000 --at-ms "$unix_ms" --defra
+```
+
+This does **not** reconstruct historical membership. A member first
+observed after the cutoff appears as `missing`. The inclusive cutoff
+limits evidence, not verification: `cursor` still reports the full
+verified journal. `coverage.as_of_sequence` is the last included sequence
+(zero before the first observation). For time queries `cutoff_ms` records
+the requested time and includes ties. Age still uses the inspection
+clock (`coverage.as_of_ms`), not the historical cutoff. Use one cutoff
+only. A backward clock history blocks time queries; use a sequence instead.
+
 **What was recorded before the change?** Use an earlier `sequence` from
 an observation or a saved journal cursor:
 

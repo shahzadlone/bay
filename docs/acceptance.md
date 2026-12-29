@@ -293,6 +293,16 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+- **X2 · Partial — group evidence at an earlier cutoff.** Linux debug
+  `2bef193479da`, catalog coverage and CLI `observation_coverage` tests,
+  plus `private_defra_scoped_projection` on the disposable native node.
+  The selected members matched across journal and DefraDB, including a
+  prefix before the first event. A damaged later event or incomplete
+  operator projection blocked an earlier lookup. An upper clock bound
+  did not age recent samples into expiry. Both packages passed Clippy
+  and Dylint. This does not reconstruct older membership or prove live
+  access, remote sync or backup availability.
+
 - **W3/D3 · Partial — optional model prerequisite.** Linux debug
   `81901ecf92a7`, `scripts/rust-routes.py --runtime`: stopped and exact-run
   `--check --require-model` distinguished offline, no grants, optional

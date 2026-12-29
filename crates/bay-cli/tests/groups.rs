@@ -348,6 +348,56 @@ fn observation_coverage_includes_missing_members_and_excludes_other_projects() {
     ]);
     let observed = h.group(&args);
     assert_eq!(observed["coverage"]["all_recent"], true);
+    let past = |flags: &[&str]| h.group(&[args.as_slice(), flags].concat());
+    let history = h.group(&[
+        "observations",
+        observed["group"].as_str().unwrap(),
+        "--max-age-ms",
+        "60000",
+        "--at",
+        "2",
+        "--revision",
+        "1",
+    ]);
+    assert_eq!(
+        history["coverage"]["members"],
+        report["coverage"]["members"]
+    );
+    assert_eq!(history["coverage"]["cursor"], 3);
+    assert_eq!(history["coverage"]["as_of_sequence"], 2);
+    assert!(!history.to_string().contains(&outside));
+    let future = past(&["--at-ms", &u64::MAX.to_string()]);
+    assert_eq!(future["coverage"]["all_recent"], true);
+    assert_eq!(future["coverage"]["cutoff_ms"], u64::MAX);
+    assert!(future["coverage"]["as_of_ms"].as_u64().unwrap() < u64::MAX);
+    let empty = past(&["--at-ms", "0"]);
+    assert_eq!(empty["coverage"]["as_of_sequence"], 0);
+    assert_eq!(empty["coverage"]["cutoff_ms"], 0);
+    assert!(
+        empty["coverage"]["members"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|m| m["freshness"] == "missing")
+    );
+    let latest = observed["coverage"]["members"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["id"] == second)
+        .unwrap()["observed_at_ms"]
+        .to_string();
+    assert_eq!(
+        past(&["--at-ms", &latest])["coverage"]["members"],
+        observed["coverage"]["members"]
+    );
+    for flags in [
+        &["--at", "0"][..],
+        &["--at", "4"],
+        &["--at", "1", "--at-ms", "0"],
+    ] {
+        h.reject(&[&["group"][..], &args, flags].concat());
+    }
     for row in observed["coverage"]["members"].as_array().unwrap() {
         if row["id"] == second {
             assert_eq!(row["git"]["state"], "not_git");
@@ -384,6 +434,11 @@ fn observation_coverage_includes_missing_members_and_excludes_other_projects() {
         "60000",
         "--defra",
     ]);
+    let tail = h.root.join("catalog/00000000000000000003");
+    let signed = fs::read(&tail).unwrap();
+    fs::write(&tail, "broken").unwrap();
+    h.reject(&[&["group"][..], &args, &["--at", "2"]].concat());
+    fs::write(&tail, signed).unwrap();
     fs::remove_file(h.root.join("catalog/00000000000000000001")).unwrap();
     h.reject(&["group", "observations", "space", "--max-age-ms", "60000"]);
 }

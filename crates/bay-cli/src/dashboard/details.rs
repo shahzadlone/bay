@@ -1081,7 +1081,7 @@ fn coverage(root: &Path, row: &Value) -> Result<String> {
         .collect();
     ids.sort_unstable();
     ids.dedup();
-    let report = bay_catalog::coverage(root, &ids, 60_000, false)
+    let report = bay_catalog::coverage(root, &ids, 60_000, false, Default::default())
         .map_err(crate::Error::from)
         .map_err(unavailable)?;
     require!(

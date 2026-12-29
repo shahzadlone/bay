@@ -67,6 +67,8 @@ enum Command {
         target: Target,
         #[arg(long)]
         max_age_ms: u64,
+        #[command(flatten)]
+        cutoff: bay_catalog::Cutoff,
         #[arg(long)]
         defra: bool,
     },
@@ -223,7 +225,10 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
             let mut response =
                 serde_json::json!({"group":selected.id,"revision":selected.revision});
             if let Command::Observations {
-                max_age_ms, defra, ..
+                max_age_ms,
+                defra,
+                cutoff,
+                ..
             } = command
             {
                 response["coverage"] = serde_json::to_value(bay_catalog::coverage(
@@ -231,6 +236,7 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
                     &selected.members,
                     max_age_ms,
                     defra,
+                    cutoff,
                 )?)?;
             } else if matches!(command, Command::Tools(_)) {
                 let members = crate::tools::group_staged(root, &registry.owner, &selected.members);

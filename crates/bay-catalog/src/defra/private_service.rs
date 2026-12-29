@@ -394,7 +394,20 @@ fn private_defra_scoped_projection() -> Result<()> {
         assert_ne!(id, other);
         verify(root, &journal::read(root, true, Some(other))?, Some(other))?;
         assert!(matches!(
-            crate::coverage(root, &[other], u64::MAX, true),
+            crate::coverage(root, &[other], u64::MAX, true, crate::Cutoff::default()),
+            Err(Error::Stale)
+        ));
+        assert!(matches!(
+            crate::coverage(
+                root,
+                &[other],
+                u64::MAX,
+                true,
+                crate::Cutoff {
+                    at: Some(1),
+                    at_ms: None
+                }
+            ),
             Err(Error::Stale)
         ));
         let changed = journal::read(root, true, Some(id))?;
@@ -634,7 +647,40 @@ fn private_defra_scoped_projection() -> Result<()> {
     );
     let mut ids = [id, Uuid::new_v4()];
     ids.sort();
-    let report = serde_json::to_value(crate::coverage(root, &ids, u64::MAX, true)?)?;
+    let report = serde_json::to_value(crate::coverage(
+        root,
+        &ids,
+        u64::MAX,
+        true,
+        crate::Cutoff::default(),
+    )?)?;
+    for cutoff in [
+        crate::Cutoff {
+            at: Some(1),
+            at_ms: None,
+        },
+        crate::Cutoff {
+            at: None,
+            at_ms: Some(0),
+        },
+    ] {
+        let projected = serde_json::to_value(crate::coverage(root, &ids, u64::MAX, true, cutoff)?)?;
+        let local = serde_json::to_value(crate::coverage(root, &ids, u64::MAX, false, cutoff)?)?;
+        assert_eq!(projected["members"], local["members"]);
+        assert_eq!(projected["cursor"], report["cursor"]);
+        assert_eq!(projected["as_of_sequence"], cutoff.at.unwrap_or(0));
+        let member = projected["members"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["id"] == id.to_string())
+            .unwrap();
+        if cutoff.at.is_some() {
+            assert_eq!(member["sequence"], 1);
+        } else {
+            assert_eq!(member["freshness"], "missing");
+        }
+    }
     assert_eq!(report["source"], "defra");
     assert_eq!(report["all_recent"], false);
     for member in report["members"].as_array().unwrap() {
@@ -676,7 +722,13 @@ fn private_defra_scoped_projection() -> Result<()> {
                 ..Default::default()
             },
         )?;
-        let local = serde_json::to_value(crate::coverage(root, &[sender], u64::MAX, false)?)?;
+        let local = serde_json::to_value(crate::coverage(
+            root,
+            &[sender],
+            u64::MAX,
+            false,
+            crate::Cutoff::default(),
+        )?)?;
         assert!(local["members"][0].get("peer_identity").is_none());
         crate::observe_draft(
             root,
@@ -765,7 +817,13 @@ fn private_defra_scoped_projection() -> Result<()> {
             Err(Error::StagingMissing)
         ));
         assert_eq!(identity(false)?, identity(true)?);
-        let report = serde_json::to_value(crate::coverage(root, &[sender], u64::MAX, true)?)?;
+        let report = serde_json::to_value(crate::coverage(
+            root,
+            &[sender],
+            u64::MAX,
+            true,
+            crate::Cutoff::default(),
+        )?)?;
         assert_eq!(report["members"][0]["staged"], staged);
         crate::run(
             root,
@@ -784,7 +842,7 @@ fn private_defra_scoped_projection() -> Result<()> {
         )?;
         crate::query::check_unprojected_tail(root, id)?;
         assert!(matches!(
-            crate::coverage(root, &[sender], u64::MAX, true),
+            crate::coverage(root, &[sender], u64::MAX, true, crate::Cutoff::default()),
             Err(Error::Stale)
         ));
         assert_eq!(identity(false)?, identity(true)?);

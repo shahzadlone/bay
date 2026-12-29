@@ -280,6 +280,10 @@ struct Member {
 pub struct Coverage {
     source: &'static str,
     cursor: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    as_of_sequence: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cutoff_ms: Option<u64>,
     as_of_ms: u64,
     max_age_ms: u64,
     all_recent: bool,
@@ -343,11 +347,23 @@ impl Coverage {
 
 /// Read one operator prefix. With DefraDB selected, compare the whole
 /// operator projection before returning any subset. Never refresh a member.
-pub fn coverage(root: &Path, ids: &[Uuid], max_age_ms: u64, defra: bool) -> Result<Coverage> {
+/// The cutoff bounds the evidence, never the clock used to report age.
+pub fn coverage(
+    root: &Path,
+    ids: &[Uuid],
+    max_age_ms: u64,
+    defra: bool,
+    cutoff: Cutoff,
+) -> Result<Coverage> {
     if ids.is_empty() || ids.windows(2).any(|pair| pair[0] >= pair[1]) {
         return Err(Error::Observation);
     }
-    let mut snapshot = journal::read(root, defra, None)?;
+    let selection = (cutoff.at.is_some() || cutoff.at_ms.is_some()).then_some(journal::Selection {
+        at: cutoff.at,
+        at_ms: cutoff.at_ms,
+        ..Default::default()
+    });
+    let mut snapshot = journal::replay(root, defra, None, selection)?;
     if defra {
         defra::verify(root, &snapshot, None)?;
     }
@@ -378,6 +394,8 @@ pub fn coverage(root: &Path, ids: &[Uuid], max_age_ms: u64, defra: bool) -> Resu
     Ok(Coverage {
         source: if defra { "defra" } else { "journal" },
         cursor: snapshot.cursor,
+        as_of_sequence: snapshot.as_of_sequence,
+        cutoff_ms: cutoff.at_ms,
         as_of_ms: now,
         max_age_ms,
         all_recent: members.iter().all(|row| row.freshness == Freshness::Recent),
@@ -418,14 +436,15 @@ pub(crate) struct PointReport {
     verified_point: journal::VerifiedPoint,
 }
 
-#[derive(clap::Args, Clone, Copy, Default)]
-pub(crate) struct Cutoff {
+/// Inclusive journal boundary for a historical evidence selection.
+#[derive(clap::Args, Clone, Copy, Debug, Default)]
+pub struct Cutoff {
     /// Include observations through this positive sequence.
     #[arg(long, value_parser=clap::value_parser!(u64).range(1..))]
-    pub at: Option<u64>,
+    pub(crate) at: Option<u64>,
     /// Include all observations at or before this Unix millisecond.
     #[arg(long, conflicts_with = "at")]
-    pub at_ms: Option<u64>,
+    pub(crate) at_ms: Option<u64>,
 }
 
 fn lookup(
@@ -1628,7 +1647,7 @@ mod tests {
         let mut ids = [Uuid::new_v4(), Uuid::new_v4()];
         ids.sort();
         observe(dir.path(), &ids[0].to_string(), "unknown", None)?;
-        let report = coverage(dir.path(), &ids, u64::MAX, false)?;
+        let report = coverage(dir.path(), &ids, u64::MAX, false, Cutoff::default())?;
         assert!(!report.all_recent);
         assert!(report.members[0].freshness == Freshness::Recent);
         assert!(report.members[0].unapplied_paths.is_none());
@@ -1656,7 +1675,7 @@ mod tests {
             Some(0),
             journal::Git::NotGit {},
         )?;
-        let updated = coverage(dir.path(), &ids, u64::MAX, false)?;
+        let updated = coverage(dir.path(), &ids, u64::MAX, false, Cutoff::default())?;
         let counts = updated.counts(&ids)?;
         assert_eq!(
             (counts.recent_git_review, counts.recent_git_unsampled),
@@ -1692,7 +1711,7 @@ mod tests {
                 ..Default::default()
             },
         )?;
-        let updated = coverage(dir.path(), &ids, u64::MAX, false)?;
+        let updated = coverage(dir.path(), &ids, u64::MAX, false, Cutoff::default())?;
         let counts = updated.counts(&ids)?;
         assert_eq!(
             (
