@@ -220,11 +220,30 @@ fn locked(file: File, path: &Path, op: FlockOperation) -> Result<File> {
     Ok(file)
 }
 
+// Keep a generation outside the reviewed object, which can be removed
+// and recreated with exactly the same name and contents.
+pub(crate) fn review_marker(path: &Path) -> Result<Option<Uuid>> {
+    match read(path) {
+        Ok(value) => Uuid::try_parse(&value)
+            .map(Some)
+            .map_err(|_| Error::Refused("invalid publication review marker".into())),
+        Err(Error::Io(e)) if e.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
 pub(crate) fn put(path: &Path, data: &[u8]) -> Result<()> {
+    put_checked(path, data, &|| Ok(()))
+}
+
+type PublicationCheck<'review> = &'review dyn Fn() -> Result<()>;
+
+pub(crate) fn put_checked(path: &Path, data: &[u8], check: PublicationCheck<'_>) -> Result<()> {
     let parent = path.parent().unwrap();
     let mut staged = tempfile::NamedTempFile::new_in(parent)?;
     staged.write_all(data)?;
     staged.as_file().sync_all()?;
+    check()?;
     staged.persist(path).map_err(|e| e.error)?;
     File::open(parent)?.sync_all()?;
     Ok(())

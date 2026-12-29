@@ -293,6 +293,14 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+- **W1 · Partial — one-change folder defaults.** Linux debug
+  `b9eaea3df6cb`, four Draft integration cases, signed default PTYs
+  from `rust-operator.py`, CLI Clippy and Dylint passed. Set and Clear
+  approvals stayed retired after cycling back to identical settings.
+  GDB replaced the folder at the final check for each operation. Both
+  refused without changing the choice; fresh reviews then succeeded.
+  Does not protect against rollback of the entire host registry.
+
 - **W3/W6 · Partial — elapsed upstream write limits.** Linux debug
   `473cd253304c`, eight broker integration cases, three clock/publication
   unit tests, WIP observer, `rust-wip-publish.py`, broker Clippy and

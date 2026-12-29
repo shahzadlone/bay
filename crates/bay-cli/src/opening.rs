@@ -537,7 +537,9 @@ pub(crate) fn run(root: &Path, owner: &str, args: &[String]) -> Result<()> {
 }
 
 struct DefaultReview {
+    folder: PathBuf,
     file: PathBuf,
+    marker: PathBuf,
     next: Option<Choice>,
     receipt: serde_json::Value,
     plan: String,
@@ -545,12 +547,32 @@ struct DefaultReview {
 }
 
 impl DefaultReview {
+    fn check_folder(&self) -> Result<()> {
+        // The process's working directory pins the reviewed inode even
+        // when the folder is moved and a replacement takes its name.
+        let cwd = fs::metadata(".")?;
+        let named = self.folder.symlink_metadata()?;
+        require!(
+            named.is_dir()
+                && (cwd.dev(), cwd.ino()) == (named.dev(), named.ino())
+                && std::env::current_dir()? == self.folder,
+            "folder changed during approval; review bay default again"
+        );
+        Ok(())
+    }
+
     fn publish(&self) -> Result<()> {
+        // Retire the approval first. A crash before publication leaves the
+        // old choice intact but still requires a fresh review.
+        store::put(&self.marker, Uuid::new_v4().to_string().as_bytes())?;
         let dir = self.file.parent().unwrap();
         if let Some(choice) = &self.next {
             store::dir(dir)?;
-            store::put(&self.file, &serde_json::to_vec(choice)?)?;
+            store::put_checked(&self.file, &serde_json::to_vec(choice)?, &|| {
+                self.check_folder()
+            })?;
         } else {
+            self.check_folder()?;
             fs::remove_file(&self.file)?;
             File::open(dir)?.sync_all()?;
         }
@@ -559,8 +581,14 @@ impl DefaultReview {
 }
 
 fn review_default(root: &Path, owner: &str, args: &Args, registry: &File) -> Result<DefaultReview> {
+    require!(
+        store::owner(root)? == owner,
+        "registry owner changed; review again"
+    );
     let folder = std::env::current_dir()?.canonicalize()?;
+    let stat = fs::metadata(".")?;
     let (file, prior) = record(root, &folder)?;
+    let marker = root.join(format!("opening-review-{}", config::digest(&folder)?));
     let mut next = None;
     let mut affected = Vec::new();
     for ws in store::workspaces(root)? {
@@ -577,7 +605,6 @@ fn review_default(root: &Path, owner: &str, args: &Args, registry: &File) -> Res
                 cfg.workspace.original().is_none(),
                 "only a Draft can be an opening default"
             );
-            let stat = folder.metadata()?;
             next = Some(Choice {
                 owner: owner.into(),
                 folder: folder.clone(),
@@ -626,12 +653,21 @@ fn review_default(root: &Path, owner: &str, args: &Args, registry: &File) -> Res
         }
     }
     receipt["signatures"] = serde_json::Value::Array(signatures);
-    let plan = config::digest(&("opening-default-v2", &receipt))?;
-    Ok(DefaultReview {
+    let plan = config::digest(&(
+        "opening-default-v3",
+        &receipt,
+        (stat.dev(), stat.ino(), stat.created().ok()),
+        store::review_marker(&marker)?,
+    ))?;
+    let review = DefaultReview {
+        folder,
         file,
+        marker,
         next,
         receipt,
         plan,
         signers,
-    })
+    };
+    review.check_folder()?;
+    Ok(review)
 }

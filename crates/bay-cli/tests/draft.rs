@@ -9818,6 +9818,40 @@ fn malformed_open_overrides_do_not_launch_the_configured_entry() {
 }
 
 #[test]
+fn folder_default_reviews_do_not_replay_after_a_cycle_or_replacement() {
+    let f = Fixture::new();
+    f.enroll();
+    let id = f.ok(&["enroll", "second", "--empty", "--bind", ".", "--yes"]);
+    let set = ["default", "--id", &id];
+    let clear = ["default", "--clear"];
+    let review = |args: &[&str]| {
+        f.json(&[args, &["-n"]].concat())["plan_id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let confirm = |args: &[&str], plan: &str| f.ok(&[args, &["--confirm", plan]].concat());
+    let reject = |args: &[&str], plan: &str| f.bad(&[args, &["--confirm", plan]].concat());
+    let first = review(&set);
+    assert_eq!(first, review(&set));
+    confirm(&set, &first);
+    let remove = review(&clear);
+    confirm(&clear, &remove);
+    reject(&set, &first);
+    assert_eq!(f.json(&["default", "--show"])["reason"], "ambiguous");
+    confirm(&set, &review(&set));
+    reject(&clear, &remove);
+    assert_eq!(f.json(&["default", "--show"])["selected"], id);
+    let remove = review(&clear);
+    fs::rename(&f.src, f._dir.path().join("old-folder")).unwrap();
+    fs::create_dir(&f.src).unwrap();
+    reject(&clear, &remove);
+    assert_eq!(f.json(&["default", "--show"])["reason"], "changed_folder");
+    confirm(&clear, &review(&clear));
+    assert_eq!(f.json(&["default", "--show"])["reason"], "ambiguous");
+}
+
+#[test]
 fn show_opening_choice_follows_nearest_binding_without_authorizing_writes() {
     let f = Fixture::new();
     let show = ["default", "--show"];

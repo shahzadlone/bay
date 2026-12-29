@@ -114,18 +114,6 @@ struct Args {
     confirm: Option<String>,
 }
 
-// The restored workspace can be renamed or purged. Keep the publication
-// generation in the destination registry, not inside the new workspace.
-fn publication(path: &Path) -> Result<Option<Uuid>> {
-    match store::read(path) {
-        Ok(value) => Uuid::try_parse(&value)
-            .map(Some)
-            .map_err(|_| Error::Refused("invalid fork review marker".into())),
-        Err(Error::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error),
-    }
-}
-
 pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
     match execute(root, Args::try_parse_from(args)?)? {
         Outcome::Review { plan, receipt } => {
@@ -188,7 +176,7 @@ fn execute(root: &Path, opts: Args) -> Result<Outcome> {
         .map(actions::budget_limit)
         .transpose()?;
     let marker = root.join(format!("fork-review-{}", config::digest(&opts.name)?));
-    let generation = publication(&marker)?;
+    let generation = store::review_marker(&marker)?;
     workspace::unique(root, &opts.name, None)?;
     let scratch = Scratch::new(root, ".bay-fork-")?;
     let (inventory, archive_sha256) = bay_transfer::import_fork(
@@ -254,7 +242,10 @@ fn execute(root: &Path, opts: Args) -> Result<Outcome> {
     // already have published and been renamed while we were decrypting.
     let _guard = store::lock(root)?;
     workspace::unique(root, &opts.name, None)?;
-    require!(publication(&marker)? == generation, "fork review expired");
+    require!(
+        store::review_marker(&marker)? == generation,
+        "fork review expired"
+    );
     let Some(approval) = opts.confirm else {
         drop(_guard);
         return Ok(Outcome::Review { plan, receipt });

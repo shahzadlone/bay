@@ -590,6 +590,12 @@ signers' workspaces to be available at publication. Finish a pending
 transfer or settings update first. After a lost receipt use
 `bay default --show`.
 
+A default review belongs to one folder and one change. Setting and then
+clearing the same default does not revive a previous confirmation.
+Replacing the directory also invalidates a pending Clear. After an
+interruption, check the current choice, then preview again if needed.
+Older default previews require a new `-n`; existing choices still work.
+
 In `bay -i`, press **d** or search `:folder choice` to see what bare
 `bay` would open **in the directory where you started the dashboard**.
 In `--plain`, enter `folder`. This reads the current bindings even when
