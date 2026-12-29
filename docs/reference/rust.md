@@ -4489,6 +4489,20 @@ No requirements passes even offline. Optional grants do not count. This
 checks saved metadata only: it neither reserves a grant nor replaces the
 checks at launch.
 
+**Does this task need a model even if the workspace doesn't?** Add
+`--require-model` to a silent check. Bay requires at least one eligible
+`model.chat` route **in addition to** all named requirements. This works
+even with an empty required list and fails offline. The same time window
+applies to both. A different eligible model cannot replace a missing
+named requirement. This checks metadata, not a particular provider,
+harness installation, subscription or successful inference. It never
+contacts a model or changes launch policy.
+
+```sh
+bay policy required --check --require-model --min-remaining 600 --id demo
+bay policy runtime --check "$run_epoch" --require-model --min-remaining 600 --id demo
+```
+
 After a controller interruption, even a leftover socket without a scope
 blocks `--check`. The ordinary `bay policy required` report still shows
 the saved grant states, but `controller_recovery_pending: true` and
@@ -4502,7 +4516,7 @@ A required grant that is eligible now but expires at or before the reported
 `required_through_unix_seconds` is `expiring` and blocks this preflight.
 Add `--check` for silent success or a nonzero exit without naming routes.
 The window is 0–86400 seconds from inspection, not from a future launch.
-Optional grants don't count. This does not extend, reserve or renew any
+Without `--require-model`, optional grants don't count. This does not extend, reserve or renew any
 grant. A later withdrawal can still interrupt work.
 
 For a stopped Bay with all required grants eligible, **Next open** and
@@ -4938,7 +4952,7 @@ Before a long task, add `--min-remaining` (0–86400 seconds). Each
 required lease on that listener must extend **past** the requested
 interval on both the host clock and the run's monotonic clock at
 observation. The second example checks for more than 30 minutes.
-Optional leases don't count. An older supervisor that cannot confirm
+Without `--require-model`, optional leases don't count. An older supervisor that cannot confirm
 the interval fails the check. This doesn't reserve access, renew a
 lease or prevent a later withdrawal.
 

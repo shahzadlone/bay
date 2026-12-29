@@ -218,9 +218,9 @@ const HELP: &str = "Bay · Rust Linux preview
   bay entry --preset KIND [--cwd DIR] [--resume-id UUID] VM_ID [-- args...]
   bay policy list | revoke NAME|--account SLOT|--expired|--all
   bay policy required [--min-remaining SECONDS] [--id ID]   check required routes through a deadline
-  bay policy required --check [--min-remaining SECONDS] [--id ID]   silent success if all pass
+  bay policy required --check [--require-model] [--min-remaining SECONDS] [--id ID]   silent saved grant check
   bay policy runtime                       this run's route counts, not saved approvals
-  bay policy runtime --check RUN_UUID [--min-remaining SECONDS]   silent required-route check for this exact run
+  bay policy runtime --check RUN_UUID [--require-model] [--min-remaining SECONDS]   silent check for this exact run
   bay policy inventory --account SLOT        saved grants and separate WIP schedules
   bay policy inventory --route NAME          exact saved route across registered Bays
   bay policy inventory --expires-within SECONDS [--account SLOT | --route NAME | --operation OP] [--desktop]   saved deadlines (0 = expired)

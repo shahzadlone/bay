@@ -293,6 +293,15 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+- **W3/D3 · Partial — optional model prerequisite.** Linux debug
+  `81901ecf92a7`, `scripts/rust-routes.py --runtime`: stopped and exact-run
+  `--check --require-model` distinguished offline, no grants, optional
+  model only, missing required Git, short model lifetime, withdrawal and
+  replacement epoch. Synthetic credential `IN_ACCESS` stayed clear for
+  both checks with and without a minimum interval. Actual Start was
+  measured separately from inspection. Two CLI and two route unit tests,
+  Clippy and Dylint passed. No provider contacted or inference attempted.
+
 - **W4/D3 · Partial — pending settings at cold Open.** Linux debug
   `4b29e7562960`, `scripts/rust-console.py --stop-review`, disposable
   Process Draft: a second client started the workspace during the

@@ -512,6 +512,11 @@ def runtime(bay, base, private):
         assert value == dict(workspace=sample['workspace_id'], generation=sample['generation'],
                              run_epoch=sample['run_epoch'], total=total, unavailable=unavailable)
 
+    def require_model(ident, epoch=None, seconds=None, *, refused=False):
+        command = ['required', '--check'] if epoch is None else ['runtime', '--check', epoch]
+        window = [] if seconds is None else ['--min-remaining', str(seconds)]
+        assert not run('policy', *command, *window, '--require-model', '--id', ident, refused=refused)
+
     def require_run(ident, epoch, *, refused=False):
         for extra in ([], ['--min-remaining', '30']):
             assert not run('policy','runtime','--check',epoch,*extra,'--id',ident,refused=refused)
@@ -542,6 +547,7 @@ def runtime(bay, base, private):
     for network in ('off','balanced'):
         ident = run('enroll','empty-'+network,'--empty','--network',network,'--yes',*entry).strip()
         run('policy','runtime','--id',ident,refused=True)
+        require_model(ident, refused=True)
         try:
             run('start',ident)
             reading = check(ident)
@@ -549,6 +555,7 @@ def runtime(bay, base, private):
             assert not reading['eligible'] and not reading['missing_required']
             model(ident, reading['run_epoch'], 'offline' if network == 'off' else 'observed')
             require_run(ident, reading['run_epoch'])
+            require_model(ident, reading['run_epoch'], refused=True)
             with observe(ident, reading) as client:
                 counts(client, reading, 0, 0)
             require_run(ident, 'not-a-run', refused=True)
@@ -558,6 +565,21 @@ def runtime(bay, base, private):
         run('policy','runtime','--id',ident,refused=True)
         require_run(ident, reading['run_epoch'], refused=True)
 
+    run('policy', 'grant-model', 'assistant', '--model', 'hidden-model', '--ttl', '5m',
+        '--url', 'https://private-route.example/v1/chat/completions', '--id', ident)
+    require_model(ident)
+    require_model(ident, seconds=1800, refused=True)
+    try:
+        run('start', ident)
+        require_model(ident, reading['run_epoch'], refused=True)
+        current = check(ident)
+        require_model(ident, current['run_epoch'])
+        run('policy', 'revoke', 'assistant', '--id', ident)
+        require_model(ident, current['run_epoch'], refused=True)
+        require_run(ident, current['run_epoch'])
+    finally:
+        if (state / 'workspaces' / ident / 'control.sock').exists():
+            run('stop', ident)
     (state/'defaults.toml').write_text('[network]\nrequired=["repo:git.fetch"]\n')
     mixed = run('enroll', 'mixed', '--empty', '--network', 'balanced', '--yes', *entry).strip()
     git_header = private / 'hidden-git'
@@ -567,12 +589,18 @@ def runtime(bay, base, private):
         '--header', 'Authorization', '--credential-ref', git_header)
     run('policy', 'grant-model', 'assistant', '--model', 'hidden-model', '--ttl', '5m',
         '--url', 'https://private-route.example/v1/chat/completions', '--id', mixed)
+    require_model(mixed)
+    require_model(mixed, seconds=1800, refused=True)
+    run('policy', 'required', '--require-model', '--id', mixed, refused=True)
+    run('policy', 'required', '--require-model', '--check', '--require-model', '--id', mixed, refused=True)
     try:
         run('start', mixed)
         both = check(mixed)
         assert both['eligible'] == {'model.chat': 1, 'git.fetch': 1}
         model(mixed, both['run_epoch'], 'observed', 1)
         # The optional model lease expires before the required fetch lease.
+        require_model(mixed, both['run_epoch'])
+        require_model(mixed, both['run_epoch'], 1800, refused=True)
         assert not run('policy', 'runtime', '--check', both['run_epoch'],
                        '--min-remaining', '1800', '--id', mixed)
         with observe(mixed, both, 1800) as client:
@@ -580,6 +608,7 @@ def runtime(bay, base, private):
             git_header.unlink()
             counts(client, both, 1, 1, 1800)
         model(mixed, both['run_epoch'], 'observed', 1, 1)
+        require_model(mixed, both['run_epoch'], refused=True)
         assert 'Required access missing' in run('status', mixed)
         # Withdrawing one route invalidates the entire run's policy.
         run('policy', 'revoke', 'repo', '--id', mixed)
@@ -610,17 +639,26 @@ def runtime(bay, base, private):
 
     try:
         run(*grant)
-        show(b'1 of 1 leases eligible', b'model.chat: 1', transition='start')
-        audit = ['policy','audit','--id',ident]
-        before = run(*audit)
         import ctypes
         libc = ctypes.CDLL(None)
         watch = libc.inotify_init1(os.O_NONBLOCK | os.O_CLOEXEC)
         assert watch >= 0
         try:
             assert libc.inotify_add_watch(watch, bytes(header), 1) >= 0  # IN_ACCESS
+            require_model(ident)
+            require_model(ident, seconds=30)
+            assert not select.select([watch],[],[],0)[0], 'header read during saved check'
+            # Start loads the synthetic binding; it isn't an observation.
+            show(b'1 of 1 leases eligible', b'model.chat: 1', transition='start')
+            if select.select([watch], [], [], 0)[0]:
+                os.read(watch, 4096)
+            assert not select.select([watch], [], [], 0)[0], 'unexpected events after Start'
+            audit = ['policy','audit','--id',ident]
+            before = run(*audit)
             first = check(ident)
             assert first['eligible'] == {'model.chat':1} and first['missing_required'] == []
+            require_model(ident, first['run_epoch'])
+            require_model(ident, first['run_epoch'], 30)
             require_run(ident, first['run_epoch'])
             assert 'minimum_remaining_seconds' not in first
             for seconds in ('0', '300', '3600', '86400', '86401', '-1', 'invalid'):

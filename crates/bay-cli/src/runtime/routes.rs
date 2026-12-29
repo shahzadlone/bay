@@ -7,8 +7,8 @@ use std::{collections::BTreeMap, fmt::Write};
 
 const OPERATIONS: [&str; 4] = ["model.chat", "git.fetch", "git.push", "package.download"];
 
-fn saved(ws: &Path, specs: &[String]) -> Result<Vec<bay_broker::RouteSummary>> {
-    if specs.is_empty() {
+fn saved(ws: &Path, needed: bool) -> Result<Vec<bay_broker::RouteSummary>> {
+    if !needed {
         return Ok(Vec::new());
     }
     bay_broker::routes(ws).map_err(|_| {
@@ -33,7 +33,7 @@ pub(crate) fn counts(
         "guest network policy is not a Process grant"
     );
     let specs = cfg.network.required.as_deref().unwrap_or_default();
-    let mut routes = saved(ws, specs)?;
+    let mut routes = saved(ws, !specs.is_empty())?;
     let now = wall_seconds()?;
     apply_window(&mut routes, now, now + minimum.unwrap_or(0));
     let mut sample = bay_execution::requirements::SavedWindow {
@@ -232,7 +232,7 @@ pub(crate) fn required_expiry(ws: &Path, cfg: &Config, minimum: u64) -> Result<O
     if specs.is_empty() {
         return Ok(None);
     }
-    let routes = saved(ws, specs)?;
+    let routes = saved(ws, true)?;
     let through = wall_seconds()? + minimum;
     let expiry = config::first_expiry(specs, &routes);
     require!(
@@ -250,40 +250,69 @@ pub(crate) fn minimum_seconds(value: &str) -> Result<u64> {
         .ok_or_else(|| Error::Refused("Use a minimum remaining time of 0 to 86400 seconds".into()))
 }
 
-pub(crate) fn check_run(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
-    let usage = || {
-        Error::Refused("use bay policy runtime --check RUN_UUID [--min-remaining SECONDS]".into())
-    };
-    let (epoch, minimum) = match args {
-        [flag, epoch] if flag == "--check" => (epoch, None),
-        [flag, epoch, window, seconds] | [window, seconds, flag, epoch]
-            if flag == "--check" && window == "--min-remaining" =>
-        {
-            (epoch, Some(minimum_seconds(seconds)?))
+#[derive(Default)]
+struct RouteCheck {
+    check: bool,
+    epoch: Option<Uuid>,
+    minimum: Option<u64>,
+    model: bool,
+}
+
+impl RouteCheck {
+    fn parse(args: &[String], running: bool) -> Result<Self> {
+        let usage = || {
+            Error::Refused(if running {
+            "use bay policy runtime --check RUN_UUID [--require-model] [--min-remaining SECONDS]"
+        } else {
+            "use bay policy required [--check [--require-model]] [--min-remaining SECONDS]"
+        }.into())
+        };
+        let mut result = Self::default();
+        let mut args = args.iter();
+        while let Some(arg) = args.next() {
+            match arg.as_str() {
+                "--check" if !result.check => {
+                    result.check = true;
+                    if running {
+                        let id = Uuid::parse_str(args.next().ok_or_else(usage)?)
+                            .ok()
+                            .filter(|id| bay_execution::resources::valid_epoch(*id))
+                            .ok_or_else(usage)?;
+                        result.epoch = Some(id);
+                    }
+                }
+                "--min-remaining" if result.minimum.is_none() => {
+                    result.minimum = Some(minimum_seconds(args.next().ok_or_else(usage)?)?);
+                }
+                "--require-model" if !result.model => result.model = true,
+                _ => return Err(usage()),
+            }
         }
-        _ => return Err(usage()),
-    };
-    let expected = Uuid::parse_str(epoch)
-        .ok()
-        .filter(|id| bay_execution::resources::valid_epoch(*id))
-        .ok_or_else(usage)?;
-    Reading::read_window(ws, cfg, minimum)?.check(expected)
+        if !result.check && (running || result.model) {
+            return Err(usage());
+        }
+        Ok(result)
+    }
+}
+
+pub(crate) fn check_run(ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
+    let request = RouteCheck::parse(args, true)?;
+    let reading = Reading::read_window(ws, cfg, request.minimum)?;
+    reading.check(request.epoch.expect("runtime checks require an epoch"))?;
+    require!(
+        !request.model || reading.eligible.get("model.chat").is_some_and(|&n| n > 0),
+        "No eligible model route for the requested interval. Review bay policy runtime on the host."
+    );
+    Ok(())
 }
 
 pub(crate) fn required(root: &Path, ws: &Path, generation: u64, args: &[String]) -> Result<()> {
-    let (check, window) = match args {
-        [] => (false, None),
-        [flag] if flag == "--check" => (true, None),
-        [flag, seconds] if flag == "--min-remaining" => (false, Some(seconds)),
-        [a, b, c] if a == "--check" && b == "--min-remaining" => (true, Some(c)),
-        [a, b, c] if a == "--min-remaining" && c == "--check" => (true, Some(b)),
-        _ => {
-            return Err(Error::Refused(
-                "use bay policy required [--check] [--min-remaining SECONDS]".into(),
-            ));
-        }
-    };
-    let minimum = window.map(|s| minimum_seconds(s)).transpose()?;
+    let RouteCheck {
+        check,
+        minimum,
+        model,
+        ..
+    } = RouteCheck::parse(args, false)?;
     let guard = super::inspect_stopped(ws)?;
     super::require_custody(ws)?;
     let cfg = config::load(root, ws)?;
@@ -301,7 +330,7 @@ pub(crate) fn required(root: &Path, ws: &Path, generation: u64, args: &[String])
         "guest network policy is not a Process grant"
     );
     let specs = cfg.network.required.as_deref().unwrap_or_default();
-    let mut routes = saved(ws, specs)?;
+    let mut routes = saved(ws, model || !specs.is_empty())?;
     let now = wall_seconds()?;
     let through = now + minimum.unwrap_or(0);
     apply_window(&mut routes, now, through);
@@ -319,6 +348,14 @@ pub(crate) fn required(root: &Path, ws: &Path, generation: u64, args: &[String])
         require!(
             !blocked,
             "Required service unavailable for the requested interval. Review bay policy required on the host."
+        );
+        require!(
+            !model
+                || (cfg.network.mode != "off"
+                    && routes
+                        .iter()
+                        .any(|r| r.operation == "model.chat" && r.status == "eligible")),
+            "No eligible model route for the requested interval. Review bay policy list on the host."
         );
         return Ok(());
     }
