@@ -4,6 +4,9 @@
 
 [Delivery queue](planning/README.md) · [Daily test protocol](planning/daily-agent.md) · [Documentation map](README.md)
 
+**Taking over qualification?** Start with the [operator handoff](#daily-agent-readiness).
+No build is approved for personal work or a new model run.
+
 ## Development checks outside the frozen kit
 
 ### D5 · Extracted name matrix · evaluation only
@@ -5922,6 +5925,36 @@ With delegated cgroups and Python-enabled GDB, run `python3 -IB scripts/rust-set
 
 ## Daily agent readiness
 
+**Operator handoff · Hold.** The short IDs below are prefixes of
+the **extracted executable's SHA-256**, not source revisions. Follow
+the link for full pins and limitations. Never combine results across
+builds to qualify one kit.
+
+| Which host? | What to do |
+|---|---|
+| [`7ccd271596e0` · local offline evidence](#d0d4--extracted-offline-baseline--partial) | Read the D0–D4 baseline and supplemental recovery checks. The route `--runtime` control was refused before launch. Do not retry it here. Separate registries and a diskless guest are not independent custody. This was not a full package qualification. |
+| [`39787049` · D5 disk probe only](#d5--one-shot-quiet-host-disk-procedure) | Only on a **different quiet host** with a dedicated persistent case-sensitive Btrfs lab, independently checked pins and the specified guard. One fresh fixture, one confirmation. Preserve failures; never replay the two historical timeouts. Even success does not qualify arbitrary host edits or release D6. |
+| **Fresh successor · no approved digest** | Neither host above, frozen `73996b78` nor a historical kit is the next D6 candidate. Keep the separate R3 guest cuts on hold. Follow the gates below in order. |
+
+1. **Before booking an independent run**, build a clean locked package
+   from one reviewed revision. Verify the archive, host and guest
+   [against trusted pins](reference/rust.md#build-a-private-preview-kit).
+   Pass [D0–D5](#why-the-pilot-needs-a-successor) and the applicable
+   [successor regressions](#successor-regression-scope-after-39787049)
+   on that extraction. A refused or unknown result remains open.
+2. **Before launching controls**, follow the
+   [independent operator sequence](#independent-operator-sequence):
+   verify the build and release signature before distribution, restore
+   without the source using separately delivered keys and rehearse
+   rollback. Require a quiet host with [isolated fixtures](planning/daily-agent.md#qualification-boundary)
+   and explicit approval of the new kit, runners, fixture hashes and
+   resource limits. Keep approved digests separately.
+3. **Only after the hold is lifted**, collect the
+   [six controls](#fresh-six-control-run) in one fresh attempt. Stop on
+   refusal or failure and retain the ledger. Do not fill gaps from
+   another run. Review workload costs, transport, model correctness and
+   recovery separately. A comparable run is not pilot approval.
+
 ### D6 · Quiet-host handoff · evaluation only
 
 **Hold the independent run. No personal pilot.** `2673bf59` is historical
@@ -6380,7 +6413,9 @@ Build inputs: Rust/Cargo 1.85.1 (LLVM 19.1.7), GCC 16.2.1, GNU ld 2.47, GNU tar 
 
 A disposable test signer verified the rebuilt archive. The verifier refused the wrong namespace, principal, each mismatched digest, writable trust policy and occupied output, with no overwrite. This is **not** a project signature. Both copies passed the [rollback drill](reference/rust.md#rehearse-an-upgrade-and-rollback) at `dc4afce9dd` against the previous host, including a distinct pinned tree, four separate registry owners and the expected refusal messages. A duplicate fork name does not prove single-use approval. Supplying the archive digest instead of the host digest failed before a receipt was created.
 
-**Operator sequence for a future approved successor only — stop at the first failed gate:**
+##### Independent operator sequence
+
+**Future approved successor only — stop at the first failed gate:**
 
 1. Obtain the pinned source and toolchain independently. In an isolated, trusted build environment, build from empty targets. `make rust-package` runs its own newly built host for smoke tests using **locally derived** pins. This is not independent verification. On the receiving machine, run the [read-only verifier](reference/rust.md#build-a-private-preview-kit) without `--out`, using all three independently obtained candidate hashes. Do not execute a received artifact that differs. Treat any mismatch as a separate build. Before distribution provision a trusted release principal and [verify its signature](reference/rust.md#check-an-operator-signature).
 2. Use a dedicated unprivileged account with no personal registry, credentials or existing Herdr server. Restore a synthetic encrypted backup on that destination from a separate copy, with keys delivered separately. Compare the original inventories, history, private notes and conversation; verify no inherited grants or host binding. Rehearse rollback with separate registries and retain both archives.
