@@ -2119,7 +2119,9 @@ profiles. It does not create a checkpoint. Renew generation-bound routes
 afterward. Check `bay migrate receipts` before retrying a lost reply.
 
 **Schedule saves without changing events.** Stop a Process, Container
-or gVisor workspace. Use whole minutes (1–525600) or `0` to turn off
+or gVisor workspace. In `bay -i`, press **h → s → M** or find
+**Checkpoint timer** in History's action picker. Use the host CLI for
+signed settings. Use whole minutes (1–525600) or `0` to turn off
 the timer. The default is off. This changes only the workspace's
 `checkpoints.interval_minutes`, not its preset or explicit triggers.
 

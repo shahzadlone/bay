@@ -1545,7 +1545,7 @@ def narrow_recovery(bay, base, env, run):
                 assert b'Keeping ' + number + b' restore ' + noun + b' for extraction' in preview
                 ui.step(b'U', b'History / Receipts', label + b' ' + '· Full list:'.encode())
                 ui.step(ESC, b'BAY / History')
-                storage = ui.step(b's', b'Undo only:', b'(' + label + b')', b'F frequency  D data  Esc back')
+                storage = ui.step(b's', b'Undo only:', b'(' + label + b')', b'F frequency', b'M timer', b'D data')
                 assert all(len(line) < width for line in storage.splitlines())
                 ui.step(ESC, b'BAY / History')
 
@@ -1769,6 +1769,47 @@ def history_estimates(bay, base, env, run):
                          b'Compression saved: 0 bytes', b'Encoded objects:', BACK)
         assert b'not free space' in detail
         ui.step(ESC, b'BAY / History')
+    finally:
+        ui.abort()
+
+
+def history_timer(bay, base, env, run):
+    ident = run('enroll', 'timer-review', '--empty', '--yes')
+    def cp(*args):
+        return run('checkpoint', *args, '--id', ident)
+    ui = Console(bay, base, dict(env, NO_COLOR='1'), '--id', ident, size=(60, 12))
+    try:
+        ui.step(None, QUIT)
+        ui.step(b'h', b'BAY / History')
+        ui.step(b's', b'M timer')
+        ui.step(b'M', b'Checkpoint timer', b'0 off')
+        ui.step(b'1\r', b'Space next page')
+        ui.step(b'Y', b'Cancelled')
+        assert json.loads(run('plan', ident))['checkpoints']['interval_minutes'] == 0
+        ui.step(b'M', b'Checkpoint timer')
+        def pages():
+            ui.step(b'1\r', b'Space next page')
+            seen = bytearray(ui.captured)
+            for _ in range(10):
+                ui.send(b' ')
+                deadline = time.monotonic() + 4
+                while not any(t in ui.captured for t in (b'Space next page', b'Y confirm timer')):
+                    assert ui.read(deadline), ui.captured
+                seen.extend(ui.captured)
+                if b'Y confirm timer' in ui.captured:
+                    break
+            assert b'Y confirm timer' in seen and b'Timer: every minute.' in seen
+            assert b'Manual saves do not restart' in seen and b'Detached terminals count' in seen
+        pages()
+        cp()
+        ui.step(b'Y', b'Timer unconfirmed')
+        before = cp('list')
+        ui.palette(b':checkpoint timer', b'Checkpoint timer')
+        ui.step(ENTER, b'Checkpoint timer', b'0 off')
+        pages()
+        ui.step(b'Y', b'Timer saved')
+        assert json.loads(run('plan', ident))['checkpoints']['interval_minutes'] == 1
+        assert cp('list') == before
     finally:
         ui.abort()
 
@@ -4095,6 +4136,7 @@ def exercise(bay, base):
     history_estimates(bay, base, env, run)
     if os.getenv('BAY_TEST_AGE_DIR'):
         history_inputs(bay, base, env, run)
+    history_timer(bay, base, env, run)
     history_frequency(bay, base, env, run)
     history_retention(bay, base, env, run)
     history_budget(bay, base, env, run)

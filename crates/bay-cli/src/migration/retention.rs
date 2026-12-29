@@ -24,7 +24,7 @@ pub(crate) enum Setting<'a> {
 }
 
 impl Setting<'_> {
-    fn key(self) -> &'static str {
+    pub(crate) fn key(self) -> &'static str {
         match self {
             Self::Retain(_) => "retain",
             Self::Frequency(_) => "frequency",

@@ -145,7 +145,7 @@ fn change_pin(root: &Path, row: &Value, ws: &Path, point: &Point) -> Result<Stri
     }
 }
 
-fn storage(ws: &Path, phase: &str) -> Result<Option<KeyCode>> {
+fn storage(ws: &Path, phase: &str, host_timer: bool) -> Result<Option<KeyCode>> {
     let stopped = phase == "stopped";
     let usage = bay_history::try_usage(ws)?;
     let details = usage.storage.expect("usage includes the storage inventory");
@@ -204,8 +204,12 @@ fn storage(ws: &Path, phase: &str) -> Result<Option<KeyCode>> {
         usage.available_bytes
     )?;
     let can_raise = matches!(phase, "running" | "detached") && usage.max_storage.is_some();
-    let actions = if stopped {
+    let actions = if stopped && !host_timer {
         "L budget  Z reset  T retain  F frequency  D data  Esc back"
+    } else if stopped && width >= 70 {
+        "L budget  Z reset  T retain  M timer  F frequency  D data  Esc back"
+    } else if stopped {
+        "L budget  Z reset T retain F frequency M timer D data Esc"
     } else if can_raise {
         "L raise budget only. D data. Other keys return."
     } else {
@@ -237,7 +241,7 @@ fn storage(ws: &Path, phase: &str) -> Result<Option<KeyCode>> {
             )?;
             None
         }
-        Some(code @ KeyCode::Char('L' | 'Z' | 'T' | 'F')) if stopped => Some(code),
+        Some(code @ KeyCode::Char('L' | 'Z' | 'T' | 'F' | 'M')) if stopped => Some(code),
         Some(code @ KeyCode::Char('L')) if can_raise => Some(code),
         _ => None,
     })
@@ -543,6 +547,14 @@ fn actions(
             ),
             action("Inspect", "v", "Verify", "Verify saved contents."),
         ]);
+        if !cfg.barrier.private_kernel() {
+            items.push(action(
+                "Storage",
+                "M",
+                "Checkpoint timer",
+                "Review minutes between timer attempts. Zero disables the timer.",
+            ));
+        }
         if reset::allowed(&cfg) {
             items.push(action(
                 "Storage",
@@ -1541,7 +1553,11 @@ pub(super) fn show(root: &Path, row: &Value) -> Result<()> {
             _ => message.clear(),
         }
         let code = if key.code == KeyCode::Char('s') && key.modifiers.is_empty() {
-            match storage(&ws, text(row, "phase")) {
+            let host_timer = matches!(
+                row["barrier"].as_str(),
+                Some("process" | "container" | "gvisor")
+            );
+            match storage(&ws, text(row, "phase"), host_timer) {
                 Ok(Some(action)) => action,
                 Ok(None) => continue,
                 Err(crate::Error::History(bay_history::Error::Filesystem(
@@ -1624,10 +1640,15 @@ pub(super) fn show(root: &Path, row: &Value) -> Result<()> {
                     Err(_) => " Reset unconfirmed. Reload; check checkpoint reset -n.".into(),
                 };
             }
-            KeyCode::Char(op @ ('T' | 'F')) if (key.modifiers - KeyModifiers::SHIFT).is_empty() => {
-                let frequency = op == 'F';
-                let title = if frequency { "Frequency" } else { "Retention" };
-                match budget::settings(root, row, &ws, frequency) {
+            KeyCode::Char(op @ ('T' | 'F' | 'M'))
+                if (key.modifiers - KeyModifiers::SHIFT).is_empty() =>
+            {
+                let title = match op {
+                    'F' => "Frequency",
+                    'M' => "Timer",
+                    _ => "Retention",
+                };
+                match budget::settings(root, row, &ws, op, title) {
                     Ok(true) => {
                         pager(
                             &format!("{title} saved"),

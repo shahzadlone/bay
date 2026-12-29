@@ -293,6 +293,13 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+- **W4/W5 · Partial — History timer.** Linux debug `9e801431499b`,
+  disposable `scripts/rust-palette.py` PTYs (`history_timer`,
+  `history_frequency`, `history_retention`, `narrow_recovery`). At
+  60×12, early confirmation cancelled, an intervening manual save
+  invalidated the review and a new approval kept the history intact.
+  CLI Clippy and Dylint passed. Signed settings still require host CLI.
+
 - **W5/W1 · Partial — workspace checkpoint interval.** Linux debug
   `1b3c0d8993fe`, three override tests, settings edit unit test and
   `scripts/rust-operator.py`: stale history, changed minutes, pending

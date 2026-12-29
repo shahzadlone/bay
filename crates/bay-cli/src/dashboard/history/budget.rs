@@ -117,7 +117,7 @@ fn preset(current: &str, guest: bool) -> Result<Option<&'static str>> {
     .map(|(preset, _)| preset))
 }
 
-pub(super) fn settings(root: &Path, row: &Value, ws: &Path, frequency: bool) -> Result<bool> {
+pub(super) fn settings(root: &Path, row: &Value, ws: &Path, op: char, title: &str) -> Result<bool> {
     use crate::migration::retention::{self, Setting};
     require!(
         row["phase"] == "stopped",
@@ -125,14 +125,30 @@ pub(super) fn settings(root: &Path, row: &Value, ws: &Path, frequency: bool) -> 
     );
     let cfg = current(root, row)?;
     let amount;
-    let (setting, title, subject, change) = if frequency {
+    let (setting, subject, change) = if op == 'M' {
+        require!(!cfg.barrier.private_kernel(), "VM timers unavailable");
+        let old = cfg.checkpoints.interval_minutes;
+        let Some(next) = prompt(
+            "Checkpoint timer",
+            &format!("Now: {old} min. Detached terminals count. Events stay."),
+            "Minutes 0-525600 (0 off)",
+        )?
+        else {
+            return Ok(false);
+        };
+        amount = next;
+        (
+            Setting::Interval(&amount),
+            "Timed saves",
+            format!("Minutes: {old} -> {amount} (0 off; workspace override)"),
+        )
+    } else if op == 'F' {
         let old = &cfg.checkpoints.frequency;
         let Some(next) = preset(old, cfg.barrier.private_kernel())? else {
             return Ok(false);
         };
         (
             Setting::Frequency(next),
-            "Frequency",
             "Automatic saves",
             format!("Preset: {old} -> {next} (workspace override)"),
         )
@@ -152,7 +168,6 @@ pub(super) fn settings(root: &Path, row: &Value, ws: &Path, frequency: bool) -> 
         amount = next;
         (
             Setting::Retain(&amount),
-            "Retention",
             "Rolling points",
             format!("Rolling limit: {old} -> {amount} (workspace override)"),
         )
@@ -168,7 +183,7 @@ pub(super) fn settings(root: &Path, row: &Value, ws: &Path, frequency: bool) -> 
     require!(
         review.signer.is_none(),
         "Signed settings: use bay checkpoint {} in a host terminal",
-        if frequency { "frequency" } else { "retain" }
+        setting.key()
     );
     let size = terminal::size()?;
     let impact = &review.losses.impact;
@@ -198,11 +213,15 @@ pub(super) fn settings(root: &Path, row: &Value, ws: &Path, frequency: bool) -> 
         ));
         lines.push(format!("Before writes: {}", effective["before_write"]));
         let timer = effective["interval_minutes"].as_u64().unwrap();
-        lines.push(if timer == 0 {
-            "Timer: off.".into()
-        } else {
-            format!("Timer: every {timer} minutes.")
+        lines.push(match timer {
+            0 => "Timer: off.".into(),
+            1 => "Timer: every minute.".into(),
+            _ => format!("Timer: every {timer} minutes."),
         });
+        if op == 'M' && timer > 0 {
+            lines.push("Manual saves do not restart the timer.".into());
+            lines.push("Detached terminals count. Event saves still apply.".into());
+        }
     }
     if let Some(impact) = cfg.peer_impact() {
         lines.push(impact.into());
