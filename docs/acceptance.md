@@ -41,7 +41,8 @@ distribution or independent rebuild evidence.
 | [External name runner](../scripts/rust-exchange-names.py) | `c6d7201159c7de7c2afa378e7dbba8bbbff4b803fcbf401040a4949e29db8167` |
 | [External cut runner](../scripts/rust-exchange-crash.py) | `cf36c0a4af1cd370de59cfdd3a6dbbb61ae7b86bb3423420c5660478bc75e791` |
 
-Use the two external runners from this revision, not the packaged source.
+The two external runner hashes above refer to `aec6c2e`, not the packaged
+source. For new runs use the three files below together.
 Set `KIT` to the absolute private extraction **outside** `/tmp`. Run
 unprivileged with GDB, `chattr` and a delegated scope. Check the actual
 filesystem of the first `TMPDIR`. The second command mounts only in a
@@ -83,7 +84,43 @@ unshare --map-current-user --keep-caps -m --propagation private sh -eu -c '
   recovery, measure costs and complete the guarded independent six-control
   decision with explicit approval. No model controls were attempted.
 
+#### Storage deadlines and evidence retention
+
+One **new**, guarded Btrfs fixture with the same extracted host used a
+single file, no agent and no previous review. Init took 761 ms, enrollment
+949 ms, Absorb preview 66 ms, confirmation 391 ms, receipt lookup and
+Beginning verification about 3 ms each. The receipt was committed and
+the two files matched. Sampling the child every 10 ms observed sync
+calls during enrollment staging and during confirmation in the transfer,
+project and reconciliation directories. This localizes work in the
+successful sample, **not** the two earlier stalls. The unchanged guard
+passed. No previous write was replayed or deadline extended.
+
+The revised [fixture helper](../scripts/rust_exchange_fixture.py)
+removes successful cases only. On failure, keep stderr private. Inspect
+the printed directory and `failure.json` before any further operation.
+A timeout records the command and deadline with outcome **unknown**.
+Inspect the original, Draft, checkpoint index and pending or committed
+receipts before deciding what happened. Do not blindly retry a write.
+A private tmpfs disappears with its mount namespace: use a persistent
+private `TMPDIR` on the filesystem under test when postmortem access
+is needed. Discard failed synthetic data only after reconciliation.
+
+On the same extracted host, the updated runners passed both tmpfs modes
+and the ordinary syscall cuts. Separate fault controls delayed reporting
+after successful enrollment and Absorb: both 15-second timeouts retained
+the private workspace and committed bytes, including the Absorb receipt.
+Two stalled PTY controls retained five-second timeout metadata. A timeout
+alone did not establish the outcome in any control.
+
+| Updated test file | SHA-256 |
+|---|---|
+| `scripts/rust-exchange-names.py` | `02d3bc33e1da5dc40a7186043087017e4a6093d099f4469516b55f8fee57004f` |
+| `scripts/rust-exchange-crash.py` | `107e1de392a21115331ada0799a7a54088db53f6c23f260ac39b07383fa4c115` |
+| `scripts/rust_exchange_fixture.py` | `1910e56756c68b1efcf0c5aa2684dc3b8f5dcafff4ed3f5ab4f691a65d89d27b` |
+
 ### Development checks by feature
+
 **BAY-19 · Shared original during Undo (Partial).** Linux debug
 `ea10099efb50`. The palette drill enrolled a sibling after opening
 the receipt list. Both directions showed the new sibling and selected

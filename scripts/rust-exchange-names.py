@@ -6,7 +6,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
-import tempfile
+import sys
 
 
 PAIRS = [('parser.rs', 'Parser.rs'), ('straße.rs', 'STRASSE.rs'), ('é.rs', 'e\u0301.rs')]
@@ -184,14 +184,17 @@ if __name__ == '__main__':
     os.umask(0o077)
     binary = args.bay.resolve(strict=True)
     assert digest(binary) == args.sha256
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from rust_exchange_fixture import fixture
     for op, saved_source in [('apply', False), ('absorb', False), ('apply', True)]:
         for exact, alternate in PAIRS:
-            with tempfile.TemporaryDirectory(prefix='bay-names-') as tmp:
-                exercise(binary, Path(tmp), op, saved_source, args.filesystem == 'casefold', exact, alternate)
+            case = dict(sha256=args.sha256, filesystem=args.filesystem, direction=op,
+                        saved=saved_source, name=exact, alias=alternate)
+            with fixture('bay-names-', case) as tmp:
+                exercise(binary, tmp, op, saved_source, args.filesystem == 'casefold', exact, alternate)
     assert digest(binary) == args.sha256
     print(args.filesystem, args.sha256, 'nine name controls passed')
     if args.include_cuts:
-        import sys
         subprocess.run([sys.executable, '-IBu', Path(__file__).with_name('rust-exchange-crash.py'),
                         '--bay', binary, '--syscall', '--name-cuts', args.filesystem], check=True)
         assert digest(binary) == args.sha256

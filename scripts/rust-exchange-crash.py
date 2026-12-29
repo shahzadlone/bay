@@ -12,6 +12,7 @@ import select
 import shutil
 import struct
 import subprocess
+import sys
 import tempfile
 import termios
 import time
@@ -32,7 +33,7 @@ def inspect_exchange(bay, env, host, plan, *, recovered=False, expected=None):
         while marker not in screen:
             left = deadline - time.monotonic()
             if left <= 0 or not select.select([master], [], [], left)[0]:
-                raise RuntimeError((marker, screen[-900:]))
+                raise subprocess.TimeoutExpired(process.args, 5, output=bytes(screen))
             screen.extend(os.read(master, 16384))
 
     try:
@@ -88,7 +89,7 @@ def drift_at_prompt(bay, env, host, ws, direction, destination):
         while b'enter to cancel:' not in screen:
             left = deadline - time.monotonic()
             if left <= 0 or not select.select([master], [], [], left)[0]:
-                raise RuntimeError(('missing exchange prompt', screen[-900:]))
+                raise subprocess.TimeoutExpired(process.args, 5, output=bytes(screen))
             screen.extend(os.read(master, 16384))
         for path in (host, ws):
             fd = os.open(path, os.O_DIRECTORY)
@@ -324,14 +325,17 @@ if __name__ == '__main__':
         parser.error('syscall mode requires Linux x86-64')
     os.umask(0o077)
     binary = options.bay.resolve(strict=True)
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from rust_exchange_fixture import fixture
     counts = Counter()
     if options.name_cuts:
         if options.legacy:
             parser.error('do not combine name cuts and upgrade controls')
         for verb in ('apply', 'absorb'):
             for reversing in (False, True):
-                with tempfile.TemporaryDirectory(prefix='bay-alias-') as tmp:
-                    exercise(binary, Path(tmp), verb, 1, reversing, options.syscall, counts,
+                case = dict(filesystem=options.name_cuts, direction=verb, undo=reversing, cut=1)
+                with fixture('bay-alias-', case) as tmp:
+                    exercise(binary, tmp, verb, 1, reversing, options.syscall, counts,
                              names_mode=options.name_cuts)
         assert counts == Counter(forward_cuts=2, undo_cuts=2, stale_undo_refusals=2, alias_refusals=4)
         print(f'{options.name_cuts}: four interrupted reviews refused spelling drift and recovered')
@@ -345,14 +349,14 @@ if __name__ == '__main__':
             if current == options.legacy_sha256:
                 parser.error('upgrade requires distinct hosts')
             for verb in ('apply', 'absorb'):
-                with tempfile.TemporaryDirectory(dir='/tmp', prefix='bay-quarantine-') as tmp:
-                    exercise(old, Path(tmp), verb, 1, False, True, counts, successor=new)
+                with fixture('bay-quarantine-', dict(direction=verb, cut=1, successor=current), '/tmp') as tmp:
+                    exercise(old, tmp, verb, 1, False, True, counts, successor=new)
         assert counts['forward_cuts'] == 2
         print(f'Quarantine upgrade: {options.legacy_sha256} -> {current}, Apply and Absorb passed')
         raise SystemExit(0)
     for verb in ('apply', 'absorb'):
         for cut in range(3):
             for reversing in (False, True):
-                with tempfile.TemporaryDirectory(dir='/tmp', prefix='bay-exchange-') as tmp:
-                    exercise(binary, Path(tmp), verb, cut, reversing, options.syscall, counts)
+                with fixture('bay-exchange-', dict(direction=verb, undo=reversing, cut=cut), '/tmp') as tmp:
+                    exercise(binary, tmp, verb, cut, reversing, options.syscall, counts)
     print(summarize(counts))
