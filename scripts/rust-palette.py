@@ -1283,6 +1283,28 @@ def history_extract(bay, base, env, run):
         ui.step(b'Y', b'Extracted Both')
         assert (out / 'both/host/note').read_text() == 'saved host'
         assert (out / 'both/workspace/note').read_text() == 'saved draft'
+        ui.palette(b':check paired copy', b'Check paired copy')
+        ui.step(ENTER, b'Existing absolute directory')
+        ui.step(ESC, b'Cancelled')
+        for key, side, name in ((b'4', b'Workspace', 'draft'), (b'5', b'Host', 'host'), (b'6', b'Paired', 'both')):
+            ui.step(key, b'Existing absolute directory')
+            frame = ui.step(os.fsencode(out / name) + ENTER, side + b' copy matches this save')
+            assert b'saved draft' not in frame and b'saved host' not in frame
+        hold = private.parent.parent / 'transfer.hold'
+        ui.step(b'6', b'Existing absolute directory')
+        hold.touch()
+        ui.step(os.fsencode(out / 'both') + ENTER, b'Copy not verified', b'transfers')
+        assert hold.exists()
+        hold.unlink()
+        review(b'e', 'held')
+        hold.touch()
+        ui.step(b'Y', b'Extraction failed', b'transfers')
+        assert not (out / 'held').exists() and hold.exists()
+        hold.unlink()
+        (out / 'both/host/note').write_text('edited copy')
+        ui.step(b'6', b'Existing absolute directory')
+        ui.step(os.fsencode(out / 'both') + ENTER, b'Copy not verified')
+        assert (out / 'both/host/note').read_text() == 'edited copy'
         ui.step(b'H', b'New absolute directory')
         ui.step(os.fsencode(out / 'draft') + ENTER, b'Extraction failed')
         assert (out / 'draft/note').read_text() == 'saved draft'
@@ -1304,6 +1326,8 @@ def history_extract(bay, base, env, run):
         run(*reset, '--confirm', plan)
         ui.step(b'Y', b'checkpoint changed')
         assert not (out / 'old-origin').exists()
+        ui.step(b'4', b'Existing absolute directory')
+        ui.step(os.fsencode(out / 'draft') + ENTER, b'checkpoint changed')
         ui.step(b'e', b'New absolute directory')
         frame = ui.step(os.fsencode(out / 'stale-preview') + ENTER, b'checkpoint changed')
         assert b'Y confirm extract' not in frame and b'Bytes with reserve' not in frame
@@ -1315,6 +1339,8 @@ def history_extract(bay, base, env, run):
         ui.step(b'h', b'BAY / History')
         ui.step(b'2', b'Host files only', b'1/1')
         ui.step(b'2', b'History   1/2')
+        ui.step(b'4', b'No saved Workspace')
+        ui.step(b'6', b'Select a paired checkpoint')
         ui.step(b'e', b'No saved Workspace')
         ui.step(b'b', b'Select a paired checkpoint')
         ui.resize(60, 12)

@@ -293,6 +293,13 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+- **W4/W5 · Partial — History copy checks.** Linux debug
+  `34055accf732`, `rust-palette.py` `history_extract` PTYs, eight CLI
+  tests, Clippy and Dylint passed. Verified single and paired copies
+  and cancelled from the palette. Changed contents, a replaced Beginning
+  and a hold arriving during the prompt prevented success. A hold after
+  extraction preview also blocked publication. No external-host result.
+
 - **D2/W5 · Partial — verify recovered files in place.** Linux debug
   `5ed19b33d429`, `bay-history` capture and lifecycle, `bay-cli` binary
   and Draft extraction, paired and fork cases (13), both packages'

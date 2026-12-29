@@ -2795,6 +2795,13 @@ present file agreement with the retained selection, not who created
 the copy or whether it will survive a power loss. Do not combine
 `--verify` with `--out` or `--dry-run`.
 
+In `bay -i` → **History**, choose the saved point, then **4** to
+check a Workspace copy, **5** for Host or **6** for both. For a pair
+enter the directory containing `workspace/` and `host/`, not an
+individual side. These actions also appear under **:** → **Check**
+when the point has the corresponding files. **v** still checks the
+saved checkpoint itself, not an external copy.
+
 **Start a new history** only if you want to discard all retained checkpoints, including the protected one. Stop the Bay and external writers first. `bay checkpoint reset -n` lists the retiring timeline, changes since the newest retained **workspace** component and any separate host capture. A newer host-only save is not a Draft baseline. The byte estimate excludes objects reused by the new Beginning and Undo receipts; it is not a prediction of free disk space. Pinned saves block reset.
 
 Use `bay export` first to keep a backup. `bay checkpoint reset` in a terminal asks you to type `reset`; Enter cancels. Without a terminal it only previews. `bay checkpoint reset --confirm REVIEW_ID` executes the reviewed replacement. Bay protects current files, not the last checkpoint. Host and Draft may differ: neither overwrites the other. Changed history or changed contents on either side invalidate approval.

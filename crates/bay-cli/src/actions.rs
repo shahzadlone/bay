@@ -712,24 +712,7 @@ fn extract_command(
         if dry_run {
             return Err(usage());
         }
-        let dest = Path::new(path);
-        let check_parent = || -> Result<_> {
-            let parent = review_parent(ws, cfg, dest)?;
-            if let Some(live) = cfg.workspace.original() {
-                bay_history::check_live_extraction(ws, live, dest)?;
-            }
-            Ok(parent)
-        };
-        let parent = check_parent()?;
-        let source = ancestry.then(|| crate::fork::ancestor(ws)).transpose()?;
-        bay_history::verify_extraction(source.as_deref().unwrap_or(ws), id, dest, &component)?;
-        use std::os::unix::fs::MetadataExt;
-        let before = parent.metadata()?;
-        let after = check_parent()?.metadata()?;
-        require!(
-            (before.dev(), before.ino()) == (after.dev(), after.ino()),
-            "extraction parent changed; review again"
-        );
+        verify_extract(ws, cfg, id, Path::new(path), &component, ancestry)?;
         return snapshot(
             &serde_json::json!({
                 "id":id, "inherited":ancestry, "status":"matches",
@@ -751,6 +734,34 @@ fn extract_command(
         return snapshot(&report, guard);
     }
     extract(ws, cfg, id, Path::new(path), component, ancestry, None)
+}
+
+pub(crate) fn verify_extract(
+    ws: &Path,
+    cfg: &Config,
+    id: &str,
+    dest: &Path,
+    component: &bay_history::Component,
+    ancestry: bool,
+) -> Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    let check_parent = || -> Result<_> {
+        let parent = review_parent(ws, cfg, dest)?;
+        if let Some(live) = cfg.workspace.original() {
+            bay_history::check_live_extraction(ws, live, dest)?;
+        }
+        Ok(parent)
+    };
+    let parent = check_parent()?;
+    let source = ancestry.then(|| crate::fork::ancestor(ws)).transpose()?;
+    bay_history::verify_extraction(source.as_deref().unwrap_or(ws), id, dest, component)?;
+    let before = parent.metadata()?;
+    let after = check_parent()?.metadata()?;
+    require!(
+        (before.dev(), before.ino()) == (after.dev(), after.ino()),
+        "extraction parent changed; review again"
+    );
+    Ok(())
 }
 
 pub(crate) fn extract(

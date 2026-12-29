@@ -633,6 +633,12 @@ fn actions(
                 "Extract workspace",
                 "Copy saved workspace files to a new private directory. No Restore.",
             ));
+            items.push(action(
+                "Inspect",
+                "4",
+                "Check workspace copy",
+                "Compare a recovered directory with this workspace save. No writes.",
+            ));
             if !live && cfg.workspace.exchange && cfg.workspace.source.is_some() {
                 items.push(action(
                     "Exchange",
@@ -679,6 +685,12 @@ fn actions(
             ));
             items.push(action(
                 "Inspect",
+                "5",
+                "Check host copy",
+                "Compare a recovered directory with this saved host tree. No writes.",
+            ));
+            items.push(action(
+                "Inspect",
                 "W",
                 "Host paths",
                 "Browse saved host paths without contents.",
@@ -696,6 +708,12 @@ fn actions(
                 "b",
                 "Extract both",
                 "Copy both saved trees together. No Restore, Apply or Absorb.",
+            ));
+            items.push(action(
+                "Inspect",
+                "6",
+                "Check paired copy",
+                "Compare workspace/ and host/ in one recovered directory. No writes.",
             ));
             items.push(action(
                 "Inspect",
@@ -913,6 +931,12 @@ fn summary(p: &Point, live: bool, message: &str) -> String {
 fn extract(root: &Path, row: &Value, ws: &Path, point: &Point, key: char) -> Result<String> {
     use crate::{actions, runtime};
     use bay_history::Component;
+    let (key, verify) = match key {
+        '4' => ('e', true),
+        '5' => ('H', true),
+        '6' => ('b', true),
+        key => (key, false),
+    };
     let (title, component, trees) = match (key, &point.tree_sha256, &point.host_sha256) {
         ('H', _, Some(hash)) => ("Host", Component::Host, format!("Saved Host tree: {hash}")),
         ('e', Some(hash), _) => (
@@ -927,20 +951,37 @@ fn extract(root: &Path, row: &Value, ws: &Path, point: &Point, key: char) -> Res
         ),
         ('H', _, _) => return Ok(" No saved Host component".into()),
         ('e', _, _) => return Ok(" No saved Workspace component".into()),
-        _ => return Ok(" Select a paired checkpoint to extract both trees".into()),
+        _ => return Ok(" Select a paired checkpoint for both trees".into()),
     };
-    require!(row["phase"] == "stopped", "Stop before extracting files");
-    let Some(path) = prompt(
-        &format!("Extract {title}"),
-        "Saved project files only. Existing destinations are never replaced.",
-        "New absolute directory",
-    )?
-    else {
+    require!(
+        row["phase"] == "stopped",
+        "Stop before checking or extracting files"
+    );
+    let title = if verify && key == 'b' {
+        "Paired"
+    } else {
+        title
+    };
+    let path = if verify {
+        prompt(
+            &format!("Check {title} copy"),
+            "Read an existing private recovery directory. No writes. Keep files quiet.",
+            "Existing absolute directory",
+        )?
+    } else {
+        prompt(
+            &format!("Extract {title}"),
+            "Saved project files only. Existing destinations are never replaced.",
+            "New absolute directory",
+        )?
+    };
+    let Some(path) = path else {
         return Ok(" Cancelled".into());
     };
     let dest = Path::new(&path);
     let check = || -> Result<_> {
         let guard = runtime::inspect_stopped(ws)?;
+        runtime::require_custody(ws)?;
         let cfg = current(root, row)?;
         if cfg.workspace.exchange {
             bay_reconcile::ensure_ready(ws)?;
@@ -960,6 +1001,11 @@ fn extract(root: &Path, row: &Value, ws: &Path, point: &Point, key: char) -> Res
         );
         Ok((guard, cfg))
     };
+    if verify {
+        let (_guard, cfg) = check()?;
+        actions::verify_extract(ws, &cfg, &point.id, dest, &component, false)?;
+        return Ok(format!(" {title} copy matches this save. No writes."));
+    }
     let (parent, forecast) = {
         let (_guard, cfg) = check()?;
         let parent = actions::extraction_parent(ws, &cfg, dest)?;
@@ -1842,12 +1888,13 @@ pub(super) fn show(root: &Path, row: &Value) -> Result<()> {
                     Err(e) => message = format!(" Ancestry unavailable: {e}"),
                 }
             }
-            KeyCode::Char(op @ ('e' | 'H' | 'b'))
+            KeyCode::Char(op @ ('e' | 'H' | 'b' | '4' | '5' | '6'))
                 if (key.modifiers - KeyModifiers::SHIFT).is_empty() =>
             {
                 message = match extract(root, row, &ws, &points[at], op) {
                     Ok(message) => message,
                     Err(e @ crate::Error::ExtractionPublished { .. }) => format!(" {e}"),
+                    Err(e) if op.is_ascii_digit() => format!(" Copy not verified: {e}"),
                     Err(e) => format!(" Extraction failed: {e}"),
                 };
             }
