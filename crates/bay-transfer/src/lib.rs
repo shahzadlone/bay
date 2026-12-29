@@ -26,7 +26,7 @@ pub use incremental::{
     export_original_incremental, materialize_incremental, preview_incremental,
 };
 pub use legacy::{
-    VmBackup, VmCapture, VmExport, VmLibrary, stage_handoff, stage_library, stage_vm,
+    VmBackup, VmCapture, VmExport, VmLibrary, VmRollback, stage_handoff, stage_library, stage_vm,
 };
 
 use std::fs::File;
@@ -380,6 +380,21 @@ pub fn import(root: &Path, key: &Path, archive: &Path, dest: &Path) -> Result<()
 struct Wire<T = File> {
     file: T,
     hash: Sha256,
+}
+
+impl<T> Write for Wire<T>
+where
+    T: Write,
+{
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let n = self.file.write(buf)?;
+        self.hash.update(&buf[..n]);
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.file.flush()
+    }
 }
 
 impl<T> Read for Wire<T>

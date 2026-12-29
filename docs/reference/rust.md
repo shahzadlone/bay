@@ -7178,6 +7178,19 @@ The review maps the old name to a stable UUID and a new name. Bay verifies an in
 
 If publication fails **after retirement**, fix the reported problem, repeat the same preview and confirm the recovery ID. Do not remove the retirement record or staging area. Before retirement the old VM remains authoritative; choose a new backup path if the previous one was already published.
 
+A recovery preview shows `backup_sha256`. Bay pins the encrypted bytes
+as written and checks the key and archive before retiring the old writer
+and publishing the Draft. Confirmation after interruption authenticates
+the exact backup again. A different valid backup of the same VM is not
+a replacement. Restore the original bytes at the reviewed path.
+
+For an **older interrupted retirement** without a recorded pin, add
+`--backup-sha256 HEX` to preview and confirmation using an independently
+kept digest of that original backup. Review the new plan ID. If the pin
+is unavailable, preserve both the staged files and retired registration
+for offline recovery. Do not take the digest from an uncertain replacement.
+This option cannot override a recorded pin or initiate an upgrade.
+
 ### Move one offline VM instead of forking
 
 Initialize an independent registry on the destination. Get its public ID with `bay owner` there. Verify that ID and that the original project name is free **before** retiring the source. Keep an independent backup. This requires an offline, stopped, independent VM without legacy broker authority.

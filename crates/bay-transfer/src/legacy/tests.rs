@@ -93,6 +93,69 @@ fn vm_recovery_publishes_only_complete_backups() -> Result<()> {
 }
 
 #[test]
+fn upgrade_requires_the_exact_sealed_backup_before_and_after_retirement() -> Result<()> {
+    use crate::{VmExport, VmRollback};
+    let tmp = tempfile::Builder::new()
+        .permissions(Permissions::from_mode(0o700))
+        .tempdir()?;
+    let root = tmp.path().join("registry");
+    fs::create_dir(&root)?;
+    let key = tmp.path().join("key");
+    crate::keygen(&root, &key)?;
+    let archive = tmp.path().join("backup");
+    let saved = tmp.path().join("saved");
+    let image = tmp.path().join("image");
+    let disk = tmp.path().join("disk");
+    fs::write(&image, b"base")?;
+    let p = bay_core::Project {
+        version: 1,
+        owner: "a".repeat(32),
+        id: "source".into(),
+        vm: "bay-synthetic".into(),
+        generation: 1,
+        phase: "stopped".into(),
+        network: "off".into(),
+        memory_mib: 768,
+        cpus: 1,
+        disk_gib: 2,
+        image: format!("{:x}", Sha256::digest(b"base")),
+        cwd: "/work/repo".into(),
+        entry_kind: "shell".into(),
+        ..Default::default()
+    };
+    let seal = |bytes: &[u8]| {
+        fs::write(&disk, bytes)?;
+        VmExport::new(&root, &key, &archive)?.seal_upgrade(
+            p.clone(),
+            File::open(&image)?,
+            File::open(&disk)?,
+        )
+    };
+    let pin = seal(b"original")?;
+    assert_eq!(pin, format!("{:x}", Sha256::digest(fs::read(&archive)?)));
+    let backup = VmRollback::verify(&key, &archive, &p.id, &pin)?;
+    assert!(VmRollback::verify(&key, &archive, "other", &pin).is_err());
+    fs::rename(&archive, &saved)?;
+    assert!(backup.check(&key, &archive).is_err());
+    let other = seal(b"previous")?;
+    VmRollback::verify(&key, &archive, &p.id, &other)?;
+    assert!(backup.check(&key, &archive).is_err());
+    assert!(matches!(
+        VmRollback::verify(&key, &archive, &p.id, &pin),
+        Err(Error::WrongDigest)
+    ));
+    fs::rename(saved, &archive)?;
+    let recovered = VmRollback::verify(&key, &archive, &p.id, &pin)?;
+    recovered.check(&key, &archive)?;
+    fs::write(&key, [7; 32])?;
+    assert!(matches!(
+        recovered.check(&key, &archive),
+        Err(Error::VerificationChanged)
+    ));
+    Ok(())
+}
+
+#[test]
 fn cold_fork_preserves_work_and_pins_but_not_writer_authority() -> Result<()> {
     let temp = tempfile::Builder::new()
         .permissions(Permissions::from_mode(0o700))

@@ -58,6 +58,46 @@ pub struct VmExport {
     output: storage::Output,
 }
 
+/// The exact rollback bytes must remain available while testing the new VM.
+/// Only the ciphertext pin belongs in the durable upgrade journal.
+pub struct VmRollback {
+    pin: String,
+    revision: std::fs::Metadata,
+    key: Zeroizing<[u8; 32]>,
+}
+
+impl VmRollback {
+    pub fn verify(key_path: &Path, archive: &Path, source: &str, pin: &str) -> Result<Self> {
+        let mut wire = crate::pinned_wire(archive, pin)?;
+        let revision = wire.file.metadata()?;
+        let key = storage::key(key_path)?;
+        let reader = Reader::new(&mut wire, &key)?;
+        if reader.version != Version::Legacy {
+            return Err(Error::Unsupported);
+        }
+        let inventory = super::verify(reader)?;
+        if inventory.destination_owner.is_some() || inventory.projects != [source] {
+            return Err(Error::Inventory);
+        }
+        wire.check_digest(pin)?;
+        let backup = Self {
+            pin: pin.to_owned(),
+            revision,
+            key,
+        };
+        backup.check(key_path, archive)?;
+        Ok(backup)
+    }
+
+    pub fn pin(&self) -> &str {
+        &self.pin
+    }
+
+    pub fn check(&self, key_path: &Path, archive: &Path) -> Result<()> {
+        crate::check_verified_input(key_path, &self.key, archive, &self.revision)
+    }
+}
+
 impl VmExport {
     pub fn new(root: &Path, key: &Path, dest: &Path) -> Result<Self> {
         if key.canonicalize()?.starts_with(root) {
@@ -84,6 +124,27 @@ impl VmExport {
         library.add(p, Some(image), profile, snapshot)?;
         library.finish(None)?;
         self.output.publish(file)
+    }
+
+    /// Bind a profile-free upgrade to the encrypted bytes as generated,
+    /// not to whichever same-name backup is at the path after publication.
+    pub fn seal_upgrade(
+        self,
+        project: Registration,
+        image: File,
+        snapshot: File,
+    ) -> Result<String> {
+        let file = self.output.temporary()?;
+        let mut stream = crate::Wire {
+            file: file.temp.as_file(),
+            hash: Sha256::new(),
+        };
+        let mut library = VmLibrary::new(&mut stream, &self)?;
+        library.add(project, Some(image), None, snapshot)?;
+        library.finish(None)?;
+        let pin = format!("{:x}", stream.hash.finalize());
+        self.output.publish(file)?;
+        Ok(pin)
     }
 
     /// The caller holds every lifecycle lock through publication. Supply
@@ -134,7 +195,7 @@ pub struct VmLibrary<'output> {
 }
 
 impl<'output> VmLibrary<'output> {
-    fn new(stream: &'output mut &File, export: &'output VmExport) -> Result<Self> {
+    fn new(stream: &'output mut dyn io::Write, export: &'output VmExport) -> Result<Self> {
         Ok(Self {
             output: &export.output,
             writer: Sealer::new(stream, &export.key, Version::Legacy)?,

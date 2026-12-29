@@ -293,6 +293,16 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+**R4/D2 · Partial — interrupted v1 upgrade** (Linux debug `a4ced70b8879`).
+Seven legacy transfer tests and two CLI upgrade tests passed. Independent
+seals of the same source, missing archive, changed key, altered staging pin,
+old unpinned and current journals exercised with disposable files. Both
+journal formats published the expected project and verified protected
+history after recovery. The registry recheck follows tombstone sync;
+it cannot make independent storage changes atomic with the rename.
+Help, Clippy and Dylint passed. No new guest boot, power cut or independent
+restore claimed; keep the key and backup stationary through publication.
+
 **D2/R1 · Partial · Stable comparison inputs.** Linux debug `43d6ce395bc2`.
 Two `bay-transfer` tests exercised verified receipts and replacement of
 a key or an identical archive while comparing. Eight `bay-cli` Draft

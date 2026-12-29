@@ -124,24 +124,24 @@ impl<'root> Upgrade<'root> {
     pub fn discard_trial(&self, id: Uuid) -> Result<()> {
         self.trial(id)?.discard()
     }
-    pub fn stage(&self, dir: &Path, id: Uuid, key: &Path, out: &Path) -> Result<String> {
+    pub fn stage(
+        &self,
+        dir: &Path,
+        id: Uuid,
+        key: &Path,
+        out: &Path,
+    ) -> Result<(String, bay_transfer::VmRollback)> {
         let p = self.project();
         require(p.phase == "stopped", "legacy registration no longer active")?;
         let output = bay_transfer::VmExport::new(self.db.root, key, out)?;
         let path = dir.join("source.msb");
         let disk = self.native.capture(p, &path)?;
-        output.seal(
+        let pin = output.seal_upgrade(
             p.clone(),
             image::preservation_source(self.db.root, &p.image)?,
-            None,
             disk,
         )?;
-        let inventory = bay_transfer::verify(key, out)?;
-        require(
-            inventory.destination_owner.is_none()
-                && inventory.projects.as_slice() == std::slice::from_ref(&p.id),
-            "cold backup verification failed",
-        )?;
+        let backup = bay_transfer::VmRollback::verify(key, out, &p.id, &pin)?;
         let trial = self.trial(id)?;
         let reader = self
             .replacement
@@ -172,7 +172,7 @@ impl<'root> Upgrade<'root> {
             result? == digest,
             "fresh destination differs from legacy capture",
         )?;
-        Ok(digest)
+        Ok((digest, backup))
     }
     pub fn verify_source(&self) -> Result<()> {
         let p = self.project();
@@ -184,7 +184,12 @@ impl<'root> Upgrade<'root> {
         )?;
         Ok(())
     }
-    pub fn retire(&mut self) -> Result<()> {
+    pub fn retire(
+        &mut self,
+        rollback: &bay_transfer::VmRollback,
+        key: &Path,
+        archive: &Path,
+    ) -> Result<()> {
         let p = self.project();
         require(p.phase == "stopped", "already retired")?;
         // Go's archive importer installs the verified object as 0600. Seal
@@ -200,6 +205,7 @@ impl<'root> Upgrade<'root> {
             .checked_add(1)
             .ok_or(Error::Refused("ownership generation exhausted"))?;
         self.db.project.phase = "retired".into();
-        self.db.publish(false)
+        self.db
+            .publish_checked(false, Some((rollback, key, archive)))
     }
 }

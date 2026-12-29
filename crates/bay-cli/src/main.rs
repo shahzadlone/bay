@@ -271,6 +271,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay image add [--sha256 HEX] TAR       register a VM shell image
   bay enroll --image HEX [--entry shell|none|exec|omp|pi] ID [-- COMMAND ...]
   bay upgrade ID --as NAME [--image HEX] --key KEY --out ARCHIVE -n
+  bay upgrade ID --as NAME --key KEY --out ARCHIVE --backup-sha256 HEX -n  older unpinned retirement recovery only
   bay apply [--from current|POINT] [--path FILE] [-n [--diff] | --confirm PLAN]
   bay absorb [--path FILE] [-n [--diff] | --confirm PLAN]
   bay absorb --profile NAME [--id UUID] [-n | --confirm REVIEW_ID]  adopt one followed revision

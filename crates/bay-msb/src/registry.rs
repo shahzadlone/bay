@@ -359,6 +359,14 @@ impl<'a> Locked<'a> {
     }
 
     pub(super) fn publish(&self, new: bool) -> Result<()> {
+        self.publish_checked(new, None)
+    }
+
+    pub(super) fn publish_checked(
+        &self,
+        new: bool,
+        rollback: Option<(&bay_transfer::VmRollback, &Path, &Path)>,
+    ) -> Result<()> {
         let p = &self.project;
         p.validate()?;
         let dir = self.root.join("projects");
@@ -374,6 +382,11 @@ impl<'a> Locked<'a> {
         pending.write_all(&bytes)?;
         pending.as_file().sync_all()?;
         let target = dir.join(format!("{}.json", p.id));
+        // Image preparation and even the tombstone sync may take time.
+        // Recheck the upgrade backup at the last point before retirement.
+        if let Some((backup, key, archive)) = rollback {
+            backup.check(key, archive)?;
+        }
         if new {
             pending.persist_noclobber(target)
         } else {

@@ -1,7 +1,7 @@
 //! The v1 VM wire format. Never project registry authority onto the wire.
 mod backup;
 pub use backup::{
-    VmBackup, VmCapture, VmExport, VmLibrary, stage_handoff, stage_library, stage_vm,
+    VmBackup, VmCapture, VmExport, VmLibrary, VmRollback, stage_handoff, stage_library, stage_vm,
 };
 #[cfg(test)]
 mod tests;

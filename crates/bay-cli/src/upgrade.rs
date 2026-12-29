@@ -24,6 +24,8 @@ struct Options {
     key: PathBuf,
     #[arg(long)]
     out: PathBuf,
+    #[arg(long)]
+    backup_sha256: Option<String>,
     #[arg(short = 'n', long, conflicts_with = "confirm")]
     dry_run: bool,
     #[arg(long)]
@@ -41,6 +43,8 @@ struct Intent {
     image: Option<String>,
     name: String,
     archive: PathBuf,
+    #[serde(default)]
+    backup_sha256: Option<String>,
     verified: Option<String>,
 }
 
@@ -66,7 +70,24 @@ pub(crate) fn reserved(registry: &File, id: Uuid) -> Result<bool> {
     Ok(false)
 }
 
-fn publish(root: &Path, stage: &Path, intent: &Intent) -> Result<()> {
+fn resume_pin(intent: &Intent, supplied: Option<&str>) -> Result<(String, String)> {
+    match (intent.backup_sha256.as_deref(), supplied) {
+        (Some(pin), None) if bay_core::valid_digest(pin) => Ok((intent.plan.clone(), pin.to_owned())),
+        (None, Some(pin)) if bay_core::valid_digest(pin) => Ok((
+            config::digest(&("legacy-upgrade-recovery-v1", &intent.plan, pin))?, pin.to_owned()
+        )),
+        (None, _) => Err(Error::Refused("Older upgrade has no backup pin. Preserve staging and retirement. Supply --backup-sha256 from an independent record of the original backup.".into())),
+        _ => Err(Error::Refused("Use the recorded upgrade backup without overriding its pin.".into())),
+    }
+}
+
+fn publish(
+    root: &Path,
+    stage: &Path,
+    intent: &Intent,
+    backup: &bay_transfer::VmRollback,
+    key: &Path,
+) -> Result<()> {
     let base = root.join("workspaces");
     let ws = stage.join(intent.id.to_string());
     crate::trial::available_identity(root, intent.id)?;
@@ -87,18 +108,22 @@ fn publish(root: &Path, stage: &Path, intent: &Intent) -> Result<()> {
             && cfg.generation == intent.source.generation + 1,
         "upgrade destination changed"
     );
+    let contents = config::digest(&(
+        store::read(&ws.join("bay.lock"))?,
+        store::read(&ws.join("bay.toml"))?,
+        bay_portable::send(&ws.join("project"), &ws.join("home"), io::sink())?,
+    ))?;
+    let verified = match &intent.backup_sha256 {
+        Some(pin) => config::digest(&(contents, pin))?,
+        None => contents,
+    };
     require!(
-        intent.verified.as_ref()
-            == Some(&config::digest(&(
-                store::read(&ws.join("bay.lock"))?,
-                store::read(&ws.join("bay.toml"))?,
-                bay_portable::send(&ws.join("project"), &ws.join("home"), io::sink())?
-            ))?),
+        intent.verified.as_ref() == Some(&verified),
         "staged upgrade changed; recover from the cold backup"
     );
     bay_history::verify_protected(&ws)?;
-    store::publish_workspace(root, &ws, &File::open(base)?, intent.id)?;
-    store::report_workspace(intent.id)
+    backup.check(key, &intent.archive)?;
+    store::publish_workspace(root, &ws, &File::open(base)?, intent.id)
 }
 
 pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
@@ -134,23 +159,28 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
                 && intent.id == identity(&intent.source)?,
             "retired source differs from pending upgrade"
         );
+        let (plan, pin) = resume_pin(&intent, opt.backup_sha256.as_deref())?;
         if opt.confirm.is_none() {
-            return actions::output(&json!({"plan_id":intent.plan,"resume":intent.id}));
+            drop(locked);
+            return actions::output(
+                &json!({"plan_id":plan,"resume":intent.id,"backup_sha256":pin}),
+            );
         }
         require!(
-            opt.confirm.as_ref() == Some(&intent.plan),
+            opt.confirm.as_ref() == Some(&plan),
             "resume only the approved upgrade"
         );
-        let inventory = bay_transfer::verify(&opt.key, &opt.out)?;
-        require!(
-            inventory.destination_owner.is_none()
-                && inventory.projects.as_slice() == std::slice::from_ref(&p.id),
-            "expected the source backup"
-        );
+        let backup = bay_transfer::VmRollback::verify(&opt.key, &opt.out, &p.id, &pin)?;
         let _lock = store::lock(root)?;
         workspace::unique(root, &intent.name, None)?;
-        return publish(root, &stage, &intent);
+        publish(root, &stage, &intent, &backup, &opt.key)?;
+        drop((_lock, locked, backup));
+        return store::report_workspace(intent.id);
     }
+    require!(
+        opt.backup_sha256.is_none(),
+        "--backup-sha256 is only for recovery of an older unpinned upgrade"
+    );
     require!(!opt.out.try_exists()?, "choose a fresh backup path");
     if let Some(pin) = &opt.image {
         locked.replace_image(pin)?;
@@ -190,6 +220,7 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
     let receipt = json!({"from":p.id,"to":id,"name":cfg.name,"source_image":p.image,"image":destination,"generation":generation,"archive":opt.out,"settings":cfg,"effect":"Boot a disposable copy and read the project and home. Seal the destination image read-only and retire the old VM. New offline microVM Draft, 768 MiB, 1 CPU, 2 GiB, shell at project root. No installed system tools from the old image, host binding, grants, live processes or prior disk history. Keep the independent encrypted backup."});
     let plan = config::digest(&(&receipt, &opt.key, &p, locked.revision()?))?;
     let Some(confirmed) = opt.confirm else {
+        drop(locked);
         return actions::output(&json!({"plan_id":plan,"upgrade":receipt}));
     };
     require!(plan == confirmed, "upgrade review expired");
@@ -224,6 +255,7 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
         image: opt.image,
         name: opt.name,
         archive: opt.out,
+        backup_sha256: None,
         verified: None,
     };
     locked.check_trial(intent.trial)?;
@@ -232,7 +264,8 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
     store::dir(&ws)?;
     store::dir(&ws.join("project"))?;
     store::dir(&ws.join("home"))?;
-    let digest = locked.stage(&ws, intent.trial, &opt.key, &intent.archive)?;
+    let (digest, backup) = locked.stage(&ws, intent.trial, &opt.key, &intent.archive)?;
+    intent.backup_sha256 = Some(backup.pin().to_owned());
     require!(
         digest == bay_portable::send(&ws.join("project"), &ws.join("home"), io::sink())?,
         "cold copy differs from source"
@@ -242,12 +275,131 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
     store::put(&ws.join("upgrade.json"), &serde_json::to_vec(&receipt)?)?;
     bay_history::save(&ws, "origin", None, cfg.checkpoints.limit())?;
     bay_history::verify_protected(&ws)?;
-    intent.verified = Some(config::digest(&(lock, text, digest))?);
+    let contents = config::digest(&(lock, text, digest))?;
+    intent.verified = Some(config::digest(&(contents, backup.pin()))?);
     store::put(&journal, &serde_json::to_vec(&intent)?)?;
     locked.verify_source()?;
     let _lock = store::lock(root)?;
     workspace::unique(root, &intent.name, None)?;
     crate::trial::available_identity(root, id)?;
-    locked.retire()?;
-    publish(root, &stage, &intent)
+    locked.retire(&backup, &opt.key, &intent.archive)?;
+    publish(root, &stage, &intent, &backup, &opt.key)?;
+    drop((_lock, locked, backup));
+    store::report_workspace(intent.id)
+}
+
+#[test]
+fn interrupted_upgrade_publishes_only_the_verified_stage() -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = tempfile::Builder::new()
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir()?;
+    let base = temp.path();
+    let root = base.join("registry");
+    let owner = store::init(&root)?;
+    let key = base.join("key");
+    bay_transfer::keygen(&root, &key)?;
+    let image = base.join("image");
+    let disk = base.join("disk");
+    fs::write(&image, "system")?;
+    fs::write(&disk, "disk")?;
+    for legacy in [true, false] {
+        let name = if legacy { "older" } else { "current" };
+        let source = bay_core::Project {
+            version: 1,
+            owner: owner.clone(),
+            id: name.into(),
+            vm: format!("bay-{name}"),
+            generation: 1,
+            phase: "stopped".into(),
+            network: "off".into(),
+            memory_mib: 768,
+            cpus: 1,
+            disk_gib: 2,
+            image: config::digest_source("system"),
+            cwd: "/work/repo".into(),
+            entry_kind: "shell".into(),
+            ..Default::default()
+        };
+        let archive = base.join(format!("{name}.bay"));
+        let pin = bay_transfer::VmExport::new(&root, &key, &archive)?.seal_upgrade(
+            source.clone(),
+            File::open(&image)?,
+            File::open(&disk)?,
+        )?;
+        let stage = root.join(name);
+        let id = identity(&source)?;
+        let ws = stage.join(id.to_string());
+        for path in [&stage, &ws, &ws.join("project"), &ws.join("home")] {
+            store::dir(path)?;
+        }
+        fs::write(ws.join("project/tracked"), b"recovered")?;
+        let text = format!(
+            "schema=1\nid='{id}'\nname='{name}'\nprofiles=[]\n[workspace]\nmode='copy'\nseed='empty'\n[entry]\nkind='shell'\n[network]\nmode='off'\n[barrier]\nkind='microvm'\nimage='{}'\n",
+            source.image
+        );
+        let mut cfg = config::offline_lock(
+            &root,
+            &text,
+            &config::Barrier {
+                kind: "microvm".into(),
+                image: Some(source.image.clone()),
+                inventory: None,
+            },
+        )?;
+        cfg.generation = 2;
+        let lock = toml::to_string_pretty(&cfg)?;
+        store::put(&ws.join("bay.toml"), text.as_bytes())?;
+        store::put(&ws.join("bay.lock"), lock.as_bytes())?;
+        bay_history::save(&ws, "origin", None, Some(3))?;
+        let tree = bay_portable::send(&ws.join("project"), &ws.join("home"), io::sink())?;
+        let contents = config::digest(&(lock, text, tree))?;
+        let mut record = json!({
+            "plan":"a".repeat(64),"id":id,"trial":Uuid::new_v4(),"source":source,
+            "name":name,"archive":archive,"verified":contents,
+        });
+        if !legacy {
+            record["backup_sha256"] = json!(pin);
+            record["verified"] = json!(config::digest(&(contents, &pin))?);
+        }
+        let journal = stage.join("intent.json");
+        store::put(&journal, &serde_json::to_vec(&record)?)?;
+        let mut intent: Intent = serde_json::from_str(&store::read(&journal)?)?;
+        let (_, expected) = resume_pin(&intent, legacy.then_some(pin.as_str()))?;
+        let rollback = bay_transfer::VmRollback::verify(&key, &archive, name, &expected)?;
+        let output = root.join("workspaces").join(id.to_string());
+        let prior = intent.backup_sha256.replace("e".repeat(64));
+        assert!(publish(&root, &stage, &intent, &rollback, &key).is_err());
+        assert!(!output.exists());
+        intent.backup_sha256 = prior;
+        publish(&root, &stage, &intent, &rollback, &key)?;
+        assert_eq!(fs::read(output.join("project/tracked"))?, b"recovered");
+        bay_history::verify_protected(&output)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn interrupted_upgrade_pins_old_and_new_approvals_separately() -> Result<()> {
+    let mut intent = Intent {
+        plan: "a".repeat(64),
+        id: Uuid::new_v4(),
+        trial: Uuid::new_v4(),
+        source: Default::default(),
+        image: None,
+        name: "draft".into(),
+        archive: "before.bay".into(),
+        backup_sha256: None,
+        verified: Some("b".repeat(64)),
+    };
+    let pin = "c".repeat(64);
+    assert!(resume_pin(&intent, None).is_err());
+    assert!(resume_pin(&intent, Some("bogus")).is_err());
+    let (approval, _) = resume_pin(&intent, Some(&pin))?;
+    assert_ne!(approval, intent.plan);
+    assert_ne!(approval, resume_pin(&intent, Some(&"d".repeat(64)))?.0);
+    intent.backup_sha256 = Some(pin.clone());
+    assert!(resume_pin(&intent, Some(&"d".repeat(64))).is_err());
+    assert_eq!(resume_pin(&intent, None)?, (intent.plan, pin));
+    Ok(())
 }
