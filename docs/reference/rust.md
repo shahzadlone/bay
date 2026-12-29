@@ -610,6 +610,15 @@ barriers, entry kinds and modes. `selected` is a UUID for `nearest` or
 `default`, a legacy VM ID for `legacy`, or null if there is no choice.
 This is not a readiness check.
 
+`dormant_default` describes a saved preference here when no shortcut is
+bound directly to this directory. It doesn't affect today's selection,
+which may come from a parent. `matching` means returning a Bay from trash
+can activate the preference again. `changed_folder` means the preference
+no longer matches this folder or registry and would block that opening.
+Review `bay default --clear -n` **in this directory** to remove only
+that preference. `none` means no dormant preference. For `unavailable`,
+inspect private storage before remapping.
+
 - `unbound`: bare `bay` offers setup. `ambiguous`: choose a UUID.
 - `changed_folder` or `unbound_default`: the saved choice no longer
   matches the directory or a bound Draft. Review it in `folder`.

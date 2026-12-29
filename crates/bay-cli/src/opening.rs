@@ -440,8 +440,27 @@ fn decision(root: &Path) -> Result<serde_json::Value> {
     let folder = matches
         .first()
         .and_then(|(_, cfg)| cfg.workspace.binding.as_ref());
+    // An exact-folder preference can survive the last shortcut. It is
+    // irrelevant to selection today, but can block remapping or become
+    // active again if a quarantined workspace returns.
+    let cwd = std::env::current_dir()?.canonicalize()?;
+    let dormant = if folder == Some(&cwd) {
+        "none"
+    } else {
+        match record(root, &cwd) {
+            Ok((_, None)) => "none",
+            Ok((_, Some(choice))) if choice.matches_folder(&store::owner(root)?, &cwd) => {
+                "matching"
+            }
+            Ok(_) => "changed_folder",
+            Err(_) => "unavailable",
+        }
+    };
     drop(registry);
-    Ok(json!({"reason":reason,"selected":selected,"folder":folder,"bindings":rows}))
+    Ok(
+        json!({"reason":reason,"selected":selected,"folder":folder,"bindings":rows,
+        "dormant_default":dormant}),
+    )
 }
 
 pub(crate) fn summary(root: &Path) -> Result<String> {
@@ -471,6 +490,16 @@ pub(crate) fn summary(root: &Path) -> Result<String> {
         writeln!(body, "{}", id.escape_debug()).unwrap();
     }
     body.push_str("Selection only. No readiness check.\nYour dashboard selection is unchanged.\n");
+    match report["dormant_default"].as_str() {
+        Some("matching") => body.push_str(
+            "Dormant default here. It may return with a shortcut.\nReview: bay default --clear -n\n",
+        ),
+        Some("changed_folder") => body.push_str(
+            "Stale default here. A returning shortcut would block opening.\nReview: bay default --clear -n\n",
+        ),
+        Some("none") => (),
+        _ => body.push_str("Local default record unavailable. Check private storage before remapping.\n"),
+    }
     for row in report["bindings"].as_array().unwrap() {
         let mode = if row["mode"] == "original" {
             "LIVE: original"

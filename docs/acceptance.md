@@ -293,6 +293,13 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+- **W1/W4 · Partial — dormant folder preferences.** Linux debug
+  `ad28a35bec6a`, four Draft tests, `rust-palette.py` folder choice
+  PTYs, CLI Clippy and Dylint passed. Both consoles showed an inactive
+  child preference separately from the effective parent. Replacing the
+  child directory, damaging its record and clearing the preference
+  preserved parent selection. No workload launch or readiness claim.
+
 - **W1 · Partial — one-change folder defaults.** Linux debug
   `b9eaea3df6cb`, four Draft integration cases, signed default PTYs
   from `rust-operator.py`, CLI Clippy and Dylint passed. Set and Clear

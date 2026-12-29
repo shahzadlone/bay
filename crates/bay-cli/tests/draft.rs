@@ -9989,6 +9989,9 @@ fn clearing_a_shortcut_preserves_the_draft_and_reviews_remaining_bindings() {
     ]);
     let refused = f.run(&["remap", "--id", id, ".", "-n"]);
     assert!(String::from_utf8_lossy(&refused.stderr).contains("default --clear"));
+    let dormant = f.json(&["default", "--show"]);
+    assert_eq!(dormant["reason"], "unbound");
+    assert_eq!(dormant["dormant_default"], "matching");
     let reset = f.json(&["default", "--clear", "-n"]);
     f.ok(&[
         "default",
@@ -9996,6 +9999,7 @@ fn clearing_a_shortcut_preserves_the_draft_and_reviews_remaining_bindings() {
         "--confirm",
         reset["plan_id"].as_str().unwrap(),
     ]);
+    assert_eq!(f.json(&["default", "--show"])["dormant_default"], "none");
     let restore = f.json(&["remap", "--id", id, ".", "-n"]);
     assert!(restore["transition"]["opening"].is_null());
     f.ok(&[

@@ -3962,6 +3962,44 @@ def folder_choice(bay, base):
                 assert ui.process.wait(timeout=3) == 0
             finally:
                 ui.abort()
+    child = folder / 'nested-private'
+    child.mkdir()
+    inner = run('enroll', 'inner', '--empty', '--bind', child, '--yes')
+    def local(*args):
+        return json.loads(subprocess.check_output([bay, *args], env=env, cwd=child, timeout=8))
+    for args in (['default', '--id', inner], ['remap', '--clear', '--id', inner]):
+        local(*args, '--confirm', local(*args, '-n')['plan_id'])
+    report = local('default', '--show')
+    assert report['dormant_default'] == 'matching' and report['selected'].encode() == second
+    for plain in (False, True):
+        ui = Console(bay, child, env, '--id', first, *(['--plain'] if plain else []), size=(100, 24))
+        try:
+            ui.step(None, b'| q > ' if plain else QUIT)
+            frame = ui.step(b'folder\r' if plain else b'd', b'Dormant default here', second,
+                            b'bay default --clear -n', b'| q > ' if plain else BACK)
+            assert bytes(child) not in frame and inner not in frame
+        finally:
+            ui.abort()
+    child.rename(base / 'moved-child')
+    child.mkdir()
+    report = local('default', '--show')
+    assert report['dormant_default'] == 'changed_folder' and report['selected'].encode() == second
+    ui = Console(bay, child, env, '--plain')
+    try:
+        ui.step(None, b'| q > ')
+        frame = ui.step(b'folder\r', b'Stale default here', second, b'| q > ')
+        assert b'may return' not in frame
+    finally:
+        ui.abort()
+    record = next(p for p in (root / 'opening').iterdir() if json.loads(p.read_bytes())['id'].encode() == inner)
+    saved = record.read_bytes()
+    record.write_bytes(b'corrupt')
+    report = local('default', '--show')
+    assert report['dormant_default'] == 'unavailable' and report['selected'].encode() == second
+    record.write_bytes(saved)
+    local('default', '--clear', '--confirm', local('default', '--clear', '-n')['plan_id'])
+    report = local('default', '--show')
+    assert report['dormant_default'] == 'none' and report['selected'].encode() == second
     folder.rename(base / 'retired')
     folder.mkdir()
     ui = Console(bay, folder, env, '--plain')
