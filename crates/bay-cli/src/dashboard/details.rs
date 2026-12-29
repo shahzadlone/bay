@@ -41,7 +41,7 @@ d   Check which Bay opens here, independent of the highlighted row.
 X   Compare barriers from approved settings. No image or runtime checks.
 T   Inspect transition receipts on a stopped workspace. No private paths.
 V   Check staged tools and their SHA-256 digests while stopped. No launch.
-W   Verify the latest Git WIP save. Press c to compare local edits. No network.
+W   Verify Git WIP. c compares edits; f finds a local bundle if comparison is unavailable.
 t   List retained Trials for this parent. Press s there for storage estimates.
 o   Inspect peer channels. When paused, v verifies local retirement.
 O   Review checking the peer queue. Can retire expired or revoked offers.
@@ -1005,6 +1005,12 @@ fn wip(root: &Path, row: &Value) -> Result<(String, Option<crate::wip::Compariso
     ))
 }
 
+fn wip_find(root: &Path, row: &Value) -> String {
+    current(root, row)
+        .and_then(|cfg| crate::wip::find_report(root, &cfg))
+        .unwrap_or_else(|_| "Search unavailable. Refresh and check bay wip find privately.".into())
+}
+
 fn wip_compare(root: &Path, row: &Value, pin: Option<&crate::wip::ComparisonPin>) -> String {
     current(root, row)
         .and_then(|cfg| crate::wip::compare_latest(root, &cfg, pin))
@@ -1298,11 +1304,19 @@ pub(super) fn show(root: &Path, selected: Option<&Value>, action: &str) -> Resul
         },
         ("wip", Some(row)) => loop {
             let (body, pin) = wip(root, row)?;
-            let action = pin.as_ref().map(|_| ('c', "c compare"));
-            if !page("Git WIP", &body, action)? {
+            let action = if pin.is_some() {
+                ('c', "c compare")
+            } else {
+                ('f', "f find save")
+            };
+            if !page("Git WIP", &body, Some(action))? {
                 return Ok(());
             }
-            pager("Compare Git WIP", &wip_compare(root, row, pin.as_ref()))?;
+            if pin.is_some() {
+                pager("Compare Git WIP", &wip_compare(root, row, pin.as_ref()))?;
+            } else {
+                pager("Find Git WIP", &wip_find(root, row))?;
+            }
         },
         ("tools", Some(row)) => {
             summary = tools(root, row)?;

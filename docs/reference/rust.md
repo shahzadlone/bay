@@ -4463,6 +4463,12 @@ sample the latest save at command time. Both views compare HEAD and the
 working tree separately, without showing paths, commit IDs or contents.
 Neither saves, uploads nor contacts the remote.
 
+If **W** cannot offer comparison, press **f** to check for a local
+bundle. In `--plain`, type `wip find`. The search runs on demand against
+the current shelf. It shows a save number, not a path or commit ID.
+If the first four fail, follow the displayed command to look further.
+It never replaces a damaged save or selects an older one for upload.
+
 **Does this save still match?** Pause writers and run `bay wip compare`
 for the latest save, or `bay wip compare 1` for an earlier one. This
 verifies the local bundle and samples the Process checkout without

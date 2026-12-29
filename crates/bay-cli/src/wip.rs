@@ -715,6 +715,38 @@ pub(crate) fn overview(root: &Path, cfg: &Config) -> Result<(String, Option<Comp
     Ok((report, pin.filter(|_| cfg.barrier.kind == "process")))
 }
 
+pub(crate) fn find_report(root: &Path, cfg: &Config) -> Result<String> {
+    use std::fmt::Write;
+    let ws = root.join("workspaces").join(cfg.id.to_string());
+    let row = transact(root, &ws, cfg, &["find".into()], None)?;
+    let mut report = format!("Bay: {}\n", cfg.id);
+    if let Some(n) = row["sequence"].as_u64() {
+        writeln!(
+            report,
+            "Verified local bundle #{n}\nInspect privately: bay wip inspect {n} --id {}",
+            cfg.id
+        )
+        .unwrap();
+    } else if let Some(next) = row["next_before"].as_u64() {
+        writeln!(
+            report,
+            "More saves to check: bay wip find --before {next} --id {}",
+            cfg.id
+        )
+        .unwrap();
+    } else {
+        report.push_str("No verified local bundle found.\n");
+    }
+    if row["latest_unreadable"] == true || row["skipped_entries"] == true {
+        report.push_str("Incomplete shelf inventory.\n");
+    }
+    if let Some(failed) = row["unavailable"].as_array().filter(|v| !v.is_empty()) {
+        writeln!(report, "Unavailable saves: {}", failed.len()).unwrap();
+    }
+    report.push_str("Local receipts and bundles only. No checkout, repair or remote check.");
+    Ok(report)
+}
+
 pub(crate) fn compare_latest(
     root: &Path,
     cfg: &Config,

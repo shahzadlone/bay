@@ -804,6 +804,20 @@ max_ttl_seconds = 600
             ui.step(None, b'| q > ')
             frame = ui.step(b'wip compare\r', b'Local save #2', b'HEAD: differs', b'Working tree: matches', b'| q > ')
             assert b'private-' not in frame and b'\x1b' not in frame
+            current = wip('status', ident=check)
+            frame = ui.step(b'wip find\r', b'Verified local bundle #2', b'| q > ')
+            assert current['latest']['git_commit'].encode() not in frame and b'\x1b' not in frame
+        finally:
+            ui.abort()
+        Path(current['bundle']).write_bytes(b'broken')
+        ui = console(bay, base, dict(env, TERM='xterm', NO_COLOR='1'), '--id', check, size=(80, 24))
+        try:
+            ui.step(None, b'q quit')
+            ui.step(b'W', b'Git WIP unavailable', b'f find save')
+            frame = ui.step(b'f', b'Verified local bundle #1', b'Unavailable saves: 1')
+            assert str(root).encode() not in frame and wip('inspect', '1', ident=check)['save']['git_commit'].encode() not in frame
+            wip('save', ident=check, denied=True)
+            assert Path(current['bundle']).read_bytes() == b'broken'
         finally:
             ui.abort()
         assert len(server.requests) == before

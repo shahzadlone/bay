@@ -99,7 +99,7 @@ pub(in crate::dashboard) fn browse(
     let mut stdin = io::stdin().lock();
     loop {
         print!(
-            "list | /text | folder | plan | presets | history | git | git review | wip | wip compare | resources | shared | storage | traffic | recovery | settings | tools | barriers | transitions | trials | trials storage | groups | coverage | channels | routes | audit | sealed | trash | r | q > "
+            "list | /text | folder | plan | presets | history | git | git review | wip | wip compare | wip find | resources | shared | storage | traffic | recovery | settings | tools | barriers | transitions | trials | trials storage | groups | coverage | channels | routes | audit | sealed | trash | r | q > "
         );
         io::stdout().flush()?;
         input.clear();
@@ -143,9 +143,9 @@ pub(in crate::dashboard) fn browse(
                 selection.filter(&inventory.items);
             }
             "plan" | "presets" | "settings" | "routes" | "audit" | "sealed" | "git" | "wip"
-            | "wip compare" | "resources" | "shared" | "storage" | "traffic" | "recovery"
-            | "channels" | "channels verify" | "transitions" | "barriers" | "trials"
-            | "trials storage" | "groups" | "coverage" | "tools" | "history"
+            | "wip compare" | "wip find" | "resources" | "shared" | "storage" | "traffic"
+            | "recovery" | "channels" | "channels verify" | "transitions" | "barriers"
+            | "trials" | "trials storage" | "groups" | "coverage" | "tools" | "history"
             | "history sessions" | "history issues" | "history protected" | "history pinned"
             | "history beginning" | "history workspace" | "history host" | "history paired"
             | "history manual" | "history automatic" | "history sealed" | "history receipts" => {
@@ -182,6 +182,7 @@ pub(in crate::dashboard) fn browse(
                     "settings" => super::settings(root, row),
                     "wip" => super::wip(root, row).map(|(body, _)| body),
                     "wip compare" => Ok(super::wip_compare(root, row, None)),
+                    "wip find" => Ok(super::wip_find(root, row)),
                     "routes" => access::review(root, row, true),
                     "audit" => access::audit(root, row),
                     "sealed" => access::sealed(root, row),

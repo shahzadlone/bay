@@ -293,6 +293,13 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+- **W4/W6 · Partial — Git fallback in the console.** Linux debug
+  `ed86f8855b25`, `rust-wip-publish.py` SHA-1 and SHA-256 PTYs, WIP
+  adapter observer, CLI Clippy and Dylint passed. Plain `wip find`
+  reported save two; after damage, **W → f** found save one without
+  exposing the commit or registry path, replacing the damaged bundle or
+  sending a request. Synthetic local HTTP only.
+
 - **W6 · Partial — offline Git recovery search.** Linux debug
   `a51ff3e1f18f`, `rust-wip.py` (SHA-1 Draft, SHA-256 Live), adapter
   WIP observer, CLI Clippy and Dylint passed. `wip find` skipped a broken
