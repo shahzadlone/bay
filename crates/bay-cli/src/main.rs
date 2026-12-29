@@ -1290,24 +1290,31 @@ fn terminal_action(root: &Path, ws: &Path, cfg: &config::Config, cmd: &str) -> R
         if let Ok(stream) = runtime::connect(ws) {
             return runtime::rejoin(ws, cfg, stream);
         }
-        match workspace::offer(root, ws, cfg) {
-            Ok(Some(approved)) => return runtime::client(ws, &approved, cmd),
-            Err(error @ Error::MigrationRequired(_)) if io::stderr().is_terminal() => {
-                eprintln!("{error}");
-                let answer = bay_terminal::approval(
-                    io::stderr(),
-                    &format!(
-                        "{} · Approved barrier: {}. Type open to use it unchanged or Enter to cancel: ",
-                        cfg.name, cfg.barrier.kind
-                    ),
-                )?;
-                require!(answer == "open", "open cancelled");
-            }
-            Err(error) => return Err(error),
-            Ok(None) => {}
-        }
+        return cold_open(root, ws, cfg);
     }
     runtime::client(ws, cfg, cmd)
+}
+
+// A stopped selection must not turn into a rejoin while the operator
+// is considering preferences or authorizing the cold launch.
+fn cold_open(root: &Path, ws: &Path, cfg: &config::Config) -> Result<()> {
+    match workspace::offer(root, ws, cfg) {
+        Ok(Some(approved)) => return runtime::client(ws, &approved, "fresh open"),
+        Err(error @ Error::MigrationRequired(_)) if io::stderr().is_terminal() => {
+            eprintln!("{error}");
+            let answer = bay_terminal::approval(
+                io::stderr(),
+                &format!(
+                    "{} · Approved barrier: {}. Type open to use it unchanged or Enter to cancel: ",
+                    cfg.name, cfg.barrier.kind
+                ),
+            )?;
+            require!(answer == "open", "open cancelled");
+        }
+        Err(error) => return Err(error),
+        Ok(None) => {}
+    }
+    runtime::client(ws, cfg, "fresh open")
 }
 
 fn vm(root: &Path, mut args: Vec<String>, id: &str) -> Result<()> {

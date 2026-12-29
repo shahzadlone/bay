@@ -293,6 +293,14 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+- **W4/D3 · Partial — pending settings at cold Open.** Linux debug
+  `4b29e7562960`, `scripts/rust-console.py --stop-review`, disposable
+  Process Draft: a second client started the workspace during the
+  preferences prompt. Choosing Later in direct Open and in the dashboard
+  left the new run without a primary. Direct Open refused and the library
+  returned to selection. The pinned launcher and viewer races, CLI Clippy
+  and Dylint also passed. This does not exercise a guest or real agent.
+
 - **W4/D4 · Partial — pinned host launcher.** Linux debug host
   `42b76a52b6c8`, disposable Process PTYs, `scripts/rust-console.py
   --stop-review`: a cold approval refused an intervening Start, a warm

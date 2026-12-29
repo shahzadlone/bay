@@ -415,6 +415,35 @@ def exercise(bay, base, stop_review):
             finally:
                 if (first_ws / 'control.sock').exists():
                     run('stop', first)
+            settings = first_ws / 'bay.toml'
+            original = settings.read_bytes()
+            try:
+                settings.write_bytes(original + b'\n[lifecycle]\nidle_shutdown_minutes=10\n')
+                for library in (False, True):
+                    captured.clear()
+                    op = '-i' if library else 'open'
+                    process = subprocess.Popen([bay, op, '--id', first], stdin=slave, stdout=slave,
+                                               stderr=slave, env=env, cwd=base)
+                    if library:
+                        expect(b'Workspaces', first.encode())
+                        send(b'\r')
+                        expect(b'Confirm open?', first.encode())
+                        send(b'y')
+                    expect(b'Preferences changed')
+                    run('start', first)
+                    send(b'\r')
+                    expect(b'Workspace started elsewhere')
+                    if library:
+                        send(b'q')
+                        assert process.wait(timeout=5) == 0
+                    else:
+                        assert process.wait(timeout=5) != 0
+                    assert not json.loads(run('terminals', '--id', first))['primary']
+                    run('stop', first)
+            finally:
+                settings.write_bytes(original)
+                if (first_ws / 'control.sock').exists():
+                    run('stop', first)
         host = base / 'original'
         host.mkdir()
         (host / 'file').write_text('before')

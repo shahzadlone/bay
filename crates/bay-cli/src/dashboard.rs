@@ -1429,7 +1429,12 @@ fn invoke(root: &Path, row: &Value, action: &str, selection: &Selection) -> Resu
                 .ok_or_else(|| crate::Error::Refused("Reopen the terminal review".into()))?;
             return runtime::enter_reviewed(&ws, &cfg, action, revision);
         }
-        crate::terminal_action(root, &ws, &cfg, action)
+        match action {
+            "open" => crate::cold_open(root, &ws, &cfg),
+            "start" if row["phase"] == "stopped" => runtime::client(&ws, &cfg, "fresh start"),
+            "watch" => Err(crate::Error::Refused("No primary terminal to watch".into())),
+            _ => crate::terminal_action(root, &ws, &cfg, action),
+        }
     } else {
         let project = bay_core::resolve(root, Some(text(row, "id")))?;
         require!(
