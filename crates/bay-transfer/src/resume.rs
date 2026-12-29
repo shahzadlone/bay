@@ -543,6 +543,53 @@ fn member(dir: &File, name: impl AsRef<Path>, access: OFlags) -> Result<File> {
     Ok(file)
 }
 
+#[derive(Serialize)]
+pub(super) struct JournalSpace {
+    available_bytes: u64,
+    reserve_bytes: u64,
+    shortfall_bytes: u64,
+    available_inodes: Option<u64>,
+    required_inodes: u64,
+    shortfall_inodes: Option<u64>,
+}
+
+impl JournalSpace {
+    fn inspect(plan: &Plan) -> Result<Self> {
+        let parent = File::open(plan.out.path().parent().ok_or(Error::Output)?)?;
+        plan.out.check_parent(&parent)?;
+        let stat = sys::fstatvfs(&parent)?;
+        Self::estimate(
+            plan.size + manifest::sealed_bytes(plan.size),
+            stat.f_bavail.saturating_mul(stat.f_frsize),
+            (stat.f_files != 0).then_some(stat.f_favail),
+        )
+    }
+
+    fn estimate(bytes: u64, available_bytes: u64, available_inodes: Option<u64>) -> Result<Self> {
+        // A directory, payload and sealed manifest, plus four spare inodes.
+        // Publication renames the payload rather than allocating another file.
+        let required_inodes = 3_u64 + 4;
+        Ok(Self {
+            available_bytes,
+            reserve_bytes: storage::RESERVE,
+            shortfall_bytes: storage::shortfall(available_bytes, bytes)?,
+            available_inodes,
+            required_inodes,
+            shortfall_inodes: available_inodes.map(|n| required_inodes.saturating_sub(n)),
+        })
+    }
+
+    fn admit(&self) -> Result<()> {
+        if self.shortfall_bytes != 0 {
+            return Err(Error::Space);
+        }
+        if self.shortfall_inodes.is_some_and(|n| n != 0) {
+            return Err(Error::JournalInodes);
+        }
+        Ok(())
+    }
+}
+
 struct Stage {
     dir: File,
     payload: File,
@@ -557,8 +604,7 @@ impl Stage {
         plan.out.require_new()?;
         let chunks = manifest::scan(&plan.source, key, plan.size, args.sha256.as_deref())?;
         plan.recheck(args)?;
-        plan.out
-            .check_space(plan.size + manifest::sealed_bytes(plan.size))?;
+        JournalSpace::inspect(plan)?.admit()?;
         let journal = storage::Output::new(root, &plan.stage, false)?;
         let temp = journal.stage()?;
         let dir = lock(temp.dir.path())?;
@@ -1179,9 +1225,8 @@ pub(super) enum Outcome {
         invocation_bytes: u64,
         manifest_bytes: u64,
         minimum_write_ms: Option<u64>,
-        available_bytes: u64,
-        reserve_bytes: u64,
-        shortfall_bytes: u64,
+        #[serde(flatten)]
+        space: JournalSpace,
         same_filesystem: bool,
     },
 }
@@ -1360,7 +1405,6 @@ fn preview(plan: Plan<'_>, args: &Args, key: &[u8; 32]) -> Result<Outcome> {
     plan.recheck(args)?;
     plan.out.require_new()?;
     let parent = plan.out.path().parent().ok_or(Error::Output)?;
-    let available_bytes = storage::available(parent)?;
     let total_chunks = plan.size.div_ceil(CHUNK);
     let manifest_bytes = manifest::sealed_bytes(plan.size);
     let limit = args.max_chunks.or(args.through_chunk);
@@ -1376,9 +1420,7 @@ fn preview(plan: Plan<'_>, args: &Args, key: &[u8; 32]) -> Result<Outcome> {
         invocation_bytes,
         manifest_bytes,
         minimum_write_ms,
-        available_bytes,
-        reserve_bytes: storage::RESERVE,
-        shortfall_bytes: storage::shortfall(available_bytes, plan.size + manifest_bytes)?,
+        space: JournalSpace::inspect(&plan)?,
         same_filesystem: plan.source.metadata()?.dev() == parent.metadata()?.dev(),
     })
 }
@@ -1568,6 +1610,26 @@ mod tests {
         );
         super::sync_publication(&parent, &dir, id)?;
         assert_eq!(std::fs::read(dest)?, b"sealed");
+        Ok(())
+    }
+
+    #[test]
+    fn begin_requires_payload_manifest_directory_and_spare_inodes() -> crate::Result<()> {
+        use super::JournalSpace;
+        let one_short = JournalSpace::estimate(0, u64::MAX, Some(6))?;
+        assert_eq!(one_short.shortfall_inodes, Some(1));
+        assert!(matches!(
+            one_short.admit(),
+            Err(crate::Error::JournalInodes)
+        ));
+        JournalSpace::estimate(0, u64::MAX, Some(7))?.admit()?;
+        let dynamic = JournalSpace::estimate(0, u64::MAX, None)?;
+        assert_eq!(dynamic.shortfall_inodes, None);
+        dynamic.admit()?;
+        assert!(matches!(
+            JournalSpace::estimate(1, 0, None)?.admit(),
+            Err(crate::Error::Space)
+        ));
         Ok(())
     }
 

@@ -3615,8 +3615,12 @@ the entire archive, checks the new output path and reports `backup_sha256`,
 With a rate limit, `minimum_write_ms` excludes verification and disk delays.
 `shortfall_bytes` includes the full copy, its encrypted journal manifest
 (`manifest_bytes`) and the 256 MiB reserve even for a bounded first step.
-Zero shortfall does not reserve space or account for allocation rounding,
-filesystem metadata, quotas, permissions or free inodes. `same_filesystem`
+Check `shortfall_inodes` separately. Begin requires seven free inodes
+(`required_inodes`): the journal directory, manifest, payload and four
+spare. A known shortfall blocks creation. When the filesystem reports no
+fixed inode total, `available_inodes` and `shortfall_inodes` are null,
+not zero. Resume reuses the journal. Zero shortfall does not reserve
+space or account for rounding, metadata, quotas or permissions. `same_filesystem`
 is not a test of backup independence. No journal, ID or output is created.
 Use an independently saved `--sha256` to identify the intended backup.
 For existing transfers use `--resume ID --inspect` to read current progress,

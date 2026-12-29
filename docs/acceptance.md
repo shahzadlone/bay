@@ -293,6 +293,12 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+**R1 · Partial · Transfer journal capacity.** Linux debug `4e3be2116717`,
+35 transfer and three adapter tests, Clippy and Dylint. Synthetic capacity
+cases refused six and admitted seven free inodes. Unreported capacity
+remained unknown and did not bypass the byte reserve. Fresh preview checked
+the actual destination without staging. Not a quota or space reservation.
+
 **I2 · Partial · Offline staging review.** Standalone Linux debug
 `bay-git-profile` `39f20e7b9457`, nine profile tests, Clippy and Dylint.
 Verified separate HEAD/index and index/work changes including raw names,

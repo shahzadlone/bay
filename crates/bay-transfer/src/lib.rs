@@ -154,6 +154,8 @@ pub enum Error {
     Changed,
     #[error("insufficient recovery space including a 256 MiB reserve")]
     Space,
+    #[error("insufficient free inodes for a transfer journal and four spare entries")]
+    JournalInodes,
     #[error("transfer ID, source generation, destination or private staging does not match")]
     Transfer,
     #[error("repair review does not match; inspect this transfer and preview repair again")]

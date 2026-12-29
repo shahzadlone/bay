@@ -100,6 +100,21 @@ fn preview_authenticates_new_copies_without_publishing_or_reserving() -> Result<
     assert_eq!(report["minimum_write_ms"], 350);
     assert_eq!(report["reserve_bytes"], 256 * MIB);
     assert_eq!(report["shortfall_bytes"], 0);
+    assert_eq!(report["required_inodes"], 7);
+    let stat = rustix::fs::statvfs(f.out.parent().unwrap())?;
+    if stat.f_files == 0 {
+        assert_eq!(
+            report.get("available_inodes"),
+            Some(&serde_json::Value::Null)
+        );
+        assert_eq!(
+            report.get("shortfall_inodes"),
+            Some(&serde_json::Value::Null)
+        );
+    } else {
+        assert!(report["available_inodes"].as_u64().unwrap() >= 7);
+        assert_eq!(report["shortfall_inodes"], 0);
+    }
     assert_eq!(report["same_filesystem"], true);
     assert!(!report.to_string().contains("private-"));
     assert!(report.get("transfer_id").is_none());
