@@ -293,6 +293,14 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+**W4 · Partial · Preset approval.** Linux debug `6e6e55a982e2`,
+`scripts/rust-entry-exit.py`, deferred refresh regression, Clippy and
+Dylint. The picker refused a command and custom shell on damaged Pi
+state without exposing the record. Start-only review remained available.
+A separate workspace lock still blocked approval. Cancelling a review
+with a queued inventory failure surfaced stale authority before polling.
+No guest preset support implied.
+
 **W4/D2 · Partial · Native selection before Open.** Linux debug
 `a0d306af11d5`, `scripts/rust-entry-exit.py` on disposable PTYs, Clippy
 and Dylint. With one rolling slot, a malformed Pi selection blocked

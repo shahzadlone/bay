@@ -160,6 +160,15 @@ pub(super) fn choose(
         let end = (first + room).min(entries.len());
         let (name, entry) = entries[at];
         let detail = description(entry, cfg.lifecycle.shell());
+        let inspect = |monitor: &mut Monitor<'_, '_>| match review(root, &ws, &cfg, name, detail) {
+            Err(crate::Error::Busy(_)) if monitor.defer_observer()? => {
+                if inventory.warning().is_some() {
+                    return Ok(None);
+                }
+                review(root, &ws, &cfg, name, detail)
+            }
+            result => result,
+        };
         execute!(out, cursor::MoveTo(0, 0), Clear(ClearType::All))?;
         writeln!(
             out,
@@ -198,7 +207,7 @@ pub(super) fn choose(
                     match mouse.kind {
                         MouseEventKind::Moved if index != at => at = index,
                         MouseEventKind::Down(MouseButton::Left) if index == at => {
-                            return review(root, &ws, &cfg, name, detail);
+                            return inspect(monitor);
                         }
                         MouseEventKind::Down(MouseButton::Left) => at = index,
                         _ => continue,
@@ -212,7 +221,7 @@ pub(super) fn choose(
                         KeyCode::End => at = last,
                         KeyCode::PageUp => at = at.saturating_sub(room),
                         KeyCode::PageDown => at = (at + room).min(last),
-                        KeyCode::Enter => return review(root, &ws, &cfg, name, detail),
+                        KeyCode::Enter => return inspect(monitor),
                         _ => return Ok(None),
                     }
                 }
@@ -255,6 +264,15 @@ fn review(
             "Preset: {name}\nID: {}\nNo launch or reset.\n{}\nAfter repair:\nbay entry list --tools --id {}",
             cfg.id,
             super::tool_guidance(cfg),
+            cfg.id
+        ))));
+    }
+    if entry.kind != "none" && bay_entry::check_launch(ws, &entry.kind, &entry.path()?).is_err() {
+        return Ok(Some(Review::Blocked(format!(
+            "Preset: {name}\nID: {0}\nEntry records unavailable. No launch or reset.\n\
+             Check workspace permissions and the previous OMP or Pi selection.\n\
+             Inspect saved conversations privately before changing the selection:\n\
+             bay checkpoint list --sessions --id {0}",
             cfg.id
         ))));
     }

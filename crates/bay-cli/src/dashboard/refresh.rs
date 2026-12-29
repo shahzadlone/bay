@@ -141,6 +141,7 @@ pub(super) struct Monitor<'scope, 'env> {
     scope: &'scope Scope<'scope, 'env>,
     root: &'scope Path,
     task: Option<ScopedJoinHandle<'scope, Update>>,
+    deferred: Option<Update>,
     visible: bool,
     next: Option<Instant>,
     sweep: Option<usize>,
@@ -152,6 +153,7 @@ impl<'scope, 'env> Monitor<'scope, 'env> {
             scope,
             root,
             task: None,
+            deferred: None,
             visible: true,
             next: Some(Instant::now() + INTERVAL),
             sweep: Some(0),
@@ -166,12 +168,23 @@ impl<'scope, 'env> Monitor<'scope, 'env> {
             .map_err(|_| Error::Refused("Dashboard observer failed".into()))
     }
 
+    // Join only our own observer on a contended review. Keep the displayed
+    // selection fixed until the user leaves the modal.
+    pub(super) fn defer_observer(&mut self) -> Result<bool> {
+        if self.task.is_none() {
+            return Ok(false);
+        }
+        self.deferred = Some(self.finish()?);
+        Ok(true)
+    }
+
     // An explicit R is a barrier: a following keystroke belongs to the new
     // screen, not to the previous selection or its old Trial counts.
     pub fn reload(&mut self, inventory: &mut Inventory, selection: &mut Selection) -> Result<()> {
         if self.task.is_some() {
             self.finish()?;
         }
+        self.deferred = None;
         inventory.replace(Inventory::read(self.root), selection, true);
         self.sweep = Some(0);
         self.next = Some(Instant::now() + INTERVAL);
@@ -190,7 +203,10 @@ impl<'scope, 'env> Monitor<'scope, 'env> {
             if !task.is_finished() {
                 return Ok(());
             }
-            match self.finish()? {
+            self.defer_observer()?;
+        }
+        if let Some(update) = self.deferred.take() {
+            match update {
                 Update::Git(i, git) => inventory.git[i] = Some(git),
                 Update::Inventory(result) => {
                     // A read started before losing focus can't satisfy the return.
@@ -263,6 +279,10 @@ impl<'scope, 'env> Monitor<'scope, 'env> {
     pub fn read(&mut self, inventory: &Inventory, confirming: bool) -> Result<Option<Event>> {
         let stale = inventory.stale();
         if !confirming && self.visible {
+            // A compact resize can cancel confirmation before advance runs.
+            if self.deferred.is_some() {
+                return Ok(None);
+            }
             loop {
                 let mut wait = if let Some(task) = &self.task {
                     if task.is_finished() {
@@ -295,4 +315,32 @@ impl<'scope, 'env> Monitor<'scope, 'env> {
         }
         Ok(None)
     }
+}
+
+#[cfg(test)]
+#[test]
+fn cancelled_review_applies_deferred_inventory_failure_before_polling() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path().join("missing");
+    std::thread::scope(|scope| {
+        let mut monitor = Monitor::new(scope, &root);
+        let mut selection = Selection::default();
+        let mut inventory = Inventory {
+            items: Arc::default(),
+            trials: None,
+            git: Vec::new(),
+            observed: Instant::now(),
+            failed: false,
+        };
+        monitor.next = Some(Instant::now());
+        monitor.advance(&mut inventory, &mut selection)?;
+        assert!(monitor.defer_observer()?);
+        assert!(monitor.read(&inventory, false)?.is_none());
+        monitor.advance(&mut inventory, &mut selection)?;
+        assert_eq!(
+            inventory.warning(),
+            Some("Inventory unavailable · actions paused · R retry")
+        );
+        Ok(())
+    })
 }

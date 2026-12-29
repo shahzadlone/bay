@@ -1257,6 +1257,12 @@ tool names and arguments. `available` does not check command receipts,
 arbitrary binaries on `PATH` or model access. Verify the affected tool
 privately with `bay tool verify --id UUID`.
 
+Before offering **Confirm preset?**, **P** also checks that Bay can
+record the command and preserve any previous OMP or Pi session switch.
+If **Entry records unavailable** appears, check permissions and inspect
+`bay checkpoint list --sessions --id UUID` before changing a selection.
+A start-only preset opens no terminal and skips this check.
+
 `bay entry list` also works while attached or detached. Its `when`
 is null for shells and headless presets. `bay terminals` reports
 `primary_preset` while a named terminal is live, otherwise null.

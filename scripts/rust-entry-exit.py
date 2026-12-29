@@ -53,13 +53,17 @@ def preset_picker(bay, base, env, run):
     other = approved.replace('read hidden', 'read replacement')
     assert other != approved
     log = ws / 'project/log'
-    clients = []
+    picker = plain = None
 
     def client(size=(108, 25)):
-        ui = Console(bay, base, dict(env, NO_COLOR='1'), '--id', ident, size=size)
-        clients.append(ui)
-        ui.step(None, b'Workspaces')
-        return ui
+        nonlocal picker
+        # Retire the previous picker before another can contend with its refresh.
+        if picker is not None:
+            picker.abort()
+            picker = None
+        picker = Console(bay, base, dict(env, NO_COLOR='1'), '--id', ident, size=size)
+        picker.step(None, b'Workspaces')
+        return picker
 
     def choose():
         ui = client()
@@ -73,6 +77,31 @@ def preset_picker(bay, base, env, run):
         return ui
 
     try:
+        record = ws / 'entry-pi.json'
+        record.write_bytes(b'{"private-selection":')
+        for keys, title in [(b'', b'Preset: build'), (b'j', b'Preset: custom')]:
+            ui = choose()
+            if keys:
+                ui.step(keys, b'> custom')
+            frame = ui.step(b'\r', b'Preset blocked', title, b'Entry records unavailable',
+                            b'bay checkpoint list --sessions --id ' + ident.encode())
+            assert b'private-selection' not in frame and b'Confirm preset?' not in frame
+            ui.step(b'\x1b', b'Workspaces')
+        ui = choose()
+        ui.step(b'jj', b'Start only.')
+        ui.step(b'\r', b'Preset: idle', b'Confirm preset?')
+        ui.step(b'\x1b', b'Workspaces')
+        assert not (ws / 'control.sock').exists() and not log.exists()
+        assert not list(ws.glob('entry-exec-*')) and record.read_bytes() == b'{"private-selection":'
+        record.unlink()
+        ui = choose()
+        fd = os.open(ws, os.O_DIRECTORY | os.O_RDONLY)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            frame = ui.step(b'\r', b'busy:', b'Workspaces')
+            assert b'Confirm preset?' not in frame and not log.exists()
+        finally:
+            os.close(fd)
         ui = client()
         lock.write_text(other)
         ui.step(b'P', b'Entry settings changed')
@@ -143,7 +172,6 @@ def preset_picker(bay, base, env, run):
         assert receipt.read_bytes() == prior and not (ws / 'control.sock').exists()
         ui.step(b'\x1b', b'Workspaces')
         plain = Console(bay, base, env, '--plain', '--id', ident)
-        clients.append(plain)
         plain.step(None, b'| q > ')
         frame = plain.step(b'plan\r', b'exit 0; already used', b'exit 0; repeats on cold open', b'| q > ')
         assert b'read hidden' not in frame and b'/bin/bash' not in frame
@@ -208,8 +236,9 @@ def preset_picker(bay, base, env, run):
         assert log.read_text() == 'once\nonce\n' and lock.read_text() == approved
         print('Preset picker: one-shot, cold replay, damaged and stale claims, custom shell, headless, pointer, cancellation, stale locks and competing Start')
     finally:
-        for ui in clients:
-            ui.abort()
+        for ui in (picker, plain):
+            if ui is not None:
+                ui.abort()
         lock.write_text(approved)
         if (ws / 'control.sock').exists():
             run('emergency-stop', ident)
