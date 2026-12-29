@@ -43,7 +43,13 @@ impl Target {
 enum Command {
     Create(Change),
     /// Inspect each stopped Draft without booting providers or repairing data.
-    Check(Target),
+    Check {
+        #[command(flatten)]
+        target: Target,
+        /// Require each mandatory service to remain eligible beyond this many seconds.
+        #[arg(long, value_parser = crate::runtime::routes::minimum_seconds)]
+        min_remaining: Option<u64>,
+    },
     /// Compare local verified-export receipts with each stopped Draft's generation and index.
     Exports {
         #[command(flatten)]
@@ -201,7 +207,13 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
             &check::exports(root, target.select(&registry)?, max_age_seconds)?,
             guard,
         ),
-        Command::Check(target) => report(&check::inspect(root, target.select(&registry)?)?, guard),
+        Command::Check {
+            target,
+            min_remaining,
+        } => report(
+            &check::inspect(root, target.select(&registry)?, min_remaining)?,
+            guard,
+        ),
         Command::Git(ref target)
         | Command::Tools(ref target)
         | Command::Observations { ref target, .. } => {
@@ -444,7 +456,7 @@ pub(crate) fn observation(
         return Ok(None);
     }
     let report = match kind {
-        Observation::Check => serde_json::to_vec(&check::inspect(root, selected)?)?,
+        Observation::Check => serde_json::to_vec(&check::inspect(root, selected, None)?)?,
         Observation::Exports(limit) => serde_json::to_vec(&check::exports(root, selected, limit)?)?,
         Observation::Inventory => serde_json::to_vec(&Inventory::inspect(root, selected)?)?,
         Observation::Writers => serde_json::to_vec(&writers::inspect(root, selected)?)?,

@@ -5917,6 +5917,7 @@ bay group list
 bay group show backend
 bay group memberships "$workspace_uuid"
 bay group check backend
+bay group check backend --min-remaining 1800
 bay group git backend
 bay group writers backend
 bay group observations backend --max-age-ms 60000
@@ -6028,6 +6029,16 @@ the member with `bay status --id UUID` and review any pending exchange
 receipt before retrying. Neither group check nor group backup repairs
 these conditions. A busy history can also leave `verified_points` null;
 retry when its writer finishes.
+
+**Will required services last long enough?** Add `--min-remaining 1800`
+to `bay group check GROUP_UUID --revision 3` for a 30-minute check.
+An explicit 0–86400 seconds selects `bay.group.check-window.v1` and
+echoes `minimum_remaining_seconds`. A required grant ending at or before
+that horizon counts as `required_route_unavailable`. Optional grants do
+not count. Check `ok`, not just the exit code. Inspect a blocked member
+privately with `bay policy required --min-remaining 1800 --id UUID`.
+Each member is sampled separately. This does not reserve service time,
+contact providers or change the ordinary group's adapter report.
 
 `tool_unavailable` means Bay could not resolve a staged tool or the configured managed entry. Check the host installation against an independently saved [tool recipe](#rebuild-a-toolchain). The check uses the launcher's file and pin validation without running executables. It does not test shared libraries, arbitrary commands or shell startup. VM entries use their guest image, not dormant host tools.
 

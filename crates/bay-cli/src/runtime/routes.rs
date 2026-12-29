@@ -226,6 +226,18 @@ fn apply_window(routes: &mut [bay_broker::RouteSummary], now: u64, through: u64)
     }
 }
 
+/// Called with stopped member custody. No route or deadline leaves the host.
+pub(crate) fn required_through(ws: &Path, cfg: &Config, minimum: u64) -> Result<bool> {
+    let specs = cfg.network.required.as_deref().unwrap_or_default();
+    if specs.is_empty() {
+        return Ok(true);
+    }
+    let mut routes = saved(ws, specs)?;
+    let now = wall_seconds()?;
+    apply_window(&mut routes, now, now + minimum);
+    Ok(!config::RouteCheck::from_saved(specs, Some(&routes)).blocked())
+}
+
 pub(crate) fn minimum_seconds(value: &str) -> Result<u64> {
     value
         .parse()

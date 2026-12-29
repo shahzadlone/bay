@@ -293,6 +293,12 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+**W3/W4 · Partial · Group service window.** Linux debug `8739a5b74d17`.
+Eleven focused group, adapter and route tests, Clippy and Dylint. A five-minute
+saved grant passed 0 and 60 seconds but blocked 3600 and 86400. Invalid
+windows and stale revisions failed without a report. The ordinary typed
+observer remained unchanged. No simultaneous or provider-side guarantee.
+
 **R1 · Partial · Cancellation review.** Linux debug `5734dcd2dec3`,
 34 transfer and three adapter tests, Clippy and Dylint. A pinned Cancel
 refused later progress, changed retirement and conflicting repair options.

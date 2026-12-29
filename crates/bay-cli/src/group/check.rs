@@ -35,13 +35,13 @@ fn ancestor_points(ws: &Path) -> Result<usize> {
 
 #[derive(Clone, Copy)]
 enum Inspect {
-    Files,
+    Files { minimum: u64 },
     Exports { now: u64, limit: u64 },
 }
 
 fn member(root: &Path, base: &Path, id: Uuid, inspect: Inspect) -> Value {
     let blocked = |reason: &str| match inspect {
-        Inspect::Files => json!({"id":id,"ok":false,"blocked":reason}),
+        Inspect::Files { .. } => json!({"id":id,"ok":false,"blocked":reason}),
         Inspect::Exports { .. } => json!({"id":id,"blocked":reason}),
     };
     let ws = base.join(id.to_string());
@@ -63,10 +63,16 @@ fn member(root: &Path, base: &Path, id: Uuid, inspect: Inspect) -> Value {
     if backup::draft_ready(&ws, &cfg).is_err() {
         return blocked("stop_or_recover");
     }
-    if let Inspect::Exports { now, limit } = inspect {
-        return crate::resource_view::recovery::export_summary(&ws, &cfg, now, limit);
-    }
-    if config::RouteCheck::inspect(&ws, &cfg, "stopped").blocked() {
+    let minimum = match inspect {
+        Inspect::Exports { now, limit } => {
+            return crate::resource_view::recovery::export_summary(&ws, &cfg, now, limit);
+        }
+        Inspect::Files { minimum } => minimum,
+    };
+    if !matches!(
+        crate::runtime::routes::required_through(&ws, &cfg, minimum),
+        Ok(true)
+    ) {
         return blocked("required_route_unavailable");
     }
     if !cfg.barrier.private_kernel() && crate::tools::check_launch(&ws, Some(&cfg.entry)).is_err() {
@@ -142,11 +148,20 @@ pub(super) fn exports(root: &Path, group: &Group, limit: u64) -> Result<Value> {
     )
 }
 
-pub(super) fn inspect(root: &Path, group: &Group) -> Result<Value> {
-    let members = sample(root, group, Inspect::Files)?;
+pub(super) fn inspect(root: &Path, group: &Group, minimum: Option<u64>) -> Result<Value> {
+    let members = sample(
+        root,
+        group,
+        Inspect::Files {
+            minimum: minimum.unwrap_or(0),
+        },
+    )?;
     let ok = members.iter().all(|m| m["ok"] == true);
-    Ok(
-        json!({"schema":"bay.group.check.v1","id":group.id,"revision":group.revision,
-        "ok":ok,"members":members,"runtime_probed":false,"writer_transfer":false}),
-    )
+    let mut report = json!({"schema":"bay.group.check.v1","id":group.id,"revision":group.revision,
+        "ok":ok,"members":members,"runtime_probed":false,"writer_transfer":false});
+    if let Some(seconds) = minimum {
+        report["schema"] = "bay.group.check-window.v1".into();
+        report["minimum_remaining_seconds"] = seconds.into();
+    }
+    Ok(report)
 }

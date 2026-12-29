@@ -1922,6 +1922,42 @@ fn cold_group_and_adapter_require_the_same_named_operation_without_starting() {
         "5m",
     ]);
     check(true);
+    let window = |seconds: &str, revision: &str| {
+        h.command()
+            .args([
+                "group",
+                "check",
+                graph["id"].as_str().unwrap(),
+                "--revision",
+                revision,
+                "--min-remaining",
+                seconds,
+            ])
+            .output()
+            .unwrap()
+    };
+    for (seconds, ok) in [(0, true), (60, true), (3600, false), (86400, false)] {
+        let result = window(&seconds.to_string(), "1");
+        assert!(result.status.success());
+        let report: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+        assert_eq!(report["schema"], "bay.group.check-window.v1");
+        assert_eq!(report["minimum_remaining_seconds"], seconds);
+        assert_eq!(report["ok"], ok);
+        if !ok {
+            assert_eq!(
+                report["members"][0]["blocked"],
+                "required_route_unavailable"
+            );
+        }
+        for secret in ["service", "model.chat", "example.invalid", "fixture"] {
+            assert!(!report.to_string().contains(secret));
+        }
+    }
+    for (seconds, revision) in [("86401", "1"), ("bad", "1"), ("60", "2")] {
+        let result = window(seconds, revision);
+        assert!(!result.status.success() && result.stdout.is_empty());
+    }
+    check(true);
     h.cli(&["policy", "revoke", "--all", "--id", &id]);
     check(false);
 }
