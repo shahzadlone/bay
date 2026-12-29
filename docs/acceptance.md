@@ -6190,19 +6190,42 @@ controls. Keep the D5 disk, R3 guest and D6 model holds in force.
      Unix deadline. Saved Unix expiry counts are not live eligibility.
   The [local simulations](#boot-bound-grant-evidence) are not proof of
   an actual reboot, suspend, signed cross-boot rejection or model use.
-- **D3/D4 · Active service expiry (`50915c1`).** Use a synthetic model
+- **D3/D4 · Active service expiry (`50915c1`, `7e7ec28`).** Use a synthetic model
   listener and the reviewed Process route. Check cold admission, warm
   reconnect, a near-expiry minimum window, rotation and withdrawal
   during streaming. Backpressure an upstream write across expiry;
   verify no new application bytes enter the socket after expiry,
   including buffered TLS writes. Distinguish bytes already queued in
-  the OS. Cover suspend and wall-clock rollback on an authorized lab
-  host, not by changing the operator machine's clock. Confirm the
-  journal outcome and no automatic resend. The local broker socket
-  test exercises a deadline boundary, not physical suspend.
+  the OS. Test each deadline independently: elapsed time exhausted
+  while Unix time still permits the request, and a forward correction
+  past Unix expiry while elapsed budget remains. Include an unexpired
+  control that resumes after draining. Cover suspend and rollback
+  only in an independently authorized clock lab, never by changing
+  the operator machine's clock. Confirm the journal outcome and no
+  automatic resend. The unnamed socket unit checks write and flush
+  decisions, not physical suspend or a real provider.
+- **D6 · Cost controls (`88e09bc`).** Use the [candidate-bound runner](#candidate-bound-supplemental-costs)
+  rather than invoking the measurement scripts directly. Review and
+  measure each case separately. The review now includes the admission
+  helper; never reuse an older plan ID. Missing or invalid full-stall
+  readings invalidate the report even after the workload finishes.
+  Costs remain separate from the six controls.
 
 **Conditional setup and optional recovery**
 
+- **D2/W5 · Opt-in checkpoint timers (`55447a9`).** Keep the default
+  timer off in the basic pilot. For timer qualification, check that
+  unchanged files and session coverage preserve the checkpoint ID
+  and rolling order across both unchanged and switched storage layouts.
+  Run the source-only late-edit test below separately. On the extraction
+  verify a changed file produces a new recoverable point, a failed
+  save remains visible, and a later successful save clears the timer
+  warning. A timer must not promote the protected point or Apply edits.
+- **W4c · Resource observations (`7c17640`).** Distinguish stale
+  historical values from new rates. Verify a fresh baseline after
+  restart and after a sampling gap of at least two seconds, including
+  a gap of that length caused by suspend. Check two open viewers and
+  reclamation separately; a sample reset is not evidence of reclaimed RAM.
 - **D2 · Folderless Git setup (`ea48534`, `7cdea47`).** Required before
   using clone-based setup; not evidence against a manually seeded
   offline Draft. Use the [guarded entry](reference/rust.md#guarded-development-rehearsals)
@@ -6225,7 +6248,10 @@ controls. Keep the D5 disk, R3 guest and D6 model holds in force.
   `python3 -IB scripts/rust_rehearsal.py wip-publish --bay "$bay"`.
   Separately add `--pressure` for a 120-second loopback stall on the
   extraction. The normal runner's short delays do not exercise that
-  timeout. Check conflicting receipts and bounded fallback with
+  timeout. For `7e7ec28`, separately check an account cutoff reached
+  with time left in that window, and an account without a cutoff.
+  The ordinary pressure drill does not prove either clock correction.
+  Check conflicting receipts and bounded fallback with
   `python3 -IB scripts/rust-wip.py --bay "$bay"`. Use a fresh scope
   for each drill. A verified bundle is not remote
   custody. Neither workflow is needed for ordinary local checkpoints.
@@ -6243,6 +6269,26 @@ controls. Keep the D5 disk, R3 guest and D6 model holds in force.
 systemd-run --user --scope --quiet -p Delegate=yes -p MemoryMax=10G \
   -p MemorySwapMax=0 -p TasksMax=2048 \
   python3 -IB scripts/rust-group-recovery.py --bay "$bay" --sha256 "$host"
+```
+
+**Source checks only.** On the reviewed successor checkout, run these
+isolated cases before spending a host window. No live Bay, provider or
+clock change is required. Record the revision separately from the host
+digest. The optional X4 lab (`d146d88`, `b7f4435`) has separate
+[placement controls](#additional-local-controls); do not include its
+results in a daily decision.
+
+```sh
+(
+  umask 077
+  cargo test --locked --offline -p bay-history --lib -- \
+    unchanged_timer_refuses_a_late_edit_without_a_watch_event &&
+  cargo test --locked --offline -p bay-broker --lib -- \
+    publication_cannot_resume_a_pending_socket_write_after_expiry &&
+  cargo test --locked --offline -p bay-cli --bin bay -- \
+    reused_reading_cannot_keep_rates_from_an_unrelated_interval &&
+  python3 -IB tests/e2e/test_herdr_guard.py -k cost_refusal
+)
 ```
 
 #### Local successor · `73996b78` · independent run blocked
