@@ -35,7 +35,7 @@ fn ancestor_points(ws: &Path) -> Result<usize> {
 
 #[derive(Clone, Copy)]
 enum Inspect {
-    Files { minimum: u64 },
+    Files { minimum: u64, model: bool },
     Exports { now: u64, limit: u64 },
 }
 
@@ -63,13 +63,13 @@ fn member(root: &Path, base: &Path, id: Uuid, inspect: Inspect, expiry: &mut Opt
     if backup::draft_ready(&ws, &cfg).is_err() {
         return blocked("stop_or_recover");
     }
-    let minimum = match inspect {
+    let (minimum, model) = match inspect {
         Inspect::Exports { now, limit } => {
             return crate::resource_view::recovery::export_summary(&ws, &cfg, now, limit);
         }
-        Inspect::Files { minimum } => minimum,
+        Inspect::Files { minimum, model } => (minimum, model),
     };
-    let Ok(window) = crate::runtime::routes::required_expiry(&ws, &cfg, minimum) else {
+    let Ok(window) = crate::runtime::routes::required_expiry(&ws, &cfg, minimum, model) else {
         return blocked("required_route_unavailable");
     };
     *expiry = window;
@@ -132,7 +132,7 @@ fn sample(root: &Path, group: &Group, inspect: Inspect) -> Result<Vec<Value>> {
         members.push(row);
     }
     // Fingerprinting a later project may consume an earlier member's lease.
-    if let Inspect::Files { minimum } = inspect {
+    if let Inspect::Files { minimum, .. } = inspect {
         if !deadlines.is_empty() {
             let through = crate::resource_view::recovery::unix_seconds()? + minimum;
             close_window(&mut members, deadlines, through);
@@ -187,18 +187,27 @@ pub(super) fn exports(root: &Path, group: &Group, limit: u64) -> Result<Value> {
     )
 }
 
-pub(super) fn inspect(root: &Path, group: &Group, minimum: Option<u64>) -> Result<Value> {
+pub(super) fn inspect(
+    root: &Path,
+    group: &Group,
+    minimum: Option<u64>,
+    model: bool,
+) -> Result<Value> {
     let members = sample(
         root,
         group,
         Inspect::Files {
             minimum: minimum.unwrap_or(0),
+            model,
         },
     )?;
     let ok = members.iter().all(|m| m["ok"] == true);
     let mut report = json!({"schema":"bay.group.check.v1","id":group.id,"revision":group.revision,
         "ok":ok,"members":members,"runtime_probed":false,"writer_transfer":false});
-    if let Some(seconds) = minimum {
+    if model {
+        report["schema"] = "bay.group.check-model.v1".into();
+        report["minimum_remaining_seconds"] = minimum.unwrap_or(0).into();
+    } else if let Some(seconds) = minimum {
         report["schema"] = "bay.group.check-window.v1".into();
         report["minimum_remaining_seconds"] = seconds.into();
     }

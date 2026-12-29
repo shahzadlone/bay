@@ -226,15 +226,42 @@ fn apply_window(routes: &mut [bay_broker::RouteSummary], now: u64, through: u64)
     }
 }
 
-/// Called with stopped member custody. No route or deadline leaves the host.
-pub(crate) fn required_expiry(ws: &Path, cfg: &Config, minimum: u64) -> Result<Option<u64>> {
+fn model_expiry(routes: &[bay_broker::RouteSummary]) -> Option<u64> {
+    routes
+        .iter()
+        .filter(|r| r.operation == "model.chat" && r.status == "eligible")
+        .map(|r| r.expires)
+        .max()
+}
+
+/// All named services must last; any one eligible model can cover an
+/// additional model requirement. Only the combined cutoff stays on the host.
+pub(crate) fn required_expiry(
+    ws: &Path,
+    cfg: &Config,
+    minimum: u64,
+    model: bool,
+) -> Result<Option<u64>> {
     let specs = cfg.network.required.as_deref().unwrap_or_default();
-    if specs.is_empty() {
+    if specs.is_empty() && !model {
         return Ok(None);
     }
+    require!(
+        !model || (!cfg.barrier.private_kernel() && cfg.network.mode != "off"),
+        "model unavailable"
+    );
     let routes = saved(ws, true)?;
+    let mut expiry = config::first_expiry(specs, &routes);
+    require!(
+        specs.is_empty() || expiry.is_some(),
+        "required route unavailable"
+    );
+    if model {
+        let until =
+            model_expiry(&routes).ok_or_else(|| Error::Refused("model unavailable".into()))?;
+        expiry = Some(expiry.map_or(until, |deadline| deadline.min(until)));
+    }
     let through = wall_seconds()? + minimum;
-    let expiry = config::first_expiry(specs, &routes);
     require!(
         expiry.is_some_and(|time| time > through),
         "required route unavailable"
@@ -350,11 +377,7 @@ pub(crate) fn required(root: &Path, ws: &Path, generation: u64, args: &[String])
             "Required service unavailable for the requested interval. Review bay policy required on the host."
         );
         require!(
-            !model
-                || (cfg.network.mode != "off"
-                    && routes
-                        .iter()
-                        .any(|r| r.operation == "model.chat" && r.status == "eligible")),
+            !model || (cfg.network.mode != "off" && model_expiry(&routes).is_some()),
             "No eligible model route for the requested interval. Review bay policy list on the host."
         );
         return Ok(());

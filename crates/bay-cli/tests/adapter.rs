@@ -1908,6 +1908,71 @@ fn group_client_reports_blocked_command_without_rearming_it() {
 }
 
 #[test]
+fn group_model_window_needs_one_covering_route_per_member() {
+    let h = Host::new();
+    let ids = ["alpha", "beta"].map(|name| h.cli(&["enroll", name, "--empty", "--yes"]));
+    let create = ["group", "create", "agents", &ids[0], &ids[1]];
+    let plan: serde_json::Value =
+        serde_json::from_str(&h.cli(&[&create[..], &["-n"]].concat())).unwrap();
+    h.cli(
+        &[
+            &create[..],
+            &["--confirm", plan["plan_id"].as_str().unwrap()],
+        ]
+        .concat(),
+    );
+    let check = |options: &[&str]| {
+        let json = h.cli(&[&["group", "check", "agents"][..], options].concat());
+        for hidden in ["hidden-", "example.invalid", "model.chat", "expires"] {
+            assert!(!json.contains(hidden));
+        }
+        serde_json::from_str::<serde_json::Value>(&json).unwrap()
+    };
+    let grant = |id: &str, name: &str, ttl: &str| {
+        h.cli(&[
+            "policy",
+            "grant-model",
+            name,
+            "--id",
+            id,
+            "--model",
+            "hidden-model",
+            "--url",
+            "https://example.invalid/v1/chat/completions",
+            "--ttl",
+            ttl,
+        ]);
+    };
+    let model = ["--require-model"];
+    let long = ["--min-remaining", "1800", "--require-model"];
+    assert_eq!(check(&[])["ok"], true);
+    let empty = check(&model);
+    assert_eq!(empty["schema"], "bay.group.check-model.v1");
+    assert_eq!(empty["minimum_remaining_seconds"], 0);
+    assert_eq!(empty["ok"], false);
+    grant(&ids[0], "hidden-primary", "1h");
+    let partial = check(&model);
+    assert_eq!(partial["ok"], false);
+    let denied = partial["members"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["id"] == ids[1])
+        .unwrap();
+    assert_eq!(denied["blocked"], "required_route_unavailable");
+    grant(&ids[1], "hidden-brief", "5m");
+    assert_eq!(check(&model)["ok"], true);
+    assert_eq!(check(&long)["ok"], false);
+    grant(&ids[1], "hidden-long", "1h");
+    let ready = check(&long);
+    assert_eq!(ready["ok"], true);
+    assert_eq!(ready["minimum_remaining_seconds"], 1800);
+    h.cli(&["policy", "revoke", "hidden-long", "--id", &ids[1]]);
+    assert_eq!(check(&long)["ok"], false);
+    assert_eq!(check(&["--min-remaining", "1800"])["ok"], true);
+}
+
+#[test]
 fn cold_group_and_adapter_require_the_same_named_operation_without_starting() {
     use std::os::unix::fs::PermissionsExt;
     let h = Host::new();
@@ -2031,7 +2096,33 @@ fn cold_group_and_adapter_require_the_same_named_operation_without_starting() {
         assert!(!result.status.success() && result.stdout.is_empty());
     }
     check(true);
-    h.cli(&["policy", "revoke", "--all", "--id", &id]);
+    h.cli(&[
+        "policy",
+        "grant-model",
+        "alternate",
+        "--id",
+        &id,
+        "--model",
+        "fixture",
+        "--url",
+        "https://example.invalid/v1/chat/completions",
+        "--ttl",
+        "1h",
+    ]);
+    let needs_named = || {
+        serde_json::from_str::<serde_json::Value>(&h.cli(&[
+            "group",
+            "check",
+            "readiness",
+            "--require-model",
+            "--min-remaining",
+            "1800",
+        ]))
+        .unwrap()
+    };
+    assert_eq!(needs_named()["ok"], false);
+    h.cli(&["policy", "revoke", "service", "--id", &id]);
+    assert_eq!(needs_named()["ok"], false);
     check(false);
 }
 

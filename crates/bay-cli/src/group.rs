@@ -49,6 +49,9 @@ enum Command {
         /// Require each mandatory service to remain eligible beyond this many seconds.
         #[arg(long, value_parser = crate::runtime::routes::minimum_seconds)]
         min_remaining: Option<u64>,
+        /// Also require an eligible model route on every member.
+        #[arg(long)]
+        require_model: bool,
     },
     /// Compare local verified-export receipts with each stopped Draft's generation and index.
     Exports {
@@ -212,8 +215,14 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
         Command::Check {
             target,
             min_remaining,
+            require_model,
         } => report(
-            &check::inspect(root, target.select(&registry)?, min_remaining)?,
+            &check::inspect(
+                root,
+                target.select(&registry)?,
+                min_remaining,
+                require_model,
+            )?,
             guard,
         ),
         Command::Git(ref target)
@@ -462,7 +471,9 @@ pub(crate) fn observation(
         return Ok(None);
     }
     let report = match kind {
-        Observation::Check(window) => serde_json::to_vec(&check::inspect(root, selected, window)?)?,
+        Observation::Check(window) => {
+            serde_json::to_vec(&check::inspect(root, selected, window, false)?)?
+        }
         Observation::Exports(limit) => serde_json::to_vec(&check::exports(root, selected, limit)?)?,
         Observation::Inventory => serde_json::to_vec(&Inventory::inspect(root, selected)?)?,
         Observation::Writers => serde_json::to_vec(&writers::inspect(root, selected)?)?,

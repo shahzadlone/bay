@@ -6239,6 +6239,17 @@ blocker. This also applies to the ordinary check with a zero-second
 window. It does not re-read every policy, reserve service time, contact
 providers or report grant names and deadlines to the group.
 
+**Will every member have a model route?** Run
+`bay group check GROUP_UUID --revision 3 --require-model --min-remaining 1800`.
+The `bay.group.check-model.v1` report requires **all** named requirements
+and **at least one** eligible saved model route per member. Omit the
+duration for a zero-second window. The longest eligible model lease can
+cover this extra requirement but cannot replace a missing or shorter
+named grant. Offline and VM members cannot pass this check. Route
+failures share `required_route_unavailable`; use `bay policy required
+--check --require-model --min-remaining 1800 --id UUID` privately to
+investigate. No credential contents or provider reachability are tested.
+
 `tool_unavailable` means Bay could not resolve a staged tool or the configured managed entry. Check the host installation against an independently saved [tool recipe](#rebuild-a-toolchain). The check uses the launcher's file and pin validation without running executables. It does not test shared libraries, arbitrary commands or shell startup. VM entries use their guest image, not dormant host tools.
 
 For a custom command, an explicit `/opt/bay/bin/pi`, `omp` or `gents`

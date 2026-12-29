@@ -61,6 +61,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay group memberships UUID             list selections retaining this workspace ID
   bay group check GROUP                  verify stopped Draft files, history and image pins
   bay group check GROUP --min-remaining S require a saved service window per member (0–86400 s)
+  bay group check GROUP --require-model  also require model access per member for the same window
   bay group git GROUP                    local dirty and tracking counts for members only
   bay group git UUID --revision N        pin membership by UUID, never name
   bay group show UUID --revision N       also for check, tools, exports, observations, writers, backup and compare

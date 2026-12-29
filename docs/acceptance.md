@@ -293,6 +293,14 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+- **W3/W7 · Partial — group model window.** Linux debug `b59aeabe3d05`,
+  five group adapter tests, three route and deadline unit tests,
+  `rust-routes.py --runtime`, CLI Clippy and Dylint passed. Two stopped
+  Drafts required independent leases. Withdrawing a longer optional
+  lease blocked the 30-minute check, not ordinary readiness. A longer
+  alternative did not rescue a short or missing named grant. Synthetic
+  metadata and local listeners only, no provider evaluation.
+
 - **W1/W4 · Partial — idle vs verified empty.** Linux debug `e043f1f0694b`,
   `rust-routes.py` Settings review, `rust-palette.py` `idle_review`
   for approved Stop and Keep, four runtime empty-clock tests and CLI
