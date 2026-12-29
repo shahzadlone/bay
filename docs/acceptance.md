@@ -293,6 +293,14 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+**D5/W4 · Partial · Case-sensitive Git observation.** Linux Process
+Draft debug `fc9bbf29b35f`, two parser, three Draft and one group Git
+test passed. With `core.ignoreCase=true` and an untracked cache, a
+second spelling required review; a case-only rename counted two paths.
+Restoring the original name cleared review. Index and config bytes
+were unchanged by the probes. This tests case-sensitive storage, not
+the outstanding Btrfs exchange control or a packaged host.
+
 **I1 · Partial · Cancel a pending Gents turn.** Offline Gents rc8,
 Linux debug `c706980cafc7`, `qualify.py --number -3 --rounds 1` passed.
 A separate pipe cancelled a live conversation before accepting Write

@@ -635,7 +635,14 @@ Bay counts changes to Git's executable bit even if the repository has
 `core.fileMode=false`, for example after a move from another filesystem.
 A script that only gained or lost execution permission can therefore
 appear dirty in Bay while ordinary `git status` looks clean. Compare
-with `git -c core.fileMode=true status`. Bay does not edit Git settings.
+with `git -c core.fileMode=true status`.
+
+Bay also checks exact filename spelling without Git's untracked cache.
+For example, after copying to Linux, `hello` and `HELLO` can be separate
+files even with `core.ignoreCase=true`. An unstaged case-only rename may
+count as a deletion and a new file. Case-sensitive ignore rules can also
+show more changes. Compare with `git -c core.fileMode=true -c core.ignoreCase=false -c core.untrackedCache=false status -uall`.
+The probe does not edit Git settings or change which files Git WIP saves.
 
 A partial inspection is not a clean result. Bay reports `unknown` for submodules, tracked paths marked `assume-unchanged` or `skip-worktree` (including sparse checkouts), and warnings during `git status`, such as an unreadable subtree. Inspect those cases separately. Bay never clears index flags or changes permissions to obtain a result.
 

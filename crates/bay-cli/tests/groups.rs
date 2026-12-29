@@ -167,6 +167,14 @@ fn group_git_reviews_only_selected_checkouts_and_never_treats_missing_as_clean()
     assert_eq!(member(&mode_change, &repo)["git"]["dirty"], 1);
     fs::set_permissions(&script, fs::Permissions::from_mode(0o700)).unwrap();
     assert_eq!(review()["needs_review"], 0);
+    git(&["config", "core.ignoreCase", "true"]);
+    let sibling = project.join("private-SCRIPT");
+    fs::File::create_new(&sibling).unwrap();
+    let case_change = review();
+    assert_eq!(case_change["needs_review"], 1);
+    assert_eq!(member(&case_change, &repo)["git"]["dirty"], 1);
+    fs::remove_file(sibling).unwrap();
+    assert_eq!(review()["needs_review"], 0);
     let marker = h.root.join("workspaces").join(&repo).join("machine.json");
     fs::write(&marker, "{}").unwrap();
     let held = review();

@@ -19,10 +19,11 @@ fi
     awk '/^[a-zS] / || /^. 160000 / { incomplete=1 } END { exit (incomplete || $0 != "done") }'
 # Git can return success despite an unreadable directory. Keep stderr out
 # of the protocol and require a complete, warning-free traversal.
-# A repository copied from another filesystem may disable mode checks.
-# Bay preserves executable bits; count those changes in this probe only.
+# Copied checkouts may still assume a case-folding or modeless filesystem.
+# Re-enumerate names rather than trusting a cache built under those rules.
 {
-    { ro -c core.fileMode=true status --porcelain=v2 -z --branch --ahead-behind --untracked-files=all --renames --ignore-submodules=none 2>&1 >&3 && printf 'done\n'; } |
+    { ro -c core.fileMode=true -c core.ignoreCase=false -c core.untrackedCache=false \
+        status --porcelain=v2 -z --branch --ahead-behind --untracked-files=all --renames --ignore-submodules=none 2>&1 >&3 && printf 'done\n'; } |
         awk 'END { exit (NR != 1 || $0 != "done") }'
 } 3>&1
 printf '\0'
