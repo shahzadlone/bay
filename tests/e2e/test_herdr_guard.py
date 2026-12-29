@@ -1,4 +1,5 @@
-"""Offline guard cuts. Never start a real Bay, Herdr server or terminal."""
+"""Offline guard cuts. Never start a real Bay, server or terminal."""
+import hashlib
 from pathlib import Path
 import subprocess
 import sys
@@ -16,12 +17,13 @@ import os, runpy, sys, tempfile
 from pathlib import Path
 case, marker, runner, *options = sys.argv[1:]
 def audit(event, args):
-    if event in ('subprocess.Popen', 'os.system', 'os.exec', 'os.posix_spawn', 'os.fork', 'pty.spawn'):
+    if event in ('subprocess.Popen', 'os.system', 'os.exec', 'os.posix_spawn', 'os.fork', 'pty.spawn',
+                 'socket.bind', 'socket.connect'):
         Path(marker).write_text(event)
         raise AssertionError('attempted launch')
 sys.addaudithook(audit)
 samples = iter(('0.00', '2.46', '0.00'))
-cuts = ('post', 'late', 'signal')
+cuts = ('post', 'late', 'signal', 'intermediate')
 if case in cuts:
     create = tempfile.mkdtemp
     def private(*args, **kwargs):
@@ -51,31 +53,38 @@ def read_sample(path, *args, **kwargs):
                 'pids.current':'1','memory.max':str(10*1024**3),'memory.swap.max':'0','pids.max':'2048'}[path.name]
     return read(path, *args, **kwargs)
 Path.read_text = read_sample
-if case in ('late', 'signal'):
+if case in ('late', 'signal', 'intermediate'):
     import signal
     safety = runpy.run_path(str(Path(runner).with_name('rust_rehearsal.py')))
     with safety['rehearsal'](Path(runner), 'bay-herdr-') as (lab, directory):
-        with safety['retiring'](lab):
-            if case == 'signal':
+        with safety['retiring'](None if case == 'intermediate' else lab):
+            if case in ('signal', 'intermediate'):
                 os.kill(os.getpid(), signal.SIGTERM)
             Path(directory, 'retired').touch()
         case = '2.46'
     raise SystemExit('unreachable')
-sys.argv = [runner, '--bay', runner, '--herdr', runner, *options]
+sys.argv = [runner, *options]
 runpy.run_path(runner, run_name='__main__')
 '''
 
 
 @unittest.skipIf(not sys.platform.startswith('linux'), 'Linux rehearsal')
 class HerdrGuard(unittest.TestCase):
-    def refusal(self, value, *options):
+    def refusal(self, value, *options, runner=RUNNER):
+        if runner == RUNNER:
+            options = ('--bay', RUNNER, '--herdr', RUNNER, *options)
         with tempfile.TemporaryDirectory() as home:
             marker = Path(home) / 'attempted'
             result = subprocess.run([
                 '/bin/bash', '-c', 'set -e; attempt() { "$@"; }; if attempt "$@" && :; then exit 0; else exit $?; fi',
-                'test-guard', sys.executable, '-IBc', DRIVER, value, marker, RUNNER, *options,
+                'test-guard', sys.executable, '-IBc', DRIVER, value, marker, runner, *options,
             ], cwd=home, env={'HOME': home, 'PATH': '/usr/bin:/bin'}, timeout=8, capture_output=True, text=True)
-            if value in ('post', 'signal', 'late'):
+            if value == 'duplicate':
+                self.assertFalse(marker.exists())
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn('specify --bay only once', result.stderr)
+                return
+            if value in ('post', 'signal', 'late', 'intermediate'):
                 self.assertEqual(result.returncode, 1, result.stderr)
                 if value == 'post':
                     self.assertTrue(marker.is_file(), result.stderr)
@@ -83,7 +92,7 @@ class HerdrGuard(unittest.TestCase):
                 else:
                     self.assertFalse(marker.exists())
                     self.assertTrue(any(Path(home).glob('bay-herdr-*/retired')), result.stderr)
-                    self.assertIn('interrupted during retirement' if value == 'signal' else 'host reserve/pressure gate', result.stderr)
+                    self.assertIn('host reserve/pressure gate' if value == 'late' else 'interrupted during retirement', result.stderr)
                 self.assertIn('retained private directory', result.stderr)
                 self.assertNotIn('preflight blocked', result.stderr)
                 self.assertTrue(any(Path(home).glob('bay-herdr-*')))
@@ -94,6 +103,32 @@ class HerdrGuard(unittest.TestCase):
             self.assertNotIn('private-fixture-value', result.stderr)
             self.assertEqual(result.stdout, '')
             return result.stderr
+
+    def test_shared_direct_entries_block_before_dispatch(self):
+        digest = hashlib.sha256(RUNNER.read_bytes()).hexdigest()
+        for command, flags in (
+            ('tmux', ['--tmux', RUNNER]), ('zellij', ['--zellij', RUNNER]),
+            ('console', []), ('console', ['--previous', RUNNER, '--previous-sha256', digest]),
+            ('palette', []), ('stalled', []), ('routes', []), ('routes', ['--runtime']),
+        ):
+            runner = RUNNER.with_name(f'rust-{command}.py')
+            for value in ('2.46', 'missing'):
+                with self.subTest(command=command, flags=flags, value=value):
+                    self.refusal(value, '--bay', RUNNER, *flags, runner=runner)
+
+    def test_pinned_entries_block_before_dispatch(self):
+        runner = RUNNER.with_name('rust_rehearsal.py')
+        for command in ('workspaces', 'clone'):
+            for value in ('2.46', 'unreadable'):
+                with self.subTest(command=command, value=value):
+                    self.refusal(value, command, '--bay', RUNNER, runner=runner)
+
+    def test_no_second_host_even_with_argparse_abbreviations(self):
+        runner = RUNNER.with_name('rust_rehearsal.py')
+        for flag in ('--b', '--ba', '--bay'):
+            for form in ([flag, RUNNER], [f'{flag}={RUNNER}']):
+                with self.subTest(form=form):
+                    self.refusal('duplicate', 'clone', '--bay', RUNNER, *form, runner=runner)
 
     def test_pressure_bound_and_measured_refusal(self):
         for value in ('1.00', '2.46'):
@@ -107,7 +142,7 @@ class HerdrGuard(unittest.TestCase):
         self.refusal('post')
 
     def test_interrupt_during_retirement_and_late_refusal_retain_state(self):
-        for case in ('signal', 'late'):
+        for case in ('signal', 'intermediate', 'late'):
             with self.subTest(case=case):
                 self.refusal(case)
 

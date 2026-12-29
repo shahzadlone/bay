@@ -13,23 +13,29 @@ import select
 import socket
 import struct
 import subprocess
-import tempfile
+import sys
 import termios
 import time
 
-import pyte
+
+safety = runpy.run_path(str(Path(__file__).with_name('rust_rehearsal.py')))
 
 
 @contextmanager
 def server(base, env, binary, attach=False):
+    import pyte
     master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 42, 160, 0, 0))
     layout = base / 'private.kdl'
     layout.write_text('layout { pane; }\n')
     args = ['attach', 'private'] if attach else ['-s', 'private', '--new-session-with-layout', layout]
-    process = subprocess.Popen([binary, *args], cwd=base,
-                               stdin=slave, stdout=slave, stderr=slave, env=env, start_new_session=True,
-                               preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0))
+    # The admission monitor is threaded. Acquire the controlling terminal
+    # in a fresh process, never via Python between fork and exec.
+    own_tty = ('import fcntl,os,sys,termios; fcntl.ioctl(0,termios.TIOCSCTTY,0); '
+               'os.execv(sys.argv[1],sys.argv[1:])')
+    process = subprocess.Popen([sys.executable, '-IBS', '-c', own_tty, binary, *args],
+                               cwd=base, stdin=slave, stdout=slave, stderr=slave, env=env,
+                               start_new_session=True)
     os.close(slave)
 
     class Screen(pyte.Screen):
@@ -73,12 +79,15 @@ def server(base, env, binary, attach=False):
         assert len(sockets) == 1, sockets
         yield master, see, sockets[0]
     finally:
-        if not attach:
-            subprocess.run([binary, 'kill-session', 'private'], cwd=base, env=env, capture_output=True, timeout=6)
-        os.close(master)
-        if process.poll() is None:
-            process.terminate()
-        process.wait(6)
+        with safety['retiring']():
+            try:
+                if not attach:
+                    subprocess.run([binary, 'kill-session', 'private'], cwd=base, env=env, capture_output=True, timeout=6)
+            finally:
+                os.close(master)
+                if process.poll() is None:
+                    process.terminate()
+                process.wait(6)
 
 
 def exercise(base, bay, binary):
@@ -241,7 +250,8 @@ os.execv({str(binary)!r}, [{str(binary)!r}, *sys.argv[1:]])
             action('focus', sock, True)
             assert json.loads(control('current-tab-info', '--json'))['tab_id'] == original
     finally:
-        run(bay, 'emergency-stop', '--all')
+        with safety['retiring']():
+            run(bay, 'emergency-stop', '--all')
     print('Zellij: private server, untouched sibling socket, duplicate labels, cancel, focus, detach, rename and restart passed')
 
 
@@ -253,5 +263,5 @@ if __name__ == '__main__':
     if not __debug__ or not os.getuid():
         parser.error('requires unprivileged Linux and asserts')
     os.umask(0o077)
-    with tempfile.TemporaryDirectory(prefix='bz-', dir='/tmp') as tmp:
+    with safety['rehearsal'](args.bay, 'bz-') as (_, tmp):
         exercise(Path(tmp), args.bay, args.zellij)

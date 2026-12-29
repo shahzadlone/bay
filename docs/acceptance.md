@@ -491,6 +491,17 @@ custody.
 
 #### Additional local controls
 
+- **W4d · Partial — shared [rehearsal guard](reference/rust.md#guarded-development-rehearsals).**
+  Linux offline `python3 -IB tests/e2e/test_herdr_guard.py` passed
+  nine tests. Across the seven direct runners and two guarded launchers
+  31 preflight denials returned 125 before any process launch or socket
+  bind/connect. Six duplicate host forms returned usage errors. SIGTERM
+  during intermediate and final retirement allowed cleanup and still
+  failed the run. Nine help paths passed without admission. The pinned
+  workspace and clone sources did not change. No workload or server
+  ran; live teardown, including Zellij controlling-terminal acquisition
+  after exec, needs a separately authorized run.
+
 - **W4d · Partial — admission before private Herdr startup.** Linux
   offline `python3 -IB tests/e2e/test_herdr_guard.py` (six tests)
   and `rust-herdr.py --help` passed. In a Bash conditional, 11 blocked
@@ -6056,13 +6067,15 @@ controls. Keep the D5 disk, R3 guest and D6 model holds in force.
 
 - **D2 · Folderless Git setup (`ea48534`, `7cdea47`).** Required before
   using clone-based setup; not evidence against a manually seeded
-  offline Draft. Run `scripts/rust-clone.py --bay "$bay"` on the
-  extraction for both Git formats. Interrupt checkout, withdraw fetch
+  offline Draft. Use the [guarded entry](reference/rust.md#guarded-development-rehearsals)
+  `python3 -IB scripts/rust_rehearsal.py clone --bay "$bay"` in the
+  specified scope on the extraction for both Git formats. The pinned
+  direct script is unguarded. Interrupt checkout, withdraw fetch
   permission, recover abandoned staging and verify no partial install
   or second fetch. Block and close the receipt pipe; verify the installed
   HEAD offline, released locks and cold Stop. Use `--interrupt` only on
   a matching debug build for the GDB cut. Run the normal sensitive
-  control and separately `scripts/rust-clone.py --bay "$bay" --casefold "$lab"`
+  control and separately add `--casefold "$lab"` to the guarded command
   on a dedicated short-path lab directory supporting `chattr +F` on
   new empty directories. Only the disposable registry's trial staging
   gets the flag. Require inherited folding, refusal of colliding case

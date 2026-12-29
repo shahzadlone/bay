@@ -372,7 +372,42 @@ export BAY_HOME="$preview/state"
 "$preview/bay" init
 ```
 
-A digest is not a signature. This is a local qualification artifact, not a public distribution. The host still needs compatible system libraries and confinement tools. The image does not include the host VM runtime. To qualify optional providers from the checkout, pass `--bay "$preview/bay"` to `scripts/rust-workspaces.py --runsc "$BAY_RUNSC"` or `scripts/rust-vm.py --image "$preview/shell.tar"`.
+A digest is not a signature. This is a local qualification artifact, not a public distribution. The host still needs compatible system libraries and confinement tools. The image does not include the host VM runtime. For optional providers use the [guarded workspace entry](#guarded-development-rehearsals) with `--runsc "$BAY_RUNSC"` or `scripts/rust-vm.py --bay "$preview/bay" --image "$preview/shell.tar"`.
+
+### Guarded development rehearsals
+
+**Do not run `rust-workspaces.py` or `rust-clone.py` directly.** These
+pinned scripts have **no intrinsic resource admission**. The wrapper
+below protects only commands launched through it. It does not change
+historical evidence, make a package build guarded or authorize held
+controls. `rust-package.sh` runs its own workspace smoke test directly;
+do not treat that as guarded qualification.
+
+For a separately authorized, disposable Linux test, select **one**
+drill. Use `workspaces` with `--enrollment` for setup only, or `clone`
+with no extra flags for the synthetic loopback Git test. Never chain
+attempts after a refusal.
+
+```sh
+systemd-run --user --scope -q -p Delegate=yes -p MemoryMax=10G \
+  -p MemorySwapMax=0 -p TasksMax=2048 \
+  python3 -IB scripts/rust_rehearsal.py workspaces --bay "$preview/bay" --enrollment
+```
+
+Only `--help` alone skips admission. The direct Herdr, tmux, Zellij,
+console, palette, stalled-client and routes rehearsals use that same
+in-process check at their command-line entry points. Run each in its own
+dedicated scope with the same limits. Exit **125** means no admission,
+not a pass. Stop on **any** nonzero result, keep failure evidence private
+and check cleanup. Never assume `set -e` or a scope alone checks pressure.
+
+Imported helpers do not start another monitor. The enclosing runner
+must own admission. The daily, review, rebuild and VM paths supply their
+own guards. Standalone `rust-entry-exit.py`, `rust-folder-open.py`,
+`rust-gents-entry.py`, `rust-grace.py`, `rust-operator.py`,
+`rust-restricted.py`, `rust-rolling.py`, `rust-trials.py` and
+`rust-wip-publish.py` use imported helpers without this protection.
+Do not launch those directly as guarded controls.
 
 **Check an independent rebuild.** Use a trusted source revision and the matching compiler, linker, dependency locks and guest inputs. Build in a separate checkout with empty target directories. Run the same verifier on the rebuilt tarball with the original trusted pins, omitting `--out` for a read-only comparison. It checks the outer archive before reading members, then the host, guest and exact checksum manifest without executing the package. Extraction requires a new destination in a trusted private parent. Neither a matching build nor a receipt establishes who authorized the source.
 
@@ -7663,7 +7698,7 @@ Repeat the fork with the same digest and `--confirm PLAN_ID` instead of `-n`. A 
 
 `bay enroll demo --empty --barrier process` explicitly selects Process for a new Draft even when global defaults specify an image. A workspace `[barrier]` with an explicit `kind` replaces the entire default provider selection, including its image. Container and gVisor enrollment require `--oci`; Process rejects it. Omitting the selection still uses defaults, and a missing default image does not trigger fallback. Use migration, not enrollment, for an existing Bay.
 
-Use the [Linux x86-64 release 20261207.4](https://storage.googleapis.com/gvisor/releases/release/20261207.4/x86_64/gvisor.tar.zstd) with `runsc` and its sibling `gvisor-bin/` directory intact. Set `BAY_RUNSC` to the absolute executable path (default `/usr/local/bin/runsc`). Bay verifies [the five file digests and permissions](../../crates/bay-sandbox/src/gvisor/release.rs) before binding file descriptors. From the checkout, `scripts/rust-workspaces.py --runsc "$BAY_RUNSC"` exercises the dashboard, a real terminal, detached checkpoint, host restore, abrupt Draft controller loss and three-way provider round trip on synthetic files.
+Use the [Linux x86-64 release 20261207.4](https://storage.googleapis.com/gvisor/releases/release/20261207.4/x86_64/gvisor.tar.zstd) with `runsc` and its sibling `gvisor-bin/` directory intact. Set `BAY_RUNSC` to the absolute executable path (default `/usr/local/bin/runsc`). Bay verifies [the five file digests and permissions](../../crates/bay-sandbox/src/gvisor/release.rs) before binding file descriptors. In the [guarded workspace command](#guarded-development-rehearsals), replace `--enrollment` with `--runsc "$BAY_RUNSC"` to exercise the dashboard, a real terminal, detached checkpoint, host restore, abrupt Draft controller loss and three-way provider round trip on synthetic files.
 
 ### Move a Draft into a microVM
 

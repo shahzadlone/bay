@@ -15,6 +15,9 @@ import termios
 import time
 
 
+safety = runpy.run_path(str(Path(__file__).with_name('rust_rehearsal.py')))
+
+
 def exercise(bay, base, private, pi):
     state = base / 'state'
     env = {'HOME': str(base), 'BAY_HOME': str(state), 'PATH': '/usr/bin:/bin', 'TERM': 'xterm-256color'}
@@ -564,7 +567,8 @@ def runtime(bay, base, private):
             require_run(ident, 'not-a-run', refused=True)
             run('policy','runtime','--check','--id',ident,refused=True)
         finally:
-            run('stop',ident)
+            with safety['retiring']():
+                run('stop',ident)
         run('policy','runtime','--id',ident,refused=True)
         require_run(ident, reading['run_epoch'], refused=True)
 
@@ -581,8 +585,9 @@ def runtime(bay, base, private):
         require_model(ident, current['run_epoch'], refused=True)
         require_run(ident, current['run_epoch'])
     finally:
-        if (state / 'workspaces' / ident / 'control.sock').exists():
-            run('stop', ident)
+        with safety['retiring']():
+            if (state / 'workspaces' / ident / 'control.sock').exists():
+                run('stop', ident)
     (state/'defaults.toml').write_text('[network]\nrequired=["repo:git.fetch"]\n')
     mixed = run('enroll', 'mixed', '--empty', '--network', 'balanced', '--yes', *entry).strip()
     git_header = private / 'hidden-git'
@@ -617,8 +622,9 @@ def runtime(bay, base, private):
         run('policy', 'revoke', 'repo', '--id', mixed)
         model(mixed, both['run_epoch'], 'observed', 0, 1)
     finally:
-        if (state / 'workspaces' / mixed / 'control.sock').exists():
-            run('stop', mixed)
+        with safety['retiring']():
+            if (state / 'workspaces' / mixed / 'control.sock').exists():
+                run('stop', mixed)
 
     (state/'defaults.toml').write_text('[network]\nrequired=["local:model.chat"]\n')
     ident = run('enroll','listener','--empty','--network','balanced','--yes',*entry).strip()
@@ -748,8 +754,9 @@ def runtime(bay, base, private):
         run('stop',ident)
         print('Run routes: offline, empty, stopped, rotated, replaced, reopened and malformed saved grants')
     finally:
-        if (ws/'control.sock').exists():
-            run('emergency-stop',ident)
+        with safety['retiring']():
+            if (ws/'control.sock').exists():
+                run('emergency-stop',ident)
 
 
 if __name__ == '__main__':
@@ -758,7 +765,9 @@ if __name__ == '__main__':
     parser.add_argument('--runtime', action='store_true', help='only test running Process listeners in a delegated scope')
     parser.add_argument('--pi', type=Path, help='stage a trusted standalone Pi and check model route readiness')
     args = parser.parse_args()
-    with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory(dir='/dev/shm') as private:
+    if not __debug__ or not os.getuid():
+        parser.error('run unprivileged without -O')
+    with safety['rehearsal'](args.bay, 'bay-routes-') as (_, tmp), tempfile.TemporaryDirectory(dir='/dev/shm') as private:
         if args.runtime:
             runtime(args.bay.resolve(strict=True), Path(tmp), Path(private))
         else:

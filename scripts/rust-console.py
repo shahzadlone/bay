@@ -12,11 +12,11 @@ import runpy
 import select
 import struct
 import subprocess
-import tempfile
 import termios
 import time
 
 
+safety = runpy.run_path(str(Path(__file__).with_name('rust_rehearsal.py')))
 FOCUS_OUT = b'\x1b[O'
 FOCUS_IN = b'\x1b[I'
 CLEAR = b'\x1b[2J'
@@ -431,8 +431,9 @@ def exercise(bay, base, stop_review):
                 assert not json.loads(run('terminals', '--id', first))['primary']
                 assert not (state / 'workspaces' / target / 'control.sock').exists()
             finally:
-                if (first_ws / 'control.sock').exists():
-                    run('stop', first)
+                with safety['retiring']():
+                    if (first_ws / 'control.sock').exists():
+                        run('stop', first)
             settings = first_ws / 'bay.toml'
             original = settings.read_bytes()
             try:
@@ -459,9 +460,12 @@ def exercise(bay, base, stop_review):
                     assert not json.loads(run('terminals', '--id', first))['primary']
                     run('stop', first)
             finally:
-                settings.write_bytes(original)
-                if (first_ws / 'control.sock').exists():
-                    run('stop', first)
+                with safety['retiring']():
+                    try:
+                        settings.write_bytes(original)
+                    finally:
+                        if (first_ws / 'control.sock').exists():
+                            run('stop', first)
         host = base / 'original'
         host.mkdir()
         (host / 'file').write_text('before')
@@ -546,11 +550,12 @@ def exercise(bay, base, stop_review):
             for save in (True, False):
                 last_writer(bay, base, env, run, save)
     finally:
-        if process.poll() is None:
-            process.kill()
-            process.wait()
-        os.close(master)
-        os.close(slave)
+        with safety['retiring']():
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+            os.close(master)
+            os.close(slave)
     print('Console: focus, idle refresh, identity, search, frozen review, stale refusal and recovery passed')
 
 
@@ -683,13 +688,14 @@ def last_writer(bay, base, env, run, save):
             head = points[0]
             assert head['session_issue'] and head['id'].encode() in result
     finally:
-        if writer.poll() is None:
-            writer.kill()
-            writer.wait()
-        os.close(master)
-        os.close(slave)
-        if (ws / 'control.sock').exists():
-            run('emergency-stop', ident)
+        with safety['retiring']():
+            if writer.poll() is None:
+                writer.kill()
+                writer.wait()
+            os.close(master)
+            os.close(slave)
+            if (ws / 'control.sock').exists():
+                run('emergency-stop', ident)
     print('Last writer: stale review kept control, Stop saved', int(save))
 
 
@@ -708,8 +714,8 @@ def live_stop(bay, base, env, ident, run):
     preview = run('trial', 'create', '--id', ident, '--path', 'seed', '-n')
     pin = json.loads(preview)['review']['policy'].encode()
     before = run('checkpoint', 'list', '--id', ident)
-    run('start', ident)
     try:
+        run('start', ident)
         with ExitStack() as stack:
             def connect(command):
                 stream = stack.enter_context(socket.socket(socket.AF_UNIX))
@@ -1211,8 +1217,9 @@ def live_stop(bay, base, env, ident, run):
             points = json.loads(run('checkpoint', 'list', '--id', ident))
             assert points[0]['cause'] == 'stop' and points[1:] == json.loads(before)
     finally:
-        if Path(address).exists():
-            run('emergency-stop', ident)
+        with safety['retiring']():
+            if Path(address).exists():
+                run('emergency-stop', ident)
     print('Stop review: viewer join and replacement, extra shell, pending handoff and one fresh Stop passed')
 
 
@@ -1243,9 +1250,10 @@ def mixed_versions(server, client, base, expected):
         assert not status['request_pending'] and run('checkpoint', 'list', '--id', ident) == before
         writer.step(b'8))\r', b'retained=72')
     finally:
-        writer.abort()
-        if (base / 'state/workspaces' / ident / 'control.sock').exists():
-            run('stop', ident)
+        with safety['retiring']():
+            writer.abort()
+            if (base / 'state/workspaces' / ident / 'control.sock').exists():
+                run('stop', ident)
 
 
 if __name__ == '__main__':
@@ -1267,11 +1275,13 @@ if __name__ == '__main__':
             if hashlib.file_digest(source, 'sha256').hexdigest() != args.previous_sha256:
                 parser.error('untrusted previous binary')
         current = args.bay.resolve(strict=True)
-        for server, client, reason in [(previous, current, b'incompatible'),
-                                       (current, previous, b'Older terminal menu')]:
-            with tempfile.TemporaryDirectory(dir='/tmp', prefix='bay-mixed-') as tmp:
+        with ExitStack() as fixtures, safety['admitted'](current) as guard:
+            for server, client, reason in [(previous, current, b'incompatible'),
+                                           (current, previous, b'Older terminal menu')]:
+                guard.admit()
+                tmp = fixtures.enter_context(safety['fixture']('bay-mixed-'))
                 mixed_versions(server, client, Path(tmp), reason)
         print('Both mixed occupied menus refused; existing writers kept pending input')
         raise SystemExit(0)
-    with tempfile.TemporaryDirectory(dir='/tmp', prefix='bay-console-') as tmp:
+    with safety['rehearsal'](args.bay, 'bay-console-') as (_, tmp):
         exercise(args.bay.resolve(strict=True), Path(tmp), args.stop_review)

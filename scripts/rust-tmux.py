@@ -11,9 +11,11 @@ import runpy
 import select
 import struct
 import subprocess
-import tempfile
 import termios
 import time
+
+
+safety = runpy.run_path(str(Path(__file__).with_name('rust_rehearsal.py')))
 
 
 @contextlib.contextmanager
@@ -52,9 +54,12 @@ def server(base, env, cmd, screen=None):
         see(b'duplicate')
         yield master, see
     finally:
-        subprocess.run([*cmd, '-N', 'kill-server'], cwd=base, env=env, capture_output=True, timeout=5)
-        os.close(master)
-        proc.wait(5)
+        with safety['retiring']():
+            try:
+                subprocess.run([*cmd, '-N', 'kill-server'], cwd=base, env=env, capture_output=True, timeout=5)
+            finally:
+                os.close(master)
+                proc.wait(5)
 
 
 def exercise(base, bay, tmux, env, strip=False):
@@ -324,11 +329,12 @@ if __name__ == '__main__':
     if not __debug__ or not os.getuid():
         parser.error('requires an unprivileged Linux user without -O')
     os.umask(0o077)
-    with tempfile.TemporaryDirectory(prefix='bay-tmux-', dir='/tmp') as lab:
+    with safety['rehearsal'](args.bay, 'bay-tmux-') as (guard, lab):
         env = dict(HOME=lab, BAY_HOME=str(Path(lab) / "private 'registry' $HOME"), PATH='/usr/bin:/bin',
                    TERM='xterm-256color', LC_ALL='C', SHELL='/bin/sh')
         try:
             exercise(Path(lab), args.bay, args.tmux, env, args.strip)
         finally:
-            if (Path(env['BAY_HOME']) / 'owner').is_file():
-                subprocess.run([args.bay, 'emergency-stop', '--all'], env=env, cwd=lab, check=True, timeout=10)
+            with safety['retiring'](guard):
+                if (Path(env['BAY_HOME']) / 'owner').is_file():
+                    subprocess.run([args.bay, 'emergency-stop', '--all'], env=env, cwd=lab, check=True, timeout=10)

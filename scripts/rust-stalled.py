@@ -10,8 +10,10 @@ import select
 import socket
 import struct
 import subprocess
-import tempfile
 import time
+
+
+safety = runpy.run_path(str(Path(__file__).with_name('rust_rehearsal.py')))
 
 
 def native(writer, watch, attach, send, census, selection):
@@ -210,8 +212,9 @@ def exercise(bay, base, omp=None):
             assert [p['cause'] for p in points] == ['stop', 'beginning']
             print(f'15 stalled viewers + writer: {elapsed:.3f}s to complete reference; same PTY, single input, extra shell tail and Stop passed')
     finally:
-        if (ws / 'control.sock').exists():
-            run('emergency-stop', ident)
+        with safety['retiring']():
+            if (ws / 'control.sock').exists():
+                run('emergency-stop', ident)
 
 
 if __name__ == '__main__':
@@ -222,6 +225,6 @@ if __name__ == '__main__':
     if not __debug__ or os.getuid() == 0:
         raise SystemExit('run unprivileged without -O')
     os.umask(0o077)
-    with tempfile.TemporaryDirectory(dir='/tmp', prefix='bay-stall-') as directory:
+    with safety['rehearsal'](args.bay, 'bay-stall-') as (_, directory):
         exercise(args.bay.resolve(strict=True), Path(directory),
                  args.omp.resolve(strict=True) if args.omp else None)

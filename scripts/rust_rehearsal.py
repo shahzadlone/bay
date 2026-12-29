@@ -1,6 +1,8 @@
 """Admission for direct development drills. No environment-based bypass."""
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
+import argparse
+import os
 import runpy
 import shutil
 import signal
@@ -44,7 +46,7 @@ def admitted(bay):
 
 
 @contextmanager
-def retiring(lab):
+def retiring(lab=None):
     # A watchdog signal can race teardown. Stop further samples and defer
     # delivery through cleanup without ever turning the interruption green.
     interrupted = False
@@ -55,7 +57,9 @@ def retiring(lab):
 
     old = signal.signal(signal.SIGTERM, defer)
     try:
-        joined = lab.stop_guard()
+        # Intermediate cleanups leave the watchdog running for later
+        # scenarios. Only final retirement passes its Lab to join it.
+        joined = lab is None or lab.stop_guard()
         yield
         if not joined:
             raise RuntimeError('guard did not stop')
@@ -83,3 +87,28 @@ def rehearsal(bay, prefix):
     # final sample, watchdog join and verification have all succeeded.
     with ExitStack() as fixtures, admitted(bay) as lab:
         yield lab, fixtures.enter_context(fixture(prefix))
+
+
+def main():
+    parser = argparse.ArgumentParser(description='Guard one pinned development rehearsal. '
+                                     'Blocked before admission: exit 125; never resume a failed run.')
+    parser.add_argument('drill', choices=('clone', 'workspaces'))
+    parser.add_argument('options', nargs=argparse.REMAINDER, help='--bay HOST and drill-specific flags')
+    args = parser.parse_args()
+    source = Path(__file__).with_name(f'rust-{args.drill}.py')
+    if args.options in (['-h'], ['--help']):
+        sys.argv = [str(source), '--help']
+        runpy.run_path(str(source), run_name='__main__')
+        return
+    if not __debug__ or not os.getuid() or len(args.options) < 2 or args.options[0] != '--bay':
+        parser.error('run unprivileged without -O; put --bay HOST first')
+    if any(flag.partition('=')[0] in ('--b', '--ba', '--bay') for flag in args.options[2:]):
+        parser.error('specify --bay only once')
+    bay = Path(args.options[1]).resolve(strict=True)
+    sys.argv = [str(source), '--bay', str(bay), *args.options[2:]]
+    with admitted(bay):
+        runpy.run_path(str(source), run_name='__main__')
+
+
+if __name__ == '__main__':
+    main()

@@ -4329,5 +4329,6 @@ if __name__ == '__main__':
     if not __debug__ or os.getuid() == 0:
         parser.error('run unprivileged without -O')
     os.umask(0o077)
-    with tempfile.TemporaryDirectory(dir='/tmp', prefix='bay-palette-') as tmp:
+    safety = runpy.run_path(str(Path(__file__).with_name('rust_rehearsal.py')))
+    with safety['rehearsal'](args.bay, 'bay-palette-') as (_, tmp):
         exercise(args.bay.resolve(strict=True), Path(tmp))
