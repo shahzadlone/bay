@@ -13,7 +13,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from host import HERE, Host, encode
-from workflow import Grant, build, roundtrip, workflow
+from workflow import Grant, build, reconcile, roundtrip, workflow
 
 GENTS = 'edc72d85f5a1bb1923fc0eca09077a1d9fd92b491e5e42ecb445546c0d882f72'
 
@@ -64,14 +64,10 @@ def execute(host, node, artifact, index, number):
         start = time.monotonic()
         point = workflow(node, artifact, grant)
         duration = (time.monotonic() - start) * 1000
-    # Read through a new host client after the original session has closed.
-    with host.connect() as pipe:
-        check = Grant(host, pipe, ident, number)
-        if check.head != point or (host.base / name / 'result.json').exists():
-            raise RuntimeError('unexpected project or history change')
-        value = check.read('result.json', {'n': 2 * number})
-        check.revoke()
-    return dict(output=value, checkpoint=point, elapsed_ms=round(duration, 2))
+    checked = reconcile(host, grant.run, ident, number)
+    if checked['checkpoint'] != point or (host.base / name / 'result.json').exists():
+        raise RuntimeError('unexpected project or history change')
+    return dict(**checked, elapsed_ms=round(duration, 2))
 
 
 def exercise(host, args):

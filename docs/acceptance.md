@@ -293,6 +293,15 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+**I1 · Partial · Read-only effect reconciliation.** Offline Gents rc8,
+Linux debug `c706980cafc7`, `qualify.py --number -3 --rounds 1` passed.
+A separate driver dropped the checkpoint reply and exited. Its parent
+recovered both operation identities from a private intent and verified
+the exact receipts, predecessor, new checkpoint and working files
+before testing replay. An incomplete pair, torn intent, changed input,
+substituted pin, missing parent, edited output and later save all
+prevented confirmation. This is not resumption or plugin acknowledgment.
+
 **I1/W7 · Partial · Working inventory guard.** Linux debug
 `c706980cafc7`, seven transfer tests, five adapter tests and the offline
 Gents rc8 qualification passed. A same-length input change prevented

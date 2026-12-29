@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from demo import data_draft, execute, exercise, options, runtime
 from host import HERE, MAX_FRAME, PROTOCOL, Host, digest, encode, receive
 from reader import read_source
-from workflow import Grant, build, invoke, source
+from workflow import Grant, build, intent, invoke, reconcile, source
 
 
 @contextlib.contextmanager
@@ -81,19 +81,44 @@ def denied(host, pipe, ident):
     (data / 'result.json').unlink()
 
 
-def recovery(host, ident):
+def lose_controller(host, ident):
     with host.connect() as pipe:
         grant = Grant(host, pipe, ident, 0)
         grant.advance(dict(op='read', path='input.json', grant=grant.token))
         result = dict(op='write', grant=grant.token, path='result.json', value={'n': 0})
         grant.advance(result)
+        run = grant.run
+        with refused(ValueError):
+            reconcile(host, run, ident, 0)
+        assert host.head(ident) == grant.head
         # Lose the acknowledgement while the adapter is committing the point.
         op = str(uuid.uuid5(grant.run, 'checkpoint'))
         action = dict(op='run_with_project', target=grant.target, operation=op, task=dict(kind='checkpoint'),
                       manifest_sha256=grant.pin, entries=grant.entries(True))
         PROTOCOL['call'](pipe, action, disconnect=True)
         grant.revoke()
+
+
+def recovery(host, ident):
+    # A fresh driver owns all transient grant state. Keep no handoff object.
+    import multiprocessing
+    before = set(host.base.glob('workflow-*.json'))
+    child = multiprocessing.get_context('spawn').Process(target=lose_controller, args=(host, ident))
+    child.start()
+    child.join(90)
+    if child.is_alive():
+        child.kill()
+        child.join()
+        raise TimeoutError('fixture controller did not exit')
+    assert child.exitcode == 0
+    path, = set(host.base.glob('workflow-*.json')) - before
+    run = uuid.UUID(path.stem.removeprefix('workflow-'))
+    recovered = reconcile(host, run, ident, 0)
+    op = str(uuid.uuid5(run, 'checkpoint'))
     with host.connect() as pipe:
+        other = Grant(host, pipe, ident, 0)
+        action = dict(op='run_with_project', target=other.target, operation=op, task=dict(kind='checkpoint'),
+                      manifest_sha256=json.loads(path.read_bytes())['manifest'], entries=other.entries(True))
         report, _, _ = PROTOCOL['call'](pipe, dict(op='receipt', workspace=ident, operation=op))
         point = report['receipt']['checkpoint']
         assert report['state'] == 'collected' and point and host.head(ident) == point
@@ -101,7 +126,7 @@ def recovery(host, ident):
         assert replay['replay'] and replay['receipt'] == report['receipt']
         wrong = dict(action, manifest_sha256=host.latest(ident)['manifest_sha256'])
         assert PROTOCOL['call'](pipe, wrong)[0]['state'] == 'stale'
-        other = Grant(host, pipe, ident, 0)
+        assert recovered['checkpoint'] == point
         with refused(PermissionError):
             other.advance(dict(op='read', path='input.json', grant=other.token))
         duplicate = dict(action, operation=str(uuid.uuid4()), manifest_sha256=other.pin,
@@ -116,6 +141,37 @@ def recovery(host, ident):
         assert host.head(ident) == point
         assert other.read('result.json', {'n': 0}) == {'n': 0}
         host.cli('checkpoint', 'verify', point, '--id', ident)
+    with refused(ValueError):
+        reconcile(host, run, ident, 1)
+    path = intent(host, run)
+    original = path.read_bytes()
+    path.write_bytes(original[:-1])
+    with refused(ValueError):
+        reconcile(host, run, ident, 0)
+    path.write_bytes(encode(dict(json.loads(original), manifest='0' * 64)))
+    with refused(ValueError):
+        reconcile(host, run, ident, 0)
+    path.write_bytes(original)
+    ws = host.root / 'workspaces' / ident
+    parent = ws / 'history/manifests' / json.loads(original)['manifest']
+    moved = host.base / 'missing-parent'
+    parent.rename(moved)
+    try:
+        with refused(RuntimeError):
+            reconcile(host, run, ident, 0)
+    finally:
+        moved.rename(parent)
+    assert reconcile(host, run, ident, 0)['checkpoint'] == point
+    output = ws / 'project/result.json'
+    output.write_bytes(encode({'n': 1}))
+    with refused(ValueError):
+        reconcile(host, run, ident, 0)
+    assert output.read_bytes() == encode({'n': 1}) and host.head(ident) == point
+    output.write_bytes(encode({'n': 0}))
+    later = host.cli('checkpoint', '--id', ident, '--label', 'later')
+    with refused(ValueError):
+        reconcile(host, run, ident, 0)
+    assert host.head(ident) == later
 
 
 class ColdNode:

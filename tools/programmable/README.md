@@ -59,6 +59,22 @@ sequenceDiagram
 - [Workflow](workflow.py): matches Gents' file inventory, exact text, source digest, build status, artifact, archive and receipt. It requires a second issuer and fresh receipt after transfer. Each `source run` must reference the selected local artifact and report a dry run without installation or database writes. No imported receipt grants permission. The bundled application yields a request, **not a direct host syscall**.
 - **Effects:** a one-use, short-lived step grant is bound by the host to the specific offline target. Only reading `input.json`, creating the exact expected `result.json` and requesting one manual checkpoint are accepted, in order. The fourth call acknowledges the returned point. The host checks the checkpoint head, uses Bay's owner/generation/policy binding, validates readback and runs checkpoint verification. A failed request consumes the grant. No arbitrary argv, target, path, label, network access, install, wiring or Apply. The flags on the JS engine are not the only boundary.
 
+### After losing a controller
+
+Before asking Bay to create the output, the driver syncs a private
+`workflow-RUN_UUID.json` and its directory. It records the target, previous
+save, manifest pin and expected file descriptors. Keep this local: even
+hashes can reveal small inputs. There is no step token, login or permission
+to resume. The fixture removes this evidence with its temporary registry.
+
+`workflow.reconcile(host, run, ident, value)` uses a fresh pipe to look up
+the two operation receipts. It independently derives their request digests,
+verifies the saved point and its parent, and checks the live project against
+the exact expected result. It never submits either mutation. An incomplete
+pair, changed target, different most recent save or working edit means the
+result is **not confirmed**; review the files rather than restarting the job.
+This verifies Bay effects, not whether the plugin received the final reply.
+
 ## Qualification
 
 ```bash
@@ -89,4 +105,4 @@ All five recipient rounds returned `-6`, each with a distinct verified point. Th
 
 This is an opt-in, single-writer fixture with an application-specific output verifier, not a general JS/TS SDK or a new mode of the production `bay` command. The host requires `project_guard_v1`. Each read, create and save checks both the original checkpoint manifest and the expected files under the same stopped workspace lock as its effect. An edited input, unexpected directory or competing checkpoint invalidates the next step. A later refusal does not roll back a created file. The lock coordinates Bay writers, not independent same-user edits during the action.
 
-Step tokens are ephemeral and travel through synthetic tool requests; do not send secrets. Bay journals operations, but the host does not persist a resumable multi-step grant. A production binding still needs durable workflow reconciliation, stronger caller authentication, real asynchronous cancellation tests, independent verifier suites, license review and cross-device qualification. No user workspace, privileged host service or persistent login is needed for this drill.
+Step tokens are ephemeral and travel through synthetic tool requests; do not send secrets. Reconciliation covers only the fixed local workflow, not resuming partial work. A production binding still needs stronger caller authentication, real asynchronous cancellation tests, independent verifier suites, license review and cross-device qualification. No user workspace, privileged host service or persistent login is needed for this drill.

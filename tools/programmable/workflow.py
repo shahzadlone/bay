@@ -1,5 +1,6 @@
 """Fixed JS application profile. Only the trusted operator chooses targets and tasks."""
 import json
+import os
 import secrets
 import subprocess
 import time
@@ -67,6 +68,86 @@ def invoke(node, artifact, payload, *, more=False):
     return result['output']
 
 
+def inventory(value, written):
+    def file(name, n):
+        data = encode({'n': n})
+        return dict(kind='file', path=name, mode=0o600, bytes=len(data), sha256=digest(data))
+    entries = [file('input.json', value)]
+    if written:
+        entries.append(file('result.json', value * 2))
+    return entries
+
+
+def intent(host, run):
+    return host.base / f'workflow-{run}.json'
+
+
+def record(grant):
+    # Before the first mutation, persist only the identities and file hashes.
+    # A torn record cannot authorize a retry or a new action.
+    body = encode(dict(version=1, run=str(grant.run), target=grant.target,
+                       head=grant.head, manifest=grant.pin, files=grant.entries(True)))
+    with intent(grant.host, grant.run).open('xb') as out:
+        out.write(body)
+        out.flush()
+        os.fsync(out.fileno())
+    directory = os.open(grant.host.base, os.O_DIRECTORY | os.O_RDONLY)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
+
+
+def reconcile(host, run, ident, value):
+    """Independent v1 receipt reader for this fixed workflow. No Run or token."""
+    if not isinstance(run, uuid.UUID) or run.version != 4:
+        raise ValueError('expected a workflow UUID')
+    with intent(host, run).open('rb') as source_file:
+        raw = source_file.read(4097)
+    if len(raw) > 4096:
+        raise ValueError('oversized workflow intent')
+    saved = json.loads(raw)
+    files = inventory(value, True)
+    with host.connect() as pipe:
+        target = host.target(pipe, ident)
+        head, pin = saved['head'], saved['manifest']
+        if raw != encode(dict(version=1, run=str(run), target=target, head=head,
+                              manifest=pin, files=files)):
+            raise ValueError('workflow identity, input or settings changed')
+        # Reconstruct the fixed Rust wire field order. An incompatible
+        # receipt is unknown, never a reason to resend a mutation.
+        ordered = {key: target[key] for key in ('workspace', 'owner', 'generation', 'policy')}
+        result = encode({'n': value * 2})
+        upload = dict(kind='upload', bundle=dict(path='result.json', entries=[dict(files[1], path='')]))
+        for task, entries, data in [(upload, files[:1], result), (dict(kind='checkpoint'), files, b'')]:
+            op = str(uuid.uuid5(run, task['kind']))
+            reply, out, err = PROTOCOL['call'](pipe, dict(op='receipt', workspace=ident, operation=op))
+            receipt = reply.get('receipt')
+            request = [ordered, task, list(bytes.fromhex(digest(data)))]
+            binding = ['project_guard_v1', pin, entries, request]
+            expected = digest(json.dumps(binding, separators=(',', ':')).encode())
+            if (out or err or not receipt or not reply['replay'] or reply['state'] != 'collected'
+                    or receipt['state'] != 'collected' or receipt['operation'] != op
+                    or receipt['target'] != target or receipt['digest'] != expected):
+                raise ValueError(f'unconfirmed {task["kind"]} operation {op}; do not retry')
+        point = receipt['checkpoint']
+        latest = host.latest(ident)
+        if not point or latest['id'] != point or latest['parent'] != head:
+            raise ValueError('workflow checkpoint is no longer the direct head')
+        parent, = json.loads(host.cli('checkpoint', 'list', '--point', head, '--id', ident))
+        if (parent['id'] != head or parent['manifest_sha256'] != pin
+                or parent['history_id'] != latest['history_id']):
+            raise ValueError('workflow parent no longer matches the original manifest')
+        host.cli('checkpoint', 'verify', head, '--id', ident)
+        host.cli('checkpoint', 'verify', point, '--id', ident)
+        action = dict(op='download_with_project', target=target, path='result.json',
+                      manifest_sha256=latest['manifest_sha256'], entries=files)
+        reply, data, err = PROTOCOL['call'](pipe, action)
+        if reply['state'] != 'collected' or data != result or err:
+            raise ValueError('workflow result changed')
+        return dict(run=str(run), checkpoint=point, output=json.loads(data))
+
+
 class Grant:
     """One private, single-writer Draft; no choices of argv, path, target or authority."""
     def __init__(self, host, pipe, ident, value):
@@ -86,13 +167,7 @@ class Grant:
         self.token = None
 
     def entries(self, written):
-        def file(name, n):
-            data = encode({'n': n})
-            return dict(kind='file', path=name, mode=0o600, bytes=len(data), sha256=digest(data))
-        entries = [file('input.json', self.value)]
-        if written:
-            entries.append(file('result.json', self.value * 2))
-        return entries
+        return inventory(self.value, written)
 
     def read(self, path, expected):
         action = dict(op='download_with_project', target=self.target, path=path,
@@ -138,6 +213,7 @@ class Grant:
         elif self.step == 'read':
             data = encode(expected['value'])
             entry = dict(kind='file', path='', mode=0o600, bytes=len(data), sha256=digest(data))
+            record(self)
             self.mutation(dict(kind='upload', bundle=dict(path='result.json', entries=[entry])), data)
             self.read('result.json', expected['value'])
             self.step = 'written'
