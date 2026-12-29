@@ -847,7 +847,10 @@ fn verdict_requires_matched_typed_consent_and_exact_encoded_budget() -> Result<(
             Action::Verdict {
                 channel: "review",
                 generation,
-                trial_deadline: 110,
+                trial_deadline: crate::TrialDeadline {
+                    unix_seconds: 110,
+                    boot_ms: u64::MAX,
+                },
                 outcome,
             },
             100,
@@ -865,12 +868,52 @@ fn verdict_requires_matched_typed_consent_and_exact_encoded_budget() -> Result<(
         Action::Verdict {
             channel: "review",
             generation: 2,
-            trial_deadline: 100,
+            trial_deadline: crate::TrialDeadline {
+                unix_seconds: 100,
+                boot_ms: u64::MAX,
+            },
             outcome: Verdict::Passed,
         },
         || Ok(tick.replace(100)),
     );
     assert!(matches!(expired, Err(Error::Replay)));
+    let expired_boot = pair.act(
+        pair.a,
+        Action::Verdict {
+            channel: "review",
+            generation: 2,
+            trial_deadline: crate::TrialDeadline {
+                unix_seconds: 110,
+                boot_ms: 1,
+            },
+            outcome: Verdict::Passed,
+        },
+        100,
+    );
+    assert!(matches!(expired_boot, Err(Error::Replay)));
+    for (last, rollback) in [(99, true), (110, false)] {
+        let mut readings = [100, 100, last].into_iter();
+        let seal = Host::lock(pair.root.path(), &pair.ws(pair.a), pair.b)?.execute(
+            Action::Verdict {
+                channel: "review",
+                generation: 2,
+                trial_deadline: crate::TrialDeadline {
+                    unix_seconds: 110,
+                    boot_ms: u64::MAX,
+                },
+                outcome: Verdict::Passed,
+            },
+            {
+                let ticks = std::cell::RefCell::new(&mut readings);
+                move || Ok(ticks.borrow_mut().next().unwrap())
+            },
+        );
+        if rollback {
+            assert!(matches!(seal, Err(Error::Rollback)));
+        } else {
+            assert!(matches!(seal, Err(Error::Replay)));
+        }
+    }
     assert_eq!(pair.act(pair.a, Action::List, 100)?, serde_json::json!([]));
     assert!(pair.note("passed").is_err());
     assert!(send(1, Verdict::Passed).is_err());

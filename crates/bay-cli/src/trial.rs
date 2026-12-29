@@ -1,5 +1,6 @@
 //! Process Trials. The registry, not the agent, owns the lease.
 mod compare;
+mod lease;
 mod staging;
 mod storage;
 use crate::{
@@ -172,6 +173,8 @@ struct Trial {
     digest: String,
     source_policy: String,
     expires: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    boot_limit: Option<lease::Limit>,
     inputs: Vec<Bundle>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     tools: std::collections::BTreeMap<String, String>,
@@ -220,13 +223,18 @@ pub(crate) fn verdict(root: &Path, parent: &Path, cfg: &Config, args: &[String])
     let access = access(&ws, &child_cfg)?;
     require!(!access.expired(), "Trial expired");
     let outcome = adapter::verdict(&ws, &child_cfg, &access, parse(operation)?)?;
+    require!(!access.expired(), "Trial expired");
+    let expiry = bay_peers::TrialDeadline {
+        unix_seconds: trial.expires / 1000,
+        boot_ms: access.deadline_ms,
+    };
     Ok(bay_peers::trial_verdict(
         root,
         parent,
         peer,
         channel,
         cfg.generation,
-        trial.expires / 1000,
+        expiry,
         outcome,
     )?)
 }
@@ -278,11 +286,8 @@ pub(crate) fn access(ws: &Path, cfg: &Config) -> Result<Access> {
             && !promotion_fenced(root, ws, &trial)?,
         "Trial policy changed or promoted"
     );
-    // Sample before reading wall time. Tool verification after this
-    // point consumes the lease; never rebase a duration at dispatch.
-    let boot = api::resources::now_ms();
     Ok(Access {
-        deadline_ms: boot.saturating_add(trial.expires.saturating_sub(now()?)),
+        deadline_ms: trial.window()?.deadline(),
         model: trial.model,
         parent: trial.parent,
     })
@@ -715,6 +720,7 @@ fn create(root: &Path, seed: Seed, request: Approval, creation: Creation) -> Res
         point: selection.point,
         digest: selection.manifest_sha256,
         source_policy: policy,
+        boot_limit: Some(lease::Limit::start(id, seed.ttl)?),
         expires: now()? + seed.ttl * 1000,
         inputs,
         tools: tool_pins(&stage)?,
@@ -760,15 +766,18 @@ fn registration(root: &Path, id: Uuid) -> Result<(Trial, bool)> {
 }
 
 fn status(root: &Path, id: Uuid) -> Result<Value> {
-    let (trial, promoted) = registration(root, id)?;
+    let (mut trial, promoted) = registration(root, id)?;
     let ws = root.join("trials").join(id.to_string());
     let (state, recovery) = match runtime::trial_pending(&ws) {
         Ok(true) => ("unknown", Some(format!("bay trial recover {id}"))),
         Ok(false) => ("stopped", None),
         Err(_) => ("unknown", None),
     };
+    let observed = now()?;
+    trial.expires = trial.effective_expiry(observed, api::resources::now_ms())?;
+    trial.boot_limit = None;
     Ok(
-        json!({"trial":trial,"expired":now()?>=trial.expires, "promoted":promoted,
+        json!({"trial":trial,"expired":observed>=trial.expires, "promoted":promoted,
             "start_policy":{"parent":crate::operator::start_policy(root,trial.parent),
                 "trial":crate::operator::start_policy(root,id)},
             "state":state,"recovery":recovery,"barrier":"process","network":if trial.model.is_some() {"local-model"} else {"off"}}),
@@ -929,6 +938,7 @@ pub(crate) fn summaries(root: &Path) -> Result<Vec<Summary>> {
 }
 
 fn retained(root: &Path, observed: u64) -> Result<Vec<Summary>> {
+    let elapsed = api::resources::now_ms();
     let mut entries = Vec::new();
     for id in registrations(root)? {
         let (trial, promoted) = registration(root, id)?;
@@ -936,12 +946,13 @@ fn retained(root: &Path, observed: u64) -> Result<Vec<Summary>> {
             trial.point == "origin" || Uuid::parse_str(&trial.point).is_ok(),
             "unknown Trial base"
         );
+        let expires = trial.effective_expiry(observed, elapsed)?;
         entries.push(Summary {
             parent: trial.parent,
             id,
             point: trial.point,
-            expires: trial.expires,
-            expired: observed >= trial.expires,
+            expires,
+            expired: observed >= expires,
             promoted: promoted.then_some(trial.promotion),
             model: trial.model.is_some(),
             inputs: trial.inputs.len(),
@@ -1188,7 +1199,8 @@ fn import(
     } else {
         json!({"action":"import","trial":trial.id,"parent":cfg.id,"before":before,"base":base,"result":bundle,"effect":"Write selected file to private Draft only; never Apply or push."})
     };
-    require!(now()? < trial.expires, "expired Trial");
+    let lease = trial.window()?;
+    lease.check()?;
     let Some((_, guards)) = review(&approval, details, (child, _guard))? else {
         return Ok(());
     };
@@ -1198,10 +1210,7 @@ fn import(
         before: &before,
         source: &format!("trial:{}", trial.id),
     };
-    let receipt = bay_history::import_file(&parent, addition, *mode, || -> Result<()> {
-        require!(now()? < trial.expires, "expired Trial");
-        Ok(())
-    })?;
+    let receipt = bay_history::import_file(&parent, addition, *mode, || lease.check())?;
     drop(guards);
     let preview = format!("bay restore --undo {receipt} -n --id {}", cfg.id);
     let output = if with_receipt {
@@ -1257,7 +1266,8 @@ fn promote(
         drop(child);
         return promoted(id);
     }
-    require!(now()? < trial.expires, "expired Trial");
+    let lease = trial.window()?;
+    lease.check()?;
     require!(
         !promotion_fenced(root, ws, trial)?,
         "promotion already recorded; recover the original workspace"
@@ -1277,7 +1287,7 @@ fn promote(
         (bay_history::fingerprint(&project)?, None)
     };
     let details = json!({"action":"promote","trial":trial.id,"workspace":id,"name":name,"project":digest,"effect":"Entire current project including generated and ignored files. Fresh offline Draft, new Beginning and empty home. Trial locked until discarded."});
-    require!(now()? < trial.expires, "expired Trial");
+    lease.check()?;
     if let Some(storage) = forecast {
         drop((child, registry));
         return actions::output(
@@ -1305,7 +1315,7 @@ fn promote(
         &stage.join("trial-ancestry.json"),
         &serde_json::to_vec(trial)?,
     )?;
-    require!(now()? < trial.expires, "expired Trial");
+    lease.check()?;
     store::publish_workspace(root, &stage, &File::open(dest)?, id)?;
     finish_promotion(ws, id)?;
     drop(guards);

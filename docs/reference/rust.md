@@ -5276,6 +5276,18 @@ Bay verifies the selected checkpoint, not every older manifest. A missing
 newest manifest never causes fallback. Use `bay checkpoint verify --all`
 to check the rest of the history.
 
+**How long does a stopped Trial last?** Stopping does not pause its
+lease. New Trials record both a Unix deadline and a Linux boot-time
+limit. On the creating boot, the earlier limit wins across separate
+commands, including after suspend or a wall-clock correction. Inspect,
+List and the parent inventory show the effective Unix expiry at observation
+time; it can move earlier as the clock changes. The private boot binding
+is not part of these reports. After reboot, or for an older Trial without
+a boot limit, only the saved wall deadline persists. This does not protect
+against changing the clock across reboots. Keep the host clock accurate.
+Older strict readers cannot load new Trial records; finish or discard
+these Trials before downgrading. Expiry does not remove the files.
+
 A registry holds at most **16 retained Trials**, including expired or
 promoted ones until discard. This is a registration limit, not a safe
 concurrency estimate. Preview checks before reading inputs; confirmation

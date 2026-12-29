@@ -14,7 +14,7 @@ aes-gcm = { version = "0.10", default-features = false, features = ["aes", "zero
 getrandom = { version = "0.3", features = ["std"] }
 hmac = "0.12"
 libc.workspace = true
-rustix.workspace = true
+rustix = { workspace = true, features = ["time"] }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

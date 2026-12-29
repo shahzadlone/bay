@@ -119,7 +119,11 @@ pub(super) fn run(
     let child = inspect(root, id)?;
     let trial = &child.trial;
     let other = sibling.map(|other| inspect(root, other)).transpose()?;
-    let mut expires = trial.expires;
+    let lease = trial.window()?;
+    let sibling_lease = other
+        .as_ref()
+        .map(|attempt| attempt.trial.window())
+        .transpose()?;
     if let Some(second) = &other {
         let second = &second.trial;
         require!(
@@ -129,8 +133,14 @@ pub(super) fn run(
                 && second.digest == trial.digest,
             "compare Trials from the same parent policy and checkpoint"
         );
-        expires = expires.min(second.expires);
     }
+    let check = || -> Result<()> {
+        lease.check()?;
+        if let Some(limit) = sibling_lease {
+            limit.check()?;
+        }
+        Ok(())
+    };
     let parent = root.join("workspaces").join(trial.parent.to_string());
     store::private(&parent)?;
     let guard = runtime::inspect_stopped(&parent)?;
@@ -144,10 +154,10 @@ pub(super) fn run(
     );
     let mut reports = Vec::with_capacity(paths.len());
     for path in paths {
-        require!(super::now()? < expires, "expired Trial");
+        check()?;
         reports.push(compare(&child, other.as_ref(), &parent, path, text)?);
     }
-    require!(super::now()? < expires, "expired Trial");
+    check()?;
     // Output is a snapshot, not authorization. No lease follows the reader.
     drop(guard);
     drop(other);

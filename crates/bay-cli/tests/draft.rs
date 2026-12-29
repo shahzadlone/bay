@@ -16234,6 +16234,41 @@ fn older_workspace_markers_need_explicit_inventory_bound_approval() {
 }
 
 #[test]
+fn stopped_trial_cannot_outlive_its_boot_budget_after_wall_rollback() {
+    let f = Fixture::new();
+    f.enroll();
+    let create = ["trial", "create", "--path", "hello"];
+    let plan = f.json(&[&create[..], &["-n"]].concat());
+    let id = f.ok(&[
+        &create[..],
+        &["--confirm", plan["plan_id"].as_str().unwrap()],
+    ]
+    .concat());
+    let record = f.root.join("trials").join(&id).join("trial.json");
+    let mut data: Value = serde_json::from_str(&read(&record)).unwrap();
+    let inspect = || f.json(&["trial", "inspect", &id]);
+    assert!(data["boot_limit"]["deadline_ms"].as_u64().unwrap() > 1);
+    assert!(inspect()["trial"].get("boot_limit").is_none());
+    data["boot_limit"]["deadline_ms"] = 1.into();
+    let save = |data: &Value| fs::write(&record, data.to_string()).unwrap();
+    save(&data);
+    assert_eq!(inspect()["expired"], true);
+    assert_eq!(f.json(&["trial", "list"])[0]["expired"], true);
+    f.bad(&["trial", "compare", &id, "--path", "hello"]);
+    f.bad(&["trial", "promote", &id, "--name", "late", "-n"]);
+    f.bad(&["trial", "import", &id, "--path", "hello", "-n"]);
+    f.ok(&["trial", "storage", &id]);
+    f.ok(&["trial", "discard", &id, "-n"]);
+    data["boot_limit"]["binding"] = "a".repeat(64).into();
+    save(&data);
+    assert_eq!(inspect()["expired"], false);
+    data.as_object_mut().unwrap().remove("boot_limit");
+    save(&data);
+    assert_eq!(inspect()["trial"]["expires"], data["expires"]);
+    f.ok(&["trial", "compare", &id, "--path", "hello"]);
+}
+
+#[test]
 fn trial_discard_requires_recovered_promotion_and_current_history() {
     let f = Fixture::new();
     f.enroll();

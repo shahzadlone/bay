@@ -293,6 +293,16 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+- **R2/X1 · Partial — stopped Trial deadlines.** Linux debug
+  `598a5fc3a870`, one clock unit, three Draft and four adapter tests,
+  `verdict_requires_matched_typed_consent_and_exact_encoded_budget`,
+  `scripts/rust-trials.py --bay target/debug/bay`, CLI and peers Clippy
+  and Dylint passed. Simulated exhausted same-boot budget with future
+  wall expiry, different boot and old records. Peer offer sealing refused
+  a spent boot budget, wall expiry and rollback without publishing an
+  offer. No real reboot or host clock changes. After reboot the stored
+  Unix deadline remains authoritative.
+
 - **W4d · Partial — launcher-bound labels.** Linux debug `2cebe7a74400`,
   five Draft indicator cases, `rust-approvals.py` and `rust-console.py`
   PTYs, CLI Clippy and Dylint passed. Wrong owner, name, noncanonical

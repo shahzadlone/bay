@@ -572,6 +572,17 @@ impl Store {
         channel: &str,
         payload: Payload<'_>,
     ) -> Result<Value> {
+        self.prepare_until(source, target, channel, payload, None)
+    }
+
+    fn prepare_until(
+        &mut self,
+        source: &Endpoint,
+        target: &Endpoint,
+        channel: &str,
+        payload: Payload<'_>,
+        trial: Option<(crate::TrialDeadline, &dyn crate::device::Clock)>,
+    ) -> Result<Value> {
         let kind = payload.kind();
         let mut data = Zeroizing::new(serde_json::to_vec(&payload)?);
         let ttl = source.authorize(target, channel, data.len())?;
@@ -594,6 +605,9 @@ impl Store {
             payload_sha256: digest(&data),
         };
         let plan = self.authenticate("release", &envelope)?;
+        if let Some((deadline, clock)) = trial {
+            deadline.check(clock, self.journal.recorded_at)?;
+        }
         let key = self.seal_note(&envelope, &mut data)?;
         let record = Record {
             envelope,
@@ -845,8 +859,14 @@ impl Store {
             } => {
                 actor.verdict(peer, channel, generation)?;
                 // From sealing onward this is historical evidence, not a lease.
-                consent.recheck(&mut self.journal, trial_deadline)?;
-                self.prepare(actor, peer, channel, Payload::Verdict { outcome })
+                consent.recheck(&mut self.journal, trial_deadline.unix_seconds)?;
+                self.prepare_until(
+                    actor,
+                    peer,
+                    channel,
+                    Payload::Verdict { outcome },
+                    Some((trial_deadline, consent.clock)),
+                )
             }
             Action::Note { channel, text } => {
                 if actor.transform(peer, channel)?.is_some() {

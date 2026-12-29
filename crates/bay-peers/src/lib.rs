@@ -186,6 +186,28 @@ pub enum Verdict {
     Cancelled,
 }
 
+/// Both bounds come from the host's active Trial admission, not the offer.
+#[derive(Clone, Copy)]
+pub struct TrialDeadline {
+    pub unix_seconds: u64,
+    pub boot_ms: u64,
+}
+
+impl TrialDeadline {
+    fn check(self, clock: &dyn device::Clock, recorded_at: u64) -> Result<()> {
+        let wall = clock()?;
+        if wall < recorded_at {
+            return Err(Error::Rollback);
+        }
+        let boot = rustix::time::clock_gettime(rustix::time::ClockId::Boottime);
+        let ms = boot.tv_sec as u64 * 1000 + boot.tv_nsec as u64 / 1_000_000;
+        if wall >= self.unix_seconds || ms >= self.boot_ms {
+            return Err(Error::Replay);
+        }
+        Ok(())
+    }
+}
+
 /// Called by the host while it holds the Trial lease, never from note input.
 pub fn trial_verdict(
     root: &Path,
@@ -193,7 +215,7 @@ pub fn trial_verdict(
     peer: &str,
     channel: &str,
     generation: u64,
-    trial_deadline: u64,
+    trial_deadline: TrialDeadline,
     outcome: Verdict,
 ) -> Result<()> {
     let peer = uuid(peer)?;
@@ -275,7 +297,7 @@ enum Action<'a> {
     Verdict {
         channel: &'a str,
         generation: u64,
-        trial_deadline: u64,
+        trial_deadline: TrialDeadline,
         outcome: Verdict,
     },
     Note {
