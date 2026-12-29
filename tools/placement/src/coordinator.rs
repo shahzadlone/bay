@@ -54,11 +54,12 @@ impl Assignment {
         Ok(Request::Assign(self.lease))
     }
 
+    fn matches_dispatch(&self, grade: Grade) -> bool {
+        self.dispatched && grade.lease == self.lease && grade.passed == [true, true, false, true]
+    }
+
     fn accept(&mut self, grade: Grade, now: Instant) -> Decision {
-        if !self.dispatched
-            || grade.lease != self.lease
-            || grade.passed != [true, true, false, true]
-        {
+        if !self.matches_dispatch(grade) {
             return Decision::Fenced;
         }
         if self.result == Some(grade) {
@@ -152,14 +153,20 @@ impl Assignment {
             job: first.job,
             epoch: 2,
         };
-        if first.epoch != 1 || Instant::now() < self.until || self.result.is_some() {
+        if first.epoch != 1
+            || !self.dispatched
+            || Instant::now() < self.until
+            || self.result.is_some()
+        {
             return Err(Error::Protocol);
         }
         let Reply::Cached(late) = before_deadline(until, ask(Request::Inspect(first))).await?
         else {
             return Err(Error::Protocol);
         };
-        if late.lease != first || self.accept(late, Instant::now()) != Decision::Fenced {
+        // An expired result is never committable. It still has to match
+        // the dispatched computation before we release the worker's copy.
+        if !self.matches_dispatch(late) {
             return Err(Error::Protocol);
         }
         for (request, expected) in [
@@ -309,6 +316,61 @@ mod tests {
                         .await
                         .is_err()
                 );
+            }
+        });
+    }
+
+    #[test]
+    fn inconsistent_late_evidence_cannot_release_the_slot() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let mut slot = Assignment::start([4; 32], Instant::now() - LEASE);
+            let first = slot.lease;
+            let correct = Grade {
+                lease: first,
+                passed: [true, true, false, true],
+            };
+            assert!(
+                slot.retire(
+                    async |_| panic!("no dispatch to inspect"),
+                    Instant::now() + LEASE
+                )
+                .await
+                .is_err()
+            );
+            slot.dispatched = true;
+            for grade in [
+                Grade {
+                    passed: [true; 4],
+                    ..correct
+                },
+                Grade {
+                    lease: Lease {
+                        job: [5; 32],
+                        ..first
+                    },
+                    ..correct
+                },
+                Grade {
+                    lease: Lease { epoch: 2, ..first },
+                    ..correct
+                },
+            ] {
+                let result = slot
+                    .retire(
+                        async |request| {
+                            assert!(matches!(request, Request::Inspect(id) if id == first));
+                            Ok(Reply::Cached(grade))
+                        },
+                        Instant::now() + LEASE,
+                    )
+                    .await;
+                assert!(matches!(result, Err(Error::Protocol)));
+                assert_eq!(slot.lease, first);
+                assert!(slot.dispatched && slot.result.is_none());
             }
         });
     }

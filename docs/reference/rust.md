@@ -7728,6 +7728,11 @@ to reveal the cached result, retire the slot, reserve it or execute again.
 The lab checks these decisions independently of the surviving connection.
 It does not infer success from a disconnect.
 
+The coordinator checks the late result against the dispatched job,
+epoch and expected answers **before** requesting retirement. A mismatch
+stops reconciliation with the worker's evidence still in place. Even a
+correct late result cannot become the committed grade.
+
 After reconnection, the late-result check, denial probes, retirement
 and its read-back share one two-second recovery window. After the local
 grade is verified, the duplicate check, revocation, read-back and denial

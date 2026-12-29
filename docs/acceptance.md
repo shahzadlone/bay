@@ -293,6 +293,13 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+**X4 · Partial · Late result reconciliation.** Linux placement lab
+`a73214708bf0`, four coordinator tests, build, Clippy and Dylint passed.
+An undispatched task made no inspection request. Wrong answers, job or
+epoch stopped after inspection, before retirement or reissue. Valid late
+evidence still allowed explicit retirement but never a commit. Local
+protocol tests only, not a fresh VM pair or independent-host run.
+
 **R3 · Partial · Redacted transition reports.** Linux debug
 `82b31a565987`, `draft::transition_receipts` and
 `draft::mode_switch_preserves`. Draft → Live → Draft retained its
