@@ -14,19 +14,19 @@ def source(command, *args, **fields):
     return {'argv': ['source', command, 'bayapp', *args], **fields}
 
 
-def check_build(header, evidence):
+def check_build(header, evidence, *, installation=None):
     receipt = header.get('build') or {}
-    if (header.get('build_current') is not True or header.get('install') is not None
+    if (header.get('build_current') is not True or header.get('install') != installation
             or header.get('id') != 'bayapp' or header.get('kind') != 'plugin'
             or header.get('spec') != {'language': 'js'}
             or header.get('source_digest') != evidence['source_digest']
             or receipt.get('outcome') != 'verified' or receipt.get('phase') != 'build'
             or any(receipt.get(key) != evidence[key] for key in
                    ('source_digest', 'archive_digest', 'artifact_digest', 'receipt_id'))):
-        raise ValueError('expected the reviewed, current and uninstalled Gents build')
+        raise ValueError('Gents build or installation differs from review')
 
 
-def build(node, root):
+def build(node, root, *, installation=None):
     files = {name: (root / name).read_bytes().decode() for name in FILES}
     request = source('build', set=dict(kind='plugin', spec=dict(language='js'), files=files))
     built, header, *actual = node.calls(request, source('get'), *[
@@ -42,7 +42,7 @@ def build(node, root):
         inventory.append(dict(path=name, hash=fingerprint, bytes=len(data)))
     evidence = dict(source_digest=built['source_digest'], archive_digest=built['digest'],
                     artifact_digest=built['artifact_digest'], receipt_id=built['receipt_id'])
-    check_build(header, evidence)
+    check_build(header, evidence, installation=installation)
     if sorted(header['files'], key=lambda f: f['path']) != inventory:
         raise ValueError('inconsistent Gents file inventory')
     return dict(issuer=node.issuer, **evidence)

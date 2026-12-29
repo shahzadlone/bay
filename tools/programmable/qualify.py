@@ -237,10 +237,10 @@ def cancel_turn(host, ident, evidence, pending):
             reconcile(host, grant.run, data, -3)
 
 
-def installation_request(node, evidence):
+def installation_request(node, evidence, *, installation=None):
     """Fixed offline fixture only. Never execute an argv supplied by a preview."""
     preview, header = node.calls({'argv': ['source', 'preview', 'install', 'bayapp']}, source('get'))
-    check_build(header, evidence)
+    check_build(header, evidence, installation=installation)
     token = preview.get('digest')
     if (node.issuer != evidence['issuer'] or preview.get('plugin') != 'node/bayapp'
             or preview.get('ready') is not True or preview.get('committed') is not False
@@ -270,6 +270,72 @@ def installed(header, evidence, result):
         check_build(header, evidence)
 
 
+def deploy(node, evidence, request):
+    result, header = node.calls(request, source('get'))
+    assert result['committed'] is True and result['installed'] is True
+    assert result['plugin'] == 'node/bayapp' and result['digest'] == evidence['artifact_digest']
+    assert result['build_receipt_id'] == evidence['receipt_id'] and not result.get('selections_moved')
+    assert result['receipt_id'] and result['receipt_id'] != evidence['receipt_id']
+    installed(header, evidence, result)
+    return result
+
+
+def installed_behavior(host, ident, expected):
+    # A fixed invocation in an offline Draft, not a call to source run.
+    # Its output is data only: never advance a grant or write result.json.
+    payload = dict(step='read', value={'n': 11}, grant='no-authority')
+    argv = ['gents', 'config', 'pack', 'plugin', 'run', 'node/bayapp', '--input', encode(payload).decode()]
+    with host.connect() as pipe:
+        target = host.target(pipe, ident)
+        job = str(uuid.uuid4())
+        task = dict(kind='exec', argv=argv, timeout_ms=15000, limit=65536)
+        reply, output, _ = PROTOCOL['call'](pipe, dict(op='run', target=target, operation=job, task=task))
+        assert reply['state'] == 'exited' and not reply['replay'] and reply['receipt']['code'] == 0
+        assert reply['receipt']['operation'] == job and reply['receipt']['target'] == target
+    result = json.loads(output)
+    assert result == dict(op='write', path='result.json', grant='no-authority', value={'n': expected}), result
+    assert not (host.root / 'workspaces' / ident / 'project/result.json').exists()
+
+
+def deployment_rollback(host, ident, original, prior):
+    changed = host.base / 'triple'
+    (changed / 'src').mkdir(parents=True)
+    (changed / 'tests').mkdir()
+    app = HERE / 'app'
+    script = (app / 'src/main.js').read_text()
+    assert script.count('2 * input.value.n') == 1
+    (changed / 'src/main.js').write_text(script.replace('2 * input.value.n', '3 * input.value.n'))
+    case = json.loads((app / 'tests/basic.json').read_bytes())
+    case['expect']['value']['n'] = 6
+    (changed / 'tests/basic.json').write_bytes(encode(case))
+    installed_behavior(host, ident, 22)
+    for tree, before, after in ((changed, 22, 33), (app, 33, 22)):
+        with host.resident(ident) as node:
+            assert node.issuer == original['issuer']
+            candidate = build(node, tree, installation=prior)
+            assert (candidate['source_digest'] == original['source_digest']) == (tree == app)
+            assert candidate['receipt_id'] != original['receipt_id']
+            request = installation_request(node, candidate, installation=prior)
+        installed_behavior(host, ident, before)
+        with host.resident(ident) as node:
+            assert node.issuer == original['issuer']
+            if tree == app:
+                stale, header = node.calls(previous_request, source('get'))
+                assert 'error' in stale
+                check_build(header, candidate, installation=prior)
+            assert installation_request(node, candidate, installation=prior) == request
+            result = deploy(node, candidate, request)
+            header, = node.calls(source('get'))
+            installed(header, candidate, result)
+            prior = header['install']
+            previous_request = request
+        installed_behavior(host, ident, after)
+    with host.resident(ident) as node:
+        assert node.issuer == original['issuer']
+        header, = node.calls(source('get'))
+        installed(header, candidate, result)
+
+
 def installation_drift(host, ident, evidence, old_request):
     data = data_draft(host, 'install-drift', -3)
     with host.resident(ident) as node, host.connect() as pipe:
@@ -279,12 +345,7 @@ def installation_drift(host, ident, evidence, old_request):
         check_build(unchanged, evidence)
         grant = Grant(host, pipe, data, -3)
         request = installation_request(node, evidence)
-        result, header = node.calls(request, source('get'))
-        assert result['committed'] is True and result['installed'] is True
-        assert result['plugin'] == 'node/bayapp' and result['digest'] == evidence['artifact_digest']
-        assert result['build_receipt_id'] == evidence['receipt_id'] and not result.get('selections_moved')
-        assert result['receipt_id'] and result['receipt_id'] != evidence['receipt_id']
-        installed(header, evidence, result)
+        result = deploy(node, evidence, request)
         with refused(ValueError):
             workflow(FreshTurn(node), evidence, grant)
         assert grant.step == 'start' and grant.token is None and not intent(host, grant.run).exists()
@@ -294,6 +355,7 @@ def installation_drift(host, ident, evidence, old_request):
         installed(header, evidence, result)
     assert host.head(data) == grant.head
     assert not (host.root / 'workspaces' / data / 'project/result.json').exists()
+    deployment_rollback(host, ident, evidence, header['install'])
 
 
 def restart(host, gents):
@@ -345,7 +407,8 @@ def restart(host, gents):
     assert not (host.root / 'workspaces' / ident / 'scope').exists()
     installation_drift(host, ident, rebuilt, old_request)
     return dict(cold_four_reopens_ms=baseline['elapsed_ms'], resident_four_turns_ms=separate['elapsed_ms'],
-                install_drift='refused', install_receipt='verified_after_restart')
+                install_drift='refused', install_receipt='verified_after_restart',
+                deployment_rollback='verified')
 
 
 def interop(binary, base):

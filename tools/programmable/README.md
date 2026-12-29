@@ -68,6 +68,15 @@ A changed receipt invalidates an old grant even after restoring the same
 source. Earlier effects are not rolled back. These are separate local
 observations, not a simultaneous snapshot across Gents and Bay.
 
+**Does reverting source revert a deployment?** No. The offline qualification
+runs the installed fixture on 11 after each step. It returns 22, still
+22 after building a replacement, 33 after deploying it, still 33 after
+rebuilding the original and finally 22 after a fresh local installation.
+The driver checks the selected installation receipt across restarts and
+refuses a stale install preview. Installed output is inspected as data;
+no workspace operation is granted by this check. The ordinary demo
+requires an uninstalled build and does not deploy.
+
 ### After losing a controller
 
 Before asking Bay to create the output, the driver syncs a private

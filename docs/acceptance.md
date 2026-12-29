@@ -293,6 +293,13 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+**I3 · Partial · Gents deployment rollback.** Linux Process debug
+`a215288ba619`, Gents rc8, offline `qualify.py --number -3 --rounds 1`.
+Five independent installed-plugin invocations on 11 reported 22 → 22 →
+33 → 33 → 22 across build, install, source restoration and redeployment.
+The old approval failed and a cold read confirmed the final receipt.
+No wiring, remote deployment, inference or application-data rollback.
+
 **I3/I4 · Partial · Local install-only drift.** Gents rc8 in disposable
 Process Drafts on Linux debug `a215288ba619`, offline `qualify.py
 --number -3 --rounds 1`. The previous preview failed after a rebuild.
