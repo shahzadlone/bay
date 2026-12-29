@@ -452,10 +452,7 @@ fn transfer(
                     let Some(name) = sibling(&path, effect, absorb)? else {
                         return Ok(" Cancelled".into());
                     };
-                    let note = format!(
-                        "Keep original. Add incoming file to {side}: {}",
-                        name.escape_default()
-                    );
+                    let note = format!("Add incoming file to {side}: {}", name.escape_default());
                     (Resolution::Both(name), note)
                 }
                 Decision::Resolve('m') => {
@@ -483,9 +480,13 @@ fn transfer(
             };
             {
                 let _guard = guard()?;
+                let keep_both = matches!(choice, Resolution::Both(_));
                 plan = plan.resolve(ws, choice, &policy)?;
+                lines = details(cfg.id, source, host, &path, &plan);
+                if keep_both {
+                    lines.push("Keep original. Builds may include this copy.".into());
+                }
             }
-            lines = details(cfg.id, source, host, &path, &plan);
             lines.extend(shared);
             lines.push(explanation);
         }

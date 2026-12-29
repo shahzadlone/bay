@@ -145,6 +145,13 @@ alone did not establish the outcome in any control.
 
 ### Development checks by feature
 
+**D5 · Keep both (Partial).** Linux debug `d9fec15083c2`. The last
+review warns that builds may include the extra file, even when
+bypassing the choice menu. Passed text and JSON staging checks in
+both directions and saved Apply, compact and wide exchange PTYs,
+focused Keep both tests and both crates' Clippy and Dylint checks.
+This is a warning, not detection of particular build rules.
+
 **D5 · Large Undo review (Partial).** Linux debug `c018906c610f`.
 `rust-palette.py` selected file 17 through text, JSON and the console,
 returned to the first group and cancelled. The final Undo restored

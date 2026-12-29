@@ -574,7 +574,14 @@ pub(crate) fn run<G>(
             confirm_with: confirmation(&plan),
             cost: plan.cost(),
             rename_hints: plan.rename_hints(),
-            warning: CONSENT,
+            warning: if plan.request.choice == Some(Choice::Both) {
+                concat!(
+                    "Keep both leaves the original unchanged. Builds may include the new file. ",
+                    "Stop host writers and watchers before approving the listed copy, including any automation or local-only content."
+                )
+            } else {
+                CONSENT
+            },
             diff,
             plan: &plan,
         };

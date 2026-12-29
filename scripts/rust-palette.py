@@ -1099,7 +1099,7 @@ def narrow_exchange(bay, base, env, run):
             ui.step(b'\t', b'> ' + proposed)
             edited = proposed + b'.review'
             ui.step(b'.review\t', b'> ' + edited)
-            ui.step(ENTER, b'Add incoming file to ' + destination + b': ' + edited,
+            ui.step(ENTER, b'Builds may include this copy.', b'Add incoming file to ' + destination + b': ' + edited,
                     b'1 write / Stage: 8 B / Undo: 0 B', confirm)
             assert not (target / edited.decode()).exists()
             ui.step(key.upper(), message)

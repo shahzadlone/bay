@@ -61,6 +61,13 @@ def exercise(bay, root, direction, saved=False):
     resolved = json.loads(call(*command[1:], '--json'))
     assert resolved['plan_id'] is None and resolved['entries'][0]['action'] == 'conflict'
     assert resolved['request'].get('from') == (point if saved else None)
+    sibling = [*command[1:], '--choice', 'both', '--save-as', 'note.copy']
+    warning = b'Builds may include the new file.'
+    assert warning in call(*sibling)
+    copy = json.loads(call(*sibling, '--json'))
+    assert warning.decode() in copy['warning'] and copy['writes'] == 1
+    assert warning.decode() not in resolved['warning']
+    assert not (dst.parent / 'note.copy').exists()
     assert dst.read_bytes() == local
     if not saved:
         unusual = "-don't substitute $name; (copy)"
