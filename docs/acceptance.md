@@ -145,6 +145,15 @@ alone did not establish the outcome in any control.
 
 ### Development checks by feature
 
+**X2 · Evidence by time (Partial).** Linux debug `6be23d99de81`,
+private native DefraDB.rs fixture `007a34a31f28`. Seven catalog cases
+and two CLI cases exercised inclusive timestamps, ties, reversed clock,
+missing evidence, later contradictions and sequence compatibility.
+`private_defra_scoped_projection` refused a time-bounded checkpoint
+lookup on stale projection and matched local evidence after replay.
+CLI and catalog Clippy/Dylint passed. Isolated local service and synthetic
+records only, not remote device custody or proof of present access.
+
 **W3/W4 · First required expiry (Partial).** Linux debug `d6ea1b9ea091`.
 Plan, Status and Next open agreed on the required grant's UTC expiry.
 Optional earlier grants did not shorten the estimate. Cold contention,

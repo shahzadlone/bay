@@ -199,12 +199,12 @@ pub enum Error {
     #[error(
         "usage: catalog query [--id UUID] [--unapplied | --git-review | --recovery-review | --profile-review] [--at SEQUENCE | --at-ms UNIX_MS | --after SEQUENCE | --since TOKEN] [--max-age-ms MS] [--defra] [--json] \
         | catalog query --timeline --id UUID [--sample git|barrier|recovery|profiles|checkpoint|restore-receipt|policy|staged|peer-identity] [--limit 1..100] [--since TOKEN] [--defra] [--json] \
-        | catalog profile APPROVED_SHA256 --id UUID [--at SEQUENCE] [--defra] \
-        | catalog identity GENERATION --id WORKSPACE_UUID [--at SEQUENCE] [--defra] \
-        | catalog policy GENERATION --id WORKSPACE_UUID [--at SEQUENCE] [--defra] \
-        | catalog checkpoint HISTORY_UUID POINT --id WORKSPACE_UUID [--at SEQUENCE] [--defra] \
-        | catalog receipt UUID --id WORKSPACE_UUID [--at SEQUENCE] [--defra] \
-        | catalog staged EXCHANGE_UUID --id SENDER_UUID [--at SEQUENCE] [--defra] \
+        | catalog profile APPROVED_SHA256 --id UUID [--at SEQUENCE | --at-ms UNIX_MS] [--defra] \
+        | catalog identity GENERATION --id WORKSPACE_UUID [--at SEQUENCE | --at-ms UNIX_MS] [--defra] \
+        | catalog policy GENERATION --id WORKSPACE_UUID [--at SEQUENCE | --at-ms UNIX_MS] [--defra] \
+        | catalog checkpoint HISTORY_UUID POINT --id WORKSPACE_UUID [--at SEQUENCE | --at-ms UNIX_MS] [--defra] \
+        | catalog receipt UUID --id WORKSPACE_UUID [--at SEQUENCE | --at-ms UNIX_MS] [--defra] \
+        | catalog staged EXCHANGE_UUID --id SENDER_UUID [--at SEQUENCE | --at-ms UNIX_MS] [--defra] \
         | catalog anchor [--at SEQUENCE | --check] [--defra] \
         | catalog rebuild --defra [--id UUID] [--limit 1..100] (--dry-run | --confirm PLAN) [--json] \
         | catalog rebuild --defra -n --json --by-workspace [--limit 1..100]"
@@ -222,13 +222,13 @@ struct Cli {
 enum Action {
     /// List the most recent observation per Draft. No refresh or implicit service access.
     Query(query::Options),
-    /// Last observed head for an approved digest, through an optional sequence.
+    /// Last observed head for an approved digest, through an optional sequence or timestamp.
     Profile {
         #[arg(long)]
         id: String,
         approved: String,
-        #[arg(long,value_parser=clap::value_parser!(u64).range(1..))]
-        at: Option<u64>,
+        #[command(flatten)]
+        at: query::Cutoff,
         #[arg(long)]
         defra: bool,
     },
@@ -236,8 +236,8 @@ enum Action {
     Identity {
         #[arg(long)]
         id: String,
-        #[arg(long,value_parser=clap::value_parser!(u64).range(1..))]
-        at: Option<u64>,
+        #[command(flatten)]
+        at: query::Cutoff,
         #[arg(value_parser=clap::value_parser!(u64).range(1..))]
         generation: u64,
         #[arg(long)]
@@ -247,8 +247,8 @@ enum Action {
     Policy {
         #[arg(long)]
         id: String,
-        #[arg(long,value_parser=clap::value_parser!(u64).range(1..))]
-        at: Option<u64>,
+        #[command(flatten)]
+        at: query::Cutoff,
         #[arg(value_parser=clap::value_parser!(u64).range(1..))]
         generation: u64,
         #[arg(long)]
@@ -260,8 +260,8 @@ enum Action {
         id: String,
         history: String,
         point: String,
-        #[arg(long,value_parser=clap::value_parser!(u64).range(1..))]
-        at: Option<u64>,
+        #[command(flatten)]
+        at: query::Cutoff,
         #[arg(long)]
         defra: bool,
     },
@@ -269,8 +269,8 @@ enum Action {
     Receipt {
         #[arg(long)]
         id: String,
-        #[arg(long,value_parser=clap::value_parser!(u64).range(1..))]
-        at: Option<u64>,
+        #[command(flatten)]
+        at: query::Cutoff,
         receipt: String,
         #[arg(long)]
         defra: bool,
@@ -279,8 +279,8 @@ enum Action {
     Staged {
         #[arg(long)]
         id: String,
-        #[arg(long,value_parser=clap::value_parser!(u64).range(1..))]
-        at: Option<u64>,
+        #[command(flatten)]
+        at: query::Cutoff,
         exchange: String,
         #[arg(long)]
         defra: bool,

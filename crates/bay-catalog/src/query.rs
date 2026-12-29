@@ -130,11 +130,11 @@ pub fn review_signal(
     kind: Review,
     project: bool,
 ) -> Result<(String, u64, bool)> {
-    let (_, row) = lookup(
+    let (_, _, row) = lookup(
         root,
         workspace,
         journal::Lookup::ReviewSignal(generation),
-        None,
+        Cutoff::default(),
         project,
     )?;
     let flag = match kind {
@@ -418,13 +418,23 @@ pub(crate) struct PointReport {
     verified_point: journal::VerifiedPoint,
 }
 
+#[derive(clap::Args, Clone, Copy, Default)]
+pub(crate) struct Cutoff {
+    /// Include observations through this positive sequence.
+    #[arg(long, value_parser=clap::value_parser!(u64).range(1..))]
+    pub at: Option<u64>,
+    /// Include all observations at or before this Unix millisecond.
+    #[arg(long, conflicts_with = "at")]
+    pub at_ms: Option<u64>,
+}
+
 fn lookup(
     root: &Path,
     workspace: &str,
     target: journal::Lookup<'_>,
-    at: Option<u64>,
+    cutoff: Cutoff,
     project: bool,
-) -> Result<(u64, journal::Observation)> {
+) -> Result<(u64, Option<u64>, journal::Observation)> {
     let id = journal::parse_id(workspace)?;
     let mut snapshot = journal::replay(
         root,
@@ -432,7 +442,8 @@ fn lookup(
         Some(id),
         Some(journal::Selection {
             lookup: Some(target),
-            at,
+            at: cutoff.at,
+            at_ms: cutoff.at_ms,
             ..Default::default()
         }),
     )?;
@@ -448,7 +459,7 @@ fn lookup(
         journal::Lookup::ReviewSignal(_) => Error::ReviewSignal,
         journal::Lookup::Profile(..) => Error::ProfileMissing,
     })?;
-    Ok((snapshot.cursor, row))
+    Ok((snapshot.cursor, snapshot.as_of_sequence, row))
 }
 
 #[derive(Serialize, Debug, PartialEq, Eq)]
@@ -465,17 +476,17 @@ pub(crate) fn profile(
     root: &Path,
     workspace: &str,
     approved: &str,
-    at: Option<u64>,
+    cutoff: Cutoff,
     project: bool,
 ) -> Result<ProfileReport> {
     if !journal::valid_digest(approved) {
         return Err(Error::ProfileDigest);
     }
-    let (cursor, row) = lookup(
+    let (cursor, at, row) = lookup(
         root,
         workspace,
         journal::Lookup::Profile(approved),
-        at,
+        cutoff,
         project,
     )?;
     Ok(ProfileReport {
@@ -506,14 +517,14 @@ pub(crate) fn identity(
     root: &Path,
     workspace: &str,
     generation: u64,
-    at: Option<u64>,
+    cutoff: Cutoff,
     project: bool,
 ) -> Result<IdentityReport> {
-    let (cursor, row) = lookup(
+    let (cursor, at, row) = lookup(
         root,
         workspace,
         journal::Lookup::Identity(generation),
-        at,
+        cutoff,
         project,
     )?;
     Ok(IdentityReport {
@@ -541,14 +552,14 @@ pub(crate) fn policy(
     root: &Path,
     workspace: &str,
     generation: u64,
-    at: Option<u64>,
+    cutoff: Cutoff,
     project: bool,
 ) -> Result<PolicyReport> {
-    let (cursor, row) = lookup(
+    let (cursor, at, row) = lookup(
         root,
         workspace,
         journal::Lookup::Policy(generation),
-        at,
+        cutoff,
         project,
     )?;
     Ok(PolicyReport {
@@ -576,15 +587,15 @@ pub(crate) fn staged(
     root: &Path,
     workspace: &str,
     exchange: &str,
-    at: Option<u64>,
+    cutoff: Cutoff,
     project: bool,
 ) -> Result<StagedReport> {
     journal::parse_id(exchange)?;
-    let (cursor, row) = lookup(
+    let (cursor, at, row) = lookup(
         root,
         workspace,
         journal::Lookup::Staged(exchange),
-        at,
+        cutoff,
         project,
     )?;
     Ok(StagedReport {
@@ -602,18 +613,18 @@ pub(crate) fn checkpoint(
     workspace: &str,
     history: &str,
     point: &str,
-    at: Option<u64>,
+    cutoff: Cutoff,
     project: bool,
 ) -> Result<PointReport> {
     journal::parse_id(history)?;
     if point != "origin" {
         journal::parse_id(point)?;
     }
-    let (cursor, row) = lookup(
+    let (cursor, at, row) = lookup(
         root,
         workspace,
         journal::Lookup::Point(history, point),
-        at,
+        cutoff,
         project,
     )?;
     Ok(PointReport {
@@ -630,15 +641,15 @@ pub(crate) fn receipt(
     root: &Path,
     workspace: &str,
     receipt: &str,
-    at: Option<u64>,
+    cutoff: Cutoff,
     project: bool,
 ) -> Result<ReceiptReport> {
     journal::parse_id(receipt)?;
-    let (cursor, row) = lookup(
+    let (cursor, at, row) = lookup(
         root,
         workspace,
         journal::Lookup::Receipt(receipt),
-        at,
+        cutoff,
         project,
     )?;
     Ok(ReceiptReport {
@@ -1125,7 +1136,16 @@ mod tests {
                 ..Default::default()
             },
         )?;
-        let prior = profile(root, &id, &approved, Some(3), false)?;
+        let prior = profile(
+            root,
+            &id,
+            &approved,
+            crate::query::Cutoff {
+                at: Some(3),
+                at_ms: None,
+            },
+            false,
+        )?;
         assert_eq!((prior.sequence, prior.through, prior.cursor), (2, 3, 5));
         assert_eq!(
             prior.revision.head,
@@ -1134,23 +1154,47 @@ mod tests {
             }
         );
         assert!(serde_json::to_value(prior)?.get("profiles").is_none());
-        let latest = profile(root, &id, &approved, None, false)?;
+        let latest = profile(root, &id, &approved, crate::query::Cutoff::default(), false)?;
         assert_eq!(latest.sequence, 4);
         assert_eq!(latest.revision.head, crate::ProfileHead::Unavailable {});
         assert!(matches!(
-            profile(root, &id, &approved, Some(1), false),
+            profile(
+                root,
+                &id,
+                &approved,
+                crate::query::Cutoff {
+                    at: Some(1),
+                    at_ms: None
+                },
+                false
+            ),
             Err(Error::ProfileMissing)
         ));
         assert!(matches!(
-            profile(root, &id, &approved, Some(6), false),
+            profile(
+                root,
+                &id,
+                &approved,
+                crate::query::Cutoff {
+                    at: Some(6),
+                    at_ms: None
+                },
+                false
+            ),
             Err(Error::Position)
         ));
         assert!(matches!(
-            profile(root, &id, &head, None, false),
+            profile(root, &id, &head, crate::query::Cutoff::default(), false),
             Err(Error::ProfileMissing)
         ));
         assert!(matches!(
-            profile(root, &id, &head.to_uppercase(), None, false),
+            profile(
+                root,
+                &id,
+                &head.to_uppercase(),
+                crate::query::Cutoff::default(),
+                false
+            ),
             Err(Error::ProfileDigest)
         ));
         crate::run(
@@ -1184,34 +1228,67 @@ mod tests {
         record(&other, 1, "b")?;
         record(&id, 1, "a")?;
         record(&id, 2, "c")?;
-        let report = identity(root, &id, 1, None, false)?;
+        let report = identity(root, &id, 1, crate::query::Cutoff::default(), false)?;
         assert_eq!((report.sequence, report.cursor), (3, 4));
         assert_eq!(report.peer_identity.peer_key_sha256, "a".repeat(64));
-        let previous = identity(root, &id, 1, Some(2), false)?;
+        let previous = identity(
+            root,
+            &id,
+            1,
+            crate::query::Cutoff {
+                at: Some(2),
+                at_ms: None,
+            },
+            false,
+        )?;
         assert_eq!(
             (previous.sequence, previous.through, previous.cursor),
             (1, Some(2), 4)
         );
         assert!(matches!(
-            identity(root, &id, 2, Some(3), false),
+            identity(
+                root,
+                &id,
+                2,
+                crate::query::Cutoff {
+                    at: Some(3),
+                    at_ms: None
+                },
+                false
+            ),
             Err(Error::IdentityMissing)
         ));
         assert!(matches!(
-            identity(root, &other, 2, None, false),
+            identity(root, &other, 2, crate::query::Cutoff::default(), false),
             Err(Error::IdentityMissing)
         ));
         record(&id, 1, "b")?;
         record(&id, 1, "a")?;
         assert!(matches!(
-            identity(root, &id, 1, Some(1), false),
+            identity(
+                root,
+                &id,
+                1,
+                crate::query::Cutoff {
+                    at: Some(1),
+                    at_ms: None
+                },
+                false
+            ),
             Err(Error::IdentityConflict)
         ));
         assert!(matches!(
-            identity(root, &id, 1, None, false),
+            identity(root, &id, 1, crate::query::Cutoff::default(), false),
             Err(Error::IdentityConflict)
         ));
-        assert_eq!(identity(root, &other, 1, None, false)?.sequence, 2);
-        assert_eq!(identity(root, &id, 2, None, false)?.sequence, 4);
+        assert_eq!(
+            identity(root, &other, 1, crate::query::Cutoff::default(), false)?.sequence,
+            2
+        );
+        assert_eq!(
+            identity(root, &id, 2, crate::query::Cutoff::default(), false)?.sequence,
+            4
+        );
         Ok(())
     }
 
@@ -1240,20 +1317,44 @@ mod tests {
         record(&id, 1, "a")?;
         record(&other, 1, "b")?;
         record(&id, u64::MAX, "c")?;
-        let report = policy(root, &id, 1, None, false)?;
+        let report = policy(root, &id, 1, crate::query::Cutoff::default(), false)?;
         assert_eq!((report.sequence, report.cursor), (2, 4));
+        let ms = report.observed_at_ms;
         assert!(serde_json::to_value(report)?.get("barrier").is_none());
         record(&id, 1, "b")?;
+        let cutoff = crate::query::Cutoff {
+            at: None,
+            at_ms: Some(ms),
+        };
         assert!(matches!(
-            policy(root, &id, 1, Some(1), false),
+            policy(root, &id, 1, cutoff, false),
             Err(Error::PolicyConflict)
         ));
         assert!(matches!(
-            policy(root, &id, 1, None, false),
+            policy(
+                root,
+                &id,
+                1,
+                crate::query::Cutoff {
+                    at: Some(1),
+                    at_ms: None
+                },
+                false
+            ),
             Err(Error::PolicyConflict)
         ));
-        assert_eq!(policy(root, &other, 1, None, false)?.sequence, 3);
-        assert_eq!(policy(root, &id, u64::MAX, None, false)?.sequence, 4);
+        assert!(matches!(
+            policy(root, &id, 1, crate::query::Cutoff::default(), false),
+            Err(Error::PolicyConflict)
+        ));
+        assert_eq!(
+            policy(root, &other, 1, crate::query::Cutoff::default(), false)?.sequence,
+            3
+        );
+        assert_eq!(
+            policy(root, &id, u64::MAX, crate::query::Cutoff::default(), false)?.sequence,
+            4
+        );
         Ok(())
     }
 
@@ -1287,7 +1388,16 @@ mod tests {
         sample(&history, 1, true)?;
         sample(&history, 1, false)?;
         sample(&other, 2, true)?;
-        let lookup = |at| checkpoint(root, &id, &history, "origin", at, false);
+        let lookup = |at| {
+            checkpoint(
+                root,
+                &id,
+                &history,
+                "origin",
+                crate::query::Cutoff { at, at_ms: None },
+                false,
+            )
+        };
         let report = lookup(None)?;
         assert_eq!((report.sequence, report.through, report.cursor), (2, 3, 3));
         let before = lookup(Some(1))?;
@@ -1295,7 +1405,17 @@ mod tests {
         assert!(before.verified_point.protected);
         assert!(matches!(lookup(Some(4)), Err(Error::Position)));
         assert!(matches!(
-            checkpoint(root, &id, &other, "origin", Some(2), false),
+            checkpoint(
+                root,
+                &id,
+                &other,
+                "origin",
+                crate::query::Cutoff {
+                    at: Some(2),
+                    at_ms: None
+                },
+                false
+            ),
             Err(Error::PointMissing)
         ));
         assert!(!report.verified_point.protected);
@@ -1305,7 +1425,15 @@ mod tests {
             assert!(matches!(lookup(at), Err(Error::PointConflict)));
         }
         assert_eq!(
-            checkpoint(root, &id, &other, "origin", None, false)?.sequence,
+            checkpoint(
+                root,
+                &id,
+                &other,
+                "origin",
+                crate::query::Cutoff::default(),
+                false
+            )?
+            .sequence,
             3
         );
         Ok(())
@@ -1338,17 +1466,51 @@ mod tests {
         sample(1)?;
         sample(1)?;
         observe(root, &id, "stopped", None)?;
-        let result = receipt(root, &id, &receipt_id, None, false)?;
+        let result = receipt(
+            root,
+            &id,
+            &receipt_id,
+            crate::query::Cutoff::default(),
+            false,
+        )?;
         assert_eq!((result.sequence, result.cursor), (2, 3));
         assert!(!serde_json::to_string(&result)?.contains("barrier"));
-        assert_eq!(receipt(root, &id, &receipt_id, Some(1), false)?.sequence, 1);
+        assert_eq!(
+            receipt(
+                root,
+                &id,
+                &receipt_id,
+                crate::query::Cutoff {
+                    at: Some(1),
+                    at_ms: None
+                },
+                false
+            )?
+            .sequence,
+            1
+        );
         sample(2)?;
         assert!(matches!(
-            receipt(root, &id, &receipt_id, Some(1), false),
+            receipt(
+                root,
+                &id,
+                &receipt_id,
+                crate::query::Cutoff {
+                    at: Some(1),
+                    at_ms: None
+                },
+                false
+            ),
             Err(Error::ReceiptConflict)
         ));
         assert!(matches!(
-            receipt(root, &id, &receipt_id, None, false),
+            receipt(
+                root,
+                &id,
+                &receipt_id,
+                crate::query::Cutoff::default(),
+                false
+            ),
             Err(Error::ReceiptConflict)
         ));
         Ok(())

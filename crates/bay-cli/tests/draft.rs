@@ -891,6 +891,15 @@ fn policy_observation_uses_the_approved_lock_not_pending_preferences() {
         ),
         (Some(1), Some(1), Some(4))
     );
+    let ms = old["observed_at_ms"].as_u64().unwrap();
+    let timed = ["catalog", "policy", &generation, "--id", id, "--at-ms"];
+    let sampled = f.json(&[&timed[..], &[&ms.to_string()]].concat());
+    assert_eq!(sampled["policy"], before);
+    assert_eq!(sampled["cursor"], 4);
+    assert!(sampled["through"].as_u64().unwrap() >= sampled["sequence"].as_u64().unwrap());
+    f.bad(&[&timed[..], &[&(ms - 1).to_string()]].concat());
+    f.bad(&[&timed[..], &["0", "--at", "1"]].concat());
+    f.bad(&[&timed[..], &["0", "--at-ms", "2"]].concat());
     assert_eq!(old["policy"], before);
     for pos in ["0", "5", "-1", "invalid"] {
         f.bad(&[&historical[..], &[pos]].concat());

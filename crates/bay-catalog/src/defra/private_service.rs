@@ -392,7 +392,16 @@ fn private_defra_scoped_projection() -> Result<()> {
         ));
         let changed = journal::read(root, true, Some(id))?;
         let historical = |project| {
-            crate::query::profile(root, &id.to_string(), &"b".repeat(64), Some(1), project)
+            crate::query::profile(
+                root,
+                &id.to_string(),
+                &"b".repeat(64),
+                crate::query::Cutoff {
+                    at: Some(1),
+                    at_ms: None,
+                },
+                project,
+            )
         };
         assert!(matches!(historical(true), Err(Error::Stale)));
         let selected = &changed.latest[&id].verified_receipt.as_ref().unwrap().id;
@@ -403,7 +412,7 @@ fn private_defra_scoped_projection() -> Result<()> {
                 &id.to_string(),
                 &point.history_id,
                 &point.id,
-                at,
+                crate::query::Cutoff { at, at_ms: None },
                 project,
             )
         };
@@ -411,12 +420,32 @@ fn private_defra_scoped_projection() -> Result<()> {
         let cutoff = Some(snapshot.latest[&id].sequence);
         assert!(matches!(lookup(point, None, true), Err(Error::Stale)));
         assert!(matches!(lookup(earlier, cutoff, true), Err(Error::Stale)));
+        let timed = |project| {
+            crate::query::checkpoint(
+                root,
+                &id.to_string(),
+                &earlier.history_id,
+                &earlier.id,
+                crate::query::Cutoff {
+                    at: None,
+                    at_ms: Some(snapshot.latest[&id].observed_at_ms),
+                },
+                project,
+            )
+        };
+        assert!(matches!(timed(true), Err(Error::Stale)));
         assert!(matches!(
             crate::query::projected_page(root, id, None),
             Err(Error::Stale)
         ));
         assert!(matches!(
-            crate::query::receipt(root, &id.to_string(), selected, None, true),
+            crate::query::receipt(
+                root,
+                &id.to_string(),
+                selected,
+                crate::query::Cutoff::default(),
+                true
+            ),
             Err(Error::Stale)
         ));
         assert!(matches!(
@@ -445,6 +474,7 @@ fn private_defra_scoped_projection() -> Result<()> {
             lookup(earlier, cutoff, false)?,
             lookup(earlier, cutoff, true)?
         );
+        assert_eq!(timed(false)?, timed(true)?);
         assert!(matches!(
             lookup(point, cutoff, true),
             Err(Error::PointMissing)
@@ -544,8 +574,15 @@ fn private_defra_scoped_projection() -> Result<()> {
         .as_ref()
         .unwrap()
         .id;
-    let lookup =
-        |project| crate::query::receipt(root, &workspace.to_string(), selected, None, project);
+    let lookup = |project| {
+        crate::query::receipt(
+            root,
+            &workspace.to_string(),
+            selected,
+            crate::query::Cutoff::default(),
+            project,
+        )
+    };
     assert_eq!(lookup(false)?, lookup(true)?);
     let current = preview(root, &projected, None)?;
     assert_eq!(
@@ -644,13 +681,44 @@ fn private_defra_scoped_projection() -> Result<()> {
             (3, 1, 1)
         );
         assert_eq!(preview.missing_peer_identities, 1);
-        let find =
-            |project| crate::query::staged(root, &sender.to_string(), &staged, None, project);
-        let policy = |project| crate::query::policy(root, &sender.to_string(), 7, None, project);
-        let identity =
-            |project| crate::query::identity(root, &sender.to_string(), 7, None, project);
+        let find = |project| {
+            crate::query::staged(
+                root,
+                &sender.to_string(),
+                &staged,
+                crate::query::Cutoff::default(),
+                project,
+            )
+        };
+        let policy = |project| {
+            crate::query::policy(
+                root,
+                &sender.to_string(),
+                7,
+                crate::query::Cutoff::default(),
+                project,
+            )
+        };
+        let identity = |project| {
+            crate::query::identity(
+                root,
+                &sender.to_string(),
+                7,
+                crate::query::Cutoff::default(),
+                project,
+            )
+        };
         let historical = |project| {
-            crate::query::identity(root, &sender.to_string(), 7, Some(one.cursor - 1), project)
+            crate::query::identity(
+                root,
+                &sender.to_string(),
+                7,
+                crate::query::Cutoff {
+                    at: Some(one.cursor - 1),
+                    at_ms: None,
+                },
+                project,
+            )
         };
         assert!(matches!(historical(true), Err(Error::Stale)));
         assert!(matches!(identity(true), Err(Error::Stale)));
@@ -671,7 +739,10 @@ fn private_defra_scoped_projection() -> Result<()> {
                 root,
                 &sender.to_string(),
                 &staged,
-                Some(one.cursor - 1),
+                crate::query::Cutoff {
+                    at: Some(one.cursor - 1),
+                    at_ms: None
+                },
                 true
             ),
             Err(Error::StagingMissing)

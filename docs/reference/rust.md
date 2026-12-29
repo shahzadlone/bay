@@ -7698,6 +7698,24 @@ same recorded identity, policy or receipt still block the lookup.
 `--defra` checks the entire selected workspace projection, including
 newer observations. No historical result can authorize a peer action.
 
+**Know the time but not the event number?** On the same six lookups,
+replace `--at` with `--at-ms` and an inclusive Unix timestamp in
+milliseconds. For example, to inspect the last verification before an
+incident, using the time from an independent incident log:
+
+```sh
+bay catalog checkpoint "$history" origin --id "$id" --at-ms "$when_ms"
+bay catalog policy 7 --id "$id" --at-ms "$when_ms" --defra
+```
+
+`through` is the last journal sequence across all Bays at or before
+the cutoff, including every event in the same millisecond. `sequence`
+can be earlier because another Bay or evidence type came next. The
+timestamp is when Bay **observed** the evidence, not when a checkpoint
+was created or an exchange took place. No matching observation means
+no answer, not a clean state. If the journal clock moved backwards,
+even after the requested time, use a trusted sequence instead.
+
 **Which local key was present before a pairing change?** For a stopped
 Draft that already has a peer identity, explicitly sample the SHA-256
 fingerprint of the raw public status key and the approved settings

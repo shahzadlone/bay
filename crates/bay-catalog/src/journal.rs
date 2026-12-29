@@ -973,6 +973,58 @@ pub(crate) fn replay(
 
 #[cfg(test)]
 #[test]
+fn evidence_time_includes_ties_and_checks_later_clock_order() -> Result<()> {
+    use crate::query::{Cutoff, policy};
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let id = Uuid::new_v4().to_string();
+    let add = |ms: u64, generation, digit: &str| {
+        append_with_clock(
+            root,
+            &id,
+            "stopped",
+            None,
+            Samples {
+                policy: Some(Policy {
+                    generation,
+                    lock_sha256: digit.repeat(64),
+                }),
+                ..Default::default()
+            },
+            || Ok(ms),
+        )
+    };
+    let through = |ms| {
+        policy(
+            root,
+            &id,
+            1,
+            Cutoff {
+                at: None,
+                at_ms: Some(ms),
+            },
+            false,
+        )
+    };
+    add(100, 1, "a")?;
+    add(100, 1, "a")?;
+    add(101, 2, "b")?;
+    add(102, 1, "a")?;
+    assert!(matches!(through(99), Err(Error::PolicyMissing)));
+    let tied = serde_json::to_value(through(100)?)?;
+    assert_eq!(tied["sequence"], 2);
+    assert_eq!(tied["through"], 2);
+    assert_eq!(tied["cursor"], 4);
+    let between = serde_json::to_value(through(101)?)?;
+    assert_eq!(between["through"], 3);
+    assert_eq!(between["sequence"], 2);
+    add(99, 2, "b")?;
+    assert!(matches!(through(100), Err(Error::TimeOrder)));
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
 fn time_snapshots_include_all_ties_and_refuse_a_reversed_clock() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let root = temp.path();
