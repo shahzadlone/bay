@@ -1,4 +1,4 @@
-use bay_history::{Result, list, materialize, save, verify, verify_protected};
+use bay_history::{DiffScope, Result, list, materialize, save, verify, verify_protected};
 use std::fs::{self, File, FileTimes, Permissions};
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
@@ -54,12 +54,22 @@ fn paired_parent_keeps_sealed_selections_out_of_host_diffs() -> Result<()> {
     fs::write(host.join("addition"), b"host")?;
     let second = capture("b", b)?;
     fs::rename(&host, tmp.path().join("offline"))?;
-    let draft = bay_history::parent_diff(&ws, &second, false, None)?;
+    let draft = bay_history::parent_diff(&ws, &second, false, DiffScope::All)?;
     assert_eq!(draft.changes.sealed_refs_added, [b]);
     assert_eq!(draft.changes.sealed_refs_removed, [a]);
     assert!(draft.changes.added.is_empty());
-    let original = bay_history::parent_diff(&ws, &second, true, None)?;
-    assert_eq!(original.parent, first);
+    let original = bay_history::parent_diff(&ws, &second, true, DiffScope::Text("addition"))?;
+    assert_eq!(original.parent, Some(first));
+    assert!(original.file.as_ref().unwrap().previous.is_none());
+    assert_eq!(
+        original.file.as_ref().unwrap().next.as_deref(),
+        Some(&b"host"[..])
+    );
+    let metadata = bay_history::parent_diff(&ws, &second, true, DiffScope::Path("addition"))?;
+    assert_eq!(
+        serde_json::to_value(&original)?,
+        serde_json::to_value(&metadata)?
+    );
     assert_eq!(original.changes.added, ["addition"]);
     assert!(original.changes.sealed_refs_added.is_empty());
     assert!(original.changes.sealed_refs_removed.is_empty());
@@ -93,7 +103,7 @@ fn portable_review_rejects_divergent_evidence_for_one_revision() -> Result<()> {
     }
     assert_eq!(bay_history::verify_all(&ws)?, 3);
     let latest = bay_history::latest_point(&ws)?;
-    assert!(bay_history::parent_diff(&ws, &latest.id, false, None).is_err());
+    assert!(bay_history::parent_diff(&ws, &latest.id, false, DiffScope::All).is_err());
     Ok(())
 }
 
@@ -158,7 +168,13 @@ fn filtered_comparison_cannot_approve_omitted_work_or_selected_restore() -> Resu
     fs::write(&other, "old")?;
     save(&ws, "origin", None, None)?;
     fs::write(&other, "unfinished")?;
-    let review = current_diff(&ws, "origin", CurrentSide::Before, Some("visible"))?;
+    let review = current_diff(
+        &ws,
+        "origin",
+        CurrentSide::Before,
+        DiffScope::Path("visible"),
+    )?
+    .changes;
     assert!(review.modified.is_empty());
     assert!(restore_reviewed(&ws, "origin", &review, BeforeRestore::Skip).is_err());
     assert!(

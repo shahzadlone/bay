@@ -111,6 +111,13 @@ impl<'store> Writer<'store> {
         }
     }
 
+    /// Capture and retain exactly the bytes hashed for a local inspection.
+    pub(crate) fn inspect(&mut self, file: &mut File, size: u64) -> Result<(Content, Vec<u8>)> {
+        check(size <= MAX as u64, "inspection exceeds single buffer")?;
+        let content = self.capture(file, size)?;
+        Ok((content, std::mem::take(&mut self.small)))
+    }
+
     pub fn capture(&mut self, file: &mut File, size: u64) -> Result<Content> {
         if size <= MAX as u64 {
             self.small.resize(size as usize, 0);

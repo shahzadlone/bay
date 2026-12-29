@@ -1692,12 +1692,35 @@ fn browse(root: &Path, ws: &Path, args: &[String], generation: Option<u64>) -> R
     Ok(())
 }
 
-fn comparison_scope(args: &[String]) -> (&[String], Option<&str>) {
+fn comparison_scope(args: &[String]) -> (&[String], bay_history::DiffScope<'_>) {
+    use bay_history::DiffScope;
     match args {
-        [rest @ .., flag, path] if flag == "--path" => (rest, Some(path)),
-        [rest @ .., flag] if flag.starts_with("--path=") => (rest, flag.strip_prefix("--path=")),
-        _ => (args, None),
+        [rest @ .., flag, path] if flag == "--path" && !path.starts_with('-') => {
+            (rest, DiffScope::Path(path))
+        }
+        [rest @ .., flag, path] if flag == "--text" && !path.starts_with('-') => {
+            (rest, DiffScope::Text(path))
+        }
+        [rest @ .., flag] if flag.starts_with("--path=") => (rest, DiffScope::Path(&flag[7..])),
+        [rest @ .., flag] if flag.starts_with("--text=") => (rest, DiffScope::Text(&flag[7..])),
+        _ => (args, DiffScope::All),
     }
+}
+
+fn comparison_output(mut report: bay_history::Comparison, guard: runtime::Locks) -> Result<()> {
+    drop(guard);
+    #[derive(Serialize)]
+    struct Display {
+        #[serde(flatten)]
+        report: bay_history::Comparison,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        diff: Option<String>,
+    }
+    let diff = report
+        .file
+        .take()
+        .map(|file| bay_reconcile::content_diff(file.previous.as_deref(), file.next.as_deref()));
+    output(&Display { report, diff })
 }
 
 fn compare_saved(root: &Path, ws: &Path, args: &[String], generation: Option<u64>) -> Result<()> {
@@ -1711,9 +1734,7 @@ fn compare_saved(root: &Path, ws: &Path, args: &[String], generation: Option<u64
     let (selection, path) = comparison_scope(&args[2..]);
     let diff = match selection {
         [id, flag, opts @ ..] if flag == "--parent" && (opts.is_empty() || opts == ["--host"]) => {
-            let comparison = bay_history::parent_diff(&source, id, !opts.is_empty(), path)?;
-            drop(guard);
-            return output(&comparison);
+            bay_history::parent_diff(&source, id, !opts.is_empty(), path)?
         }
         [id, flag] if flag == "--paired" => {
             bay_history::saved_diff(&source, id, None, false, path)?
@@ -1725,13 +1746,12 @@ fn compare_saved(root: &Path, ws: &Path, args: &[String], generation: Option<u64
         }
         _ => {
             return Err(Error::Refused(format!(
-                "{} diff ID (--parent [--host] | --paired | TO [--host]) [--path PATH]",
+                "{} diff ID (--parent [--host] | --paired | TO [--host]) [--path PATH | --text FILE]",
                 args[0]
             )));
         }
     };
-    drop(guard);
-    output(&diff)
+    comparison_output(diff, guard)
 }
 
 pub(crate) fn scope_filter(scope: &str) -> Result<bay_history::PointFilter<'static>> {
@@ -1940,10 +1960,10 @@ fn checkpoint(
         }
         [cmd,tail @ ..] if matches!(cmd.as_str(),"changes"|"diff")=>{
             let ([id], path) = comparison_scope(tail) else {
-                return Err(Error::Refused(format!("checkpoint {cmd} POINT [--path PATH]")));
+                return Err(Error::Refused(format!("checkpoint {cmd} POINT [--path PATH | --text FILE]")));
             };
             let side = if cmd=="changes" { bay_history::CurrentSide::After } else { bay_history::CurrentSide::Before };
-            return snapshot(&bay_history::current_diff(ws,id,side,path)?,guard)
+            return comparison_output(bay_history::current_diff(ws,id,side,path)?,guard)
         }
         [cmd,..] if cmd=="extract"=>return extract_command(ws,cfg,args,false,guard),
         [cmd,id,options @ ..] if cmd=="pin"||cmd=="unpin"=>{

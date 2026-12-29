@@ -12414,6 +12414,9 @@ fn fork_recovers_both_paired_components_without_a_host_binding() {
     assert_eq!(f.ok(&view), "old draft");
     assert_eq!(f.ok(&host), "old host");
     assert_eq!(f.json(&diff)["modified"], serde_json::json!(["hello"]));
+    let text = f.json(&[&diff[..], &["--text", "hello"]].concat());
+    let body = text["diff"].as_str().unwrap();
+    assert!(body.contains("-old host") && body.contains("+old draft"));
     let focused = f.json(&[&diff[..], &["--path", "hello"]].concat());
     assert_eq!(focused["file_scope"], "hello");
     assert_eq!(focused["modified"], serde_json::json!(["hello"]));
@@ -14650,6 +14653,113 @@ fn live_history_can_be_extracted_elsewhere_after_directory_loss() {
     assert!(!extract(&review).status.success());
     assert_eq!(read(&review.join("hello")), "last save");
     assert_eq!(read(&f.src.join("hello")), "unrelated");
+}
+
+#[test]
+fn text_comparisons_are_explicit_bounded_and_preserve_direction() {
+    let f = Fixture::new();
+    let project = f.enroll().join("project");
+    let work = project.join("hello");
+    fs::write(&work, "changed\x1b[2J\n").unwrap();
+    fs::write(project.join("unselected"), "neighbor-private").unwrap();
+    let base = ["checkpoint", "changes", "origin"];
+    let hidden = f.ok(&[&base[..], &["--path", "hello"]].concat());
+    assert!(
+        !hidden.contains("original")
+            && !hidden.contains("changed\\u{1b}")
+            && !hidden.contains("neighbor-private")
+    );
+    let show = [&base[..], &["--text", "hello"]].concat();
+    let forward = f.json(&show);
+    let body = forward["diff"].as_str().unwrap();
+    assert!(body.contains("-original") && body.contains("+changed\\u{1b}"));
+    assert!(!body.contains('\x1b') && !body.contains("neighbor-private"));
+    let reverse = f.json(&["checkpoint", "diff", "origin", "--text=hello"]);
+    let body = reverse["diff"].as_str().unwrap();
+    assert!(body.contains("+original") && body.contains("-changed\\u{1b}"));
+    let point = f.ok(&["checkpoint"]);
+    fs::write(&work, b"binary\0private").unwrap();
+    let binary = f.json(&show);
+    let body = binary["diff"].as_str().unwrap();
+    assert!(
+        body.contains("contents withheld")
+            && !body.contains("private")
+            && !body.contains("original")
+    );
+    let old = f.json(&["checkpoint", "diff", "origin", &point, "--text", "hello"]);
+    assert_eq!(old["diff"], forward["diff"]);
+    fs::remove_file(&work).unwrap();
+    let deleted = f.json(&show);
+    assert!(deleted["diff"].as_str().unwrap().contains("-original"));
+    assert!(deleted["scope_details"]["after"].is_null());
+    fs::write(project.join("--id"), "").unwrap();
+    let empty = f.json(&[&base[..], &["--text=--id"]].concat());
+    assert_eq!(empty["diff"], "Add empty file.");
+    fs::write(&work, vec![b'x'; 64 << 10]).unwrap();
+    assert!(
+        f.json(&show)["diff"]
+            .as_str()
+            .unwrap()
+            .contains("truncated")
+    );
+    fs::write(&work, vec![b'x'; (64 << 10) + 1]).unwrap();
+    f.bad(&show);
+    let large = f.ok(&["checkpoint"]);
+    fs::remove_file(&work).unwrap();
+    f.bad(&["checkpoint", "diff", &large, "--parent", "--text", "hello"]);
+    assert_eq!(f.json(&["checkpoint", "list"])[0]["id"], large);
+}
+
+#[test]
+fn text_comparisons_refuse_unsafe_or_ambiguous_selections_without_partial_output() {
+    let f = Fixture::new();
+    let id = f.ok(&["enroll", "private", "--from", ".", "--quiesced", "--yes"]);
+    let ws = f.root.join("workspaces").join(id);
+    let project = ws.join("project");
+    fs::create_dir(project.join(".git")).unwrap();
+    fs::write(project.join(".git/config"), "private").unwrap();
+    fs::hard_link(project.join("hello"), project.join("alias")).unwrap();
+    std::os::unix::fs::symlink("hello", project.join("symbolic")).unwrap();
+    for name in ["--host", "--path=hello", "--text", "-n"] {
+        fs::write(project.join(name), "private").unwrap();
+    }
+    let point = f.ok(&["checkpoint"]);
+    for path in [
+        "--host",
+        "--path=hello",
+        "--text",
+        "-n",
+        "",
+        "../hello",
+        "missing",
+        "hello",
+        "alias",
+        "symbolic",
+        ".git",
+        ".git/config",
+        "hello/",
+    ] {
+        for args in [&["changes", "origin"][..], &["diff", "origin", &point][..]] {
+            let result = f.run(&[&["checkpoint"][..], args, &["--text", path]].concat());
+            assert!(
+                !result.status.success() && result.stdout.is_empty(),
+                "{args:?} {path}"
+            );
+        }
+    }
+    f.bad(&[
+        "checkpoint",
+        "changes",
+        "origin",
+        "--path",
+        "hello",
+        "--text",
+        "hello",
+    ]);
+    fs::remove_file(project.join("alias")).unwrap();
+    fs::write(ws.join("transfer.hold"), "pending").unwrap();
+    f.bad(&["checkpoint", "changes", "origin", "--text", "hello"]);
+    assert_eq!(read(&ws.join("transfer.hold")), "pending");
 }
 
 #[test]

@@ -143,6 +143,49 @@ pub fn preview(ws: &Path, id: &str) -> Result<Preview> {
     Ok(changes)
 }
 
+pub(crate) const INSPECT_LIMIT: usize = 64 << 10;
+
+#[derive(Clone, Copy)]
+pub enum DiffScope<'a> {
+    All,
+    Path(&'a str),
+    Text(&'a str),
+}
+
+impl<'a> DiffScope<'a> {
+    fn path(self) -> Option<&'a str> {
+        match self {
+            Self::All => None,
+            Self::Path(path) | Self::Text(path) => Some(path),
+        }
+    }
+
+    fn inspect(self) -> Result<Option<&'a str>> {
+        if let Self::Text(path) = self {
+            check(
+                !path.is_empty() && !path.ends_with('/'),
+                "select one file for inspection",
+            )?;
+            Ok(Some(path))
+        } else {
+            Ok(None)
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub struct Comparison {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub checkpoint: Option<String>,
+    #[serde(flatten)]
+    pub changes: Preview,
+    /// Never serialize plaintext as part of a metadata report.
+    #[serde(skip)]
+    pub file: Option<crate::SavedChange>,
+}
+
 pub enum CurrentSide {
     Before,
     After,
@@ -150,14 +193,37 @@ pub enum CurrentSide {
 
 /// The manifest always identifies the saved side. Caller holds stopped
 /// workspace and Live custody. Filtered listings are not Restore plans.
-pub fn current_diff(ws: &Path, id: &str, side: CurrentSide, path: Option<&str>) -> Result<Preview> {
+pub fn current_diff(
+    ws: &Path,
+    id: &str,
+    side: CurrentSide,
+    scope: DiffScope<'_>,
+) -> Result<Comparison> {
     let store = crate::cold_history(ws)?;
     let saved = store.verified(id)?.into_workspace()?;
-    let current = Tree::scan(&original::project(ws)?, None)?;
-    match side {
-        CurrentSide::Before => saved_changes(store, id, &current, &saved, path),
-        CurrentSide::After => saved_changes(store, id, &saved, &current, path),
-    }
+    let project = original::project(ws)?;
+    let (current, file) = if let Some(path) = scope.inspect()? {
+        let previous = saved.inspect_file(&store.objects, path)?;
+        let (tree, next) = Tree::scan_file(&project, path)?;
+        let mut change = crate::SavedChange { previous, next };
+        if matches!(side, CurrentSide::Before) {
+            std::mem::swap(&mut change.previous, &mut change.next);
+        }
+        (tree, Some(change))
+    } else {
+        (Tree::scan(&project, None)?, None)
+    };
+    let (before, after) = match side {
+        CurrentSide::Before => (&current, &saved),
+        CurrentSide::After => (&saved, &current),
+    };
+    let changes = saved_changes(store, id, before, after, scope.path())?;
+    Ok(Comparison {
+        parent: None,
+        checkpoint: None,
+        changes,
+        file,
+    })
 }
 
 /// Compare saved trees only. None selects the host and Draft in one point.
@@ -166,8 +232,8 @@ pub fn saved_diff(
     from: &str,
     to: Option<&str>,
     host: bool,
-    path: Option<&str>,
-) -> Result<Preview> {
+    scope: DiffScope<'_>,
+) -> Result<Comparison> {
     let store = crate::cold_history(ws)?;
     let left = store.verified(from)?;
     let right = to.map(|id| store.verified(id)).transpose()?;
@@ -182,24 +248,40 @@ pub fn saved_diff(
         Some(point) => point.workspace_tree()?,
         None => left.workspace_tree()?,
     };
-    let mut changes = saved_changes(store, to.unwrap_or(from), before, after, path)?;
+    let mut report = compare_saved(store, to.unwrap_or(from), before, after, scope)?;
     if let Some(right) = right.filter(|_| !host) {
-        compare_inputs(&mut changes, left.sealed_refs(), right.sealed_refs())?;
+        compare_inputs(&mut report.changes, left.sealed_refs(), right.sealed_refs())?;
     }
-    Ok(changes)
+    Ok(report)
 }
 
-#[derive(Serialize)]
-pub struct ParentDiff {
-    pub parent: String,
-    pub checkpoint: String,
-    #[serde(flatten)]
-    pub changes: Preview,
+fn compare_saved(
+    store: Store,
+    id: &str,
+    before: &Tree,
+    after: &Tree,
+    scope: DiffScope<'_>,
+) -> Result<Comparison> {
+    let file = if let Some(path) = scope.inspect()? {
+        Some(crate::SavedChange {
+            previous: before.inspect_file(&store.objects, path)?,
+            next: after.inspect_file(&store.objects, path)?,
+        })
+    } else {
+        None
+    };
+    let changes = saved_changes(store, id, before, after, scope.path())?;
+    Ok(Comparison {
+        parent: None,
+        checkpoint: None,
+        changes,
+        file,
+    })
 }
 
 /// Compare the same saved side on adjacent points, never a nearby retained
 /// row or the current filesystem when a side is missing.
-pub fn parent_diff(ws: &Path, id: &str, host: bool, path: Option<&str>) -> Result<ParentDiff> {
+pub fn parent_diff(ws: &Path, id: &str, host: bool, scope: DiffScope<'_>) -> Result<Comparison> {
     let store = crate::cold_history(ws)?;
     let selected = store.verified(id)?;
     let after = if host {
@@ -226,15 +308,17 @@ pub fn parent_diff(ws: &Path, id: &str, host: bool, path: Option<&str>) -> Resul
             .as_ref()
             .ok_or(Error::Invalid("parent has no saved workspace"))?
     };
-    let mut changes = saved_changes(store, id, before, after, path)?;
+    let mut report = compare_saved(store, id, before, after, scope)?;
     if !host {
-        compare_inputs(&mut changes, parent.sealed_refs(), selected.sealed_refs())?;
+        compare_inputs(
+            &mut report.changes,
+            parent.sealed_refs(),
+            selected.sealed_refs(),
+        )?;
     }
-    Ok(ParentDiff {
-        parent: parent.id,
-        checkpoint: selected.id,
-        changes,
-    })
+    report.parent = Some(parent.id);
+    report.checkpoint = Some(selected.id);
+    Ok(report)
 }
 
 // Only historical workspace selections are comparable. Neither host trees nor

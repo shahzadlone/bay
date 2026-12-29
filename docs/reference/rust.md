@@ -2137,6 +2137,24 @@ both entries exist. Null means not applicable, not unchanged. A write
 through a hardlink is visible even with a preserved timestamp. No link
 targets or file contents are printed.
 
+**Inspect the actual edit in a private terminal.** Replace `--path PATH`
+with `--text FILE` to request a bounded, escaped `diff` in the same JSON:
+
+```sh
+bay checkpoint changes origin --text src/main.rs
+bay checkpoint diff POINT --parent --text src/main.rs
+bay ancestry diff POINT --paired --text src/main.rs
+```
+
+This can expose private text on **either side**, including a removed file.
+A leading `-` requires the `=` form, for example `--text=--id`. Each present side must
+be an independent regular file outside Git administration, at most 64 KiB.
+There is no viewer or temporary extraction. Binary, NUL-containing and
+non-UTF-8 changes show byte spans instead of payloads. The preview shows
+one replacement span, not a patch; long text is truncated and marked.
+Current bytes come from the same stopped scan as the reported inventory.
+Only the explicit `--text` form prints file content.
+
 Only `changes POINT` and `diff POINT` scan the current workspace. Both
 require stopped, settled custody. Neither finishes an interrupted save,
 clears a hold or repairs a Restore. Complete the pending operation first.
@@ -2162,7 +2180,7 @@ is **added** here but **removed** in `bay checkpoint diff POINT`, which
 shows the reverse direction for recovery. This reads the current Draft
 copy or Live original, including ignored files and Git metadata. The
 manifest identifies the starting save; `logical_bytes` describes current
-files. No file contents, conversation or home files are shown. A Host-only
+files. By default no contents, conversation or home files are shown. A Host-only
 save has no workspace to compare. A missing Live folder, active writer
 lease or pending recovery prevents this scan. The comparison is not a
 checkpoint or proof that a particular turn made any change.

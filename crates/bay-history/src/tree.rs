@@ -520,7 +520,17 @@ impl Inventory {
 
 impl Tree {
     pub fn scan(root: &Path, objects: Option<Destination<'_>>) -> Result<Self> {
-        Self::scan_inner(root, objects, None, None)
+        Self::scan_inner(root, objects, None, None, None)
+    }
+
+    pub(crate) fn scan_file(root: &Path, path: &str) -> Result<(Self, Option<Vec<u8>>)> {
+        let mut bytes = None;
+        let tree = Self::scan_inner(root, None, None, None, Some((path, &mut bytes)))?;
+        check(
+            bytes.is_some() == tree.entries.contains_key(path),
+            "select a single independent regular file",
+        )?;
+        Ok((tree, bytes))
     }
 
     pub(crate) fn capture(
@@ -538,7 +548,7 @@ impl Tree {
     ) -> Result<(Self, Inventory)> {
         let mut stamps = Vec::new();
         let mount = disk::mount(root)?;
-        let tree = Self::scan_inner(root, objects, Some(&mut stamps), Some(watch))?;
+        let tree = Self::scan_inner(root, objects, Some(&mut stamps), Some(watch), None)?;
         Ok((tree, Inventory { mount, stamps }))
     }
 
@@ -549,6 +559,7 @@ impl Tree {
         objects: Option<Destination<'_>>,
         stamps: Option<&mut Vec<Stamp>>,
         mut watch: Option<&mut ChangeWatch>,
+        mut inspect: Option<(&str, &mut Option<Vec<u8>>)>,
     ) -> Result<Self> {
         let root_meta = root.symlink_metadata()?;
         check(
@@ -644,7 +655,20 @@ impl Tree {
                 if objects.is_some() {
                     file.sync_all()?;
                 }
-                let content = writer.capture(&mut file, meta.len())?;
+                let content = match &mut inspect {
+                    Some((selected, bytes)) if name == *selected => {
+                        check(
+                            !git_admin(&name)
+                                && start.nlink() == 1
+                                && meta.len() <= crate::restore::INSPECT_LIMIT as u64,
+                            "selected file is protected, linked or exceeds the limit",
+                        )?;
+                        let (content, data) = writer.inspect(&mut file, meta.len())?;
+                        **bytes = Some(data);
+                        content
+                    }
+                    _ => writer.capture(&mut file, meta.len())?,
+                };
                 let end = file.metadata()?;
                 check(
                     end.len() == meta.len()
@@ -737,6 +761,13 @@ impl Tree {
                     .ok_or(Error::Invalid("project size overflow")),
                 _ => Ok(total),
             })
+    }
+
+    pub(crate) fn inspect_file(&self, objects: &Path, path: &str) -> Result<Option<Vec<u8>>> {
+        self.entries
+            .contains_key(path)
+            .then(|| self.read_file(objects, path, crate::restore::INSPECT_LIMIT))
+            .transpose()
     }
 
     pub(crate) fn read_file(&self, objects: &Path, path: &str, limit: usize) -> Result<Vec<u8>> {

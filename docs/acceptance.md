@@ -145,6 +145,15 @@ alone did not establish the outcome in any control.
 
 ### Development checks by feature
 
+**W5/D2 · Partial · explicit file diffs.** Linux debug `04bdb85ecaa9`,
+four history and eleven CLI cases. Compared the selected current bytes
+against a retained point in both directions and compared saved Host,
+Draft, immediate parent and inherited paired files offline. Checked empty
+additions, deletion, bounded truncation, escape handling, binary
+withholding, 64 KiB and one byte over, Git metadata, aliases, option-like
+names, pending custody and no plaintext in the serialized metadata report.
+No Restore, Apply or viewer was involved.
+
 **W5 · Partial · comparison metadata.** Linux debug `856826f58273`,
 ten CLI and five history cases. A same-length binary edit with the
 original timestamp restored appeared under both hardlink names, including
