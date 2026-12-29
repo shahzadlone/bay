@@ -293,6 +293,13 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+- **D2 · Partial — full-controller spelling checks.** Linux debug
+  `a6561f98f840`, `rust-clone.py --interrupt`, both formats. On
+  sensitive tmpfs, each case pair and composed/decomposed Unicode
+  pair retained both spellings with distinct bytes, unchanged history
+  and no leftover staging. `--casefold /tmp` refused before cloning:
+  this mount cannot set `+F`. The folding controller remains unqualified.
+
 - **D2 · Partial — withdrawal after materialization.** Linux debug
   `a6561f98f840`, `scripts/rust-clone.py --bay target/debug/bay --interrupt`
   passed with balanced SHA-1 and restricted SHA-256. At the GDB cut the
@@ -5587,11 +5594,14 @@ controls. Keep the D5 disk, R3 guest and D6 model holds in force.
   permission, recover abandoned staging and verify no partial install
   or second fetch. Block and close the receipt pipe; verify the installed
   HEAD offline, released locks and cold Stop. Use `--interrupt` only on
-  a matching debug build for the GDB cut. Separately, run the extracted
-  controller with case-folding and case-sensitive checkout destinations,
-  conflicting spellings, empty subtrees, nested names and links. Neither
-  the normal clone runner nor the shared-stage `rust-wip.py --casefold`
-  drill proves end-to-end clone behavior on folding storage.
+  a matching debug build for the GDB cut. Run the normal sensitive
+  control and separately `scripts/rust-clone.py --bay "$bay" --casefold "$lab"`
+  on a dedicated short-path lab directory supporting `chattr +F` on
+  new empty directories. Only the disposable registry's trial staging
+  gets the flag. Require inherited folding, refusal of colliding case
+  and Unicode normalization pairs, and empty-subtree refusal. Ordinary
+  nested names and links must still install. A prerequisite refusal or
+  the shared-stage `rust-wip.py --casefold` drill is not a pass.
 - **W6 · Optional WIP.** Check withdrawal before acknowledgement,
   unconfirmed reservation and no replay with `scripts/rust-wip-publish.py`.
   Repeat with `--bay "$bay" --pressure` for a full 120-second loopback

@@ -136,7 +136,56 @@ def withdraw_staged(bay, *args):
     print('withdrawn-after-materialization')
 
 
-def exercise(bay, base, private, fmt, interrupt):
+def collision_checkout(bay, root, env, upstream, git, run, mktree, grant, server, network, casefold):
+    """Construct conflicting trees directly so the seed disk need not hold both names."""
+    parent = root / 'trial-staging'
+    assert not list(parent.iterdir())
+    left = git('rev-parse', 'HEAD:file', cwd=upstream)
+    right = git('rev-parse', 'HEAD:sub/line\nbreak', cwd=upstream)
+    original = git('rev-parse', 'HEAD', cwd=upstream)
+    pairs = [('Readme', 'README'), ('caf\u00e9', 'cafe\u0301')]
+    for index, (a, b) in enumerate(pairs):
+        # Trial staging must inherit the same lookup behavior across
+        # nested directories. Never pass a sensitive disk as a folding one.
+        with tempfile.TemporaryDirectory(dir=parent) as scratch:
+            probe = Path(scratch) / 'workspace/project'
+            probe.mkdir(parents=True)
+            (probe / a).touch()
+            assert (probe / b).exists() == casefold, (a, b, 'unexpected name lookup')
+        wid = run(bay, 'enroll', f'collision-{index}', '--empty', '--network', network, '--yes')
+        ws = root / 'workspaces' / wid
+        project = ws / 'project'
+        history = (ws / 'history/index').read_bytes()
+        route = list(grant)
+        route[route.index('--id') + 1] = wid
+        run(*route, '--confirm', json.loads(run(*route, '-n'))['plan_id'])
+        tree = mktree(f'100644 blob {left}\t{a}\n100644 blob {right}\t{b}\n')
+        oid = git('commit-tree', tree, '-m', 'distinct spellings', cwd=upstream)
+        git('update-ref', 'refs/heads/main', oid, cwd=upstream)
+        try:
+            command = [bay, 'clone', '--id', wid, '--route', 'readgit', '--commit', oid]
+            plan = json.loads(run(*command, '-n'))['plan_id']
+            before = len(server.requests)
+            result = subprocess.run([*command, '--confirm', plan], cwd=upstream, env=env,
+                                    capture_output=True, timeout=20)
+            assert any(entry[0] == 'POST' for entry in server.requests[before:])
+            if casefold:
+                assert result.returncode == 1 and b'clone failed' in result.stderr
+                assert not list(project.iterdir())
+            else:
+                assert result.returncode == 0 and json.loads(result.stdout)['commit'] == oid
+                assert {p.name for p in project.iterdir()} == {'.git', a, b}
+                assert (project / a).read_bytes() == b'private clone'
+                assert (project / b).read_bytes() == b'line break'
+            assert not list(parent.iterdir()) and not (ws / 'scope').exists()
+            assert (ws / 'history/index').read_bytes() == history
+        finally:
+            git('update-ref', 'refs/heads/main', original, cwd=upstream)
+            run(bay, 'policy', 'revoke', 'readgit', '--id', wid)
+    print(network, 'case and Unicode normalization pairs:', 'refused' if casefold else 'preserved')
+
+
+def exercise(bay, base, private, fmt, interrupt, casefold):
     root = base / 'registry'
     repo = base / 'seed'
     upstream = base / 'server/team/project.git'
@@ -170,6 +219,16 @@ def exercise(bay, base, private, fmt, interrupt):
     git('push', upstream, 'HEAD:main')
     oid = git('rev-parse', 'HEAD')
     run(bay, 'init')
+    if casefold:
+        staging = root / 'trial-staging'
+        staging.mkdir(mode=0o700, exist_ok=True)
+        try:
+            run('chattr', '+F', staging)
+        except RuntimeError as error:
+            raise SystemExit('Casefold unavailable: +F failed on disposable trial staging') from error
+        with tempfile.TemporaryDirectory(dir=staging) as tmp:
+            (Path(tmp) / 'Probe').touch()
+            assert (Path(tmp) / 'probe').exists(), 'staging did not inherit case folding'
     defaults = root / 'defaults.toml'
     defaults.write_text('[network]\nrequired = ["readgit:git.fetch"]\n')
     network = 'restricted' if fmt == 'sha256' else 'balanced'
@@ -314,6 +373,7 @@ def exercise(bay, base, private, fmt, interrupt):
         assert (project / 'keep').read_text() == 'late change' and not (project / '.git').exists()
         server.intervene = None
         (project / 'keep').unlink()
+        collision_checkout(bay, root, env, upstream, git, run, mktree, grant, server, network, casefold)
         if interrupt:
             plan = preview(oid)
             witness = shlex.join([sys.executable, '-IB', '-c',
@@ -445,6 +505,8 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--bay', type=Path, default=Path('target/debug/bay'))
     parser.add_argument('--interrupt', action='store_true', help='use GDB on a debug build to withdraw after checkout')
+    parser.add_argument('--casefold', type=Path, metavar='LAB_PARENT',
+                        help='use a dedicated casefold-capable filesystem; set +F only on fresh trial staging')
     args = parser.parse_args()
     if not __debug__ or os.getuid() == 0:
         raise SystemExit('requires an unprivileged user and assertions')
@@ -454,10 +516,11 @@ if __name__ == '__main__':
 
     signal.signal(signal.SIGTERM, terminate)
     for fmt in ('sha1', 'sha256'):
-        base = Path(tempfile.mkdtemp(dir='/tmp', prefix='bay-clone-'))
+        parent = args.casefold.resolve(strict=True) if args.casefold else '/tmp'
+        base = Path(tempfile.mkdtemp(dir=parent, prefix='bay-clone-'))
         try:
             with tempfile.TemporaryDirectory(dir='/dev/shm') as private:
-                exercise(args.bay.resolve(), base, Path(private), fmt, args.interrupt)
+                exercise(args.bay.resolve(), base, Path(private), fmt, args.interrupt, args.casefold is not None)
         finally:
             if any(base.glob('*/workspaces/*/scope')) or any(base.glob('*/workspaces/*/control.sock')):
                 print(f'Unconfirmed shutdown; preserved disposable lab {base}', file=sys.stderr)
