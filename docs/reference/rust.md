@@ -4333,15 +4333,19 @@ not running leases, independent WIP schedules, Trials or trash.
 A nonzero exit with `unavailable` UUIDs means the report is partial.
 The scan is not atomic; check `bay policy list --id UUID` before acting.
 
-To check just one account slot or one route, use one exact, case-sensitive
+To check one account slot, route or operation, use one exact, case-sensitive
 selector. A direct grant named `work` is not an account reference to `work`.
+Use `--operation` to find grants across accounts and direct routes:
+`model.chat`, `git.fetch`, `git.push` or `package.download`. Fetch and
+push are separate. This filters the report, not the permissions.
 
 ```sh
 bay policy inventory --expires-within 900 --account work
 bay policy inventory --expires-within 0 --route chat
+bay policy inventory --expires-within 3600 --operation git.push
 ```
 
-The report omits the selector. It still checks every registered workspace
+The report omits account and route names. It still checks every registered workspace
 and flags unreadable policies, even when no matches are known. Add
 `--desktop` last for a redacted notification. The deadline scan excludes
 WIP schedules; use `bay policy inventory --account work` separately for those.

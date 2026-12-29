@@ -66,6 +66,13 @@ max_ttl_seconds = 3600
     assert review['review']['route']['sha256'] == 'a' * 64
     run(*package, '--confirm', review['plan_id'])
     routes = json.loads(run('policy', 'list', '--id', ident))
+    for op, name in [('git.fetch', 'vcs-fetch'), ('git.push', 'vcs-push'),
+                     ('model.chat', 'local'), ('package.download', 'tools')]:
+        report = json.loads(run('policy', 'inventory', '--operation', op, '--expires-within', '3600'))
+        assert report['examined'] == 2 and report['unavailable'] == []
+        expiry, = (r['expires'] for r in routes if r['name'] == name)
+        assert report['matches'] == [dict(id=ident, operation=op, expires=expiry, expired=False)]
+        assert 'hidden-' not in str(report) and 'private.example' not in str(report)
 
     def required(status):
         assert json.loads(run('policy', 'required', '--id', ident)) == {

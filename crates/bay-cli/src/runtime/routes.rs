@@ -108,16 +108,27 @@ pub(crate) fn deadlines(root: &Path, args: &[String]) -> Result<()> {
         }
         _ => {
             return Err(Error::Refused(
-                "expected --expires-within SECONDS [--account SLOT | --route NAME] [--desktop]"
+                "expected --expires-within SECONDS [--account SLOT | --route NAME | --operation OP] [--desktop]"
                     .into(),
             ));
         }
     };
-    let filter = match selection {
-        None => None,
-        Some(("--account", name)) => Some(bay_broker::GrantFilter::account(name)?),
-        Some(("--route", name)) => Some(bay_broker::GrantFilter::route(name)?),
-        _ => return Err(Error::Refused("choose one account or route".into())),
+    let (filter, operation) = match selection {
+        None => (None, None),
+        Some(("--account", name)) => (Some(bay_broker::GrantFilter::account(name)?), None),
+        Some(("--route", name)) => (Some(bay_broker::GrantFilter::route(name)?), None),
+        Some(("--operation", name)) => {
+            require!(
+                OPERATIONS.contains(&name),
+                "choose model.chat, git.fetch, git.push or package.download"
+            );
+            (None, Some(name))
+        }
+        _ => {
+            return Err(Error::Refused(
+                "choose one account, route or operation".into(),
+            ));
+        }
     };
     let seconds = seconds
         .parse::<u64>()
@@ -134,12 +145,16 @@ pub(crate) fn deadlines(root: &Path, args: &[String]) -> Result<()> {
         match config::load(root, ws)
             .and_then(|_| Ok(bay_broker::expiring(ws, through, filter.as_ref())?))
         {
-            Ok(rows) => deadlines.extend(rows.into_iter().map(|(operation, expires)| Deadline {
-                id,
-                operation,
-                expires,
-                expired: expires <= now,
-            })),
+            Ok(rows) => deadlines.extend(
+                rows.into_iter()
+                    .filter(|(op, _)| operation.is_none_or(|selected| selected == *op))
+                    .map(|(operation, expires)| Deadline {
+                        id,
+                        operation,
+                        expires,
+                        expired: expires <= now,
+                    }),
+            ),
             Err(_) => unavailable.push(id),
         }
     }

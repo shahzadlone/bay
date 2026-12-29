@@ -293,6 +293,13 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+**W3 · Partial · Deadlines by operation.** Linux debug `af6853d27762`,
+`rust-routes.py` and `draft::account_grants_bind_each_workspace_to_one_private_operation_and_revision`.
+Separate model, package, Git fetch and Git push deadlines matched the
+saved routes. Withheld grants stayed visible, selectors did not expose
+account names, and an unreadable policy still made an empty match
+incomplete. No live provider or desktop notification was required.
+
 **W5 · Partial · Conversation coverage after expiry.** Linux debug
 `4193194b264a`, `bay-history` legacy session expiry, `bay-cli` draft
 tests `managed_key_continuity`, `protection_moves`, `latest_summary`

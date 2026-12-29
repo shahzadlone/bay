@@ -5035,6 +5035,12 @@ fn account_grants_bind_each_workspace_to_one_private_operation_and_revision() {
     }
     assert!(!deadlines.to_string().contains("example.org"));
     let due = ["policy", "inventory", "--expires-within", "86400"];
+    let by_operation = |op| f.json(&[&due[..], &["--operation", op]].concat());
+    assert_eq!(by_operation("model.chat")["matches"], deadlines["matches"]);
+    assert_eq!(by_operation("git.fetch")["matches"], serde_json::json!([]));
+    for bad in ["Model.chat", "model", "git", "--desktop", ""] {
+        f.bad(&[&due[..], &["--operation", bad]].concat());
+    }
     let filtered = [&due[..], &["--account", "work"]].concat();
     let selected = f.json(&filtered);
     assert_eq!(selected["matches"].as_array().unwrap().len(), 3);
@@ -5069,6 +5075,7 @@ fn account_grants_bind_each_workspace_to_one_private_operation_and_revision() {
     for extra in [
         &["--account", "work"][..],
         &["--route", "work"],
+        &["--operation", "model.chat"],
         &["--desktop", "--desktop"],
     ] {
         f.bad(&[&filtered[..], extra].concat());
@@ -5106,11 +5113,13 @@ fn account_grants_bind_each_workspace_to_one_private_operation_and_revision() {
     let other_policy = f.root.join("workspaces").join(&other).join("broker.json");
     let copy = fs::read(&other_policy).unwrap();
     fs::write(&other_policy, b"unreadable-private-data").unwrap();
-    let incomplete = f.run(&[&due[..], &["--route", "absent"]].concat());
-    assert!(!incomplete.status.success());
-    let report: Value = serde_json::from_slice(&incomplete.stdout).unwrap();
-    assert_eq!(report["unavailable"], serde_json::json!([other]));
-    assert_eq!(report["matches"], serde_json::json!([]));
+    for selector in [["--route", "absent"], ["--operation", "git.fetch"]] {
+        let incomplete = f.run(&[&due[..], &selector].concat());
+        assert!(!incomplete.status.success());
+        let report: Value = serde_json::from_slice(&incomplete.stdout).unwrap();
+        assert_eq!(report["unavailable"], serde_json::json!([other]));
+        assert_eq!(report["matches"], serde_json::json!([]));
+    }
     let broken = f.run(&inventory);
     assert!(!broken.status.success());
     let partial: Value = serde_json::from_slice(&broken.stdout).unwrap();
