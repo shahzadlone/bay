@@ -4668,6 +4668,14 @@ cannot confirm the first one. Unexpected files or links at endpoint names
 block cleanup. Inspect them on the host; don't delete the registry or
 scan shared temporary directories.
 
+If you want to end **any** work still running in that Bay, use
+`bay emergency-stop --id UUID` from the host. `retired abandoned endpoints
+without checkpoint` means Bay held exclusive custody, found no recorded
+scope and removed only leftover sockets. This is a successful cleanup,
+not proof that an earlier Stop saved anything. Bay checks the whole socket
+set before removing the first one. If cleanup itself is interrupted, check
+status again. Do not use emergency shutdown as a read-only status check.
+
 **Stop and withdraw access.** Plain `bay emergency-stop NAME` ends the run without a checkpoint but leaves saved approvals available until revoked or expired. Use `bay emergency-stop NAME --revoke` to also withdraw every saved model and Git route for that Process workspace, even when stopped. `bay emergency-stop --all --revoke` sweeps the selected registry, including inactive Process workspaces. Trials are stopped, not separate grant owners. Neither command stops unrelated host agents, sweeps other registries or revokes credentials at their provider.
 
 In the `bay -i` library, press **A** or search **Broker audit** (`audit` in plain mode). This checks the selected Bay's journal on demand without showing route names. Unknown outcomes include interrupted approvals and in-flight requests. Check current grants before repeating an approval and the provider before repeating a request; inspect `bay policy audit --unknown --id UUID` in a private terminal for individual decisions. Missing or unreadable history is not proof that nothing ran.

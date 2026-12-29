@@ -16495,6 +16495,43 @@ fn emergency_never_unlinks_unexpected_endpoint_entries() {
 }
 
 #[test]
+fn emergency_reports_socket_only_recovery_after_whole_set_validation() {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::net::UnixListener;
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let before = f.json(&["checkpoint", "list"]);
+    let dir = fs::File::open(&ws).unwrap();
+    let bind = |name: &str| {
+        drop(UnixListener::bind(format!("/proc/self/fd/{}/{name}", dir.as_raw_fd())).unwrap());
+    };
+    let control = ws.join("control.sock");
+    let metrics = ws.join("batch-metrics.sock");
+    bind("control.sock");
+    fs::write(&metrics, "unrelated").unwrap();
+    f.bad(&["emergency-stop", "demo"]);
+    assert!(control.exists());
+    assert_eq!(read(&metrics), "unrelated");
+    fs::remove_file(&metrics).unwrap();
+    bind("batch-metrics.sock");
+    let recovered = f.ok(&["emergency-stop", "demo"]);
+    assert!(recovered.contains("retired abandoned endpoints without checkpoint"));
+    assert!(!control.exists() && !metrics.exists());
+    assert_eq!(
+        f.json(&["status", "--compact", "--json"])["phase"],
+        "stopped"
+    );
+    f.bad(&["emergency-stop", "demo"]);
+    bind("batch.sock");
+    assert!(
+        f.ok(&["emergency-stop", "--all"])
+            .contains("retired abandoned endpoints")
+    );
+    assert!(!ws.join("batch.sock").exists());
+    assert_eq!(f.json(&["checkpoint", "list"]), before);
+}
+
+#[test]
 fn emergency_retires_only_verified_abandoned_scope_records() {
     let f = Fixture::new();
     let ws = f.enroll();

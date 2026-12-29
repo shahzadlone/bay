@@ -293,6 +293,13 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+**D2 · Partial · Endpoint-only emergency recovery.** Linux Process debug
+`28c66eea9199`, six Draft cases and `rust-approvals.py` passed. A malformed
+later entry left the earlier socket intact. Targeted and registry-wide
+shutdown reported socket cleanup separately from inactive or abandoned
+scope outcomes. Repeating after cleanup made no save. No claim of
+atomic multi-file deletion or recovery of a prior missing checkpoint.
+
 **X4 · Partial · Worker heartbeat admission.** Linux placement lab debug
 `d5905fce9750`, twelve worker and coordinator cases passed. The worker
 denied dispatch after reservation alone, a mismatched heartbeat and

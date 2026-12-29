@@ -431,30 +431,45 @@ pub(crate) fn trial_pending(ws: &Path) -> Result<bool> {
 
 // The workspace lock excludes a successor and Scope reconciliation has
 // established that the previous controller's workload is gone.
-fn retire_endpoints(lock: &File) -> Result<()> {
+fn socket_identity(path: &Path) -> Result<Option<(u64, u64)>> {
     use std::os::unix::fs::{FileTypeExt, MetadataExt};
+    let meta = match path.symlink_metadata() {
+        Ok(meta) => meta,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    require!(
+        meta.file_type().is_socket()
+            && meta.nlink() == 1
+            && meta.uid() == rustix::process::geteuid().as_raw(),
+        "unexpected runtime endpoint; inspect the workspace socket files"
+    );
+    Ok(Some((meta.dev(), meta.ino())))
+}
+
+fn retire_endpoints(lock: &File) -> Result<bool> {
+    // A malformed later entry must not cost us the earlier sockets.
     let mut path = endpoint(lock);
-    let mut changed = false;
-    for name in PROCESS_ENDPOINTS {
+    let mut sockets = [None; PROCESS_ENDPOINTS.len()];
+    for (name, identity) in PROCESS_ENDPOINTS.into_iter().zip(&mut sockets) {
         path.set_file_name(name);
-        let meta = match path.symlink_metadata() {
-            Ok(meta) => meta,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
-            Err(error) => return Err(error.into()),
-        };
-        require!(
-            meta.file_type().is_socket()
-                && meta.nlink() == 1
-                && meta.uid() == rustix::process::geteuid().as_raw(),
-            "unexpected runtime endpoint; inspect the workspace socket files"
-        );
-        fs::remove_file(&path)?;
-        changed = true;
+        *identity = socket_identity(&path)?;
     }
-    if changed {
-        lock.sync_all()?;
+    if sockets.iter().all(Option::is_none) {
+        return Ok(false);
     }
-    Ok(())
+    for (name, expected) in PROCESS_ENDPOINTS.into_iter().zip(sockets) {
+        if expected.is_some() {
+            path.set_file_name(name);
+            require!(
+                socket_identity(&path)? == expected,
+                "runtime endpoint changed during cleanup"
+            );
+            fs::remove_file(&path)?;
+        }
+    }
+    lock.sync_all()?;
+    Ok(true)
 }
 
 fn settle_offline(ws: &Path, lock: File, saved_only: bool, reconcile: Reconcile) -> Result<Locks> {
@@ -1064,10 +1079,16 @@ fn emergency_one(ws: &Path, owner: &str, id: &str) -> Result<&'static str> {
         // A killed batch controller can release its lock before the sandbox
         // finishes exiting. Never signal a task based on a saved path.
         let abandoned = crate::workspace::present(&ws.join("scope"))?;
+        require!(!crate::machine::present(ws)?, "VM custody; stop separately");
         Scope::reconcile_shutdown(ws)?;
-        retire_endpoints(&lock)?;
+        let sockets = retire_endpoints(&lock)?;
+        if abandoned && !sockets {
+            lock.sync_all()?;
+        }
         return Ok(if abandoned {
             "retired abandoned scope without checkpoint"
+        } else if sockets {
+            "retired abandoned endpoints without checkpoint"
         } else {
             "inactive"
         });
