@@ -4080,6 +4080,13 @@ writing another copy. A later edit or changed modification time can
 break the match without damaging the backup. `ancestry --verify` alone
 checks the inherited points, not the working files.
 
+Keep the archive and recovery key in place throughout comparison. Before
+reporting a match, `ancestry compare`, `export --compare`, `group compare`
+and `group receipt --compare` recheck the key bytes and the single-link
+archive’s identity and metadata. If a file moved or changed, verify the
+intended copy and repeat the read-only comparison. A match does not
+reserve either input against future changes.
+
 For a Draft recovered from a group, use the **full group archive and
 its digest**. Bay uses the original member ID in the fork receipt.
 It verifies the rest of the archive but does not inspect any sibling's

@@ -293,6 +293,14 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+**D2/R1 · Partial · Stable comparison inputs.** Linux debug `43d6ce395bc2`.
+Two `bay-transfer` tests exercised verified receipts and replacement of
+a key or an identical archive while comparing. Eight `bay-cli` Draft
+and group cases covered Live, stopped export, selected and whole forks,
+lost replies and rotation. Clippy and Dylint passed. Changed inputs
+prevented a match, not later changes after the check. No independent
+device or power-loss claim.
+
 **D2/D4 · Partial · Cold OMP and Pi recovery.** Linux debug `8c0a655ed340`.
 Ran the [two-operator drill](../scripts/rust-cold-handoff.py) locally
 with `prepare` then `receive --compare-import`, both `--harness omp`

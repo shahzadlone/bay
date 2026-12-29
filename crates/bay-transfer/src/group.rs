@@ -199,6 +199,28 @@ pub fn compare_group_export(
     compare_members(root, key, archive, digest, source, None)
 }
 
+trait ArchiveComparison<T>: FnOnce(&mut Reader<'_>) -> Result<T> {}
+impl<T, F> ArchiveComparison<T> for F where F: FnOnce(&mut Reader<'_>) -> Result<T> {}
+
+// A valid stream from an open descriptor does not prove the operator
+// still has that archive or the key needed to reopen it.
+fn compare_pinned<T>(
+    key_path: &Path,
+    archive: &Path,
+    digest: &str,
+    compare: impl ArchiveComparison<T>,
+) -> Result<T> {
+    let mut wire = crate::pinned_wire(archive, digest)?;
+    let revision = wire.file.metadata()?;
+    let key = storage::key(key_path)?;
+    let mut reader = Reader::new(&mut wire, &key)?;
+    let result = compare(&mut reader)?;
+    reader.finish()?;
+    wire.check_digest(digest)?;
+    crate::check_verified_input(key_path, &key, archive, &revision)?;
+    Ok(result)
+}
+
 fn compare_members(
     root: &Path,
     key: &Path,
@@ -209,29 +231,28 @@ fn compare_members(
 ) -> Result<()> {
     use workspace::Sink;
     source.validate()?;
-    let mut wire = crate::pinned_wire(archive, digest)?;
-    let mut reader = Reader::new(&mut wire, &*storage::key(key)?)?;
-    if reader.version != Version::Group {
-        return Err(Error::Unsupported);
-    }
-    let mut compare = Compare::new(&mut reader);
-    let header = serde_json::to_vec(source)?;
-    compare.write(&(header.len() as u32).to_be_bytes())?;
-    compare.write(&header)?;
-    let base = root.join("workspaces");
-    for (&old, id) in source.members.iter().zip(fork.unwrap_or(&source.members)) {
-        let ws = base.join(id.to_string());
-        if ws.canonicalize()? != ws {
-            return Err(Error::Workspace);
+    compare_pinned(key, archive, digest, |reader| {
+        if reader.version != Version::Group {
+            return Err(Error::Unsupported);
         }
-        if fork.is_some() {
-            workspace::compare_fork(&ws, old, &mut compare)?;
-        } else {
-            workspace::send(&ws, &mut compare, None)?;
+        let mut compare = Compare::new(reader);
+        let header = serde_json::to_vec(source)?;
+        compare.write(&(header.len() as u32).to_be_bytes())?;
+        compare.write(&header)?;
+        let base = root.join("workspaces");
+        for (&old, id) in source.members.iter().zip(fork.unwrap_or(&source.members)) {
+            let ws = base.join(id.to_string());
+            if ws.canonicalize()? != ws {
+                return Err(Error::Workspace);
+            }
+            if fork.is_some() {
+                workspace::compare_fork(&ws, old, &mut compare)?;
+            } else {
+                workspace::send(&ws, &mut compare, None)?;
+            }
         }
-    }
-    reader.finish()?;
-    wire.check_digest(digest)
+        Ok(())
+    })
 }
 
 fn read_header(reader: &mut Reader<'_>) -> Result<(GroupKit, Vec<u8>)> {
@@ -265,14 +286,12 @@ pub fn compare_export(
     if let Some((path, _)) = &original {
         crate::check_original_output(path, key, archive)?;
     }
-    let mut wire = crate::pinned_wire(archive, digest)?;
-    let mut reader = Reader::new(&mut wire, &*storage::key(key)?)?;
-    if reader.version != Version::Workspace {
-        return Err(Error::Unsupported);
-    }
-    workspace::send(ws, &mut Compare::new(&mut reader), original)?;
-    reader.finish()?;
-    wire.check_digest(digest)
+    compare_pinned(key, archive, digest, |reader| {
+        if reader.version != Version::Workspace {
+            return Err(Error::Unsupported);
+        }
+        workspace::send(ws, &mut Compare::new(reader), original)
+    })
 }
 
 /// Compare one stopped Draft and its ancestry. For a selected member,
@@ -284,34 +303,71 @@ pub fn compare_fork(
     archive: &Path,
     digest: &str,
 ) -> Result<Option<(Uuid, u64)>> {
-    let mut wire = crate::pinned_wire(archive, digest)?;
-    let mut reader = Reader::new(&mut wire, &*storage::key(key)?)?;
-    let group = match reader.version {
+    compare_pinned(key, archive, digest, |reader| match reader.version {
         Version::Workspace => {
-            workspace::compare_fork(ws, source, &mut Compare::new(&mut reader))?;
-            None
+            workspace::compare_fork(ws, source, &mut Compare::new(reader))?;
+            Ok(None)
         }
         Version::Group => {
-            let (group, _) = read_header(&mut reader)?;
+            let (group, _) = read_header(reader)?;
             if group.members.binary_search(&source).is_err() {
                 return Err(Error::Member);
             }
             for id in group.members {
                 if id == source {
-                    workspace::compare_fork(ws, source, &mut Compare::new(&mut reader))?;
+                    workspace::compare_fork(ws, source, &mut Compare::new(reader))?;
                 } else {
-                    workspace::receive_member(&mut reader, None, Some(id), &mut |r, n| {
+                    workspace::receive_member(reader, None, Some(id), &mut |r, n| {
                         r.file(n, &mut std::io::sink())
                     })?;
                 }
             }
-            Some((group.id, group.revision))
+            Ok(Some((group.id, group.revision)))
         }
-        _ => return Err(Error::Unsupported),
+        _ => Err(Error::Unsupported),
+    })
+}
+
+#[test]
+fn pinned_comparison_withholds_a_match_after_input_replacement() -> Result<()> {
+    use sha2::{Digest, Sha256};
+    use std::fs;
+    let dir = tempfile::tempdir()?;
+    let key = dir.path().join("key");
+    let archive = dir.path().join("archive");
+    let mut secret = OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .mode(0o600)
+        .open(&key)?;
+    secret.write_all(&[1; 32])?;
+    let mut bytes = Vec::new();
+    let mut stream = Sealer::new(&mut bytes, &[1; 32], Version::Workspace)?;
+    stream.write(b"same")?;
+    stream.finish()?;
+    fs::write(&archive, &bytes)?;
+    let digest = format!("{:x}", Sha256::digest(&bytes));
+    type Change = fn(&Path, &Path) -> Result<()>;
+    let check = |change: Change| {
+        compare_pinned(&key, &archive, &digest, |reader| {
+            assert_eq!(&reader.array::<4>()?, b"same");
+            change(&key, &archive)
+        })
     };
-    reader.finish()?;
-    wire.check_digest(digest)?;
-    Ok(group)
+    check(|_, _| Ok(()))?;
+    let swapped = check(|_, path| {
+        let other = path.with_extension("other");
+        fs::copy(path, &other)?;
+        fs::rename(other, path)?;
+        Ok(())
+    });
+    assert!(matches!(swapped, Err(Error::VerificationChanged)));
+    let lost = check(|path, _| {
+        fs::write(path, [2; 32])?;
+        Ok(())
+    });
+    assert!(matches!(lost, Err(Error::VerificationChanged)));
+    Ok(())
 }
 
 pub(super) fn receive(
