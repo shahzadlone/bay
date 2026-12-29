@@ -293,6 +293,14 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+**I3/I4 · Partial · Managed source recovery.** Linux Process debug
+`a215288ba619`, scoped `qualify.recover_source`, offline Gents rc8 and
+BWF JS. After deleting the disposable author and recipient registry
+and staged copy, the manual checkpoint yielded the envelope pinned
+`9823f102bbde…`. Wrong pin and old issuer evidence were refused. A new
+build reproduced the source and −6 result from −3. No whole-node,
+simultaneous multi-store or separate-machine recovery claim.
+
 **I3 · Partial · Gents deployment rollback.** Linux Process debug
 `a215288ba619`, Gents rc8, offline `qualify.py --number -3 --rounds 1`.
 Five independent installed-plugin invocations on 11 reported 22 → 22 →

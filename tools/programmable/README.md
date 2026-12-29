@@ -93,6 +93,19 @@ pair, changed target, different most recent save or working edit means the
 result is **not confirmed**; review the files rather than restarting the job.
 This verifies Bay effects, not whether the plugin received the final reply.
 
+### Recovering source without the author registry
+
+The qualification driver saves the reviewed BWF in a manual checkpoint
+of a third, initially empty Draft. It removes the staged file and disposes
+of the author and recipient registry, including both loose projections.
+It then extracts the checkpoint into a separate private directory, rejects
+a wrong pin, compares the recovered bytes with the independent Python
+reader, rebuilds under a fresh Gents identity and runs the workflow again.
+`recovered_source: checkpoint` describes the **source only**. The new
+node gets no prior installation, session, service grant or usable approval.
+The old working Draft remains empty. A requested `--out` copy is never
+used for recovery.
+
 ## Qualification
 
 ```bash

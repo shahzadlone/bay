@@ -437,6 +437,66 @@ def interop(binary, base):
         assert result.returncode == 1 and not result.stdout
 
 
+def recover_source(host, args):
+    # Retain only the envelope and the reviewed pin across source-registry
+    # removal. The checked-in demo sources never enter the recovery reader.
+    with tempfile.TemporaryDirectory(dir='/tmp', prefix='bw-src-') as tmp:
+        author = Host(args.bay, Path(tmp))
+        report = exercise(author, args)
+        pin = report['sha256']
+        ident = host.cli('enroll', 'source-history', '--empty', '--network', 'off', '--yes')
+        root = host.root / 'workspaces' / ident / 'project'
+        staged = root / 'app.bwf'
+        with host.connect() as pipe:
+            target = host.target(pipe, ident)
+            head = host.latest(ident)
+            raw = (author.base / 'app.bwf').read_bytes()
+            entry = dict(kind='file', path='', mode=0o600, bytes=len(raw), sha256=pin)
+            upload = dict(kind='upload', bundle=dict(path='app.bwf', entries=[entry]))
+            for task, files, content in [(upload, [], raw),
+                                         (dict(kind='checkpoint'), [dict(entry, path='app.bwf')], b'')]:
+                op = str(uuid.uuid4())
+                action = dict(op='run_with_project', target=target, operation=op, task=task,
+                              manifest_sha256=head['manifest_sha256'], entries=files)
+                reply, out, err = PROTOCOL['call'](pipe, action, content)
+                assert reply['state'] == 'collected' and not reply['replay'] and not out and not err
+                assert reply['receipt']['target'] == target and reply['receipt']['operation'] == op
+            point = reply['receipt']['checkpoint']
+            assert point and point != head['id'] and host.head(ident) == point
+            assert staged.read_bytes() == raw
+            del raw
+        staged.unlink()  # Simulate loss of the sole working copy in this disposable fixture.
+    assert not Path(tmp).exists() and not list(root.iterdir())
+    recovered = host.base / 'recovered-source'
+    host.cli('checkpoint', 'verify', point, '--id', ident)
+    host.cli('checkpoint', 'extract', point, '--out', recovered, '--id', ident)
+    envelope = recovered / 'app.bwf'
+    assert list(recovered.iterdir()) == [envelope] and not envelope.is_symlink()
+    raw = envelope.read_bytes()
+    review = read_source(raw, pin)
+    historical = review['evidence']
+    assert historical['source_digest'] == report['source']
+    assert historical['artifact_digest'] == report['author_artifact']
+    dest = host.base / 'recovered-app'
+    wrong = '0' * 64 if pin != '0' * 64 else '1' * 64
+    bad = subprocess.run([args.bwf, 'unpack', envelope, wrong, dest], capture_output=True, timeout=10)
+    assert bad.returncode and not bad.stdout and not dest.exists()
+    restored = subprocess.check_output([args.bwf, 'unpack', envelope, pin, dest], timeout=10)
+    assert json.loads(restored) == historical
+    for entry in review['files']:
+        assert (dest / entry['path']).read_bytes() == entry['text'].encode()
+    with host.resident(runtime(host, 'restored-node', args.gents)) as node:
+        assert node.issuer != historical['issuer']
+        with refused(ValueError):
+            invoke(node, historical, dict(step='start', grant='no-authority'))
+        fresh = build(node, dest)
+        assert fresh['source_digest'] == report['source'] and fresh['receipt_id'] != historical['receipt_id']
+        result = execute(host, node, fresh, 'recovered', args.number)
+        assert result['output'] == {'n': args.number * 2}
+    assert host.head(ident) == point and not list(root.iterdir())
+    return dict(**report, recovered_source='checkpoint', recovered_result=result['output'])
+
+
 def qualify(host, args):
     interop(args.bwf, host.base)
     for invalid in (b'{"pid":1,"pid":2}\n', b'{}', b'x' * MAX_FRAME + b'\n'):
@@ -447,7 +507,7 @@ def qualify(host, args):
         denied(host, pipe, ident)
     recovery(host, ident)
     controls = restart(host, args.gents)
-    return dict(**controls, **exercise(host, args))
+    return dict(**controls, **recover_source(host, args))
 
 
 if __name__ == '__main__':
