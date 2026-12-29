@@ -491,6 +491,13 @@ custody.
 
 #### Additional local controls
 
+- **W4c · Partial — rate continuity.** Offline Linux Rust unit checks
+  (`bay-execution` and `bay-cli`, `resources::`). Reuse one observation
+  with known host and scope CPU plus read/write rates. A changed workspace,
+  run, schema, stale state, duplicate or reversed timestamp or two-second
+  gap clears derived rates without discarding raw counters. Aging alone
+  preserves the historical reading. Not a live viewer or load measurement.
+
 - **D6 · Partial — supplemental cost admission.** Offline Linux
   `python3 -IB tests/e2e/test_herdr_guard.py` checks that batch and tool
   review refuse high pressure, a high intermediate sample and a missing

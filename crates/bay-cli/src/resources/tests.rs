@@ -122,6 +122,65 @@ fn stale_retains_values_but_cannot_bridge_rate_windows() {
 }
 
 #[test]
+fn reused_reading_cannot_keep_rates_from_an_unrelated_interval() {
+    let last = observed();
+    let mut rated = last;
+    rated.monotonic_ms += 1_000;
+    rated.host.cpu_total_ticks = Some(600);
+    rated.host.cpu_busy_ticks = Some(175);
+    let metrics = rated.scope.as_mut().unwrap();
+    metrics.cpu_us = Some(620_000);
+    metrics.read_bytes = Some(750);
+    metrics.write_bytes = Some(700);
+    rated.rates(&last);
+    assert_eq!(rated.host.cpu_busy_percent, Some(75.0));
+    let old = rated.scope.unwrap();
+    assert_eq!(old.cpu_percent, Some(50.0));
+    assert_eq!(old.read_bytes_per_second, Some(250));
+    assert_eq!(old.write_bytes_per_second, Some(600));
+
+    let stale = rated.aged(13_000);
+    assert_eq!(stale.scope, rated.scope);
+    for mut next in [
+        stale,
+        Sample {
+            monotonic_ms: 10_000,
+            ..rated
+        },
+        Sample {
+            monotonic_ms: 9_999,
+            ..rated
+        },
+        Sample {
+            monotonic_ms: 12_000,
+            ..rated
+        },
+        Sample {
+            run_epoch: Some(ID),
+            ..rated
+        },
+        Sample {
+            workspace_id: EPOCH,
+            ..rated
+        },
+        Sample {
+            schema: SCHEMA + 1,
+            ..rated
+        },
+    ] {
+        next.rates(&last);
+        let scope = next.scope.unwrap();
+        assert_eq!(scope.cpu_us, old.cpu_us);
+        assert_eq!(scope.read_bytes, old.read_bytes);
+        assert_eq!(scope.write_bytes, old.write_bytes);
+        assert_eq!(scope.cpu_percent, None);
+        assert_eq!(scope.read_bytes_per_second, None);
+        assert_eq!(scope.write_bytes_per_second, None);
+        assert_eq!(next.host.cpu_busy_percent, None);
+    }
+}
+
+#[test]
 fn reject_inconsistent_or_foreign_observations() {
     let good = observed();
     let json = serde_json::to_string(&good).unwrap();
@@ -154,7 +213,10 @@ fn parse_kernel_units_and_distinguish_missing_from_unlimited() {
     let mem = "MemTotal:       500 kB\nMemFree:        100 kB\nMemAvailable:   250 kB\n";
     assert_eq!(parse::memory(mem, "MemAvailable:"), Some(256_000));
     assert_eq!(parse::memory("MemTotal: 4096 B", "MemTotal:"), None);
-    assert_eq!(parse::quota("max 100000\n"), Some((Limit::Unlimited, 100000)));
+    assert_eq!(
+        parse::quota("max 100000\n"),
+        Some((Limit::Unlimited, 100000))
+    );
     assert_eq!(parse::quota("123 456"), Some((Limit::Value(123), 456)));
     assert_eq!(parse::quota("max 0"), None);
     assert_eq!(parse::limit("0"), Some(Limit::Value(0)));

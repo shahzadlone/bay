@@ -191,8 +191,18 @@ pub struct Sample {
 
 impl Sample {
     pub fn rates(&mut self, last: &Self) {
+        // A reused observation can carry rates from a different interval.
+        // Only the raw counters are inputs to this calculation.
+        self.host.cpu_busy_percent = None;
+        if let Some(scope) = &mut self.scope {
+            scope.cpu_percent = None;
+            scope.read_bytes_per_second = None;
+            scope.write_bytes_per_second = None;
+        }
         let ms = self.monotonic_ms.saturating_sub(last.monotonic_ms);
         if !(1..STALE_MS).contains(&ms)
+            || self.state != State::Observed
+            || !self.valid_for(self.workspace_id, self.monotonic_ms)
             || last.state != State::Observed
             || last.run_epoch != self.run_epoch
             || !last.valid_for(self.workspace_id, self.monotonic_ms)
