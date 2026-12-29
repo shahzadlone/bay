@@ -224,6 +224,14 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+**BAY-25 · Partial · expiry wrapping.** Linux debug `6c2cceb685b2`,
+`rust-palette.py` → `encrypted_expiry`. Both shared Drafts kept the
+full expiring checkpoint ID and `(encrypted session)` together as intact
+units at 80×24, 60×24 and 100×24. Cancellation left history and both
+trees unchanged. Synthetic selected Pi journals, no harness or inference.
+Mixed History, guided Resolve and narrow exchange PTYs also passed.
+Independent confirmation against a new release remains separate.
+
 **W5/D2 · Partial · explicit file diffs.** Linux debug `04bdb85ecaa9`,
 four history and eleven CLI cases. Compared the selected current bytes
 against a retained point in both directions and compared saved Host,

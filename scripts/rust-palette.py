@@ -1871,12 +1871,7 @@ def returned_guest(bay, base, env, run):
         ui.abort()
 
 
-def mixed_history(bay, base, env, run):
-    # Stage a local executable only to enroll. Never launch it or a model.
-    tool = base / 'program'
-    shutil.copy('/usr/bin/true', tool)
-    ident = run('enroll', 'coverage', '--empty', '--entry', 'pi', '--pi-binary', tool,
-                '--network', 'off', '--yes')
+def select_private_session(base, run, ident):
     sessions = base / 'state/workspaces' / ident.decode() / 'home/.pi/agent/sessions'
     sessions.mkdir(parents=True)
     sid = '00000000-0000-4000-8000-000000000001'
@@ -1887,6 +1882,49 @@ def mixed_history(bay, base, env, run):
         role='assistant', content='private-prefix', stopReason='error', errorMessage='private-503'))
     path.write_text(''.join(json.dumps(row) + '\n' for row in (header, record, failed)))
     run('entry', 'select', sid, '--id', ident)
+    return sessions, sid, path
+
+
+def encrypted_expiry(bay, base, env, run):
+    source = base / 'expiry-host'
+    source.mkdir()
+    (source / 'note').write_text('original')
+    tool = base / 'expiry-tool'
+    shutil.copy('/usr/bin/true', tool)
+    shared = [run('enroll', name, '--from', source, '--allow-exchange', '--quiesced',
+                  '--entry', 'pi', '--pi-binary', tool, '--network', 'off', '--yes')
+              for name in ('amber-expiry', 'birch-expiry')]
+    for ident in shared:
+        select_private_session(base, run, ident)
+        work = base / 'state/workspaces' / ident.decode() / 'project/note'
+        work.write_text('edited')
+        oldest = run('checkpoint', '--id', ident)
+        for _ in range(2):
+            run('checkpoint', '--id', ident)
+        before = run('checkpoint', 'list', '--id', ident)
+        for width in (80, 60, 100):
+            ui = Console(bay, base, env, '--id', ident, size=(width, 24))
+            try:
+                ui.step(None, QUIT)
+                ui.step(b'a', b'Changed paths')
+                frame = ui.step(ENTER, b'Expires on matched Apply:', oldest, b'(encrypted session)', b'A confirm')
+                assert all(len(line) < width for line in frame.splitlines()), frame
+                assert b'private-canary' not in frame and b'private-prefix' not in frame
+                ui.step(ESC, QUIT)
+            finally:
+                ui.abort()
+        assert run('checkpoint', 'list', '--id', ident) == before
+        assert work.read_text() == 'edited' and (source / 'note').read_text() == 'original'
+    print('Encrypted expiry: shared Apply reviews at 80, 60 and 100 columns kept complete notice and ID')
+
+
+def mixed_history(bay, base, env, run):
+    # Stage a local executable only to enroll. Never launch it or a model.
+    tool = base / 'program'
+    shutil.copy('/usr/bin/true', tool)
+    ident = run('enroll', 'coverage', '--empty', '--entry', 'pi', '--pi-binary', tool,
+                '--network', 'off', '--yes')
+    sessions, sid, path = select_private_session(base, run, ident)
     project = base / 'state/workspaces' / ident.decode() / 'project'
     marker = project / 'note'
     marker.write_text('before')
@@ -3957,6 +3995,7 @@ def exercise(bay, base):
     history_extract(bay, base, env, run)
     narrow_recovery(bay, base, env, run)
     guided_resolve(bay, base, env, run)
+    encrypted_expiry(bay, base, env, run)
     marked_exchange(bay, base, env, run)
     narrow_exchange(bay, base, env, run)
     history_pages(bay, base, env, run)

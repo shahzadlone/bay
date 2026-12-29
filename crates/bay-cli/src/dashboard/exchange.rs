@@ -153,11 +153,19 @@ pub(super) fn wrap<'a>(lines: impl Iterator<Item = &'a str>, width: u16) -> Resu
     let mut rows = Vec::new();
     for mut line in lines {
         require!(line.is_ascii(), "Cannot render transfer review safely");
+        let expiry = line.starts_with("Expires ");
         while line.len() > cols {
-            let at = line
-                .find(" sha256:")
-                .filter(|&n| n > 0 && n <= cols)
-                .unwrap_or(cols);
+            // Keep the parenthetical coverage warning intact and the
+            // checkpoint ID on one line whenever it fits. Paths and
+            // expanded digests keep their exact existing wrapping.
+            let boundary = if expiry {
+                line[..=cols]
+                    .find(" (")
+                    .or_else(|| line[..=cols].rfind(' '))
+            } else {
+                line.find(" sha256:")
+            };
+            let at = boundary.filter(|&n| n > 0 && n <= cols).unwrap_or(cols);
             rows.push(&line[..at]);
             line = &line[at..];
         }
