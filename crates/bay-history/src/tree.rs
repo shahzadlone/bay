@@ -223,7 +223,15 @@ fn validate(entries: &Entries) -> Result<()> {
 
 fn metadata(path: &Path, dev: u64, mount: u64) -> Result<Metadata> {
     let meta = path.symlink_metadata()?;
-    let reason = if meta.dev() != dev || disk::mount(path)? != mount {
+    let reason = if meta.is_dir()
+        && meta.ino() == 2
+        && rustix::fs::statfs(path)?.f_type == libc::BTRFS_SUPER_MAGIC
+    {
+        // BTRFS_EMPTY_SUBVOL_DIR_OBJECTID: a non-recursive snapshot leaves
+        // an empty directory in place of the omitted subvolume. A user
+        // can select the stub itself, so comparing devices is insufficient.
+        "nested subvolume omitted by Btrfs snapshot"
+    } else if meta.dev() != dev || disk::mount(path)? != mount {
         "nested mount or subvolume"
     } else if meta.uid() != rustix::process::geteuid().as_raw()
         || meta.gid() != rustix::process::getegid().as_raw()

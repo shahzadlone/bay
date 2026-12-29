@@ -166,6 +166,10 @@ impl Capture<'_> {
             || meta.gid() != getgid().as_raw()
             || meta.mode() & 0o7000 != 0
             || meta.dev() != self.dev
+            // A Btrfs snapshot replaces each nested subvolume with a
+            // synthetic inode-2 stub, not an ordinary empty directory.
+            || (meta.is_dir() && meta.ino() == 2
+                && rustix::fs::statfs(self.full(path))?.f_type == libc::BTRFS_SUPER_MAGIC)
             || llistxattr_query(self.full(path))? != 0
         {
             return Err(Error::UnsafeEntry);

@@ -293,6 +293,26 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+- **W5 · Partial — frozen Btrfs source.** Linux debug `d31170aaa2d8`,
+  kernel `413f66dd459c`, one networkless Q35 guest. Run
+  [the snapshot drill](../scripts/rust-snapshot.py) with `--bay BIN
+  --boot BOOT --kernel KERNEL` under the recovery lab's user scope
+  (10 GiB maximum, swap disabled, 2,048 tasks here). Use the paired
+  shell initrd, trusted host btrfs-progs and built-in Btrfs and virtio
+  drivers. Only a new 768 MiB raw file is formatted. Initial admission
+  refused 2.37% full memory PSI before boot. Once admitted, the first
+  kernel run reported the generic boundary error on a nested stub.
+  After distinguishing it, the [guest](../tests/recovery/snapshot.sh)
+  rejected live nesting, a snapshot with omitted content and selecting
+  the omitted directory directly. Export refused an incomplete private
+  home before publication but accepted a genuine empty directory.
+  With the writer flushed, snapshot start and end fell in the same
+  10 ms uptime tick, **not** a latency qualification. Continued edits
+  and a rename before enrollment left Beginning independently
+  extractable with the old bytes, mode, hard links and symlink, distinct
+  from both editor and edited Draft. No automatic snapshot lifecycle,
+  application-consistency guarantee, D5 disk result or independent backup.
+
 - **D4/OMP-02 · Partial — composer skip and request counts.** Linux
   debug `87ecbe615d23`, OMP 19.8.14 `91383cac9bee`, 80×24 pyte PTYs.
   In a delegated user scope with the resource guard, `python3 -IB

@@ -1840,6 +1840,17 @@ their own inodes. The check leaves a margin of 1 MiB and four inodes
 (where reported). This is not a reservation: metadata and concurrent
 writes can still exhaust space.
 
+**Btrfs sources.** A read-only snapshot can preserve an earlier view
+while you edit the original. It does **not** contain the contents of
+nested subvolumes. Bay refuses the empty placeholder left behind by
+Btrfs, even if you select just that directory for enrollment. Go back
+to the source, inventory each subvolume and save each root separately.
+Do not delete the placeholder or copy it as an empty directory to
+silence the warning: neither recovers the omitted files. An ordinary
+empty directory is valid. Bay does not automatically create native
+snapshots or flush your applications. Keep writers paused for an
+ordinary cold capture, and keep a backup on separate storage.
+
 **Sparse recovery.** Extract, Restore, Undo, encrypted Draft recovery
 and cold guest transfers can leave large runs of zeroes unallocated
 on filesystems that support sparse files. The transfer still carries
