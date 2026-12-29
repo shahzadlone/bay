@@ -113,6 +113,98 @@ impl Pair {
 }
 
 #[test]
+fn request_recovers_a_private_offer_without_repeating_or_disclosing_it() -> Result<()> {
+    let p = Pair::new();
+    let request = Uuid::new_v4();
+    let sender = p.ws(p.a);
+    let send = |text: &str, time| {
+        let mut host = Host::lock(p.root.path(), &sender, p.b)?;
+        host.request = Some(request);
+        host.execute(
+            Action::Note {
+                channel: "review",
+                text: Zeroizing::new(text.to_owned()),
+            },
+            || Ok(time),
+        )
+    };
+    let lookup = |actor, time| p.act(actor, Action::Request(request), time);
+    assert_eq!(lookup(p.a, 100)?, serde_json::json!([]));
+    assert!(!p.root.path().join("peers").exists());
+    let saved = send(NOTE, 100)?;
+    let id = uuid(saved["exchange_id"].as_str().unwrap())?;
+    let rows = lookup(p.a, 101)?;
+    assert_eq!(rows[0]["exchange_id"], saved["exchange_id"]);
+    assert!(
+        rows[0].get("plan_id").is_none() && !rows.to_string().contains("synthetic-private-note")
+    );
+    for text in [NOTE, "changed"] {
+        assert!(matches!(send(text, 101), Err(Error::DuplicateRequest)));
+    }
+    assert_eq!(lookup(p.b, 101)?, serde_json::json!([]));
+    p.act(p.a, Action::Release(id, saved["plan_id"].as_str()), 102)?;
+    assert_eq!(lookup(p.b, 102)?, serde_json::json!([]));
+    let incoming = p.act(p.b, Action::List, 103)?;
+    assert_eq!(incoming.as_array().unwrap().len(), 1);
+    assert!(!incoming.to_string().contains(&request.to_string()));
+    let staged = lookup(p.a, 103)?;
+    p.act(p.b, Action::Reject(id), 104)?;
+    assert_eq!(lookup(p.a, 105)?, staged);
+    assert!(matches!(send(NOTE, 170), Err(Error::DuplicateRequest)));
+    assert_eq!(lookup(p.a, 170)?, staged);
+    Ok(())
+}
+
+#[test]
+fn request_is_unique_per_sender_but_lookup_requires_the_exact_pair() -> Result<()> {
+    let p = Pair::new();
+    let third = Uuid::new_v4();
+    fs::DirBuilder::new().mode(0o700).create(p.ws(third))?;
+    let both = policy(p.b, "both", "both", 1024, 60);
+    let extra = policy(third, "both", "both", 1024, 60);
+    let second = extra
+        .split_once("[[peers.channels]]")
+        .unwrap()
+        .1
+        .replace("\"review\"", "\"extra\"");
+    p.configure(p.a, 2, &format!("{both}\n[[peers.channels]]{second}"));
+    p.configure(p.b, 2, &policy(p.a, "both", "both", 1024, 60));
+    p.configure(
+        third,
+        1,
+        &policy(p.a, "both", "both", 1024, 60).replace("\"review\"", "\"extra\""),
+    );
+    let request = Uuid::new_v4();
+    let send = |from, to, channel| {
+        let ws = p.ws(from);
+        let mut host = Host::lock(p.root.path(), &ws, to)?;
+        host.request = Some(request);
+        host.execute(
+            Action::Note {
+                channel,
+                text: Zeroizing::new("report".into()),
+            },
+            || Ok(100),
+        )
+    };
+    let first = send(p.a, p.b, "review")?;
+    assert!(matches!(
+        send(p.a, third, "extra"),
+        Err(Error::DuplicateRequest)
+    ));
+    let wrong = Host::lock(p.root.path(), &p.ws(p.a), third)?
+        .execute(Action::Request(request), || Ok(100))?;
+    assert_eq!(wrong, serde_json::json!([]));
+    let other = send(third, p.a, "extra")?;
+    assert_ne!(first["exchange_id"], other["exchange_id"]);
+    assert_eq!(
+        p.act(p.a, Action::Request(request), 100)?[0]["exchange_id"],
+        first["exchange_id"]
+    );
+    Ok(())
+}
+
+#[test]
 fn pause_blocks_both_sides_and_clearing_does_not_revive_old_offers() -> Result<()> {
     for sender in [true, false] {
         let pair = Pair::new();
@@ -1516,6 +1608,7 @@ fn recover_file_receipt(live: Option<&Path>) -> Result<()> {
             actor: &receiver,
             peer: &sender,
             clock: &|| Ok(now),
+            request: None,
         };
         store.apply(&consent, accept())?
     };
@@ -1578,6 +1671,7 @@ fn crash_before_commit_and_lost_ack_do_not_stage_twice() {
             actor: &a,
             peer: &b,
             clock: &|| Ok(100),
+            request: None,
         };
         store
             .apply(&consent, Action::Release(id, Some(&token)))

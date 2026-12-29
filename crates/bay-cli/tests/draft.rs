@@ -3585,8 +3585,27 @@ ttl_seconds = 300
     fs::write(sender.join("project/share/report"), "later").unwrap();
     fs::create_dir(project.join("share")).unwrap();
     for ws in [&sender, &receiver] {
-        let offer = f.json(&["peer", "--id", a, "file", &b, "review", "origin"]);
+        let request = uuid::Uuid::new_v4().to_string();
+        let create = [
+            "peer",
+            "--id",
+            a,
+            "file",
+            &b,
+            "review",
+            "origin",
+            "--request",
+            &request,
+        ];
+        let offer = f.json(&create);
         let ticket = offer["exchange_id"].as_str().unwrap();
+        f.bad(&create);
+        let recovered = f.json(&["peer", "--id", a, "list", &b, "--request", &request]);
+        assert_eq!(recovered[0]["exchange_id"], ticket);
+        assert_eq!(
+            f.json(&["peer", "--id", &b, "list", a, "--request", &request]),
+            serde_json::json!([])
+        );
         f.ok(&[
             "peer",
             "--id",

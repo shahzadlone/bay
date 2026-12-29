@@ -232,6 +232,9 @@ enum State {
 #[serde(deny_unknown_fields)]
 pub(crate) struct Record {
     envelope: Envelope,
+    // Sender-local recovery only. Never part of the envelope or either view.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    request: Option<Uuid>,
     state: State,
     pub key: Option<Key>,
     staged_receipt: Option<String>,
@@ -484,6 +487,7 @@ pub(crate) struct Consent<'a> {
     pub actor: &'a Endpoint,
     pub peer: &'a Endpoint,
     pub clock: &'a dyn crate::device::Clock,
+    pub request: Option<Uuid>,
 }
 
 impl Consent<'_> {
@@ -567,22 +571,31 @@ impl Store {
 
     fn prepare(
         &mut self,
-        source: &Endpoint,
-        target: &Endpoint,
+        consent: &Consent<'_>,
         channel: &str,
         payload: Payload<'_>,
     ) -> Result<Value> {
-        self.prepare_until(source, target, channel, payload, None)
+        self.prepare_until(consent, channel, payload, None)
     }
 
     fn prepare_until(
         &mut self,
-        source: &Endpoint,
-        target: &Endpoint,
+        consent: &Consent<'_>,
         channel: &str,
         payload: Payload<'_>,
-        trial: Option<(crate::TrialDeadline, &dyn crate::device::Clock)>,
+        trial: Option<crate::TrialDeadline>,
     ) -> Result<Value> {
+        let (source, target) = (consent.actor, consent.peer);
+        if let Some(request) = consent.request {
+            if self
+                .journal
+                .items
+                .values()
+                .any(|r| r.envelope.source.id == source.revision.id && r.request == Some(request))
+            {
+                return Err(Error::DuplicateRequest);
+            }
+        }
         let kind = payload.kind();
         let mut data = Zeroizing::new(serde_json::to_vec(&payload)?);
         let ttl = source.authorize(target, channel, data.len())?;
@@ -605,12 +618,13 @@ impl Store {
             payload_sha256: digest(&data),
         };
         let plan = self.authenticate("release", &envelope)?;
-        if let Some((deadline, clock)) = trial {
-            deadline.check(clock, self.journal.recorded_at)?;
+        if let Some(deadline) = trial {
+            deadline.check(consent.clock, self.journal.recorded_at)?;
         }
         let key = self.seal_note(&envelope, &mut data)?;
         let record = Record {
             envelope,
+            request: consent.request,
             state: State::PendingLocal,
             key: Some(key),
             staged_receipt: None,
@@ -849,7 +863,7 @@ impl Store {
                     }
                     crate::Signal::Profiles(value) => Payload::ProfileReview { flag: value.into() },
                 };
-                self.prepare(actor, peer, channel, payload)
+                self.prepare(consent, channel, payload)
             }
             Action::Verdict {
                 channel,
@@ -861,11 +875,10 @@ impl Store {
                 // From sealing onward this is historical evidence, not a lease.
                 consent.recheck(&mut self.journal, trial_deadline.unix_seconds)?;
                 self.prepare_until(
-                    actor,
-                    peer,
+                    consent,
                     channel,
                     Payload::Verdict { outcome },
-                    Some((trial_deadline, consent.clock)),
+                    Some(trial_deadline),
                 )
             }
             Action::Note { channel, text } => {
@@ -873,8 +886,7 @@ impl Store {
                     return Err(Error::Denied);
                 }
                 self.prepare(
-                    actor,
-                    peer,
+                    consent,
                     channel,
                     Payload::Note {
                         text: Cow::Borrowed(&text),
@@ -884,8 +896,7 @@ impl Store {
             Action::Projected { permit, text } => {
                 permit.check(actor, peer, text.len())?;
                 self.prepare(
-                    actor,
-                    peer,
+                    consent,
                     &permit.channel,
                     Payload::Note {
                         text: Cow::Borrowed(&text),
@@ -901,8 +912,7 @@ impl Store {
                 let bytes = selection(consent.root, a, checkpoint, path)?;
                 if kind == Kind::Reference {
                     return self.prepare(
-                        actor,
-                        peer,
+                        consent,
                         channel,
                         Payload::Reference {
                             file_bytes: bytes.len(),
@@ -912,8 +922,7 @@ impl Store {
                 }
                 let text = Zeroizing::new(hex::encode(bytes.as_slice()));
                 self.prepare(
-                    actor,
-                    peer,
+                    consent,
                     channel,
                     Payload::File {
                         text: Cow::Borrowed(&text),
@@ -936,7 +945,7 @@ impl Store {
                 let previous = saved.previous.map(Zeroizing::new);
                 let old = previous.as_ref().map(|v| v.as_slice());
                 let change = Change::new(old.map(digest), data, &hex)?;
-                let mut view = self.prepare(actor, peer, channel, Payload::Change { change })?;
+                let mut view = self.prepare(consent, channel, Payload::Change { change })?;
                 // Previous text belongs only to this host. It is not part of
                 // the payload, journal, or a subsequent release preview.
                 if diff {
@@ -970,6 +979,18 @@ impl Store {
                 .ok_or(Error::Replay)?
                 .close(a, action),
             Action::Pending => Ok(Value::Array(self.journal.pending(a, |id| id == b))),
+            Action::Request(request) => Ok(Value::Array(
+                self.journal
+                    .items
+                    .values()
+                    .filter(|r| {
+                        r.envelope.source.id == a
+                            && r.envelope.target.id == b
+                            && r.request == Some(request)
+                    })
+                    .map(|r| r.view(a))
+                    .collect(),
+            )),
             Action::Exchange(id) => Ok(Value::Array(
                 self.journal
                     .items

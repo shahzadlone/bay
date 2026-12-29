@@ -33,7 +33,7 @@ use zeroize::Zeroizing;
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error(
-        "peer note TARGET_UUID CHANNEL < TEXT | file|reference TARGET_UUID CHANNEL CHECKPOINT | change TARGET_UUID CHANNEL FROM TO [--diff] | compare SOURCE_UUID EXCHANGE_ID LOCAL_CHECKPOINT | release TARGET_UUID EXCHANGE_ID [-n | --confirm PLAN] | receive|accept-file|accept-change SOURCE_UUID EXCHANGE_ID [-n | --confirm PLAN] | list OTHER_UUID [--pending | --exchange EXCHANGE_ID] | cancel|reject [-n | --confirm CLOSE_REVIEW] OTHER_UUID EXCHANGE_ID"
+        "peer note TARGET_UUID CHANNEL [--request UUID] < TEXT | file|reference TARGET_UUID CHANNEL CHECKPOINT [--request UUID] | change TARGET_UUID CHANNEL FROM TO [--diff] [--request UUID] | compare SOURCE_UUID EXCHANGE_ID LOCAL_CHECKPOINT | release TARGET_UUID EXCHANGE_ID [-n | --confirm PLAN] | receive|accept-file|accept-change SOURCE_UUID EXCHANGE_ID [-n | --confirm PLAN] | list OTHER_UUID [--pending | --exchange EXCHANGE_ID | --request UUID] | cancel|reject [-n | --confirm CLOSE_REVIEW] OTHER_UUID EXCHANGE_ID"
     )]
     Usage,
     #[error(
@@ -103,6 +103,10 @@ pub enum Error {
     StillConfigured,
     #[error("peer channel not permitted at both endpoints")]
     Denied,
+    #[error(
+        "offer request already recorded; check peer list TARGET_UUID --request UUID, not a second offer"
+    )]
+    DuplicateRequest,
     #[error("peer size, item or rate limit exceeded")]
     Quota,
     #[error("expected bounded, nonempty UTF-8 text on standard input")]
@@ -333,6 +337,7 @@ enum Action<'a> {
     ConfirmReject(Uuid, &'a str),
     List,
     Exchange(Uuid),
+    Request(Uuid),
     Pending,
 }
 
@@ -428,6 +433,7 @@ where
         ("list", []) => Action::List,
         ("list", [flag]) if flag == "--pending" => Action::Pending,
         ("list", [flag, id]) if flag == "--exchange" => Action::Exchange(uuid(id)?),
+        ("list", [flag, id]) if flag == "--request" => Action::Request(uuid(id)?),
         _ => return Err(Error::Usage),
     };
     Ok((other, action))
@@ -438,6 +444,7 @@ struct Host<'a> {
     root: &'a Path,
     actor: (Uuid, &'a Path),
     peer: (Uuid, PathBuf),
+    request: Option<Uuid>,
 }
 
 impl<'a> Host<'a> {
@@ -468,6 +475,7 @@ impl<'a> Host<'a> {
             root,
             actor: (actor, ws),
             peer: (peer, other),
+            request: None,
         })
     }
 
@@ -514,7 +522,7 @@ impl<'a> Host<'a> {
                 Action::Change { channel, .. } => {
                     actor.file_path(&peer, channel, policy::Kind::Change)?;
                 }
-                Action::List | Action::Exchange(_) | Action::Pending => {
+                Action::List | Action::Exchange(_) | Action::Request(_) | Action::Pending => {
                     return Ok(Value::Array(Vec::new()));
                 }
                 _ => return Err(Error::Replay),
@@ -542,6 +550,7 @@ impl<'a> Host<'a> {
             actor: &actor,
             peer: &peer,
             clock: &clock,
+            request: self.request,
         };
         // Never publish a stale preview or staging acknowledgment. A completed
         // receive/import, cancellation or rejection reports the actual decision.
@@ -550,6 +559,7 @@ impl<'a> Host<'a> {
             action,
             Action::List
                 | Action::Exchange(_)
+                | Action::Request(_)
                 | Action::Cancel(_)
                 | Action::Reject(_)
                 | Action::ConfirmCancel(..)
@@ -702,7 +712,7 @@ impl<'a> MessageReview<'a> {
         G: DecisionGate,
     {
         let action = Action::LocalMessage(self.exchange, self.channel, self.side, Some(&self.plan));
-        decide(self.root, self.workspace, self.peer, action, gate)?;
+        decide(self.root, self.workspace, self.peer, action, None, gate)?;
         Ok(())
     }
 }
@@ -779,6 +789,7 @@ fn decide<G>(
     ws: &Path,
     peer: Uuid,
     action: Action<'_>,
+    request: Option<Uuid>,
     gate: G,
 ) -> Result<(Uuid, Value), G::Error>
 where
@@ -793,7 +804,8 @@ where
         Action::AcceptChange(_, Some(plan), _) => Some(gate.approve(Decision::AcceptChange, plan)?),
         _ => None,
     };
-    let host = Host::lock(root, ws, peer)?;
+    let mut host = Host::lock(root, ws, peer)?;
+    host.request = request;
     if let Some(approval) = approval {
         gate.recheck(approval)?;
     }
@@ -831,6 +843,17 @@ where
     }
     // Read bounded standard input before taking either workspace lock. The
     // note never appears in command arguments, subprocesses or diagnostics.
+    let (args, request) = match args {
+        [body @ .., flag, id]
+            if flag == "--request"
+                && body.get(1).is_some_and(|verb| {
+                    matches!(verb.as_str(), "note" | "file" | "reference" | "change")
+                }) =>
+        {
+            (body, Some(uuid(id)?))
+        }
+        _ => (args, None),
+    };
     let (peer, action) = parse(args, io::stdin().lock())?;
     let decision = match &action {
         Action::Note { .. } | Action::File { .. } | Action::Change { .. } => {
@@ -844,7 +867,7 @@ where
         }
         _ => None,
     };
-    let (actor, result) = decide(root, ws, peer, action, gate)?;
+    let (actor, result) = decide(root, ws, peer, action, request, gate)?;
     Ok(deliver(actor, peer, decision, &result, false)?)
 }
 

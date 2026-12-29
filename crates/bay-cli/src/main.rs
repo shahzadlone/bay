@@ -243,7 +243,8 @@ const HELP: &str = "Bay · Rust Linux preview
   bay peer pause [--id ID]                    block new peer exchanges and retire local offers
   bay peer pause-status [--verify] [--id ID]  inspect the block; verify local retirement
   bay peer unpause [--id ID]                  only with approved direction none and no channels
-  bay peer note|release|receive
+  bay peer note PEER_UUID CHANNEL [--request UUID] < TEXT
+  bay peer release|receive PEER_UUID EXCHANGE_ID [-n | --confirm PLAN]
   bay peer cancel|reject PEER_UUID EXCHANGE_ID [-n]   preview with -n; otherwise close immediately
   bay peer cancel|reject -n PEER_UUID EXCHANGE_ID   preview without opening the payload
   bay peer cancel|reject --confirm CLOSE_REVIEW PEER_UUID EXCHANGE_ID   close only as reviewed
@@ -251,13 +252,13 @@ const HELP: &str = "Bay · Rust Linux preview
   bay peer git-review PEER_UUID CHANNEL [--defra]   offer a historical Git review flag
   bay peer recovery-review PEER_UUID CHANNEL [--defra]   offer a historical export review flag
   bay peer profile-review PEER_UUID CHANNEL [--defra]   offer a historical profile review flag
-  bay peer list PEER_UUID [--pending | --exchange EXCHANGE_ID]   inspect visible local decisions
+  bay peer list PEER_UUID [--pending | --exchange EXCHANGE_ID | --request UUID]
   bay peer pending [--id ID]                  reviews across enabled local peers, plus gaps
-  bay peer file PEER_UUID CHANNEL CHECKPOINT   review one approved saved file
-  bay peer reference PEER_UUID CHANNEL CHECKPOINT   review only its byte count and SHA-256
+  bay peer file PEER_UUID CHANNEL CHECKPOINT [--request UUID]   review one approved saved file
+  bay peer reference PEER_UUID CHANNEL CHECKPOINT [--request UUID]   review only its byte count and SHA-256
   bay peer compare SOURCE_UUID EXCHANGE_ID LOCAL_CHECKPOINT   compare without accepting
   bay peer accept-file PEER_UUID EXCHANGE_ID [-n | --confirm PLAN]
-  bay peer change PEER_UUID CHANNEL FROM TO [--diff]  offer one saved change; optional private diff
+  bay peer change PEER_UUID CHANNEL FROM TO [--diff] [--request UUID]  offer one saved change
   bay peer accept-change PEER_UUID EXCHANGE_ID [-n | --confirm PLAN]
   bay peer transform PEER_UUID CHANNEL MODULE < TEXT    review a pinned Wasm projection
   bay peer identity | answer|accept|receipt PEER_UUID CHANNEL [--request UUID]

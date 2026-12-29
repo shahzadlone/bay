@@ -93,7 +93,7 @@ where
         "accept-file" => Action::AcceptFile(uuid(id)?, plan, policy),
         _ => return Err(Error::Usage.into()),
     };
-    Ok(decide(root, ws, uuid(peer)?, action, gate)?.1)
+    Ok(decide(root, ws, uuid(peer)?, action, None, gate)?.1)
 }
 
 pub(crate) trait Recheck: FnMut() -> Result<()> {}

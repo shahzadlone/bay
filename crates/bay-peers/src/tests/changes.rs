@@ -229,6 +229,7 @@ fn change_requires_exact_bases_and_preserves_receipts_across_undo() -> Result<()
                     actor: &actor,
                     peer: &peer,
                     clock: &|| Ok(100),
+                    request: None,
                 },
                 commit(),
             )?

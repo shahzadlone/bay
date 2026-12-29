@@ -7941,6 +7941,29 @@ expiry and revocation effects as `list`. No note text, file contents or
 approval code is returned. A private offer has not been released.
 Review it with `release ... -n` before deciding whether to send it.
 
+**If the terminal itself might disappear**, generate and save a random
+UUIDv4 on the sender before creating the offer. Append `--request UUID`
+to `note`, `file`, `reference` or `change` (after `--diff` if used).
+Even if both output streams are lost, the sender can recover the
+exchange number without submitting the content again:
+
+```sh
+request=$(uuidgen --random)
+printf '%s\n' "$request"     # retain this privately before continuing
+printf 'Build passed' | bay peer --id "$sender" note "$receiver" build --request "$request"
+bay peer --id "$sender" list "$receiver" --request "$request"
+```
+
+The request ID stays local. The returned exchange ID, not the request,
+identifies the offer for release or cancellation. A duplicate request
+from the same sender is refused even for different content or a
+different recipient while the record is retained. Lookup only matches
+the original sender and recipient in that order. A recipient cannot use
+it to learn about a private offer. `[]` is not proof nothing happened:
+check both IDs and the two-hour journal retention window. Never recycle
+IDs or automatically retry after that window. A staged receipt is not
+a read notification.
+
 **What needs my review?** `list OTHER_UUID --pending` shows your unreleased offers and the other Bay's staged offers awaiting your decision, earliest deadline first. An unreleased offer stays invisible to its recipient. Once released it leaves the sender's queue regardless of the receiver's decision. Like `list`, this can retire expired or revoked offers. It does not open payloads, display file paths or grant approval. Use `release`, `receive` or `accept-file` with `-n` to review one exchange. After an interrupted file import, check checkpoint receipts first: pending journal settlement does not mean the file is absent.
 
 **Across local peers:** `bay peer pending --id UUID` orders incoming and outgoing reviews together by expiry. Check `unavailable` first: a listed UUID means the queue is incomplete. Stop busy peers, review approvals and retry. Bay doesn’t scan unrelated Bays, contact devices, show unreleased incoming offers or open note and file contents.
