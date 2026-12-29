@@ -18,47 +18,6 @@ fn image_available(root: &Path, ws: &Path, cfg: &config::Config) -> bool {
     }
 }
 
-// Match the tools that would be bound by the host sandbox. A private
-// kernel uses its own image; dormant host tools do not decide its health.
-fn check_tools(ws: &Path, cfg: &config::Config) -> Result<()> {
-    if cfg.barrier.private_kernel() {
-        return Ok(());
-    }
-    let tools = ws.join("tools");
-    match tools.symlink_metadata() {
-        Ok(_) => store::private(&tools)?,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
-        Err(e) => return Err(e.into()),
-    }
-    let explicit = cfg.entry.argv.first().and_then(|arg| {
-        Path::new(arg)
-            .strip_prefix("/opt/bay/bin")
-            .ok()
-            .map(|rest| (arg, rest))
-    });
-    for name in bay_sandbox::tools::NAMES {
-        let staged = explicit.is_some_and(|(_, rest)| rest.starts_with(name));
-        if staged
-            && explicit.is_some_and(|(arg, rest)| rest != Path::new(name) || !arg.ends_with(name))
-        {
-            return Err(crate::Error::Refused(
-                "staged tool is not a directory".into(),
-            ));
-        }
-        let required = cfg.entry.kind == name || staged;
-        if !required
-            && tools
-                .join(name)
-                .symlink_metadata()
-                .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
-        {
-            continue;
-        }
-        bay_sandbox::tools::shared_digest(ws, name)?;
-    }
-    Ok(())
-}
-
 fn ancestor_points(ws: &Path) -> Result<usize> {
     if ws
         .join("fork.json")
@@ -110,7 +69,7 @@ fn member(root: &Path, base: &Path, id: Uuid, inspect: Inspect) -> Value {
     if config::RouteCheck::inspect(&ws, &cfg, "stopped").blocked() {
         return blocked("required_route_unavailable");
     }
-    if check_tools(&ws, &cfg).is_err() {
+    if !cfg.barrier.private_kernel() && crate::tools::check_launch(&ws, Some(&cfg.entry)).is_err() {
         return blocked("tool_unavailable");
     }
     if crate::machine::uses_guest_directory(&cfg)

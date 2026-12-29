@@ -1384,6 +1384,15 @@ Warm runs, guests in VM custody, default root-only VM shells, Full VM
 and host-managed entries with no automatic command report `not_checked`.
 For named preset folders use `bay entry list --directories` separately.
 
+Before taking an Open checkpoint or claiming a new command, host-managed
+barriers also check the staged tools, including explicit tool paths in
+the selected preset. A missing required slot or damaged pin blocks this
+launch without consuming the command. A manual `bay shell` can bypass an
+absent command slot, **not** a broken mount. Repair the staged installation
+first if a descriptor exists but its object is missing. This does not
+predict whether arbitrary commands, loaders or dependencies will run.
+A failure after the claim still requires checking `bay entry status`.
+
 **When you select `shell`:**
 
 - On exit **code 0**, the attached writer gets a fresh interactive shell

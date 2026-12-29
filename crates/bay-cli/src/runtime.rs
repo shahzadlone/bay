@@ -1941,6 +1941,7 @@ impl Run<'_> {
                     }
                     // Check before the Open capture or claim. The launcher resolves it again.
                     check_entry_directory(self.ws, &self.cfg, entry)?;
+                    crate::tools::check_launch(self.ws, (op != "shell").then_some(entry))?;
                     if self.cfg.checkpoints.open() {
                         self.capture("open", None)?;
                     }

@@ -293,6 +293,15 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+**W4/D2 · Partial · Missing staged executables.** Linux debug
+`67e0f3d23ea9`, `rust-entry-exit.py`, Clippy and Dylint. Withholding
+a staged object or descriptor blocked a Process command before Open
+capture or claim. A shell worked with the slot absent; restoring it
+allowed the untouched command to exit successfully. Losing an object
+while running blocked both separate and successor shells without
+expiring the primary's Open point. Arbitrary program launch failures
+after a claim still require operator review. No VM change.
+
 **X4 · Partial · Named placement records.** Linux placement debug
 `c0dffec3236c`, 18 scoped protocol and recovery tests, Clippy and Dylint.
 Positional lease fields could not reserve a worker or reopen its journal.

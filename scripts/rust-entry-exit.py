@@ -1002,6 +1002,96 @@ def exercise(bay, base, runsc):
             if (ws / 'control.sock').exists():
                 run('emergency-stop', ident)
 
+    def lost_tool():
+        (state / 'defaults.toml').write_text(
+            '[entry]\nkind="exec"\nargv=["/opt//bay/./bin/pi","test-staged"]\n'
+            '[checkpoints]\non_open=true\nretain=1\n[lifecycle]\non_empty="keep"\n')
+        ident = run('enroll', 'staged', '--empty', '--pi-binary', '/usr/bin/echo',
+                    '--network', 'off', '--yes')
+        ws = state / 'workspaces' / ident
+        descriptor = ws / 'tools/pi'
+        obj = state / 'tool-store' / json.loads(descriptor.read_bytes())['sha256']
+        saved = base / 'withheld'
+        history = run('checkpoint', 'list', '--id', ident)
+        try:
+            for file in [obj, descriptor]:
+                file.rename(saved)
+                ui = Console(bay, base, env, ident, command='open')
+                try:
+                    expect(ui, b'staged pi unavailable')
+                    assert ui.process.wait(6) != 0
+                finally:
+                    ui.abort()
+                assert run('checkpoint', 'list', '--id', ident) == history
+                assert json.loads(run('entry', 'status', '--id', ident))['one_shot'] == {'state': 'unclaimed'}
+                if file == descriptor:
+                    shell = Console(bay, base, env, ident, command='shell')
+                    try:
+                        expect(shell, b'Ctrl-]')
+                        shell.send(b"printf 'repair-%s\\n' ready; exit\r")
+                        expect(shell, b'repair-ready')
+                        assert shell.process.wait(8) == 0
+                    finally:
+                        shell.abort()
+                    run('stop', ident)
+                    assert json.loads(run('entry', 'status', '--id', ident))['one_shot'] == {'state': 'unclaimed'}
+                saved.rename(file)
+            ui = Console(bay, base, env, ident, command='open')
+            try:
+                expect(ui, b'test-staged')
+                assert ui.process.wait(6) == 0
+            finally:
+                ui.abort()
+            run('stop', ident)
+            assert json.loads(run('entry', 'status', '--id', ident))['one_shot'] == {'state': 'exited', 'code': 0}
+            print('Missing staged tool: no Open checkpoint or command claim; shell override and repaired launch passed')
+        finally:
+            if (ws / 'control.sock').exists():
+                run('emergency-stop', ident)
+
+    def lost_shell_mount():
+        (state / 'defaults.toml').write_text(
+            '[entry]\nkind="exec"\non_exit="shell"\n'
+            'argv=["/bin/bash","-c","echo waiting-for-shell; read line"]\n'
+            '[checkpoints]\non_open=true\nretain=1\n[lifecycle]\non_empty="keep"\n')
+        ident = run('enroll', 'shell-mount', '--empty', '--pi-binary', '/usr/bin/echo',
+                    '--network', 'off', '--yes')
+        ws = state / 'workspaces' / ident
+        pin = json.loads((ws / 'tools/pi').read_bytes())['sha256']
+        obj = state / 'tool-store' / pin
+        saved = base / 'withheld-shell'
+        primary = Console(bay, base, env, ident, command='open')
+        try:
+            expect(primary, b'waiting-for-shell')
+            history = run('checkpoint', 'list', '--id', ident)
+            obj.rename(saved)
+            other = Console(bay, base, env, ident, command='open', size=(120, 32))
+            try:
+                other.step(None, b'What would you like to do?')
+                other.step(b'\x1b[A', b'>  Open separate shell', b'Enter select')
+                other.send(b'\r')
+                expect(other, b'staged pi unavailable')
+                assert other.process.wait(6) != 0
+            finally:
+                other.abort()
+            assert run('checkpoint', 'list', '--id', ident) == history
+            primary.send(b'finish\r')
+            expect(primary, b'staged pi unavailable')
+            assert primary.process.wait(6) != 0
+            assert run('checkpoint', 'list', '--id', ident) == history
+            saved.rename(obj)
+            run('stop', ident)
+            assert json.loads(run('entry', 'status', '--id', ident))['one_shot'] == {'state': 'exited', 'code': 0}
+            print('Missing shared mount: separate and successor shell rejected without expiring the primary Open')
+        finally:
+            primary.abort()
+            if saved.exists():
+                saved.rename(obj)
+            if (ws / 'control.sock').exists():
+                run('emergency-stop', ident)
+
+    lost_tool()
+    lost_shell_mount()
     lost_directory(False)
     lost_directory(True)
     interactive_shell()

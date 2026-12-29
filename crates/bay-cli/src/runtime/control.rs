@@ -156,6 +156,7 @@ impl Run<'_> {
                 &self.cfg,
                 self.cfg.entry_for(self.primary_name.as_deref()),
             )?;
+            crate::tools::check_launch(self.ws, None)?;
             if self.cfg.checkpoints.open() {
                 self.capture("open", None)?;
             }
@@ -253,6 +254,7 @@ impl Run<'_> {
                 );
                 super::require_routes(&self.cfg, self.broker.as_ref())?;
                 super::check_entry_directory(self.ws, &self.cfg, &self.cfg.entry)?;
+                crate::tools::check_launch(self.ws, None)?;
                 if self.cfg.checkpoints.open() {
                     self.capture("open", None)?;
                 }

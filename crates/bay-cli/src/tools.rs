@@ -10,6 +10,46 @@ use std::{
     path::Path,
 };
 
+// Host-managed barriers bind every staged tool. A shell override bypasses
+// the configured command, not the validation of any existing mounts.
+pub(crate) fn check_launch(ws: &Path, entry: Option<&config::Entry>) -> Result<()> {
+    let tools = ws.join("tools");
+    match tools.symlink_metadata() {
+        Ok(_) => store::private(&tools)?,
+        Err(e) if e.kind() == ErrorKind::NotFound => (),
+        Err(e) => return Err(e.into()),
+    }
+    let explicit = entry.and_then(|e| e.argv.first()).and_then(|arg| {
+        Path::new(arg)
+            .strip_prefix("/opt/bay/bin")
+            .ok()
+            .map(|rest| (arg, rest))
+    });
+    for name in bay_sandbox::tools::NAMES {
+        let staged = explicit.is_some_and(|(_, rest)| rest.starts_with(name));
+        if staged
+            && explicit.is_some_and(|(arg, rest)| rest != Path::new(name) || !arg.ends_with(name))
+        {
+            return Err(Error::Refused("staged tool is not a directory".into()));
+        }
+        let required = entry.is_some_and(|e| e.kind == name) || staged;
+        if !required
+            && tools
+                .join(name)
+                .symlink_metadata()
+                .is_err_and(|e| e.kind() == ErrorKind::NotFound)
+        {
+            continue;
+        }
+        bay_sandbox::tools::shared_digest(ws, name).map_err(|_| {
+            Error::Refused(format!(
+                "staged {name} unavailable; inspect the tool installation before opening"
+            ))
+        })?;
+    }
+    Ok(())
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Scan {
     List,
