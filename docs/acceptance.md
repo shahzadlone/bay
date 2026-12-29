@@ -293,6 +293,12 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+**W4/W6 · Partial · Local Git ancestry.** Linux debug `a43e57c3d925`,
+two parser tests, Draft and group Git controls, shell syntax, Clippy and
+Dylint. A synthetic replacement commit made ordinary Git count one ahead
+and two behind. Bay counted one ahead and none behind against the same
+local upstream, leaving the replacement intact. No remote fetch or push.
+
 **W4/D2 · Partial · Cold entry custody.** Linux debug `c6614a352798`,
 seven Draft tests, `scripts/rust-entry-exit.py`, Clippy and Dylint.
 The four endpoint names and transfer hold blocked cold inspection, selection

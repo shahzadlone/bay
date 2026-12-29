@@ -650,6 +650,12 @@ merely because a copied checkout requested minimal checks. This remains
 a Git observation, not a full content or integrity verification.
 The probe does not edit Git settings or change which files Git WIP saves.
 
+Local `git replace` rules can change the ancestry shown by ordinary Git.
+Bay ignores those substitutions when checking unpublished work, just as
+it does for Git WIP. Compare with `git --no-replace-objects rev-list
+--left-right --count 'HEAD...@{upstream}'`. The first count is ahead,
+the second behind. This does not remove replacement refs or fetch updates.
+
 A partial inspection is not a clean result. Bay reports `unknown` for submodules, tracked paths marked `assume-unchanged` or `skip-worktree` (including sparse checkouts), and warnings during `git status`, such as an unreadable subtree. Inspect those cases separately. Bay never clears index flags or changes permissions to obtain a result.
 
 Bay also withholds a fresh Git reading when it cannot establish workspace

@@ -208,10 +208,12 @@ fn group_git_reviews_only_selected_checkouts_and_never_treats_missing_as_clean()
     assert!(marker.exists());
     fs::remove_file(marker).unwrap();
     git(&["commit", "--allow-empty", "-qm", "ahead"]);
+    git(&["replace", "--graft", "HEAD"]);
     fs::write(project.join("private-path"), "private-data").unwrap();
     let changed = member(&review(), &repo);
     assert_eq!(changed["git"]["kind"], "github");
     assert_eq!(changed["git"]["ahead"], 1);
+    assert_eq!(changed["git"]["behind"], 0);
     assert_eq!(changed["git"]["dirty"], 1);
     fs::rename(
         h.root.join("workspaces").join(&plain),

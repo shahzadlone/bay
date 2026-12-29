@@ -767,8 +767,25 @@ fn git_counts_distinguish_dirty_from_unpushed_without_disclosing_refs() {
     );
     git(&["update-ref", "refs/remotes/origin/private-ref", "HEAD"]);
     git(&["commit", "--allow-empty", "-qm", "ahead"]);
+    // A local replacement severs the visible parent, but it isn't part of
+    // a normal push. The published history still has the upstream as parent.
+    git(&["replace", "--graft", "HEAD"]);
+    let counts = || {
+        let out = Command::new("/usr/bin/git")
+            .env_clear()
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .current_dir(&project)
+            .args(["rev-list", "--left-right", "--count", "HEAD...@{upstream}"])
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        out.stdout
+    };
+    assert_eq!(counts(), b"1\t2\n");
     let plan = f.json(&["plan", "--git"]);
     assert_eq!(plan["git_report"]["ahead"], 1);
+    assert_eq!(plan["git_report"]["behind"], 0);
+    assert_eq!(counts(), b"1\t2\n");
     assert_eq!(plan["git_report"]["dirty"], 0);
     assert_eq!(observe()["tracking"]["ahead"], 1);
     assert_eq!(recorded()["observations"][0]["git"]["tracking"]["ahead"], 1);

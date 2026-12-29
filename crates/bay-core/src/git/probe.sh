@@ -5,6 +5,9 @@ if [ ! -e .git ] && [ ! -L .git ]; then
     exit 0
 fi
 export GIT_OPTIONAL_LOCKS=0 GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL= GIT_TERMINAL_PROMPT=0
+# Match WIP and clone verification: local replacement refs do not travel
+# with the commits being compared to the recorded upstream.
+export GIT_NO_REPLACE_OBJECTS=1
 ro() { git -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@"; }
 if ro config --get-regexp '^filter\..*\.(clean|process)$' >/dev/null; then
     exit 1
