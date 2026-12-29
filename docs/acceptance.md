@@ -459,6 +459,33 @@ qualification, D5 exchange, barrier migration or independent machine.
 | Boot ROM | `9c49e255340c78fc12e54ed043462bca02fb7fca29b7cfab62ff88a5344b6950` |
 | Assembled initrd | `f69781c6f03ce370410b29fce54a38c51f959b90563a65fcfe72635f779b8cd2` |
 
+#### R1/X3 · Group review and recovery · Partial
+
+The [group rehearsal](../scripts/rust-group-recovery.py) ran against
+the `7ccd271596e0` extraction on Linux x86-64 in the same guarded scope
+configuration as the local baseline. Runner SHA-256
+`f9604cb05b58584aef6becc837e2b887426041142767fd78c578f1d78865fec8`;
+[host fixture](../scripts/rust-rollback.py)
+`7fb860800675a1cd279ad9a9711e9aca612649604a7f876e420aaa1b916c973c`.
+
+- All 23 substitutions refused with no stdout. Both member locks were
+  held. Replacing the next or previously inspected member during Create
+  or Update preview and confirmation preserved the selection and revision.
+- Backup preview, confirmation after encrypted staging and sync, source
+  comparison, recovered receipt and recovered comparison also refused a
+  link back to the original locked inode. Failed backups left no output
+  or temporary archive. Restoring the original directories allowed the
+  source to match the kit.
+- With the source registry withheld and a full 4 KiB pipe, fork preview
+  left the destination parent empty. Confirmation left only the published
+  registry. Closing the reader lost the reply. The approved plan and kit
+  digest recovered the exact mapping; both project and private-home
+  markers and the encrypted comparison matched without a second fork.
+
+This covers stopped synthetic Drafts on one host. It does not establish
+a group move, secure erasure, hostile writer resistance or independent
+custody.
+
 #### Additional local controls
 
 - **R1 · Partial — stable incremental inputs.** Linux debug
@@ -5982,8 +6009,17 @@ controls. Keep the D5 disk, R3 guest and D6 model holds in force.
   a member directory during review and comparison; reject the changed
   selection. Hold stdout full during fork preview and publication,
   verify plaintext staging is gone, then recover the exact mapping
-  after losing the reply. This is not a group move or a substitute for
-  the basic independent single-Draft restore.
+  after losing the reply. On a disposable Linux x86-64 account with
+  Python-enabled GDB and visible wait channels, use the guarded command
+  below. Set `host` from an independent SHA-256 pin, not from `$bay`.
+  This is not a group move or a substitute for the basic independent
+  single-Draft restore.
+
+```sh
+systemd-run --user --scope --quiet -p Delegate=yes -p MemoryMax=10G \
+  -p MemorySwapMax=0 -p TasksMax=2048 \
+  python3 -IB scripts/rust-group-recovery.py --bay "$bay" --sha256 "$host"
+```
 
 #### Local successor · `73996b78` · independent run blocked
 
