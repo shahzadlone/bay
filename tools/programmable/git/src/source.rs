@@ -13,8 +13,13 @@ use crate::{Error, Result};
 use crate::git::Git;
 use crate::inventory::*;
 
-fn open(path: &Path, flags: OFlags) -> Result<File> {
-    Ok(File::from(openat2(CWD, path, flags | OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NONBLOCK | OFlags::NOCTTY, Mode::empty(), ResolveFlags::NO_SYMLINKS)?))
+pub(super) fn open(path: &Path, flags: OFlags) -> Result<File> {
+    let flags = if flags.contains(OFlags::PATH) {
+        flags
+    } else {
+        flags | OFlags::RDONLY | OFlags::NONBLOCK | OFlags::NOCTTY
+    };
+    Ok(File::from(openat2(CWD, path, flags | OFlags::CLOEXEC, Mode::empty(), ResolveFlags::NO_SYMLINKS)?))
 }
 
 pub fn directory(root: &Path) -> Result<PathBuf> {

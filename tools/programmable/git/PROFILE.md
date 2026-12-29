@@ -23,7 +23,10 @@ bay-git-profile restore dirty.json "$pin" NEW_DIRTY
 Use a trusted, private, stationary destination parent and a quiescent
 source. Capture flushes the inventory and Restore flushes the reconstructed
 files, Git metadata and directories before publication. Both sync the
-destination and staging directories after rename. If Bay reports
+destination and staging directories after rename. Bay checks the destination
+parent and staged output identities before rename and checks the published
+path after sync. If the path changed after publication, keep the source
+and locate the original directory before trusting any output. If Bay reports
 **destination published but directory sync failed**, keep the source and
 inspect the existing output. Do not assume the name survived a crash or
 retry over it. No concurrent-writer, automatic crash recovery or physical

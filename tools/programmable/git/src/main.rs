@@ -13,6 +13,8 @@ enum Error {
     Published,
     #[error("destination published but directory sync failed; keep the source and verify the existing destination before proceeding: {0}")]
     Unconfirmed(#[source] io::Error),
+    #[error("destination published but its path changed; keep the source and verify the output in the original directory before proceeding")]
+    Displaced,
     #[error("{0}")]
     Invalid(&'static str),
     #[error("unsupported shallow, alternate or nonstandard Git storage: {0}")]
@@ -55,7 +57,7 @@ use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -145,12 +147,31 @@ fn sync_tree(root: &Path) -> Result<()> {
     Ok(())
 }
 
-fn publish(stage: &File, parent: &File, dest: &Path) -> Result<()> {
+fn same_object(file: &File, path: &Path) -> bool {
+    let Ok(expected) = file.metadata() else { return false };
+    source::open(path, rustix::fs::OFlags::PATH)
+        .and_then(|current| Ok(current.metadata()?))
+        .is_ok_and(|current| expected.dev() == current.dev() && expected.ino() == current.ino())
+}
+
+fn confirm(parent: &File, item: &File, dest: &Path) -> Result<()> {
+    if !dest.parent().is_some_and(|dir| same_object(parent, dir)) || !same_object(item, dest) {
+        return Err(Error::Displaced);
+    }
+    Ok(())
+}
+
+fn publish(stage: &File, parent: &File, item: &File, dest: &Path) -> Result<()> {
     let name = dest.file_name().ok_or(Error::Invalid("invalid destination"))?;
+    ensure!(dest.parent().is_some_and(|dir| same_object(parent, dir)), "destination parent changed");
+    let staged = rustix::fs::statat(stage, "item", rustix::fs::AtFlags::SYMLINK_NOFOLLOW)?;
+    let expected = item.metadata()?;
+    ensure!(staged.st_dev == expected.dev() && staged.st_ino == expected.ino(), "staged output changed");
     renameat_with(stage, "item", parent, name, RenameFlags::NOREPLACE)?;
     let target = parent.sync_all();
     let source = stage.sync_all();
-    target.and(source).map_err(Error::Unconfirmed)
+    target.and(source).map_err(Error::Unconfirmed)?;
+    confirm(parent, item, dest)
 }
 
 fn inventory_pin(inv: &Inventory) -> Result<String> {
@@ -211,7 +232,7 @@ fn run() -> Result<()> {
         return compare(Path::new(first), second, Path::new(out));
     }
     let (parent, dest) = destination(Path::new(out))?;
-    let directory = File::open(&parent)?;
+    let directory = source::open(&parent, rustix::fs::OFlags::DIRECTORY)?;
     let stage = || tempfile::Builder::new().permissions(fs::Permissions::from_mode(0o700)).tempdir_in(&parent);
     if op == "capture" {
         let profile = match first.to_str() {
@@ -232,7 +253,7 @@ fn run() -> Result<()> {
         output.sync_all()?;
         let staged = File::open(temp.path())?;
         watch.finish()?;
-        publish(&staged, &directory, &dest)?;
+        publish(&staged, &directory, &output, &dest)?;
         let mut stdout = io::stdout().lock();
         writeln!(stdout, "{}", digest(&bytes)).and_then(|()| stdout.flush()).map_err(|_| Error::Published)?;
     } else {
@@ -249,8 +270,9 @@ fn run() -> Result<()> {
         if inspect {
             report(&inv, &dest, size, verified, &item)?;
         } else {
+            let tree = source::open(&item, rustix::fs::OFlags::DIRECTORY)?;
             sync_tree(&item)?;
-            publish(&File::open(temp.path())?, &directory, &dest)?;
+            publish(&File::open(temp.path())?, &directory, &tree, &dest)?;
         }
     }
     Ok(())
@@ -280,11 +302,47 @@ mod tests {
         // Linux permits relative rename through O_PATH but not fsync.
         let target = File::from(open(base.path(), OFlags::PATH | OFlags::DIRECTORY, Mode::empty())?);
         fs::write(stage.path().join("item"), b"first")?;
-        assert!(matches!(publish(&source, &target, &dest), Err(Error::Unconfirmed(_))));
+        let first = File::open(stage.path().join("item"))?;
+        assert!(matches!(publish(&source, &target, &first, &dest), Err(Error::Unconfirmed(_))));
         assert_eq!(fs::read(&dest)?, b"first");
         fs::write(stage.path().join("item"), b"second")?;
-        assert!(matches!(publish(&source, &target, &dest), Err(Error::System(rustix::io::Errno::EXIST))));
+        let second = File::open(stage.path().join("item"))?;
+        assert!(matches!(publish(&source, &target, &second, &dest), Err(Error::System(rustix::io::Errno::EXIST))));
         assert_eq!(fs::read(dest)?, b"first");
+        Ok(())
+    }
+
+    #[test]
+    fn publication_refuses_rebound_parent_stage_and_final_name() -> Result<()> {
+        let base = tempfile::tempdir()?;
+        let dir = base.path().join("output");
+        let moved = base.path().join("moved");
+        fs::create_dir(&dir)?;
+        let dest = dir.join("result");
+        let parent = File::open(&dir)?;
+        let stage = tempfile::tempdir_in(&dir)?;
+        let source = File::open(stage.path())?;
+        let name = stage.path().join("item");
+        fs::write(&name, "original")?;
+        let item = File::open(&name)?;
+        fs::rename(&dir, &moved)?;
+        fs::create_dir(&dir)?;
+        assert!(matches!(publish(&source, &parent, &item, &dest), Err(Error::Invalid("destination parent changed"))));
+        assert!(!dest.exists() && !moved.join("result").exists());
+        fs::remove_dir(&dir)?;
+        fs::rename(&moved, &dir)?;
+        let saved = stage.path().join("saved");
+        fs::rename(&name, &saved)?;
+        fs::write(&name, "other")?;
+        assert!(matches!(publish(&source, &parent, &item, &dest), Err(Error::Invalid("staged output changed"))));
+        assert_eq!(fs::read(&name)?, b"other");
+        fs::rename(&saved, &name)?;
+        publish(&source, &parent, &item, &dest)?;
+        fs::rename(&dest, &saved)?;
+        fs::write(&dest, "replacement")?;
+        assert!(matches!(confirm(&parent, &item, &dest), Err(Error::Displaced)));
+        assert_eq!(fs::read(dest)?, b"replacement");
+        assert_eq!(fs::read(saved)?, b"original");
         Ok(())
     }
 
