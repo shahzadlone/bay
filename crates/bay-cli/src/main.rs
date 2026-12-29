@@ -187,6 +187,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay checkpoint browse ID [--host] [--text FILE]   list saved paths or show escaped text
   bay checkpoint browse ID --conversation [--compare-import UUID] [--key KEY] [--adapter omp|pi --cwd project:/PATH]
   bay checkpoint extract ID --out NEW_DIRECTORY [--host | --paired | --receipt] [-n]   recover files separately
+  bay checkpoint extract ID --verify DIRECTORY [--host | --paired | --receipt]   check an existing recovery
   bay checkpoint list [--point ID | --latest | --cause CAUSE | --protected | --pinned | --automatic | --sessions | --session-issues | --sealed [REVISION]]
   bay checkpoint list --scope workspace|host|paired   match the saved file trees exactly
   bay checkpoint list --limit N [--cursor TOKEN] [FILTER]   inspect 1..100 points; repeat the same filter
@@ -379,6 +380,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay ancestry lookup HISTORY_UUID POINT --id NAME   check retention in the fork's inherited index
   bay ancestry compare ARCHIVE --key KEY --sha256 DIGEST --id NAME
   bay ancestry extract ID --out NEW_DIRECTORY [--host | --paired | --receipt] [-n]
+  bay ancestry extract ID --verify DIRECTORY [--host | --paired | --receipt]
   bay ancestry browse ID [--host] [--text FILE]   inspect inherited files only
   bay ancestry browse ID --conversation [--compare-import UUID] [--key KEY] [--adapter omp|pi --cwd project:/PATH]
   bay ancestry diff ID (--parent [--host] | --paired | TO [--host]) [--path PATH | --text FILE]   compare inherited saves

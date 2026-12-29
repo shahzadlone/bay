@@ -980,6 +980,48 @@ fn extraction_trees(store: &Store, id: &str, component: &Component) -> Result<Ex
     Ok(Extraction::One(tree))
 }
 
+/// Compare a quiet, private extraction with the retained files. Never
+/// reconcile interrupted work or create another copy to do so.
+pub fn verify_extraction(ws: &Path, id: &str, dest: &Path, component: &Component) -> Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    check_destination(ws, dest)?;
+    let store = cold_history(ws)?;
+    let mut watch = tree::ChangeWatch::new();
+    match extraction_trees(&store, id, component)? {
+        Extraction::One(saved) => {
+            let (actual, inventory) = saved.check_extracted(dest, &mut watch)?;
+            inventory.recheck(dest, &actual)?;
+        }
+        Extraction::Pair(workspace, host) => {
+            let before = disk::private_dir(dest)?.metadata()?;
+            let mut children = std::fs::read_dir(dest)?;
+            let mut sides = (false, false);
+            for entry in &mut children {
+                match entry?.file_name().to_str() {
+                    Some("workspace") => sides.0 = true,
+                    Some("host") => sides.1 = true,
+                    _ => return Err(Error::Invalid("unexpected entry in paired extraction")),
+                }
+            }
+            check(sides == (true, true), "missing side of paired extraction")?;
+            let draft = dest.join("workspace");
+            let original = dest.join("host");
+            let (draft_tree, draft_files) = workspace.check_extracted(&draft, &mut watch)?;
+            let (host_tree, host_files) = host.check_extracted(&original, &mut watch)?;
+            draft_files.recheck(&draft, &draft_tree)?;
+            host_files.recheck(&original, &host_tree)?;
+            let after = disk::private_dir(dest)?.metadata()?;
+            check(
+                tree::Identity::of(&before) == tree::Identity::of(&after)
+                    && before.ctime() == after.ctime()
+                    && before.ctime_nsec() == after.ctime_nsec(),
+                "paired extraction changed during verification",
+            )?;
+        }
+    }
+    watch.check()
+}
+
 #[derive(serde::Serialize)]
 pub struct ExtractionPreview<'a> {
     pub id: &'a str,

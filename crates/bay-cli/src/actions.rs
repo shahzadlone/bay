@@ -645,6 +645,15 @@ impl RestoreReview {
 }
 
 pub(crate) fn extraction_parent(ws: &Path, cfg: &Config, dest: &Path) -> Result<std::fs::File> {
+    let parent = review_parent(ws, cfg, dest)?;
+    require!(
+        !workspace::present(dest)?,
+        "use a new directory outside the registry and original workspace"
+    );
+    Ok(parent)
+}
+
+fn review_parent(ws: &Path, cfg: &Config, dest: &Path) -> Result<std::fs::File> {
     runtime::check_binding(ws, cfg)?;
     let parent = dest
         .parent()
@@ -660,9 +669,8 @@ pub(crate) fn extraction_parent(ws: &Path, cfg: &Config, dest: &Path) -> Result<
                 .is_some_and(|src| dest.starts_with(src))
             && dest
                 .file_name()
-                .is_some_and(|leaf| parent.join(leaf).as_os_str() == dest.as_os_str())
-            && !workspace::present(dest)?,
-        "use a new directory outside the registry and original workspace"
+                .is_some_and(|leaf| parent.join(leaf).as_os_str() == dest.as_os_str()),
+        "use a directory outside the registry and original workspace"
     );
     if let Some(live) = cfg.workspace.original() {
         bay_history::check_live_extraction(ws, live, parent)?;
@@ -679,14 +687,14 @@ fn extract_command(
 ) -> Result<()> {
     let usage = || {
         Error::Refused(format!(
-            "{} extract ID --out NEW_DIRECTORY [--host | --paired | --receipt] [--dry-run]",
+            "{} extract ID (--out NEW_DIRECTORY | --verify EXISTING_DIRECTORY) [--host | --paired | --receipt] [--dry-run with --out only]",
             if ancestry { "ancestry" } else { "checkpoint" }
         ))
     };
     let [_, id, flag, path, options @ ..] = args else {
         return Err(usage());
     };
-    if flag != "--out" {
+    if !matches!(flag.as_str(), "--out" | "--verify") {
         return Err(usage());
     }
     let (options, dry_run) = match options {
@@ -700,6 +708,36 @@ fn extract_command(
         [flag] if flag == "--receipt" => bay_history::Component::Receipt,
         _ => return Err(usage()),
     };
+    if flag == "--verify" {
+        if dry_run {
+            return Err(usage());
+        }
+        let dest = Path::new(path);
+        let check_parent = || -> Result<_> {
+            let parent = review_parent(ws, cfg, dest)?;
+            if let Some(live) = cfg.workspace.original() {
+                bay_history::check_live_extraction(ws, live, dest)?;
+            }
+            Ok(parent)
+        };
+        let parent = check_parent()?;
+        let source = ancestry.then(|| crate::fork::ancestor(ws)).transpose()?;
+        bay_history::verify_extraction(source.as_deref().unwrap_or(ws), id, dest, &component)?;
+        use std::os::unix::fs::MetadataExt;
+        let before = parent.metadata()?;
+        let after = check_parent()?.metadata()?;
+        require!(
+            (before.dev(), before.ino()) == (after.dev(), after.ino()),
+            "extraction parent changed; review again"
+        );
+        return snapshot(
+            &serde_json::json!({
+                "id":id, "inherited":ancestry, "status":"matches",
+                "component":options.first().map_or("workspace", |flag| flag.trim_start_matches("--"))
+            }),
+            guard,
+        );
+    }
     if dry_run {
         let parent = extraction_parent(ws, cfg, Path::new(path))?;
         let source = ancestry.then(|| crate::fork::ancestor(ws)).transpose()?;
@@ -2893,7 +2931,7 @@ pub(crate) fn stopped_at(
     let inspecting = !changing_entry && args.first().is_some_and(|cmd| cmd == "entry");
     let saved_only = matches!(args,[cmd,sub,..] if cmd=="checkpoint" && matches!(sub.as_str(),"list"|"receipts"|"extract"));
     let preview_extract = matches!(args,[cmd,sub,rest @ ..] if cmd=="checkpoint" && sub=="extract"
-        && rest.iter().any(|arg| matches!(arg.as_str(), "-n" | "--dry-run")));
+        && rest.iter().any(|arg| matches!(arg.as_str(), "-n" | "--dry-run" | "--verify")));
     let migration_review = matches!(args, [cmd, op, ..] if cmd == "migrate" && matches!(op.as_str(), "verify" | "identify" | "check"));
     let comparing = args[0] == "export"
         && args

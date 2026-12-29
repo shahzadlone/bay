@@ -480,6 +480,16 @@ fn extract_preserves_git_hardlinks_metadata_and_ignored_bytes_after_project_loss
     assert_eq!(meta.ino(), fs::metadata(dest.join("bin/tool"))?.ino());
     assert_eq!(meta.modified()?, stamp);
     assert_eq!(fs::metadata(dest.join("bin/empty"))?.modified()?, stamp);
+    let compare =
+        || bay_history::verify_extraction(&ws, "origin", &dest, &bay_history::Component::Workspace);
+    compare()?;
+    fs::set_permissions(dest.join("tool"), Permissions::from_mode(0o750))?;
+    assert!(compare().is_err());
+    fs::set_permissions(dest.join("tool"), Permissions::from_mode(0o751))?;
+    compare()?;
+    fs::write(dest.join("tool"), b"modified")?;
+    File::open(dest.join("tool"))?.set_times(FileTimes::new().set_modified(stamp))?;
+    assert!(compare().is_err());
     fs::write(dest.join("tool"), b"later")?;
     verify_protected(&ws)?;
     assert!(materialize(&ws, "origin", &dest).is_err());

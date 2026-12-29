@@ -13381,6 +13381,9 @@ fn fork_recovers_both_paired_components_without_a_host_binding() {
     assert!(!both.exists());
     f.ok(&paired);
     assert_eq!(read(&both.join("workspace/hello")), "old draft");
+    let mut compare = paired;
+    compare[5] = "--verify";
+    assert_eq!(f.json(&compare)["inherited"], true);
     assert_eq!(read(&both.join("host/hello")), "old host");
     fs::write(both.join("host/hello"), "review edits").unwrap();
     f.bad(&paired);
@@ -15507,6 +15510,25 @@ fn live_history_can_be_extracted_elsewhere_after_directory_loss() {
             &id,
         ])
     };
+    let verify = |out: &Path| {
+        f.run(&[
+            "checkpoint",
+            "extract",
+            &point,
+            "--verify",
+            out.to_str().unwrap(),
+            "--id",
+            &id,
+        ])
+    };
+    let refused = verify(&moved);
+    assert!(!refused.status.success());
+    assert!(
+        String::from_utf8_lossy(&refused.stderr).contains("overlaps the enrolled Live directory")
+    );
+    let separate = base.join("separate");
+    assert!(extract(&separate).status.success());
+    assert!(verify(&separate).status.success());
     let nested = moved.join("sub");
     fs::create_dir(&nested).unwrap();
     fs::set_permissions(&nested, fs::Permissions::from_mode(0o700)).unwrap();
@@ -16007,6 +16029,13 @@ fn paired_capture_keeps_divergent_trees_without_moving_protection() {
     f.bad(&[&extract[..], &["-n"]].concat());
     f.bad(&extract);
     assert_eq!(read(&both.join("workspace/hello")), "draft only");
+    let check = ["checkpoint", "extract", id, "--verify", target, "--paired"];
+    assert_eq!(f.json(&check)["component"], "paired");
+    fs::write(both.join("extra"), "keep").unwrap();
+    f.bad(&check);
+    assert_eq!(read(&both.join("extra")), "keep");
+    fs::remove_file(both.join("extra")).unwrap();
+    f.ok(&check);
     assert_eq!(read(&both.join("host/hello")), "host only");
     assert!(!both.join("workspace/host-only").exists());
     assert!(!both.join("host/draft-only").exists());
@@ -16018,7 +16047,12 @@ fn paired_capture_keeps_divergent_trees_without_moving_protection() {
         }
         f.ok(&cmd);
         assert_eq!(read(&dest.join("hello")), expected);
+        cmd[3] = "--verify";
+        assert_eq!(f.json(&cmd)["status"], "matches");
     }
+    fs::write(both.join("host/hello"), "different").unwrap();
+    f.bad(&check);
+    assert_eq!(read(&both.join("host/hello")), "different");
 }
 
 #[test]
@@ -16148,7 +16182,31 @@ fn extraction_publishes_only_new_review_trees_outside_the_source() {
     }
     f.bad(&["checkpoint", "extract", &saved, "--out", target, "--host"]);
     assert!(!out.exists());
+    let check = ["checkpoint", "extract", &saved, "--verify", target];
+    f.bad(&check);
+    assert!(!out.exists());
     f.ok(&["checkpoint", "extract", &saved, "--out", target]);
+    assert_eq!(f.json(&check)["status"], "matches");
+    f.bad(&[&check[..], &["-n"]].concat());
+    f.bad(&["checkpoint", "extract", "origin", "--verify", target]);
+    let link = review.join("alias");
+    std::os::unix::fs::symlink(&out, &link).unwrap();
+    f.bad(&[
+        "checkpoint",
+        "extract",
+        &saved,
+        "--verify",
+        link.to_str().unwrap(),
+    ]);
+    fs::set_permissions(&out, fs::Permissions::from_mode(0o755)).unwrap();
+    f.bad(&check);
+    fs::set_permissions(&out, fs::Permissions::from_mode(0o700)).unwrap();
+    let capture = ws.join("history/capture");
+    fs::write(&capture, "pending").unwrap();
+    f.bad(&check);
+    assert_eq!(read(&capture), "pending");
+    fs::remove_file(capture).unwrap();
+    f.ok(&check);
     f.bad(&["checkpoint", "extract", "origin", "--out", target]);
     assert_eq!(read(&out.join("hello")), "private");
     let original = review.join("original");
@@ -16237,6 +16295,19 @@ fn retained_points_extract_independently_after_restore_and_undo() {
     assert_eq!(receipt_preview["id"], receipt);
     assert_eq!(receipt_preview["logical_bytes"], "version 6".len());
     assert!(!output.exists());
+    let mut receipt_cmd = [
+        "checkpoint",
+        "extract",
+        receipt,
+        "--out",
+        output.to_str().unwrap(),
+        "--receipt",
+    ];
+    f.ok(&receipt_cmd);
+    receipt_cmd[3] = "--verify";
+    assert_eq!(f.json(&receipt_cmd)["component"], "receipt");
+    fs::remove_file(output.join("hello")).unwrap();
+    f.bad(&receipt_cmd);
     for index in [0, 1, 4, 5, 6] {
         let (id, expected) = &saved[index];
         let dest = review.join(id);

@@ -2775,6 +2775,26 @@ both copies. A missing side refuses the operation. This is not an
 in-place Restore of both trees: Bay does not control outside editors or
 provide a joint Undo journal for the original and Draft.
 
+**Did the recovery directory arrive intact?** After a lost reply or
+uncertain sync, keep the files quiet and compare them in place. Stop
+the Bay first. Use the same ID and side as the original extraction:
+
+```sh
+bay checkpoint extract POINT --verify "$lab/recovered" --paired
+bay ancestry extract POINT --verify "$lab/inherited" --host
+```
+
+Omit the side for Workspace. Use `--receipt` for files extracted from
+a Restore receipt. A successful comparison prints `"status":"matches"`
+and does not write, restore or run the files. It checks names, contents,
+links, saved modes and modification times, including Git metadata. The
+extracted root stays private (`0700`), not necessarily the mode of the
+original. A pair must contain exactly `workspace/` and `host/`. Missing,
+changed, extra or unavailable data fails verification. A match shows
+present file agreement with the retained selection, not who created
+the copy or whether it will survive a power loss. Do not combine
+`--verify` with `--out` or `--dry-run`.
+
 **Start a new history** only if you want to discard all retained checkpoints, including the protected one. Stop the Bay and external writers first. `bay checkpoint reset -n` lists the retiring timeline, changes since the newest retained **workspace** component and any separate host capture. A newer host-only save is not a Draft baseline. The byte estimate excludes objects reused by the new Beginning and Undo receipts; it is not a prediction of free disk space. Pinned saves block reset.
 
 Use `bay export` first to keep a backup. `bay checkpoint reset` in a terminal asks you to type `reset`; Enter cancels. Without a terminal it only previews. `bay checkpoint reset --confirm REVIEW_ID` executes the reviewed replacement. Bay protects current files, not the last checkpoint. Host and Draft may differ: neither overwrites the other. Changed history or changed contents on either side invalidate approval.

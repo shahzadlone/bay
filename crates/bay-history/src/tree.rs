@@ -1189,6 +1189,26 @@ impl Tree {
         Ok(())
     }
 
+    pub(crate) fn check_extracted(
+        mut self,
+        dest: &Path,
+        watch: &mut ChangeWatch,
+    ) -> Result<(Self, Inventory)> {
+        let dir = disk::private_dir(dest)?;
+        let (actual, inventory) = Self::watched(dest, None, watch)?;
+        // Extraction deliberately keeps its outer directory private,
+        // even when the source had a shareable root.
+        self.entries
+            .get_mut("")
+            .ok_or(Error::Invalid("missing saved root"))?
+            .mode = 0o700;
+        check(
+            actual.root == Identity::of(&dir.metadata()?) && actual.entries == self.entries,
+            "extracted tree differs from checkpoint",
+        )?;
+        Ok((actual, inventory))
+    }
+
     // The root and every parent are created privately. Paths are canonical,
     // parent-first and never descend through a link, even in a forged manifest.
     pub fn extract(&self, objects: &Path, dest: &Path, private: bool) -> Result<Identity> {

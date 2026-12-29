@@ -293,6 +293,16 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+- **D2/W5 · Partial — verify recovered files in place.** Linux debug
+  `5ed19b33d429`, `bay-history` capture and lifecycle, `bay-cli` binary
+  and Draft extraction, paired and fork cases (13), both packages'
+  Clippy and Dylint passed. Discard the output of an offline Beginning
+  extraction and compare it with `bay checkpoint extract origin --verify "$out"`.
+  Workspace, Host, paired, inherited and Undo receipt copies matched.
+  Extra files, a changed hardlink with original size and mtime, altered
+  permissions, an alias and the moved Live original refused. No claim
+  about durability after power loss or an independent machine.
+
 - **W1/W3 · Partial — signed launch selection.** Linux debug
   `7b13a30627ae`, `rust-folder-open.py` (disposable OpenSSL keys),
   `rust-operator.py`, palette folder choice, 18 Rust cases, CLI Clippy
