@@ -2699,6 +2699,120 @@ fn cancellation_and_timeout_end_all_writers_before_release() {
     );
 }
 #[test]
+fn checkpoint_guard_fences_each_effect_and_replays_only_the_exact_original_request() {
+    let host = Host::new();
+    let mut pipe = host.pipe(&[], "checkpoint_guard_v1");
+    let target = pipe.inspect(host.id);
+    let ws = host.workspace();
+    let head = || bay_history::latest_point(&ws).unwrap().manifest_sha256;
+    let before = head();
+    let operation = Uuid::new_v4();
+    let save = |operation, pin: &str| Action::RunAt {
+        target: target.clone(),
+        operation,
+        manifest_sha256: pin.into(),
+        task: Task::Checkpoint {},
+    };
+    let first = pipe.call(save(operation, &before), &[]).0;
+    assert_eq!(first.state, State::Collected);
+    let after = head();
+    assert_ne!(after, before);
+    let replay = pipe.call(save(operation, &before), &[]).0;
+    assert!(replay.replay);
+    assert_eq!(
+        replay.receipt.unwrap().checkpoint,
+        first.receipt.unwrap().checkpoint
+    );
+    assert_eq!(
+        pipe.call(save(operation, &after), &[]).0.state,
+        State::Stale
+    );
+    let unguarded = Action::Run {
+        target: target.clone(),
+        operation,
+        task: Task::Checkpoint {},
+    };
+    assert_eq!(pipe.call(unguarded, &[]).0.state, State::Stale);
+    let next = Uuid::new_v4();
+    let data = b"exact";
+    let upload = |pin: &str| Action::RunAt {
+        operation: next,
+        target: target.clone(),
+        manifest_sha256: pin.into(),
+        task: Task::Upload {
+            bundle: Bundle {
+                path: "result".into(),
+                entries: vec![Entry::File {
+                    path: String::new(),
+                    mode: 0o600,
+                    bytes: data.len() as u64,
+                    sha256: format!("{:x}", Sha256::digest(data)),
+                }],
+            },
+        },
+    };
+    for pin in [&before[..], "", "latest"] {
+        assert_eq!(pipe.call(save(next, pin), &[]).0.state, State::Stale);
+        assert_eq!(pipe.call(upload(pin), data).0.state, State::Stale);
+        assert!(!ws.join("operations").join(next.to_string()).exists());
+        assert!(!ws.join("project/result").exists());
+    }
+    assert_eq!(pipe.call(upload(&after), data).0.state, State::Collected);
+    let download = |pin: &str| Action::DownloadAt {
+        target: target.clone(),
+        path: "result".into(),
+        manifest_sha256: pin.into(),
+    };
+    let (stale, out, _) = pipe.call(download(&before), &[]);
+    assert_eq!(stale.state, State::Stale);
+    assert!(out.is_empty() && stale.bundle.is_none());
+    assert_eq!(pipe.call(download(&after), &[]).1, data);
+    let denied = Action::RunAt {
+        target,
+        operation: Uuid::new_v4(),
+        manifest_sha256: after.clone(),
+        task: Task::Exec {
+            argv: vec!["true".into()],
+            timeout_ms: 1000,
+            limit: 64,
+        },
+    };
+    assert_eq!(pipe.call(denied, &[]).0.state, State::Unsupported);
+    assert_eq!(head(), after);
+}
+
+#[test]
+fn checkpoint_guard_withholds_bytes_and_operation_on_missing_latest_manifest() {
+    let host = Host::new();
+    let mut pipe = host.pipe(&[], "checkpoint_guard_v1");
+    let target = pipe.inspect(host.id);
+    let ws = host.workspace();
+    fs::write(ws.join("project/private"), b"unreleased").unwrap();
+    let pin = bay_history::latest_point(&ws).unwrap().manifest_sha256;
+    fs::remove_file(ws.join("history/manifests").join(&pin)).unwrap();
+    let operation = Uuid::new_v4();
+    for action in [
+        Action::DownloadAt {
+            target: target.clone(),
+            path: "private".into(),
+            manifest_sha256: pin.clone(),
+        },
+        Action::RunAt {
+            target,
+            operation,
+            task: Task::Checkpoint {},
+            manifest_sha256: pin,
+        },
+    ] {
+        let (reply, out, err) = pipe.call(action, &[]);
+        assert_eq!(reply.state, State::CleanupPending);
+        assert!(reply.bundle.is_none() && reply.receipt.is_none());
+        assert!(out.is_empty() && err.is_empty());
+        assert!(!ws.join("operations").join(operation.to_string()).exists());
+    }
+}
+
+#[test]
 fn transfer_is_exact_and_generation_bound() {
     let host = Host::new();
     let mut pipe = host.connect();

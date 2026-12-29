@@ -1138,8 +1138,37 @@ fn dispatch(root: &Path, action: Action, input: &[u8], response: &mut Response) 
         }
         Action::Inspect { workspace } | Action::Receipt { workspace, .. } => workspace,
         Action::Run { ref target, .. }
+        | Action::RunAt { ref target, .. }
+        | Action::DownloadAt { ref target, .. }
         | Action::Cancel { ref target, .. }
         | Action::Download { ref target, .. } => target.workspace,
+    };
+    let (action, pin) = match action {
+        Action::RunAt {
+            target,
+            operation,
+            task,
+            manifest_sha256,
+        } => {
+            if matches!(task, Task::Exec { .. }) {
+                response.meta.state = State::Unsupported;
+                return Ok(());
+            }
+            (
+                Action::Run {
+                    target,
+                    operation,
+                    task,
+                },
+                Some(manifest_sha256),
+            )
+        }
+        Action::DownloadAt {
+            target,
+            path,
+            manifest_sha256,
+        } => (Action::Download { target, path }, Some(manifest_sha256)),
+        other => (other, None),
     };
     let trial = root.join("trials").join(id.to_string());
     let normal = root.join("workspaces").join(id.to_string());
@@ -1225,6 +1254,12 @@ fn dispatch(root: &Path, action: Action, input: &[u8], response: &mut Response) 
             response.meta.state = State::Ready;
         }
         Action::Download { target, path } if target == active => {
+            if let Some(pin) = pin {
+                if let Err(state) = check_head(&ws, &pin) {
+                    response.meta.state = state;
+                    return Ok(());
+                }
+            }
             let (bundle, data) = api::download(&ws.join("project"), &path)?;
             response.meta.bundle = Some(bundle);
             response.out = data;
@@ -1243,9 +1278,22 @@ fn dispatch(root: &Path, action: Action, input: &[u8], response: &mut Response) 
                 target,
                 operation,
             };
-            job.run(task, input, response)?;
+            job.run(task, input, pin.as_deref(), response)?;
         }
         _ => response.meta.state = State::Stale,
+    }
+    Ok(())
+}
+
+// The caller holds stopped workspace custody through the effect. This
+// compares the latest committed save, not uncheckpointed file contents.
+fn check_head(ws: &Path, expected: &str) -> std::result::Result<(), State> {
+    let point = bay_history::latest_point(ws).map_err(|err| match history_error(err) {
+        State::Capacity => State::Capacity,
+        _ => State::CleanupPending,
+    })?;
+    if point.manifest_sha256 != expected {
+        return Err(State::Stale);
     }
     Ok(())
 }
@@ -1330,16 +1378,33 @@ struct Job<'a> {
     operation: Uuid,
 }
 impl Job<'_> {
-    fn run(&self, task: Task, input: &[u8], response: &mut Response) -> Result<()> {
+    fn run(
+        &self,
+        task: Task,
+        input: &[u8],
+        pin: Option<&str>,
+        response: &mut Response,
+    ) -> Result<()> {
         let dir = journal(self.ws, self.operation);
         store::dir(dir.parent().unwrap())?;
-        // The caller holds the workspace writer. An existing run directory
-        // without a readable receipt is not authority to repeat its task.
+        // A committed checkpoint advances its own head. Reconcile an
+        // existing operation by its full request digest, never re-execute.
         let existing = crate::workspace::present(&dir)?;
+        if let Some(pin) = pin.filter(|_| !existing) {
+            if let Err(state) = check_head(self.ws, pin) {
+                response.meta.state = state;
+                return Ok(());
+            }
+        }
         store::dir(&dir)?;
         let _lease = store::lock(&dir)?;
         let path = dir.join("receipt");
-        let digest = config::digest(&(&self.target, &task, Sha256::digest(input).as_slice()))?;
+        let input_hash = Sha256::digest(input);
+        let request = (&self.target, &task, input_hash.as_slice());
+        let digest = match pin {
+            Some(pin) => config::digest(&("checkpoint_guard_v1", pin, request))?,
+            None => config::digest(&request)?,
+        };
         if existing {
             let mut receipt: Receipt = serde_json::from_str(&store::read(&path)?)?;
             if receipt.digest != digest || receipt.operation != self.operation {

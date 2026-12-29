@@ -73,7 +73,9 @@ class Grant:
         self.host = host
         self.pipe = pipe
         self.target = host.target(pipe, ident)
-        self.head = host.head(ident)
+        latest = host.latest(ident)
+        self.head = latest['id']
+        self.pin = latest['manifest_sha256']
         self.value = value
         self.run = uuid.uuid4()
         self.deadline = time.monotonic() + 60
@@ -84,8 +86,10 @@ class Grant:
         self.token = None
 
     def read(self, path, expected):
-        action = dict(op='download', target=self.target, path=path)
+        action = dict(op='download_at', target=self.target, path=path, manifest_sha256=self.pin)
         reply, data, _ = PROTOCOL['call'](self.pipe, action)
+        if reply['state'] == 'stale':
+            raise PermissionError('stale download target or checkpoint')
         if reply['state'] != 'collected' or data != encode(expected):
             raise ValueError('unexpected workspace data')
         entry, = reply['bundle']['entries']
@@ -96,8 +100,11 @@ class Grant:
 
     def mutation(self, task, data=b''):
         operation = str(uuid.uuid5(self.run, task['kind']))
-        action = dict(op='run', target=self.target, operation=operation, task=task)
+        action = dict(op='run_at', target=self.target, operation=operation, task=task,
+                      manifest_sha256=self.pin)
         reply, _, _ = PROTOCOL['call'](self.pipe, action, data)
+        if reply['state'] == 'stale':
+            raise PermissionError('stale operation, target or checkpoint')
         receipt = reply.get('receipt')
         if (reply['state'] != 'collected' or reply['replay'] or not receipt
                 or receipt['target'] != self.target or receipt['operation'] != operation):
@@ -115,8 +122,6 @@ class Grant:
         if encode(request) != encode(dict(grant=token, **expected)):
             raise PermissionError('request exceeds grant')
         ident = self.target['workspace']
-        if self.host.head(ident) != self.head:
-            raise PermissionError('stale checkpoint head')
         if self.step == 'start':
             result = {'value': self.read('input.json', {'n': self.value})}
             self.step = 'read'

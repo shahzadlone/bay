@@ -13,7 +13,8 @@ import uuid
 
 HERE = Path(__file__).resolve().parent
 PROTOCOL = runpy.run_path(str(HERE.parents[1] / 'scripts/rust-adapter.py'))
-FEATURES = ('batch', 'cancel', 'transfer', 'receipt', 'checkpoint', 'process_draft_offline')
+FEATURES = ('batch', 'cancel', 'transfer', 'receipt', 'checkpoint', 'process_draft_offline',
+            'checkpoint_guard_v1')
 MAX_FRAME = 256 * 1024
 # Batch stdin is closed. This is a single private data channel to the fixture
 # driver, not a forwarder. Wait for unlink before starting any node processes.
@@ -105,8 +106,11 @@ class Host:
             raise RuntimeError('expected an idle offline Process Draft')
         return result['target']
 
+    def latest(self, ident):
+        return json.loads(self.cli('checkpoint', 'list', '--latest', '--id', ident))[0]
+
     def head(self, ident):
-        return json.loads(self.cli('checkpoint', 'list', '--id', ident))[0]['id']
+        return self.latest(ident)['id']
 
     @contextlib.contextmanager
     def resident(self, ident, *, interrupt=False):

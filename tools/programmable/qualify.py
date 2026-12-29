@@ -72,7 +72,8 @@ def recovery(host, ident):
         grant.advance(result)
         # Lose the acknowledgement while the adapter is committing the point.
         op = str(uuid.uuid5(grant.run, 'checkpoint'))
-        action = dict(op='run', target=grant.target, operation=op, task=dict(kind='checkpoint'))
+        action = dict(op='run_at', target=grant.target, operation=op, task=dict(kind='checkpoint'),
+                      manifest_sha256=grant.pin)
         PROTOCOL['call'](pipe, action, disconnect=True)
         grant.revoke()
     with host.connect() as pipe:
@@ -81,7 +82,7 @@ def recovery(host, ident):
         assert report['state'] == 'collected' and point and host.head(ident) == point
         replay, _, _ = PROTOCOL['call'](pipe, action)
         assert replay['replay'] and replay['receipt'] == report['receipt']
-        wrong = dict(action, task=dict(kind='exec', argv=['false'], timeout_ms=1000, limit=16))
+        wrong = dict(action, manifest_sha256=host.latest(ident)['manifest_sha256'])
         assert PROTOCOL['call'](pipe, wrong)[0]['state'] == 'stale'
         other = Grant(host, pipe, ident, 0)
         other.advance(dict(op='read', path='input.json', grant=other.token))

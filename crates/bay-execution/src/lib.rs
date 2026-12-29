@@ -93,6 +93,7 @@ pub const GROUP_READER: &str = "group_reader_v1";
 pub const FEATURES: &[&str] = &[
     "process_draft_offline",
     "batch",
+    "checkpoint_guard_v1",
     "cancel",
     "receipt",
     "checkpoint",
@@ -293,6 +294,17 @@ pub enum Action {
         target: Target,
         operation: Uuid,
         task: Task,
+    },
+    RunAt {
+        target: Target,
+        operation: Uuid,
+        task: Task,
+        manifest_sha256: String,
+    },
+    DownloadAt {
+        target: Target,
+        path: String,
+        manifest_sha256: String,
     },
     Receipt {
         workspace: Uuid,

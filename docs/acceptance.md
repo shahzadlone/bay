@@ -293,6 +293,15 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+**I1/W7 · Partial · Conditional Gents effects.** Linux debug
+`cdddab34909a`, five adapter tests and offline Gents rc8
+`tools/programmable/qualify.py --number -3 --rounds 1` passed with
+the approved Gents and lab BWF binaries. Four resident calls returned
+`-6` and an independently checked save. Stale reads, writes and saves,
+missing manifest, changed pins, lost reply and exact replay were
+exercised. The guard covers committed heads, not unsaved edits. This
+was deterministic local tooling, not an independent model evaluation.
+
 **I2 · Partial · Git checkout entry budget.** Linux lab debug
 `7b9fe29688e8`, six profile tests passed including the independent
 reader. A zero-byte Repository required seven working entries; the

@@ -5288,6 +5288,16 @@ See the [Linux comparison](../acceptance.md#desktop-inspectors) for measured lim
 
 Use `bay_execution::Client::connect` with the child's stdout, stdin and required feature names. Call `inspect` with the workspace UUID to obtain the exact owner, generation and policy binding for `run` or `download`. Give each mutation a new operation UUID. A retry with the same binding, operation, task and input returns the receipt **without** replaying the program or storing its output. Different inputs are stale. After a disconnect use `receipt`, not a new operation. `lost` means the effects are uncertain. Review the files before doing more work.
 
+**Require an unchanged last save.** Negotiate `checkpoint_guard_v1` on the
+batch pipe. Use `download_at` instead of `download`, or `run_at` instead
+of `run` for `upload` and `checkpoint` only. Add `manifest_sha256` to the
+action, from the newest `bay checkpoint list` row. Bay compares the exact
+digest while holding stopped workspace custody through the action. A
+different head returns `stale` without bytes or a new operation. An exact
+retry returns the prior receipt even after the head moves. Removing or
+changing the pin cannot replay that receipt as a new request. This does
+not freeze unsaved files between calls or make a series of calls atomic.
+
 Each pipe checks the registry directory identity and owner before dispatching each request. If the directory is missing, replaced (even by a copy with the same owner), or its owner can no longer be confirmed, the pipe stays `stale` even after the original returns. Close it, independently check the binding and reconnect. Stop clients before moving a registry; this check does not make registry replacement during an active request safe.
 
 `inspect`, `download` and `run` do not settle an interrupted Restore or take over a previous supervisor. A busy workspace returns `capacity`. If stopped custody, history or an exchange cannot be verified, `cleanup_pending` returns no data or new execution receipt. Preserve both project versions and review recovery on the host before inspecting again. Use `receipt` to check an earlier request; a blocked inspection says nothing about its outcome.
