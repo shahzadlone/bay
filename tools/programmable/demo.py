@@ -52,6 +52,7 @@ def data_draft(host, name, number):
     source = host.base / name
     source.mkdir()
     (source / 'input.json').write_bytes(encode({'n': number}))
+    (source / 'input.json').chmod(0o600)
     return host.enroll(name, source)
 
 

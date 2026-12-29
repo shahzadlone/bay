@@ -5298,6 +5298,17 @@ retry returns the prior receipt even after the head moves. Removing or
 changing the pin cannot replay that receipt as a new request. This does
 not freeze unsaved files between calls or make a series of calls atomic.
 
+**Also reject unsaved changes.** For small, quiescent Drafts negotiate
+`project_guard_v1` and use `download_with_project` or `run_with_project`.
+Alongside `manifest_sha256`, supply `entries`: all descendants of the
+project root, in byte order, using transfer descriptors with project-relative
+paths. Include empty directories but not the root. `[]` requires an empty
+project. Bay checks names, kinds, modes, lengths and file SHA-256 under
+the same workspace lock, up to 8 MiB of file data. Extra or changed files
+refuse the action. The guard does not compare times, root permissions or
+the private home. Keep other host writers out during each action. Exact
+receipt replay checks the original request, not the resulting files.
+
 Each pipe checks the registry directory identity and owner before dispatching each request. If the directory is missing, replaced (even by a copy with the same owner), or its owner can no longer be confirmed, the pipe stays `stale` even after the original returns. Close it, independently check the binding and reconnect. Stop clients before moving a registry; this check does not make registry replacement during an active request safe.
 
 `inspect`, `download` and `run` do not settle an interrupted Restore or take over a previous supervisor. A busy workspace returns `capacity`. If stopped custody, history or an exchange cannot be verified, `cleanup_pending` returns no data or new execution receipt. Preserve both project versions and review recovery on the host before inspecting again. Use `receipt` to check an earlier request; a blocked inspection says nothing about its outcome.

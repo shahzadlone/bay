@@ -328,11 +328,11 @@ fn enqueue(
     Ok(())
 }
 
-fn read_file(handle: &File, meta: &Metadata, data: &mut Vec<u8>) -> io::Result<String> {
+fn regular(handle: &File, meta: &Metadata, remaining: usize) -> io::Result<File> {
     if !meta.is_file() || meta.nlink() != 1 {
         return Err(invalid("expected a single-link regular file"));
     }
-    if meta.len() > (MAX_BYTES - data.len()) as u64 {
+    if meta.len() > remaining as u64 {
         return Err(invalid("transfer exceeds 8 MiB"));
     }
     // Reopen the pinned regular inode, never a path that could now be a FIFO
@@ -342,6 +342,11 @@ fn read_file(handle: &File, meta: &Metadata, data: &mut Vec<u8>) -> io::Result<S
         .custom_flags(OFlags::NOATIME.bits() as i32)
         .open(fd_path(handle))?;
     check_attrs(&file)?;
+    Ok(file)
+}
+
+fn read_file(handle: &File, meta: &Metadata, data: &mut Vec<u8>) -> io::Result<String> {
+    let file = regular(handle, meta, MAX_BYTES - data.len())?;
     let start = data.len();
     if file.take(meta.len()).read_to_end(data)? as u64 != meta.len() {
         return Err(invalid("short transfer read"));
@@ -358,6 +363,64 @@ fn unchanged(handle: &File, before: &Metadata) -> io::Result<()> {
         return Err(invalid("transfer source changed"));
     }
     Ok(())
+}
+
+/// Compare every entry below a stopped project, including empty directories.
+/// Only open a file after the expected path, kind, mode and length match.
+/// The caller must hold workspace custody through the dependent action.
+pub fn project_matches(root: &Path, entries: &[Entry]) -> crate::Result<bool> {
+    let source = project(root)?;
+    let before = source.metadata()?;
+    let mut budget = Budget(MAX_MANIFEST);
+    let mut pending = BTreeSet::new();
+    enqueue(
+        below(&source, ".", OFlags::DIRECTORY | OFlags::NOATIME)?,
+        "",
+        &mut pending,
+        &mut budget,
+    )?;
+    let mut remaining = MAX_BYTES;
+    for entry in entries {
+        let Some(name) = pending.pop_first() else {
+            return Ok(false);
+        };
+        if name != entry.path() {
+            return Ok(false);
+        }
+        let handle = below(&source, &name, OFlags::PATH)?;
+        let meta = handle.metadata()?;
+        let mode = meta.mode() & 0o7777;
+        check_mode(mode, meta.is_dir())?;
+        match entry {
+            Entry::Directory { mode: expected, .. } if meta.is_dir() && *expected == mode => {
+                enqueue(
+                    below(&handle, ".", OFlags::DIRECTORY | OFlags::NOATIME)?,
+                    &name,
+                    &mut pending,
+                    &mut budget,
+                )?;
+            }
+            Entry::File {
+                mode: expected,
+                bytes,
+                sha256,
+                ..
+            } if meta.is_file() && *expected == mode && *bytes == meta.len() => {
+                let mut file = regular(&handle, &meta, remaining)?.take(*bytes);
+                let mut hash = Sha256::new();
+                if io::copy(&mut file, &mut hash)? != *bytes
+                    || format!("{:x}", hash.finalize()) != *sha256
+                {
+                    return Ok(false);
+                }
+                remaining -= *bytes as usize;
+            }
+            _ => return Ok(false),
+        }
+        unchanged(&handle, &meta)?;
+    }
+    unchanged(&source, &before)?;
+    Ok(pending.is_empty())
 }
 
 /// Export a single file or a complete tree. Never silently omit an entry.
@@ -430,6 +493,42 @@ mod tests {
             bytes: data.len() as u64,
             sha256: digest(data),
         }
+    }
+
+    #[test]
+    fn project_guard_checks_exact_sorted_descendants_without_following_links() -> crate::Result<()>
+    {
+        let tmp = tempfile::tempdir()?;
+        let root = tmp.path();
+        assert!(project_matches(root, &[])?);
+        let entries = vec![
+            directory("a"),
+            file("a.txt", b"x"),
+            file("a/b", b"y"),
+            directory("empty"),
+        ];
+        upload(
+            root,
+            &Bundle {
+                path: "tree".into(),
+                entries: std::iter::once(directory(""))
+                    .chain(entries.clone())
+                    .collect(),
+            },
+            b"xy",
+        )?;
+        let tree = root.join("tree");
+        assert!(project_matches(&tree, &entries)?);
+        assert!(!project_matches(&tree, &entries[..3])?);
+        fs::write(tree.join("a/b"), b"z")?;
+        assert!(!project_matches(&tree, &entries)?);
+        fs::write(tree.join("a/b"), b"y")?;
+        fs::set_permissions(tree.join("a/b"), Permissions::from_mode(0o600))?;
+        assert!(!project_matches(&tree, &entries)?);
+        fs::remove_file(tree.join("a/b"))?;
+        symlink("../a.txt", tree.join("a/b"))?;
+        assert!(project_matches(&tree, &entries).is_err());
+        Ok(())
     }
 
     #[test]

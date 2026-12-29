@@ -293,6 +293,15 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+**I1/W7 · Partial · Working inventory guard.** Linux debug
+`c706980cafc7`, seven transfer tests, five adapter tests and the offline
+Gents rc8 qualification passed. A same-length input change prevented
+output creation. An unexpected empty directory prevented Save without
+removing the output. A fresh empty inventory against a populated Draft
+returned stale with no operation directory, data or receipt. Exact
+post-disconnect replay and a new four-call session succeeded. No
+concurrent non-Bay host writers or remote nodes were involved.
+
 **I1/W7 · Partial · Conditional Gents effects.** Linux debug
 `cdddab34909a`, five adapter tests and offline Gents rc8
 `tools/programmable/qualify.py --number -3 --rounds 1` passed with

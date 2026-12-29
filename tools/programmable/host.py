@@ -14,7 +14,7 @@ import uuid
 HERE = Path(__file__).resolve().parent
 PROTOCOL = runpy.run_path(str(HERE.parents[1] / 'scripts/rust-adapter.py'))
 FEATURES = ('batch', 'cancel', 'transfer', 'receipt', 'checkpoint', 'process_draft_offline',
-            'checkpoint_guard_v1')
+            'project_guard_v1')
 MAX_FRAME = 256 * 1024
 # Batch stdin is closed. This is a single private data channel to the fixture
 # driver, not a forwarder. Wait for unlink before starting any node processes.

@@ -85,11 +85,21 @@ class Grant:
     def revoke(self):
         self.token = None
 
+    def entries(self, written):
+        def file(name, n):
+            data = encode({'n': n})
+            return dict(kind='file', path=name, mode=0o600, bytes=len(data), sha256=digest(data))
+        entries = [file('input.json', self.value)]
+        if written:
+            entries.append(file('result.json', self.value * 2))
+        return entries
+
     def read(self, path, expected):
-        action = dict(op='download_at', target=self.target, path=path, manifest_sha256=self.pin)
+        action = dict(op='download_with_project', target=self.target, path=path,
+                      manifest_sha256=self.pin, entries=self.entries(path == 'result.json'))
         reply, data, _ = PROTOCOL['call'](self.pipe, action)
         if reply['state'] == 'stale':
-            raise PermissionError('stale download target or checkpoint')
+            raise PermissionError('stale download target, checkpoint or project')
         if reply['state'] != 'collected' or data != encode(expected):
             raise ValueError('unexpected workspace data')
         entry, = reply['bundle']['entries']
@@ -100,11 +110,11 @@ class Grant:
 
     def mutation(self, task, data=b''):
         operation = str(uuid.uuid5(self.run, task['kind']))
-        action = dict(op='run_at', target=self.target, operation=operation, task=task,
-                      manifest_sha256=self.pin)
+        action = dict(op='run_with_project', target=self.target, operation=operation, task=task,
+                      manifest_sha256=self.pin, entries=self.entries(task['kind'] == 'checkpoint'))
         reply, _, _ = PROTOCOL['call'](self.pipe, action, data)
         if reply['state'] == 'stale':
-            raise PermissionError('stale operation, target or checkpoint')
+            raise PermissionError('stale operation, target, checkpoint or project')
         receipt = reply.get('receipt')
         if (reply['state'] != 'collected' or reply['replay'] or not receipt
                 or receipt['target'] != self.target or receipt['operation'] != operation):

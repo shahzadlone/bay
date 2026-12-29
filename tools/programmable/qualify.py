@@ -62,6 +62,23 @@ def denied(host, pipe, ident):
     with refused(PermissionError):
         grant.advance(dict(op='read', grant=grant.token, path='input.json'))
     assert host.head(ident) == new_head
+    grant = Grant(host, pipe, ident, 0)
+    grant.advance(dict(op='read', path='input.json', grant=grant.token))
+    (data / 'input.json').write_bytes(encode({'n': 1}))
+    with refused(PermissionError):
+        grant.advance(dict(op='write', path='result.json', grant=grant.token, value={'n': 0}))
+    assert not (data / 'result.json').exists() and grant.token is None
+    (data / 'input.json').write_bytes(encode({'n': 0}))
+    grant = Grant(host, pipe, ident, 0)
+    grant.advance(dict(op='read', path='input.json', grant=grant.token))
+    grant.advance(dict(op='write', path='result.json', grant=grant.token, value={'n': 0}))
+    (data / 'unexpected').mkdir()
+    with refused(PermissionError):
+        grant.advance(dict(op='checkpoint', grant=grant.token))
+    assert host.head(ident) == new_head and grant.token is None
+    assert (data / 'result.json').read_bytes() == encode({'n': 0})
+    (data / 'unexpected').rmdir()
+    (data / 'result.json').unlink()
 
 
 def recovery(host, ident):
@@ -72,8 +89,8 @@ def recovery(host, ident):
         grant.advance(result)
         # Lose the acknowledgement while the adapter is committing the point.
         op = str(uuid.uuid5(grant.run, 'checkpoint'))
-        action = dict(op='run_at', target=grant.target, operation=op, task=dict(kind='checkpoint'),
-                      manifest_sha256=grant.pin)
+        action = dict(op='run_with_project', target=grant.target, operation=op, task=dict(kind='checkpoint'),
+                      manifest_sha256=grant.pin, entries=grant.entries(True))
         PROTOCOL['call'](pipe, action, disconnect=True)
         grant.revoke()
     with host.connect() as pipe:
@@ -85,9 +102,17 @@ def recovery(host, ident):
         wrong = dict(action, manifest_sha256=host.latest(ident)['manifest_sha256'])
         assert PROTOCOL['call'](pipe, wrong)[0]['state'] == 'stale'
         other = Grant(host, pipe, ident, 0)
-        other.advance(dict(op='read', path='input.json', grant=other.token))
-        with refused(RuntimeError):
-            other.advance(dict(result, grant=other.token))
+        with refused(PermissionError):
+            other.advance(dict(op='read', path='input.json', grant=other.token))
+        duplicate = dict(action, operation=str(uuid.uuid4()), manifest_sha256=other.pin,
+                         task=dict(kind='upload', bundle=dict(path='result.json',
+                                   entries=[dict(other.entries(True)[1], path='')])))
+        assert PROTOCOL['call'](pipe, duplicate, encode({'n': 0}))[0]['state'] == 'setup_failed'
+        assert PROTOCOL['call'](pipe, dict(action, entries=[]))[0]['state'] == 'stale'
+        fresh = dict(wrong, operation=str(uuid.uuid4()), entries=[])
+        rejected, out, err = PROTOCOL['call'](pipe, fresh)
+        assert rejected['state'] == 'stale' and not rejected.get('receipt') and not out and not err
+        assert not (host.root / 'workspaces' / ident / 'operations' / fresh['operation']).exists()
         assert host.head(ident) == point
         assert other.read('result.json', {'n': 0}) == {'n': 0}
         host.cli('checkpoint', 'verify', point, '--id', ident)

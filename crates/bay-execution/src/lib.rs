@@ -26,7 +26,7 @@ pub use progress::{
 mod pipes;
 mod transfer;
 pub use pipes::{Control, Output};
-pub use transfer::{Bundle, Entry};
+pub use transfer::{Bundle, Entry, project_matches};
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -94,6 +94,7 @@ pub const FEATURES: &[&str] = &[
     "process_draft_offline",
     "batch",
     "checkpoint_guard_v1",
+    "project_guard_v1",
     "cancel",
     "receipt",
     "checkpoint",
@@ -305,6 +306,19 @@ pub enum Action {
         target: Target,
         path: String,
         manifest_sha256: String,
+    },
+    RunWithProject {
+        target: Target,
+        operation: Uuid,
+        task: Task,
+        manifest_sha256: String,
+        entries: Vec<Entry>,
+    },
+    DownloadWithProject {
+        target: Target,
+        path: String,
+        manifest_sha256: String,
+        entries: Vec<Entry>,
     },
     Receipt {
         workspace: Uuid,
