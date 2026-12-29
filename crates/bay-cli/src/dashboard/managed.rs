@@ -7,8 +7,8 @@ use std::path::Path;
 
 pub(super) fn review(root: &Path, row: &Value) -> Result<String> {
     let cfg = current(root, row)?;
-    if row["phase"] != "stopped" || cfg.barrier.private_kernel() {
-        return Ok("Repair requires a stopped host-managed workspace.".into());
+    if row["phase"] != "stopped" {
+        return Ok("Repair requires a completed Stop. Finish recovery first.".into());
     }
     if cfg.pins.is_empty() {
         return Ok("No approved profiles.".into());
@@ -27,6 +27,7 @@ pub(super) fn review(root: &Path, row: &Value) -> Result<String> {
     let (path, plan, lines) = {
         let _guard = runtime::inspect_stopped(&ws)?;
         require!(current(root, row)? == cfg, "Workspace changed");
+        runtime::require_custody(&ws)?;
         if cfg.workspace.exchange {
             bay_reconcile::ensure_ready(&ws)?;
         }

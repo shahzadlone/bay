@@ -166,7 +166,7 @@ enum Managed {
 
 impl Managed {
     fn inspect(root: &Path, ws: &Path, cfg: &Config, phase: &str) -> Self {
-        if phase != "stopped" || cfg.barrier.private_kernel() {
+        if phase != "stopped" {
             return Self::Unchecked;
         }
         let Ok(_guard) = store::lock(ws) else {
@@ -174,9 +174,8 @@ impl Managed {
         };
         if !config::load(root, ws)
             .is_ok_and(|now| now.generation == cfg.generation && now.owner == cfg.owner)
-            || ["machine.json", "scope", "updating", "migrating"]
-                .iter()
-                .any(|file| !matches!(crate::workspace::present(&ws.join(file)), Ok(false)))
+            || runtime::require_custody(ws).is_err()
+            || runtime::require_stopped(ws).is_err()
         {
             return Self::Unavailable;
         }

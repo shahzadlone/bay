@@ -2943,11 +2943,16 @@ inspect it again before relying on an old report.
 
 In **`bay -i`**, select the stopped Bay and press **M** (or search `:managed file`). Use a private host terminal. With a Settings key, inspection directs you to the signed host command below. Otherwise the first **Y** lets Bay show the first conflicting destination and installed revision, not file contents. The second **Y**, after the last review page, restores just that copy. **Esc** cancels. A changed file or transfer hold invalidates the repair. Press **M** again to check remaining files. This does not adopt the newer profile or start the Bay. To choose a particular destination rather than the first conflict, use the commands below.
 
-On a stopped, host-managed workspace, use the **destination relative to the private home**, not a host source path. This command is newer than the frozen D6 kit.
+Use the **destination relative to the private home**, not a host source path.
+For a microVM or Full VM Draft, finish Stop first. Inspect and repair the
+returned private home, never the active disk or a stale host copy. The next
+cold launch imports the repaired file. Bay refuses inspection and repair
+during a transfer hold or unfinished guest return. This is newer than the
+frozen D6 kit.
 
 To see **all** managed destinations in one pass, run `bay profile status --files --id "$id"` in a private host terminal. Read `managed` in the JSON result: `verified`, `missing`, `content`, `permissions` or `content_and_permissions` compare each private copy with the installed revision. `unavailable` means Bay could not safely check that path (for example a link); investigate before repairing. A successful report does not mean every row verified. No seed files, file contents or private hashes are reported. This check neither follows channel updates nor repairs anything.
 
-`bay status` shows the first managed-file conflict and a preview command. In `bay -i`, **p** (Next open) and **i** (Settings) direct you to that private host command without displaying filenames. `bay plan` distinguishes `managed_files: verified`, `conflict` (with `managed_conflict`), `unavailable` and `not_checked` (including running or guest-owned workspaces). This check is independent of `settings_review`: preferences can be current while an edited file blocks opening. Resolve an interrupted exchange first. A pending settings change is not a repair. Use `./` before names that resemble options, such as `./--id`.
+`bay status` shows the first managed-file conflict and a preview command. In `bay -i`, **p** (Next open) and **i** (Settings) direct you to that private host command without displaying filenames. `bay plan` distinguishes `managed_files: verified`, `conflict` (with `managed_conflict`), `unavailable` and `not_checked` (including running workspaces and those still in guest custody). This check is independent of `settings_review`: preferences can be current while an edited file blocks opening. Resolve an interrupted exchange first. A pending settings change is not a repair. Use `./` before names that resemble options, such as `./--id`.
 
 ```sh
 bay profile repair .vimrc --id "$id" -n
@@ -7063,9 +7068,8 @@ Stop first. No key, backup path or image is needed. Check `local_blockers`:
   schedule counts. Stop the external timer and disable the reviewed
   schedule with `bay wip unschedule --id UUID --policy POLICY_UUID`.
 - `managed_conflict`: a private managed file differs from its approved
-  copy. For a host-managed workspace, run `bay profile status --files`
-  in a private terminal before deciding whether to repair it. VM workspaces
-  do not support that command. Check does not list paths or change files.
+  copy. After Stop, run `bay profile status --files` in a private terminal
+  before deciding whether to repair it. Check does not list paths or change files.
 - `profiles_unavailable`: Bay could not verify the installed profile
   lock and private copies. Resolve missing pins or unreadable files first.
   A new channel revision alone does not block migration.

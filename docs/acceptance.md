@@ -293,6 +293,13 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+- **W2/W6 · Partial — returned VM profile recovery.** Linux debug
+  `caca1d20cbdd`, eight Draft cases with `umask 077`, CLI Clippy and
+  Dylint, `rust-palette.py` PTY cases `returned_profile`, `profile_settings`
+  and `returned_guest`. Synthetic stopped microVM and Full VM homes:
+  detected and preserved drift, repaired via console and CLI, refused
+  machine, transfer and capture markers. No hypervisor or live guest return.
+
 - **W6 · Partial — migration profile readiness.** Linux debug
   `02d48bbe5779`, `managed_file_status` and `migration_check_reports`
   Draft tests, CLI Clippy and Dylint. Pending publication alone did not

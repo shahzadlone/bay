@@ -3533,6 +3533,53 @@ def named_settings(bay, base, env, run):
     prefs.write_bytes(original)
 
 
+def returned_profile(bay, base, env, run):
+    # Synthetic returned roots only. The machine marker retains custody
+    # until Stop completes, even if a prior host copy exists.
+    src = base / 'returned-editor'
+    src.write_text('approved')
+    channel = ('--channel', 'returned-editor')
+    digest = run('profile', 'diff-file', *channel, '--mode', 'managed', '--to', '.vimrc', src).split()[-1]
+    run('profile', 'publish', *channel, '--approve-scope', digest)
+    for kind in ('microvm', 'fullvm'):
+        ident = run('enroll', 'editor-' + kind, '--empty', '--profile', digest, '--network', 'off', '--yes')
+        ws = Path(env['BAY_HOME']) / 'workspaces' / ident.decode()
+        lock = ws / 'bay.lock'
+        lock.write_text(lock.read_text().replace('kind = "process"', f'kind = "{kind}"\nimage = "' + 'a'*64 + '"'))
+        private = ws / 'home/.vimrc'
+        private.chmod(0o600)
+        private.write_text('guest edit')
+        files = ['profile', 'status', '--files', '--id', ident]
+        repair = ['profile', 'repair', '.vimrc', '--id', ident]
+        assert json.loads(run(*files))['managed'][0]['state'] == 'content_and_permissions'
+        plan = json.loads(run(*repair, '-n'))
+        assert json.loads(run('plan', '--id', ident))['decision'] == 'inspect_profiles_before_open'
+        for name in ('machine.json', 'transfer.hold', 'history/capture'):
+            marker = ws / name
+            marker.write_text('pending')
+            for args in [files, [*repair, '--confirm', plan['plan_id']]]:
+                result = subprocess.run([bay, *args], cwd=base, env=env, capture_output=True, timeout=10)
+                assert result.returncode and b'guest edit' not in result.stderr
+            assert marker.read_text() == 'pending' and private.read_text() == 'guest edit'
+            marker.unlink()
+        if kind == 'microvm':
+            ui = Console(bay, base, env, '--id', ident, size=(100, 25))
+            try:
+                ui.step(None, QUIT)
+                frame = ui.step(b'M', b'Y confirm inspect')
+                assert b'.vimrc' not in frame
+                frame = ui.step(b'Y', b'.vimrc', b'Y confirm repair')
+                assert b'guest edit' not in frame
+                ui.step(b'Y', b'One managed file repaired')
+            finally:
+                ui.abort()
+        else:
+            run(*repair, '--confirm', plan['plan_id'])
+        assert private.read_text() == 'approved' and (ws / plan['preserved']).read_text() == 'guest edit'
+        assert json.loads(run('plan', '--id', ident))['managed_files'] == 'verified'
+        assert not (ws / 'machine.json').exists()
+
+
 def profile_settings(bay, base, env, run):
     folder = base / 'curated-settings'
     folder.mkdir()
@@ -4201,6 +4248,7 @@ def exercise(bay, base):
     protection_change(bay, base, env, run)
     trial_review(bay, base, env, run)
     profile_settings(bay, base, env, run)
+    returned_profile(bay, base, env, run)
     peer_queue(bay, base, env, run)
     named_settings(bay, base, env, run)
     env['BAY_HOME'] = str(base / 'search-registry')

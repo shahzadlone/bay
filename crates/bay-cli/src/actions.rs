@@ -134,10 +134,7 @@ pub(crate) fn managed_repair(
     cfg: &Config,
     path: &str,
 ) -> Result<(bay_profiles::Repair, String, Option<String>)> {
-    require!(
-        !cfg.barrier.private_kernel() && !workspace::present(&ws.join("transfer.hold"))?,
-        "managed home repair requires a host-managed workspace without a transfer hold"
-    );
+    runtime::require_custody(ws)?;
     let signer = crate::operator::disclosure(ws, cfg, "profile-repair", None)?;
     let repair = bay_profiles::Repair::review(ws, &cfg.pins, path)?;
     let plan = review_id(
@@ -3188,10 +3185,7 @@ pub(crate) fn stopped_at(
         },
         "config" | "profile" => match rest {
             [verb, flag] if cmd == "profile" && verb == "status" && flag == "--files" => {
-                require!(
-                    !cfg.barrier.private_kernel(),
-                    "managed file inspection requires a host-managed workspace"
-                );
+                runtime::require_custody(ws)?;
                 let files = bay_profiles::managed_files(ws, &cfg.pins)?;
                 drop(_guard);
                 return output(

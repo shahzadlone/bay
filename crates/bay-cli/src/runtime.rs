@@ -258,7 +258,8 @@ pub(crate) fn history_reader(ws: &Path) -> Result<File> {
     Ok(workspace)
 }
 
-fn require_stopped(ws: &Path) -> Result<()> {
+/// Workspace lock held. Check custody markers without reading history.
+pub(crate) fn require_stopped(ws: &Path) -> Result<()> {
     for marker in [
         "scope",
         "machine.json",
