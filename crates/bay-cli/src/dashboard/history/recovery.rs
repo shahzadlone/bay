@@ -159,6 +159,27 @@ fn display(
     }
 }
 
+pub(super) fn since(root: &Path, row: &serde_json::Value, ws: &Path, point: &Point) -> Result<()> {
+    let guard = runtime::inspect_offline(ws)?;
+    let cfg = super::current(root, row)?;
+    if cfg.workspace.exchange {
+        bay_reconcile::ensure_ready(ws)?;
+    }
+    let plan = bay_history::changes_since(ws, &point.id)?;
+    require!(
+        plan.manifest_sha256 == point.manifest_sha256,
+        "Checkpoint changed; reload first"
+    );
+    let label = if cfg.workspace.original().is_some() {
+        " Saved -> current LIVE files. No turn attribution."
+    } else {
+        " Saved -> current Draft files. No turn attribution."
+    };
+    drop(guard);
+    display(label, &point.id, &plan, None)?;
+    Ok(())
+}
+
 pub(super) fn compare(ws: &Path, point: &Point, op: char) -> Result<()> {
     let guard = runtime::inspect_stopped(ws)?;
     let (plan, label) = if op != 'd' {

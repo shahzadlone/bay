@@ -580,6 +580,12 @@ fn actions(
             ));
         }
         if point.tree_sha256.is_some() {
+            items.push(action(
+                "Inspect",
+                "o",
+                "Changes since save",
+                "Scan current workspace files since this save. No turn attribution.",
+            ));
             if point.parent.is_some() {
                 items.push(action(
                     "Inspect",
@@ -1820,6 +1826,11 @@ pub(super) fn show(root: &Path, row: &Value) -> Result<()> {
             {
                 if let Err(e) = browse(root, row, &ws, &points[at], op) {
                     message = format!(" Saved files unavailable: {e}");
+                }
+            }
+            KeyCode::Char('o') if key.modifiers.is_empty() => {
+                if let Err(e) = recovery::since(root, row, &ws, &points[at]) {
+                    message = format!(" Comparison unavailable: {e}");
                 }
             }
             KeyCode::Char(op @ ('d' | 'D' | 'h'))

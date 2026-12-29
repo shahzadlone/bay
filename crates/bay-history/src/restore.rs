@@ -138,6 +138,15 @@ pub fn preview(ws: &Path, id: &str) -> Result<Preview> {
     Ok(changes)
 }
 
+/// Forward workspace comparison. The manifest identifies the starting save,
+/// not a Restore destination. Caller holds stopped workspace and Live custody.
+pub fn changes_since(ws: &Path, id: &str) -> Result<Preview> {
+    let store = crate::cold_history(ws)?;
+    let before = store.verified(id)?.into_workspace()?;
+    let current = Tree::scan(&original::project(ws)?, None)?;
+    saved_changes(store, id, &before, &current)
+}
+
 /// Compare saved trees only. None selects the host and Draft in one point.
 pub fn saved_diff(ws: &Path, from: &str, to: Option<&str>, host: bool) -> Result<Preview> {
     let store = crate::cold_history(ws)?;

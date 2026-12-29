@@ -1928,6 +1928,8 @@ fn checkpoint(
             )))
         }
         [cmd,id] if cmd=="diff"=>return snapshot(&bay_history::preview(ws,id)?,guard),
+        [cmd,id] if cmd=="changes"=>return snapshot(&bay_history::changes_since(ws,id)?,guard),
+        [cmd,..] if cmd=="changes"=>return Err(Error::Refused("checkpoint changes POINT".into())),
         [cmd,..] if cmd=="extract"=>return extract_command(ws,cfg,args,false,guard),
         [cmd,id,options @ ..] if cmd=="pin"||cmd=="unpin"=>{
             let review=pin_review(ws,cfg,id,cmd=="pin",None)?;
@@ -1935,7 +1937,7 @@ fn checkpoint(
             bay_history::pin(ws,id,cmd=="pin",false,retain)?;
         }
         [cmd,options @ ..] if cmd=="reset"=>return reset_history(root,ws,cfg,options,guard),
-        _=>return Err(Error::Refused("checkpoint [--label LABEL | list | receipts | browse ID [--host] [--text FILE] | diff ID | verify ID|--all | extract ID --out NEW_DIRECTORY [--host | --paired | --receipt] | pin ID | unpin ID | reset]".into())),
+        _=>return Err(Error::Refused("checkpoint [--label LABEL | list | receipts | browse ID [--host] [--text FILE] | diff ID | changes ID | verify ID|--all | extract ID --out NEW_DIRECTORY [--host | --paired | --receipt] | pin ID | unpin ID | reset]".into())),
     }
     Ok(())
 }
@@ -2799,7 +2801,10 @@ pub(crate) fn stopped_at(
     let explaining = matches!(args, [cmd, op, ..] if cmd == "config" && op == "explain");
     let lock = if recovering_settings || refreshing {
         runtime::settings(ws, recovering_settings)
-    } else if changing_entry || args == ["observe"] {
+    } else if changing_entry
+        || args == ["observe"]
+        || matches!(args, [cmd, op, ..] if cmd == "checkpoint" && op == "changes")
+    {
         runtime::inspect_offline(ws)
     } else if inspecting
         || preview_extract

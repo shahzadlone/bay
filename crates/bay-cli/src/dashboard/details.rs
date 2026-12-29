@@ -317,7 +317,8 @@ fn conversation(
     };
     Ok((
         format!(
-            "\nConversation: {summary}\nLast turn: outcome unknown. {inspect}\nChanged files: not verified by a saved reply. Inspect the workspace."
+            "\nConversation: {summary}\nLast turn: outcome unknown. {inspect}\nChanged files: not verified by a saved reply. After Stop, compare a saved workspace to current files:\nbay checkpoint changes POINT --id {}",
+            cfg.id
         ),
         journal,
     ))

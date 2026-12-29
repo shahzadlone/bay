@@ -2095,6 +2095,7 @@ if the original is gone.
 **Compare before recovering.** In History press **d** on a paired point to compare its saved host with its saved Draft. This is read-only, including when you press **Y**. A changed `.` denotes root metadata. Paths include Git administrative files, unlike an Apply review.
 
 ```sh
+bay checkpoint changes POINT        # saved workspace -> current workspace
 bay checkpoint diff POINT           # current workspace -> saved workspace
 bay checkpoint diff POINT --parent  # previous saved workspace -> selected saved workspace
 bay checkpoint diff POINT --parent --host  # previous saved host -> selected saved host
@@ -2114,6 +2115,18 @@ access revoked. The comparison needs no key or local ciphertext. Host,
 paired-side and current-file comparisons show file changes only.
 
 **What changed between saves?** In History press **D** (uppercase) for the same comparison as `--parent`. Bay verifies both saved points, even when a filter hides the parent. Additions and removals run from the immediate parent to the selected checkpoint, including ignored files and Git metadata. This does not identify the writer or prove what a particular agent turn did. Beginning has no parent. If the parent expired or either point is host-only, choose two retained workspace IDs explicitly. Bay never silently skips a missing save.
+
+**Did work survive an interrupted turn?** Stop the Bay and other writers.
+In History select a workspace save from before the turn and press **o**
+(**Changes since save**), or run `bay checkpoint changes POINT`. A new file
+is **added** here but **removed** in `bay checkpoint diff POINT`, which
+shows the reverse direction for recovery. This reads the current Draft
+copy or Live original, including ignored files and Git metadata. The
+manifest identifies the starting save; `logical_bytes` describes current
+files. No file contents, conversation or home files are shown. A Host-only
+save has no workspace to compare. A missing Live folder, active writer
+lease or pending recovery prevents this scan. The comparison is not a
+checkpoint or proof that a particular turn made any change.
 
 **What changed on the host between saves?** Within History press **h**
 (**Host parent**) on a Host or Paired checkpoint. This compares the

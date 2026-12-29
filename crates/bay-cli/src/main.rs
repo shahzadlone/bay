@@ -178,6 +178,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay checkpoint list --scope workspace|host|paired   match the saved file trees exactly
   bay checkpoint list --limit N [--cursor TOKEN] [FILTER]   inspect 1..100 points; repeat the same filter
   bay checkpoint lookup HISTORY_UUID POINT   retained or expired in that history (index only)
+  bay checkpoint changes ID               saved workspace -> current stopped files
   bay checkpoint diff ID [--parent [--host] | --paired | TO [--host]]   compare current or saved files
   bay checkpoint receipts [--exchange EXCHANGE_UUID]
   bay checkpoint usage
@@ -1169,6 +1170,9 @@ fn selected_action(
             );
             runtime::execute(&ws, &cfg, &rest[1..])
         }
+        "checkpoint" if matches!(rest, [op, ..] if matches!(op.as_str(), "changes" | "diff")) => {
+            actions::stopped_at(root, &ws, &args, Some(cfg.generation))
+        }
         "checkpoint"
             if !vm
                 && matches!(rest,[cmd,..] if matches!(cmd.as_str(), "list" | "lookup" | "usage" | "receipts"))
@@ -1222,6 +1226,28 @@ fn selected_action(
         }
         _ => actions::stopped(root, &ws, &args),
     }
+}
+
+#[test]
+fn comparisons_reject_reconfiguration_between_selection_and_inspection() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path().canonicalize()?.join("state");
+    store::init(&root)?;
+    let id = Uuid::new_v4();
+    let ws = root.join("workspaces").join(id.to_string());
+    store::dir(&ws)?;
+    store::dir(&ws.join("project"))?;
+    let input = format!("id='{id}'\nname='demo'\n[workspace]\nmode='copy'\nseed='empty'\n");
+    let revised = config::resolve(&root, &input, 2)?;
+    store::put(&ws.join("bay.lock"), toml::to_string(&revised)?.as_bytes())?;
+    bay_history::save(&ws, "origin", None, None)?;
+    for op in ["changes", "diff"] {
+        let selection = config::resolve(&root, &input, 1)?;
+        let args = vec!["checkpoint".into(), op.into(), "origin".into()];
+        let err = selected_action(&root, ws.clone(), selection, args, None).unwrap_err();
+        assert!(err.to_string().contains("Workspace changed"), "{err}");
+    }
+    Ok(())
 }
 
 fn terminal_action(root: &Path, ws: &Path, cfg: &config::Config, cmd: &str) -> Result<()> {

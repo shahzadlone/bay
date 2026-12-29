@@ -145,6 +145,15 @@ alone did not establish the outcome in any control.
 
 ### Development checks by feature
 
+**BAY-20 · Changes since a save (Partial).** Linux debug `5e9bc73fb56d`.
+A selected save compared forward to stopped files in 60×12 Live and
+78×12 Draft History. CLI checks matched inverse digests and changed
+paths against the Restore direction. Host-only coverage, a missing Live
+original, pending capture, transfer and settings markers, and changing
+approved generation refused inspection. The dedicated stale-selection
+test, focused Draft tests, palette PTYs and CLI/history Clippy and
+Dylint passed. No inference about a specific writer or successful turn.
+
 **D0/D2 · Link diagnostics (Partial).** Linux debug `75d25bad47a1`.
 Focused capture and Draft tests covered absolute, cyclic, indirect,
 hard-linked and non-UTF-8 symlink targets plus an external hard link.

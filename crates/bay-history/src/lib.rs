@@ -24,9 +24,9 @@ pub use budget::{
 pub use disk::{Capacity, capacity};
 pub use object::{Compression, Deduplication, FRAMED_SESSION, session_frames};
 pub use restore::{
-    Addition, BeforeRestore, ParentDiff, Preview, Receipt, add_file, change_file, import_file,
-    parent_diff, preview, preview_undo, receipts, reconcile, restore, restore_reviewed, saved_diff,
-    selected_restore, undo_restore, verified_receipt,
+    Addition, BeforeRestore, ParentDiff, Preview, Receipt, add_file, change_file, changes_since,
+    import_file, parent_diff, preview, preview_undo, receipts, reconcile, restore,
+    restore_reviewed, saved_diff, selected_restore, undo_restore, verified_receipt,
 };
 pub use store::{
     Page, PointFilter, RecentEvent, RecoveryCounts, check_restore_inputs,

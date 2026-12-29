@@ -14603,6 +14603,36 @@ fn live_history_can_be_extracted_elsewhere_after_directory_loss() {
 }
 
 #[test]
+fn saved_changes_since_point_are_forward_and_preserve_pending_recovery() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let project = ws.join("project");
+    let list = f.json(&["checkpoint", "list"]);
+    fs::remove_file(project.join("hello")).unwrap();
+    fs::write(project.join("new"), "private content").unwrap();
+    let args = ["checkpoint", "changes", "origin"];
+    let delta = f.json(&args);
+    assert_eq!(delta["added"], serde_json::json!(["new"]));
+    assert_eq!(delta["removed"], serde_json::json!(["hello"]));
+    assert!(!delta.to_string().contains("private content"));
+    let reverse = f.json(&["checkpoint", "diff", "origin"]);
+    assert_eq!(delta["before_sha256"], reverse["after_sha256"]);
+    assert_eq!(delta["after_sha256"], reverse["before_sha256"]);
+    assert_eq!(delta["manifest_sha256"], reverse["manifest_sha256"]);
+    assert_ne!(delta["logical_bytes"], reverse["logical_bytes"]);
+    for path in ["history/capture", "transfer.hold", "updating"] {
+        let marker = ws.join(path);
+        fs::write(&marker, "pending").unwrap();
+        f.bad(&args);
+        assert_eq!(read(&marker), "pending");
+        fs::remove_file(marker).unwrap();
+    }
+    assert_eq!(read(&project.join("new")), "private content");
+    assert!(!project.join("hello").exists());
+    assert_eq!(f.json(&["checkpoint", "list"]), list);
+}
+
+#[test]
 fn saved_changes_do_not_need_the_live_original_or_run_cleanup() {
     let mut f = Fixture::new();
     for path in [f._dir.path(), &f.src] {
@@ -14624,6 +14654,7 @@ fn saved_changes_do_not_need_the_live_original_or_run_cleanup() {
     f.src = away;
     let delta = ["checkpoint", "diff", &point, "--parent", "--id", &id];
     let pair = ["checkpoint", "diff", "origin", &point, "--id", &id];
+    f.bad(&["checkpoint", "changes", &point, "--id", &id]);
     assert_eq!(f.json(&delta)["modified"], serde_json::json!(["hello"]));
     assert_eq!(f.json(&pair)["modified"], serde_json::json!(["hello"]));
     let marker = f.root.join("workspaces").join(&id).join("history/capture");
@@ -14647,6 +14678,7 @@ fn saved_changes_never_skip_a_host_only_or_expired_parent() {
     ]
     .concat());
     fs::remove_file(f.src.join("host-only")).unwrap();
+    f.bad(&["checkpoint", "changes", &only]);
     let old = f.json(&["checkpoint", "diff", &only, "--parent", "--host"]);
     assert_eq!(old["parent"], "origin");
     assert_eq!(old["checkpoint"], only);

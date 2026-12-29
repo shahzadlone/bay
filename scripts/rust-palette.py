@@ -1353,6 +1353,12 @@ def narrow_recovery(bay, base, env, run):
             ui.step(None, QUIT)
             ui.resize(width, 12)
             ui.step(b'h', b'BAY / History')
+            ui.palette(b':changes since', b'Scan current workspace')
+            side = b'LIVE' if live else b'Draft'
+            frame = ui.step(ENTER, b'Saved -> current ' + side, b'CHANGE  long-', b'No Apply or Restore')
+            assert b'confirm restore' not in frame and b'replace host' not in frame
+            ui.step(ESC, b'BAY / History')
+            assert item.read_text() == ('edited' if live else 'unsaved')
             if live:
                 ui.palette(b':apply', b'No actions match', b'Live: HOST edits now')
                 ui.step(ESC, b'BAY / History')
