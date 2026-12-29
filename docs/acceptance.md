@@ -164,6 +164,54 @@ independent edits, one matching committed receipt, no pending transfer
 and verified Beginning. Preserve failures for inspection. Even a pass
 does not qualify the full spelling matrix or explain historical stalls.
 
+##### D5 · One-shot quiet-host disk procedure
+
+**Offline harness checks only; deployment remains blocked.** From the
+checkout containing this probe, `python3 -IB tests/e2e/test_exchange_disk.py`
+passed five controls for admission, preview, metadata, receipt rejection
+and retention after a real `sleep` timeout. No Bay invocation or admission
+retry. Use a **different quiet operator host** for the following run.
+Use the independently checked extracted D5 host above, not the frozen
+D6 kit. Set `BTRFS_LAB` to a canonical absolute path on a persistent,
+case-sensitive Btrfs test volume, outside projects and registries.
+Keep stderr private. No writers or watchers in the lab.
+
+```sh
+set -eu
+host=397870499d13b82c25a61bdfa52770744e4dc72ef5f6a56ad2f3c8fb387c7f0b
+sha256sum -c - <<'PINS'
+70ef96a68bfc8a5f8bc4623c7c4ded25b5019bd3256394b4550b333b480a2596  scripts/rust-exchange-disk.py
+1910e56756c68b1efcf0c5aa2684dc3b8f5dcafff4ed3f5ab4f691a65d89d27b  scripts/rust_exchange_fixture.py
+a7d310cd8207618ebc17fb4f3c0969e7e3672eb82ed28808abb810aa585a5fad  scripts/rust_phase_cost.py
+131e77a37ca4e9f661e1adca6b0915bcf8fdbfbb0aa04ea6b06eaa2c25e04c33  tests/e2e/lab.py
+PINS
+umask 077
+parent=$(mktemp -d "${BTRFS_LAB:?}/d5.XXXXXXXX")
+printf 'Private D5 parent: %s\n' "$parent" >&2
+systemd-run --user --scope -q -p Delegate=yes -p MemoryMax=10G \
+  -p MemorySwapMax=0 -p TasksMax=2048 \
+  python3 -IBu scripts/rust-exchange-disk.py \
+  --bay "${KIT:?}/bay" --sha256 "$host" --parent "$parent"
+rmdir "$parent"
+```
+
+The selected filesystem needs at least 4,096 MiB available at admission,
+before each command and at the final sample, **in addition** to the
+existing lab guard. `volume_free_mib` is the minimum successful sample.
+The runner creates its own private child. Interpret the final JSON:
+
+- **`blocked` (2):** no Bay command attempted. Check `reason`.
+  A refused admission before a later command instead reports `unknown`
+  with `admitting` naming the command not started.
+- **`unknown` (1):** do not rerun. `TimeoutExpired` during a Bay command
+  means the 15-second deadline passed, not that the write failed. Check
+  `stage`, `elapsed_ms`, private stderr and the retained child as above.
+  No final JSON also means no proof of completion.
+- **`verified` (0):** the printed `receipt` matches the only committed
+  two-file Absorb, Beginning verified, inventories matched, the final
+  guard passed and the child was removed. Archive the result with the
+  pins. This is one storage control, not a release approval.
+
 ### Development checks by feature
 
 #### Independent TestShield field retest · af14ca89cf · Partial
