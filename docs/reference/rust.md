@@ -2119,6 +2119,16 @@ bay checkpoint diff A B             # saved workspace A -> saved workspace B
 bay checkpoint diff A B --host      # saved host A -> saved host B
 ```
 
+**Just one file or directory?** Append `--path src/` or `--path src/main.rs`
+to any comparison above or to `bay ancestry diff`. Use the exact project-relative
+spelling in either inventory. Use `--path=--id` for a literal filename that
+looks like an option. A trailing slash requires a directory on at least
+one side. Bay includes that entry and its descendants, not `src-old` or paths
+reached through a symlink. A missing selection on both sides is an error.
+`file_scope` identifies the filter on `added`, `removed` and `modified` only.
+Digests, logical bytes and sealed revision changes still describe the whole
+comparison. An empty list does **not** mean the whole project is unchanged.
+
 Only `changes POINT` and `diff POINT` scan the current workspace. Both
 require stopped, settled custody. Neither finishes an interrupted save,
 clears a hold or repairs a Restore. Complete the pending operation first.

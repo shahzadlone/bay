@@ -165,7 +165,7 @@ pub(super) fn since(root: &Path, row: &serde_json::Value, ws: &Path, point: &Poi
     if cfg.workspace.exchange {
         bay_reconcile::ensure_ready(ws)?;
     }
-    let plan = bay_history::changes_since(ws, &point.id)?;
+    let plan = bay_history::current_diff(ws, &point.id, bay_history::CurrentSide::After, None)?;
     require!(
         plan.manifest_sha256 == point.manifest_sha256,
         "Checkpoint changed; reload first"
@@ -184,7 +184,7 @@ pub(super) fn compare(ws: &Path, point: &Point, op: char) -> Result<()> {
     let guard = runtime::inspect_stopped(ws)?;
     let (plan, label) = if op != 'd' {
         let host = op == 'h';
-        let comparison = bay_history::parent_diff(ws, &point.id, host)?;
+        let comparison = bay_history::parent_diff(ws, &point.id, host, None)?;
         let side = if host { "Host parent" } else { "Parent" };
         (
             comparison.changes,
@@ -192,7 +192,7 @@ pub(super) fn compare(ws: &Path, point: &Point, op: char) -> Result<()> {
         )
     } else {
         (
-            bay_history::saved_diff(ws, &point.id, None, false)?,
+            bay_history::saved_diff(ws, &point.id, None, false, None)?,
             " Saved host -> saved Draft".into(),
         )
     };

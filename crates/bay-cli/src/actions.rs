@@ -1692,6 +1692,14 @@ fn browse(root: &Path, ws: &Path, args: &[String], generation: Option<u64>) -> R
     Ok(())
 }
 
+fn comparison_scope(args: &[String]) -> (&[String], Option<&str>) {
+    match args {
+        [rest @ .., flag, path] if flag == "--path" => (rest, Some(path)),
+        [rest @ .., flag] if flag.starts_with("--path=") => (rest, flag.strip_prefix("--path=")),
+        _ => (args, None),
+    }
+}
+
 fn compare_saved(root: &Path, ws: &Path, args: &[String], generation: Option<u64>) -> Result<()> {
     let guard = runtime::inspect_stopped(ws)?;
     let cfg = config::load(root, ws)?;
@@ -1700,21 +1708,24 @@ fn compare_saved(root: &Path, ws: &Path, args: &[String], generation: Option<u64
         "Workspace changed; review again"
     );
     let source = saved_source(ws, args[0] == "ancestry")?;
-    let diff = match &args[2..] {
+    let (selection, path) = comparison_scope(&args[2..]);
+    let diff = match selection {
         [id, flag, opts @ ..] if flag == "--parent" && (opts.is_empty() || opts == ["--host"]) => {
-            let comparison = bay_history::parent_diff(&source, id, !opts.is_empty())?;
+            let comparison = bay_history::parent_diff(&source, id, !opts.is_empty(), path)?;
             drop(guard);
             return output(&comparison);
         }
-        [id, flag] if flag == "--paired" => bay_history::saved_diff(&source, id, None, false)?,
+        [id, flag] if flag == "--paired" => {
+            bay_history::saved_diff(&source, id, None, false, path)?
+        }
         [from, to, opts @ ..]
             if !to.starts_with('-') && (opts.is_empty() || opts == ["--host"]) =>
         {
-            bay_history::saved_diff(&source, from, Some(to), !opts.is_empty())?
+            bay_history::saved_diff(&source, from, Some(to), !opts.is_empty(), path)?
         }
         _ => {
             return Err(Error::Refused(format!(
-                "{} diff ID (--parent [--host] | --paired | TO [--host])",
+                "{} diff ID (--parent [--host] | --paired | TO [--host]) [--path PATH]",
                 args[0]
             )));
         }
@@ -1927,9 +1938,13 @@ fn checkpoint(
                 "Checkpoint budget committed but output failed. Do not repeat. Check bay checkpoint usage --id {} and bay checkpoint list --id {}.",cfg.id,cfg.id
             )))
         }
-        [cmd,id] if cmd=="diff"=>return snapshot(&bay_history::preview(ws,id)?,guard),
-        [cmd,id] if cmd=="changes"=>return snapshot(&bay_history::changes_since(ws,id)?,guard),
-        [cmd,..] if cmd=="changes"=>return Err(Error::Refused("checkpoint changes POINT".into())),
+        [cmd,tail @ ..] if matches!(cmd.as_str(),"changes"|"diff")=>{
+            let ([id], path) = comparison_scope(tail) else {
+                return Err(Error::Refused(format!("checkpoint {cmd} POINT [--path PATH]")));
+            };
+            let side = if cmd=="changes" { bay_history::CurrentSide::After } else { bay_history::CurrentSide::Before };
+            return snapshot(&bay_history::current_diff(ws,id,side,path)?,guard)
+        }
         [cmd,..] if cmd=="extract"=>return extract_command(ws,cfg,args,false,guard),
         [cmd,id,options @ ..] if cmd=="pin"||cmd=="unpin"=>{
             let review=pin_review(ws,cfg,id,cmd=="pin",None)?;
@@ -2706,7 +2721,7 @@ pub(crate) fn stopped_at(
     {
         return browse(root, ws, args, generation);
     }
-    if matches!(args,[cmd,sub,..] if sub=="diff" && (cmd=="ancestry" || (cmd=="checkpoint" && args.len()>=4)))
+    if matches!(args,[cmd,sub,tail @ ..] if sub=="diff" && (cmd=="ancestry" || (cmd=="checkpoint" && comparison_scope(tail).0.len()>1)))
     {
         return compare_saved(root, ws, args, generation);
     }

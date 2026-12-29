@@ -145,6 +145,13 @@ alone did not establish the outcome in any control.
 
 ### Development checks by feature
 
+**D2/W5 · Partial · scoped file comparisons.** Linux debug `077dc6ab1a21`,
+seven CLI cases and four history cases. Current files in both directions,
+retained points, paired trees, exact parents and offline ancestry support
+one inventory path. Covered deletion, replacement by a file, symlink
+aliases, option-like names, holds and rejection of filtered listings as
+Restore approvals. This filters the display, not the verification cost.
+
 **W3/W4 · Partial · Service routes after outside Start and Stop.**
 Linux debug `9c608860ea14`, seven access tests and both `rust-routes.py`
 modes. In disposable PTYs the same selected workspace showed a new live

@@ -12414,6 +12414,9 @@ fn fork_recovers_both_paired_components_without_a_host_binding() {
     assert_eq!(f.ok(&view), "old draft");
     assert_eq!(f.ok(&host), "old host");
     assert_eq!(f.json(&diff)["modified"], serde_json::json!(["hello"]));
+    let focused = f.json(&[&diff[..], &["--path", "hello"]].concat());
+    assert_eq!(focused["file_scope"], "hello");
+    assert_eq!(focused["modified"], serde_json::json!(["hello"]));
     assert_eq!(
         f.json(&[
             "ancestry",
@@ -14650,6 +14653,66 @@ fn live_history_can_be_extracted_elsewhere_after_directory_loss() {
 }
 
 #[test]
+fn scoped_comparisons_match_inventory_components_in_either_direction() {
+    let f = Fixture::new();
+    fs::create_dir(f.src.join("src")).unwrap();
+    fs::write(f.src.join("src/gone"), "old").unwrap();
+    std::os::unix::fs::symlink("src", f.src.join("alias")).unwrap();
+    let project = f.enroll().join("project");
+    fs::remove_file(project.join("src/gone")).unwrap();
+    fs::write(project.join("src/new"), "private content").unwrap();
+    fs::write(project.join("src-neighbor"), "outside").unwrap();
+    for name in ["--id", "--help", "--", "--path=test"] {
+        fs::write(project.join(name), "literal").unwrap();
+        let literal = format!("--path={name}");
+        let forward = f.json(&["checkpoint", "changes", "origin", &literal]);
+        let backward = f.json(&["checkpoint", "diff", "origin", &literal, "--id", "demo"]);
+        assert_eq!(forward["added"], serde_json::json!([name]));
+        assert_eq!(backward["removed"], forward["added"]);
+    }
+    let all = f.json(&["checkpoint", "changes", "origin"]);
+    let scoped = f.json(&["checkpoint", "changes", "origin", "--path", "src/"]);
+    assert_eq!(scoped["file_scope"], "src");
+    assert_eq!(scoped["added"], serde_json::json!(["src/new"]));
+    assert_eq!(scoped["removed"], serde_json::json!(["src/gone"]));
+    assert!(!scoped.to_string().contains("private content"));
+    for field in [
+        "logical_bytes",
+        "after_sha256",
+        "before_sha256",
+        "manifest_sha256",
+    ] {
+        assert_eq!(scoped[field], all[field]);
+    }
+    let reverse = f.json(&["checkpoint", "diff", "origin", "--path", "src/gone"]);
+    assert_eq!(reverse["added"], scoped["removed"]);
+    assert_eq!(reverse["removed"], serde_json::json!([]));
+    for invalid in [
+        "",
+        ".",
+        "src//",
+        "src/new/",
+        "alias/new",
+        "src/../hello",
+        "/hello",
+        "absent",
+    ] {
+        f.bad(&["checkpoint", "changes", "origin", "--path", invalid]);
+    }
+    let point = f.ok(&["checkpoint"]);
+    for args in [["origin", point.as_str()], [point.as_str(), "--parent"]] {
+        let report = f.json(&["checkpoint", "diff", args[0], args[1], "--path", "src"]);
+        assert_eq!(report["added"], scoped["added"]);
+        assert_eq!(report["removed"], scoped["removed"]);
+    }
+    fs::remove_dir_all(project.join("src")).unwrap();
+    fs::write(project.join("src"), "replacement").unwrap();
+    let replaced = f.json(&["checkpoint", "changes", &point, "--path", "src/"]);
+    assert_eq!(replaced["modified"], serde_json::json!(["src"]));
+    assert_eq!(replaced["removed"], serde_json::json!(["src/new"]));
+}
+
+#[test]
 fn saved_changes_since_point_are_forward_and_preserve_pending_recovery() {
     let f = Fixture::new();
     let ws = f.enroll();
@@ -14677,6 +14740,7 @@ fn saved_changes_since_point_are_forward_and_preserve_pending_recovery() {
         fs::write(&marker, "pending").unwrap();
         f.bad(&args);
         f.bad(&["checkpoint", "diff", "origin"]);
+        f.bad(&["checkpoint", "diff", "origin", "--path", "hello"]);
         assert_eq!(read(&marker), "pending");
         fs::remove_file(marker).unwrap();
     }
@@ -14832,6 +14896,9 @@ fn paired_capture_keeps_divergent_trees_without_moving_protection() {
     assert_eq!(pair["after_sha256"], points[0]["tree_sha256"]);
     assert_eq!(pair["added"], serde_json::json!(["draft-only"]));
     assert_eq!(pair["removed"], serde_json::json!(["host-only"]));
+    let focused = f.json(&["checkpoint", "diff", id, "--paired", "--path", "host-only"]);
+    assert_eq!(focused["added"], serde_json::json!([]));
+    assert_eq!(focused["removed"], pair["removed"]);
     fs::write(&draft, "not saved").unwrap();
     fs::write(&host, "also newer").unwrap();
     assert_eq!(f.json(&["checkpoint", "diff", id, "--paired"]), pair);

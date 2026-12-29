@@ -54,11 +54,11 @@ fn paired_parent_keeps_sealed_selections_out_of_host_diffs() -> Result<()> {
     fs::write(host.join("addition"), b"host")?;
     let second = capture("b", b)?;
     fs::rename(&host, tmp.path().join("offline"))?;
-    let draft = bay_history::parent_diff(&ws, &second, false)?;
+    let draft = bay_history::parent_diff(&ws, &second, false, None)?;
     assert_eq!(draft.changes.sealed_refs_added, [b]);
     assert_eq!(draft.changes.sealed_refs_removed, [a]);
     assert!(draft.changes.added.is_empty());
-    let original = bay_history::parent_diff(&ws, &second, true)?;
+    let original = bay_history::parent_diff(&ws, &second, true, None)?;
     assert_eq!(original.parent, first);
     assert_eq!(original.changes.added, ["addition"]);
     assert!(original.changes.sealed_refs_added.is_empty());
@@ -93,7 +93,7 @@ fn portable_review_rejects_divergent_evidence_for_one_revision() -> Result<()> {
     }
     assert_eq!(bay_history::verify_all(&ws)?, 3);
     let latest = bay_history::latest_point(&ws)?;
-    assert!(bay_history::parent_diff(&ws, &latest.id, false).is_err());
+    assert!(bay_history::parent_diff(&ws, &latest.id, false, None).is_err());
     Ok(())
 }
 
@@ -142,6 +142,30 @@ fn identical_tree_in_two_layouts_still_verifies_both_physical_representations() 
         bay_history::saved_file(&ws, "origin", "file", data.len())?,
         data
     );
+    Ok(())
+}
+
+#[test]
+fn filtered_comparison_cannot_approve_omitted_work_or_selected_restore() -> Result<()> {
+    use bay_history::{
+        BeforeRestore, CurrentSide, current_diff, restore_reviewed, selected_restore,
+    };
+    let (_tmp, ws) = workspace()?;
+    set_layout(&ws, "chunked")?;
+    let file = ws.join("project/visible");
+    let other = ws.join("project/other");
+    fs::write(&file, "unchanged")?;
+    fs::write(&other, "old")?;
+    save(&ws, "origin", None, None)?;
+    fs::write(&other, "unfinished")?;
+    let review = current_diff(&ws, "origin", CurrentSide::Before, Some("visible"))?;
+    assert!(review.modified.is_empty());
+    assert!(restore_reviewed(&ws, "origin", &review, BeforeRestore::Skip).is_err());
+    assert!(
+        selected_restore(&ws, "origin", "other", Some((&review, BeforeRestore::Skip))).is_err()
+    );
+    assert_eq!(fs::read_to_string(&other)?, "unfinished");
+    assert!(bay_history::receipts(&ws)?.is_empty());
     Ok(())
 }
 

@@ -11,6 +11,9 @@ use uuid::Uuid;
 
 #[derive(Debug, Default, Serialize)]
 pub struct Preview {
+    /// Filters file listings only; tree digests and logical size remain complete.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file_scope: Option<String>,
     pub history_id: String,
     pub before_sha256: String,
     pub after_sha256: String,
@@ -138,17 +141,31 @@ pub fn preview(ws: &Path, id: &str) -> Result<Preview> {
     Ok(changes)
 }
 
-/// Forward workspace comparison. The manifest identifies the starting save,
-/// not a Restore destination. Caller holds stopped workspace and Live custody.
-pub fn changes_since(ws: &Path, id: &str) -> Result<Preview> {
+pub enum CurrentSide {
+    Before,
+    After,
+}
+
+/// The manifest always identifies the saved side. Caller holds stopped
+/// workspace and Live custody. Filtered listings are not Restore plans.
+pub fn current_diff(ws: &Path, id: &str, side: CurrentSide, path: Option<&str>) -> Result<Preview> {
     let store = crate::cold_history(ws)?;
-    let before = store.verified(id)?.into_workspace()?;
+    let saved = store.verified(id)?.into_workspace()?;
     let current = Tree::scan(&original::project(ws)?, None)?;
-    saved_changes(store, id, &before, &current)
+    match side {
+        CurrentSide::Before => saved_changes(store, id, &current, &saved, path),
+        CurrentSide::After => saved_changes(store, id, &saved, &current, path),
+    }
 }
 
 /// Compare saved trees only. None selects the host and Draft in one point.
-pub fn saved_diff(ws: &Path, from: &str, to: Option<&str>, host: bool) -> Result<Preview> {
+pub fn saved_diff(
+    ws: &Path,
+    from: &str,
+    to: Option<&str>,
+    host: bool,
+    path: Option<&str>,
+) -> Result<Preview> {
     let store = crate::cold_history(ws)?;
     let left = store.verified(from)?;
     let right = to.map(|id| store.verified(id)).transpose()?;
@@ -163,7 +180,7 @@ pub fn saved_diff(ws: &Path, from: &str, to: Option<&str>, host: bool) -> Result
         Some(point) => point.workspace_tree()?,
         None => left.workspace_tree()?,
     };
-    let mut changes = saved_changes(store, to.unwrap_or(from), before, after)?;
+    let mut changes = saved_changes(store, to.unwrap_or(from), before, after, path)?;
     if let Some(right) = right.filter(|_| !host) {
         compare_inputs(&mut changes, left.sealed_refs(), right.sealed_refs())?;
     }
@@ -180,7 +197,7 @@ pub struct ParentDiff {
 
 /// Compare the same saved side on adjacent points, never a nearby retained
 /// row or the current filesystem when a side is missing.
-pub fn parent_diff(ws: &Path, id: &str, host: bool) -> Result<ParentDiff> {
+pub fn parent_diff(ws: &Path, id: &str, host: bool, path: Option<&str>) -> Result<ParentDiff> {
     let store = crate::cold_history(ws)?;
     let selected = store.verified(id)?;
     let after = if host {
@@ -207,7 +224,7 @@ pub fn parent_diff(ws: &Path, id: &str, host: bool) -> Result<ParentDiff> {
             .as_ref()
             .ok_or(Error::Invalid("parent has no saved workspace"))?
     };
-    let mut changes = saved_changes(store, id, before, after)?;
+    let mut changes = saved_changes(store, id, before, after, path)?;
     if !host {
         compare_inputs(&mut changes, parent.sealed_refs(), selected.sealed_refs())?;
     }
@@ -245,8 +262,14 @@ fn compare_inputs(
     Ok(())
 }
 
-fn saved_changes(store: Store, id: &str, before: &Tree, after: &Tree) -> Result<Preview> {
-    let mut changes = before.changes(after);
+fn saved_changes(
+    store: Store,
+    id: &str,
+    before: &Tree,
+    after: &Tree,
+    path: Option<&str>,
+) -> Result<Preview> {
+    let mut changes = before.compare(after, path)?;
     changes.before_sha256 = before.digest()?;
     changes.after_sha256 = after.digest()?;
     changes.manifest_sha256 = store.manifest_digest(id)?.to_owned();
@@ -276,6 +299,10 @@ pub fn restore_reviewed(
     plan: &Preview,
     policy: BeforeRestore<'_>,
 ) -> Result<()> {
+    check(
+        plan.file_scope.is_none(),
+        "filtered comparison is not a restore review",
+    )?;
     let mut store = Store::write(ws)?;
     let source = store.verified(id)?.into_workspace()?;
     check(
@@ -295,7 +322,11 @@ pub fn selected_restore(
     scope: &str,
     approved: Option<(&Preview, BeforeRestore<'_>)>,
 ) -> Result<Preview> {
-    let mut store = if approved.is_some() {
+    let mut store = if let Some((expected, _)) = &approved {
+        check(
+            expected.file_scope.is_none(),
+            "filtered comparison is not a restore review",
+        )?;
         Store::write(ws)?
     } else {
         Store::read(ws)?

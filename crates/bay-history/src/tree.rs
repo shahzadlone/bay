@@ -964,6 +964,32 @@ impl Tree {
         self.changes_matching(target, None)
     }
 
+    /// Select by inventory spelling, never by walking a path on the host.
+    pub(crate) fn compare(&self, target: &Self, path: Option<&str>) -> Result<crate::Preview> {
+        let Some(path) = path else {
+            return Ok(self.changes(target));
+        };
+        let scope = path.strip_suffix('/').unwrap_or(path);
+        let before = self.entries.get(scope);
+        let after = target.entries.get(scope);
+        check(
+            !scope.is_empty() && (before.is_some() || after.is_some()),
+            "select an existing project entry in either tree",
+        )?;
+        if path.ends_with('/') {
+            check(
+                [before, after]
+                    .into_iter()
+                    .flatten()
+                    .any(|entry| matches!(entry.kind, Kind::Directory)),
+                "trailing slash requires a directory in either tree",
+            )?;
+        }
+        let mut result = self.changes_matching(target, Some(scope));
+        result.file_scope = Some(scope.to_owned());
+        Ok(result)
+    }
+
     fn changes_matching(&self, target: &Self, scope: Option<&str>) -> crate::Preview {
         let include = |name: &str| scope.is_none_or(|key| selected(key, name));
         let mut preview = crate::Preview::default();
