@@ -88,6 +88,15 @@ Separate locked release build, native OMP 19.8.14 and three disposable Drafts wi
 | BAY-23 · D2/D5 duplicate import preview | Repeat a completed session-only import without changing selection. CLI and History must identify the occupied ID before approval, offer inspection instead of confirmation and still reject a destination taken after preview. Verify journals, selections and files are unchanged. This is distinct from registry contention: the tested build already refused duplicate writes. |
 | BAY-24 · W4b recovery wording | At 60×12 page through Conversation only. Keep words and punctuation together; split only long identifiers. Say that the import keeps the selection and project files, with no file-restore instructions. Check singular and plural receipt counts after Apply. |
 
+#### Independent TestShield retest · `af14ca89cf`
+
+Linux Process Draft, native OMP 19.8.14 and local Qwen, historical field evidence only. No frozen-kit, Pi, VM or independent-machine D6 credit.
+
+- **BAY-11/21:** One stalled writer rejoined during active inference at 100×30 without resizing. In both pyte and xterm.js, all rows and cursor state matched the continuously drained Watch during generation, after interruption and on idle rejoin. Same launch and PID, no duplicate request or input. All 101 sampled writer titles identified the correct Draft. Not a multi-viewer load test.
+- **BAY-18/20/23:** Full and selected verification each passed 30/30 concurrent calls. All 18 fresh imports succeeded. Occupied IDs blocked repeat previews and stale confirmations without changing selections or post-import bytes. Inspection and comparison showed no transcript. Denied turns matched `error`; this pass did not repeat all four endings or exercise OMP-02 prediction.
+- **BAY-12/19/24:** Apply diff, shared-destination conflict, escaped busy hints and scoped Undo passed. Both originals recovered byte-for-byte. At 60×12 conversation-only review and singular/plural receipts passed.
+- **BAY-25 · W4b follow-up:** At 80×24, retain enough encrypted saves for a matched Apply to expire one. Pick a changed file with `a` → Enter. Keep `(encrypted session)` together in the expiry warning, moving the phrase to the next line rather than splitting a word. Preserve the complete expiry list and review controls.
+
 ## W · Finish the personal workspace experience
 
 **Gentrix integration, not a separate queue.** Reserve the generic [group and transfer contracts](../design/workspace-groups.md) while designing these interfaces. W4 adds [opt-in verified-empty grace](../design/console.md#verified-empty-grace-for-integrations), default zero, independently of a client's recoverable close or idle timer. W7 exposes authorized dependency inventory, stable transfer IDs, resumable progress and distinct readiness, ownership and per-entry health receipts. Require capability negotiation and refusal for unimplemented operations. Run the [gate-specific drills](../design/workspace-groups.md#delivery-and-qualification).
