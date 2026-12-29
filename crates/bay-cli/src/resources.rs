@@ -4,6 +4,21 @@ mod parse;
 
 pub(crate) use linux::shared;
 
+#[derive(Clone, Copy, serde::Deserialize, serde::Serialize, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct MemoryEvents {
+    pub max: u64,
+    pub oom: u64,
+    pub oom_kill: u64,
+}
+
+pub(crate) struct SharedCounters {
+    pub id: Uuid,
+    pub charged: u64,
+    pub limit: Limit,
+    pub events: Option<MemoryEvents>,
+}
+
 use crate::scope::Scope;
 pub(crate) use bay_execution::resources::{
     Host, Limit, Metrics, Pressure, Reason, SCHEMA, Sample, Source, State, now_ms,

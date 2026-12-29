@@ -3,6 +3,7 @@
 from contextlib import contextmanager
 import argparse
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -84,6 +85,7 @@ def exercise(bay, root, delegated):
         assert value['state'] == 'stopped' and value['scope'] is None and not (ws / 'scope').exists()
         pool = json.loads(run('resources', 'meter', '--shared', '--json'))
         assert pool['state'] == 'stopped' and pool['pool_id'] is None and pool['memory_bytes'] is None
+        assert pool['memory_events'] is None
 
     api = runpy.run_path(str(Path(__file__).with_name('rust-adapter.py')))
     binding = dict(op='resources', workspace=ident, owner=run('owner'),
@@ -366,6 +368,28 @@ def exercise(bay, root, delegated):
                 return int(fields[11]) + int(fields[12])
             actual_cpu = int((scope / 'cpu.stat').read_text().splitlines()[0].split()[1])
             assert first['scope']['cpu_us'] <= actual_cpu
+            hierarchical = delegated and any(
+                line.split()[4] == b'/sys/fs/cgroup' and b' - cgroup2 ' in line
+                and b'memory_localevents' not in line.split()[-1].split(b',')
+                for line in Path('/proc/self/mountinfo').read_bytes().splitlines())
+            event_label = b'OOM kills:' if hierarchical else b'Memory events unavailable.'
+
+            def pool_events():
+                if not hierarchical:
+                    return None
+                parent = Path('/sys/fs/cgroup') / Path('/proc/self/cgroup').read_text().strip().split('::')[1].lstrip('/')
+                counts = dict(line.split() for line in (parent.parent / 'memory.events').read_text().splitlines())
+                return {key: int(counts[key]) for key in ('max', 'oom', 'oom_kill')}
+
+            def check_events(before, sampled):
+                if not hierarchical:
+                    assert sampled is None
+                    return
+                after = pool_events()
+                assert before.keys() == sampled.keys()
+                assert all(before[k] <= sampled[k] <= after[k] for k in before), (before, sampled, after)
+
+            initial_events = pool_events()
             raw = run('resources', 'meter', '--shared', '--json')
             assert '/sys/' not in raw and str(root) not in raw and 'private-marker' not in raw
             pool = json.loads(raw)
@@ -376,16 +400,21 @@ def exercise(bay, root, delegated):
                 assert pool['state'] == 'observed' and pool['memory_bytes'] >= 16 << 20
                 assert parent.parent.name == f"bay-meter-{pool['pool_id']}.scope"
                 assert pool['memory_limit_bytes'] == ('unlimited' if cap == 'max' else {'value': int(cap)})
+                check_events(initial_events, pool['memory_events'])
                 assert first['scope']['memory_limit_bytes'] == 'unlimited'
                 assert parent.name == 'bay-control' and scope.parent == parent.with_name('bay-work')
                 assert (scope / 'memory.current').exists() and first['scope']['memory_bytes'] is not None
             else:
                 assert pool['state'] == 'unavailable' and pool['pool_id'] is None
                 assert pool['memory_limit_bytes'] is None and pool['memory_bytes'] is None
+                assert pool['memory_events'] is None
             with pane('-i', '--plain', '--id', ident) as (keys, view, _, _):
                 view(b'Read-only library', b'shared')
                 keys(b'shared\r')
-                view(pool['pool_id'].encode() if delegated else b'Shared RAM unknown')
+                if delegated:
+                    view(pool['pool_id'].encode(), event_label, b'Pool lifetime totals')
+                else:
+                    view(b'Shared RAM unknown')
                 keys(b'q\r')
             if (scope / 'memory.current').exists():
                 charged = int((scope / 'memory.current').read_text())
@@ -408,7 +437,10 @@ def exercise(bay, root, delegated):
                 keys(b'q')
                 view(b'Frozen 1/2', b'w recovery')
                 keys(b'm')
-                view(b'Shared RAM / Now', pool['pool_id'].encode() if delegated else b'Shared RAM unknown')
+                if delegated:
+                    view(b'Shared RAM / Now', pool['pool_id'].encode(), event_label)
+                else:
+                    view(b'Shared RAM / Now', b'Shared RAM unknown')
                 keys(b'q')
                 view(b'Frozen 1/2', b'm RAM')
                 keys(b'b')
@@ -558,6 +590,32 @@ def exercise(bay, root, delegated):
                 marker_file.write(saved)
             for name in ('batch-metrics.sock', 'control.sock'):
                 endpoint = f'/proc/self/fd/{folder}/{name}'
+                # Legacy terminal and batch responders refuse an unknown
+                # verb differently. Neither supplies historical event data.
+                with socket.socket(socket.AF_UNIX) as old_server:
+                    old_server.bind(endpoint)
+                    old_server.listen(1)
+                    old_server.settimeout(4)
+                    with subprocess.Popen([bay, 'resources', ident, '--shared', '--json'],
+                                          cwd=root, env=env, stdout=subprocess.PIPE) as reader:
+                        for verb in ('pool-stat', 'pool-info'):
+                            with old_server.accept()[0] as conn:
+                                conn.settimeout(3)
+                                with conn.makefile('rb') as stream:
+                                    assert stream.readline() == f"{verb} {binding['owner']} {ident} {binding['generation']}\n".encode()
+                                if verb == 'pool-stat':
+                                    if name == 'control.sock':
+                                        conn.sendall(b'err writer changed; reopen the review\n')
+                                else:
+                                    previous = dict(epoch=fresh['run_epoch'],
+                                                    path_digest=hashlib.sha256(json.dumps(saved).encode()).hexdigest(),
+                                                    monotonic_ms=time.clock_gettime_ns(time.CLOCK_BOOTTIME)//1_000_000,
+                                                    counters=[ident, 1234, 'unlimited'])
+                                    conn.sendall(json.dumps(previous).encode()+b'\n')
+                        data = json.loads(reader.communicate(timeout=4)[0])
+                        assert reader.returncode == 0 and data['memory_events'] is None
+                        assert data['pool_id'] == ident and data['memory_bytes'] == 1234
+                (ws / name).unlink()
                 with socket.socket(socket.AF_UNIX) as listener, socket.socket(socket.AF_UNIX) as queued:
                     listener.bind(endpoint)
                     listener.listen(0)
@@ -594,9 +652,11 @@ def exercise(bay, root, delegated):
                     wait_until(ready.exists)
                     batch = read()
                     assert batch['state'] == 'observed' and batch['run_epoch'] != fresh['run_epoch']
+                    initial_events = pool_events()
                     batch_pool = json.loads(run('resources', ident, '--shared', '--json'))
                     assert batch_pool['run_epoch'] == batch['run_epoch']
                     assert batch_pool['state'] == pool['state'] and batch_pool['pool_id'] == pool['pool_id']
+                    check_events(initial_events, batch_pool['memory_events'])
                     actual = record.read_text()
                     try:
                         record.write_text(saved)

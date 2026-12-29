@@ -86,6 +86,8 @@ pub(crate) struct Pool {
     path_digest: Option<String>,
     monotonic_ms: u64,
     counters: Option<(Uuid, u64, Limit)>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    events: Option<resources::MemoryEvents>,
 }
 
 impl Pool {
@@ -94,9 +96,31 @@ impl Pool {
         cfg: &Config,
         identity: (Uuid, String),
         mut stream: std::os::unix::net::UnixStream,
+        include_events: bool,
     ) -> Option<Self> {
-        let query = format!("pool-info {} {} {}", cfg.owner, cfg.id, cfg.generation);
-        let reply = runtime::request(&mut stream, &query).ok()?;
+        let verb = if include_events {
+            "pool-stat"
+        } else {
+            "pool-info"
+        };
+        let query = format!("{verb} {} {} {}", cfg.owner, cfg.id, cfg.generation);
+        let reply = match runtime::request(&mut stream, &query) {
+            Ok(reply) => reply,
+            // Old terminal supervisors refuse the verb; old batch readers
+            // close the fixed-size frame. Read one fresh legacy sample only.
+            Err(err)
+                if include_events
+                    && (matches!(&err, crate::Error::Refused(s) if matches!(s.as_str(),"writer changed; reopen the review" | "unsupported terminal operation"))
+                        || matches!(&err, crate::Error::Io(e) if e.kind() == io::ErrorKind::UnexpectedEof)) =>
+            {
+                drop(stream);
+                let legacy = runtime::observe(ws)
+                    .or_else(|_| runtime::batch::observe(ws))
+                    .ok()?;
+                return Self::verified(ws, cfg, identity, legacy, false);
+            }
+            Err(_) => return None,
+        };
         let pool: Pool = serde_json::from_str(&reply).ok()?;
         current(ws, cfg).ok()?;
         (identity.0 == pool.epoch
@@ -106,12 +130,15 @@ impl Pool {
             .then_some(pool)
     }
 
-    pub(crate) fn sample(scope: &Scope) -> Self {
+    pub(crate) fn sample(scope: &Scope, include_events: bool) -> Self {
+        let monotonic_ms = now_ms();
+        let shared = resources::shared(scope, include_events);
         Self {
             epoch: scope.epoch,
             path_digest: crate::config::digest(&scope.path()).ok(),
-            monotonic_ms: now_ms(),
-            counters: resources::shared(scope),
+            monotonic_ms,
+            events: shared.as_ref().and_then(|c| c.events),
+            counters: shared.map(|c| (c.id, c.charged, c.limit)),
         }
     }
 }
@@ -120,7 +147,7 @@ impl Pool {
 pub(crate) fn batch_epoch(ws: &Path, cfg: &Config) -> Option<Uuid> {
     let identity = Scope::recorded_identity(ws).ok()?;
     let stream = runtime::batch::observe(ws).ok()?;
-    Some(Pool::verified(ws, cfg, identity, stream)?.epoch)
+    Some(Pool::verified(ws, cfg, identity, stream, false)?.epoch)
 }
 
 #[derive(serde::Serialize)]
@@ -131,6 +158,7 @@ struct Shared {
     run_epoch: Option<Uuid>,
     state: State,
     pool_id: Option<Uuid>,
+    memory_events: Option<resources::MemoryEvents>,
     memory_bytes: Option<u64>,
     memory_limit_bytes: Option<Limit>,
 }
@@ -144,6 +172,7 @@ impl Shared {
             run_epoch: None,
             state: State::Unavailable,
             pool_id: None,
+            memory_events: None,
             memory_bytes: None,
             memory_limit_bytes: None,
         };
@@ -161,7 +190,7 @@ impl Shared {
         let response = runtime::observe(ws)
             .or_else(|_| runtime::batch::observe(ws))
             .ok()
-            .and_then(|stream| Pool::verified(ws, cfg, identity, stream));
+            .and_then(|stream| Pool::verified(ws, cfg, identity, stream, true));
         if let Some(pool) = response {
             reading.run_epoch = Some(pool.epoch);
             if let Some((id, charge, limit)) = pool.counters {
@@ -169,6 +198,7 @@ impl Shared {
                 reading.pool_id = Some(id);
                 reading.memory_bytes = Some(charge);
                 reading.memory_limit_bytes = Some(limit);
+                reading.memory_events = pool.events;
             }
         }
         reading
@@ -187,6 +217,14 @@ impl Shared {
             format!("Pool: {id}"),
             format!("Shared charge: {}", bytes(self.memory_bytes)),
             format!("Shared RAM cap: {}", memory_limit(self.memory_limit_bytes)),
+            match self.memory_events {
+                Some(e) => format!(
+                    "Limit hits: {} · OOM events: {} · OOM kills: {}",
+                    e.max, e.oom, e.oom_kill
+                ),
+                None => "Memory events unavailable.".into(),
+            },
+            "Pool lifetime totals, not attributed to this run.".into(),
             "Includes this run, sibling runs and controllers in the same scope.".into(),
             "Do not add charges for matching pool IDs. Ancestor limits may be tighter.".into(),
         ]

@@ -38,6 +38,64 @@ pub(super) fn counter(text: &str, key: &str) -> Option<u64> {
     number(field(text, key)?)
 }
 
+pub(super) fn hierarchical(line: &str) -> Option<bool> {
+    let (_, tail) = line.strip_suffix('\n')?.split_once(" - cgroup2 ")?;
+    let (_, options) = tail.split_once(' ')?;
+    if options.is_empty() || options.contains(' ') {
+        return None;
+    }
+    Some(
+        !options
+            .split(',')
+            .any(|option| option == "memory_localevents"),
+    )
+}
+
+#[test]
+fn local_only_or_truncated_mounts_cannot_establish_pool_counts() {
+    let prefix = "47 45 0:31 / /sys/fs/cgroup rw shared:7 - cgroup2 cgroup2 rw";
+    assert_eq!(hierarchical(&format!("{prefix},nsdelegate\n")), Some(true));
+    assert_eq!(
+        hierarchical(&format!("{prefix},memory_localevents,nsdelegate\n")),
+        Some(false)
+    );
+    assert_eq!(hierarchical(prefix), None);
+    assert_eq!(
+        hierarchical("47 45 0:31 / /sys/fs/cgroup rw - cgroup cgroup rw\n"),
+        None
+    );
+}
+
+pub(super) fn events(text: &str) -> Option<super::MemoryEvents> {
+    Some(super::MemoryEvents {
+        max: counter(text, "max")?,
+        oom: counter(text, "oom")?,
+        oom_kill: counter(text, "oom_kill")?,
+    })
+}
+
+#[test]
+fn pool_events_never_infer_kills_from_limit_hits() {
+    let input = "low 1\nmax 7\noom 3\noom_group_kill 2\noom_kill 0\n";
+    assert_eq!(
+        events(input),
+        Some(super::MemoryEvents {
+            max: 7,
+            oom: 3,
+            oom_kill: 0
+        })
+    );
+    assert_eq!(events("max 0\noom 0\noom_kill 1\n").unwrap().oom_kill, 1);
+    for suffix in [
+        "",
+        "oom_kill -1\n",
+        "oom_kill 1\noom_kill 2\n",
+        "oom_kill 18446744073709551616\n",
+    ] {
+        assert_eq!(events(&format!("max 7\noom 3\n{suffix}")), None);
+    }
+}
+
 pub(super) fn memory(text: &str, key: &str) -> Option<u64> {
     number(field(text, key)?.strip_suffix(" kB")?)?.checked_mul(1024)
 }

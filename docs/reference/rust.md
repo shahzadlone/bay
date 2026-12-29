@@ -3649,6 +3649,17 @@ in the scope. A stopped run has no current pool. Ordinary launches or
 unverified counters report unavailable, not unlimited. The readout
 doesn't expose cgroup paths, other project names or process IDs.
 
+**Did the shared scope hit memory pressure?** `memory_events` reports
+Linux `memory.events` totals for this pool, including descendants.
+`max` counts attempts to exceed the hard limit, `oom` counts out-of-memory
+events and `oom_kill` counts processes killed by an OOM killer. A hit
+can trigger reclaim without a kill. A kill can come from wider host
+pressure. Compare snapshots of the same pool, not different launches.
+These numbers do not identify a victim or prove a particular Stop failed.
+Null means no verified event counts. For example, `memory_localevents`
+excludes children, so Bay keeps the charge and limit but omits counts.
+No load is generated to test them.
+
 ## Live Mode — Original Workspace
 
 Choose this only when edits **and deletions** should immediately reach the host folder. Use a separate project, not a source already enrolled as a Draft.

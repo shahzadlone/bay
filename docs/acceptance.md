@@ -293,6 +293,15 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+- **W4c · Partial — shared memory events.** Linux debug `bca15945bfba`,
+  14 resource and batch cases, CLI Clippy/Dylint, `rust-resources.py`
+  in ordinary delegation and `scripts/bay-delegate --memory-max 2G --
+  python3 -IBu scripts/rust-resources.py --bay target/debug/bay --require-memory`.
+  Compared terminal and batch totals between kernel reads, checked both PTY
+  views, legacy protocol refusals and stopped state. The drill stopped
+  its disposable runs. Local-only mount handling used parser tests; no
+  intentional OOM, physical suspend or inference workload.
+
 - **W4c · Partial — Work and recovery timer.** Linux debug `4a67cc34512b`,
   delegated Process, `rust-resources.py` (interactive and plain PTYs),
   `rust-grace.py`, three warning/cleanup unit tests and CLI Clippy/Dylint.

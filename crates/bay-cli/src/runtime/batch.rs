@@ -97,7 +97,7 @@ impl Stop {
         }
         // Separate queue: observers never stand ahead of a Stop request.
         if let Ok((mut stream, _)) = self.metrics.accept() {
-            // Both verbs have the same length; never wait for a second frame.
+            // All verbs have the same length; never wait for a second frame.
             let mut buf = [0u8; 256];
             let Some(frame) = buf.get_mut(..self.resources.len()) else {
                 return self.emergency();
@@ -105,10 +105,17 @@ impl Stop {
             if receive(&stream, frame) {
                 let line = if frame == self.resources.as_bytes() {
                     serde_json::to_string(&self.samples.borrow_mut().latest(self.id, scope))
-                } else if frame.strip_prefix(b"pool-info ").is_some_and(|identity| {
-                    self.resources.as_bytes().strip_prefix(b"resources ") == Some(identity)
-                }) {
-                    serde_json::to_string(&crate::resource_view::Pool::sample(scope))
+                } else if frame
+                    .strip_prefix(b"pool-info ")
+                    .or_else(|| frame.strip_prefix(b"pool-stat "))
+                    .is_some_and(|identity| {
+                        self.resources.as_bytes().strip_prefix(b"resources ") == Some(identity)
+                    })
+                {
+                    serde_json::to_string(&crate::resource_view::Pool::sample(
+                        scope,
+                        frame.starts_with(b"pool-stat "),
+                    ))
                 } else {
                     return self.emergency();
                 };

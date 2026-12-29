@@ -1793,16 +1793,14 @@ impl Run<'_> {
                 );
                 writeln!(s, "{}", serde_json::to_string(&sample)?)?;
             }
-            query if query.starts_with("pool-info ") => {
+            query if query.starts_with("pool-info ") || query.starts_with("pool-stat ") => {
+                let (verb, identity) = query.split_once(' ').unwrap();
                 require!(
-                    query
-                        == format!(
-                            "pool-info {} {} {}",
-                            self.cfg.owner, self.cfg.id, self.cfg.generation
-                        ),
+                    identity
+                        == format!("{} {} {}", self.cfg.owner, self.cfg.id, self.cfg.generation),
                     "workspace changed"
                 );
-                let sample = crate::resource_view::Pool::sample(&self.scope);
+                let sample = crate::resource_view::Pool::sample(&self.scope, verb == "pool-stat");
                 writeln!(s, "{}", serde_json::to_string(&sample)?)?;
             }
             query if query.starts_with("resources ") => {

@@ -150,7 +150,31 @@ pub(super) fn scope(scope: &crate::scope::Scope) -> Result<(Uuid, Metrics), Reas
     Ok((scope.epoch, metrics))
 }
 
-pub(crate) fn shared(scope: &crate::scope::Scope) -> Option<(Uuid, u64, super::Limit)> {
+// A memory_localevents mount excludes the child runs we want to count.
+// Match the open directory's mount, not an arbitrary cgroup2 entry.
+fn hierarchical_events(dir: &File) -> Option<bool> {
+    use rustix::fs::{AtFlags, StatxFlags, statx};
+    use std::io::{BufRead, BufReader};
+    let stat = statx(dir, "", AtFlags::EMPTY_PATH, StatxFlags::MNT_ID).ok()?;
+    if stat.stx_mask & StatxFlags::MNT_ID.bits() == 0 {
+        return None;
+    }
+    let id = stat.stx_mnt_id.to_string();
+    let mut mounts = BufReader::new(File::open("/proc/self/mountinfo").ok()?.take(1 << 20));
+    let mut line = Vec::new();
+    while mounts.read_until(b'\n', &mut line).ok()? > 0 {
+        if line.split(|b| *b == b' ').next()? == id.as_bytes() {
+            return parse::hierarchical(std::str::from_utf8(&line).ok()?);
+        }
+        line.clear();
+    }
+    None
+}
+
+pub(crate) fn shared(
+    scope: &crate::scope::Scope,
+    include_events: bool,
+) -> Option<super::SharedCounters> {
     let unit = scope.shared_parent().ok()?;
     let relative = unit.to_str()?.strip_prefix("/sys/fs/cgroup/")?;
     let name = unit.file_name()?.to_str()?;
@@ -158,8 +182,18 @@ pub(crate) fn shared(scope: &crate::scope::Scope) -> Option<(Uuid, u64, super::L
     let mut reader = cgroup(relative)?;
     let charged = parse::number(reader.text("memory.current")?)?;
     let limit = parse::limit(reader.text("memory.max")?)?;
+    let events = if include_events && hierarchical_events(&reader.dir) == Some(true) {
+        reader.text("memory.events").and_then(parse::events)
+    } else {
+        None
+    };
     verified(scope).ok()?;
-    Some((id, charged, limit))
+    Some(super::SharedCounters {
+        id,
+        charged,
+        limit,
+        events,
+    })
 }
 
 fn procfs() -> Option<Reader> {
