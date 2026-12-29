@@ -1,6 +1,7 @@
 //! PINC stays in the supervisor. Kill the slot owner after its first journal
 //! commit, before publishing a grade. Do not infer completion from child exit.
 use crate::child::Helper;
+use crate::clock::{Instant, before_deadline};
 
 use pinc::Hosted;
 
@@ -9,7 +10,7 @@ use crate::{Error, Job, MAX_FRAME, Reply, Request, Result};
 
 async fn slot(job: Job, mode: &str) -> Result<Helper> {
     let child = Helper::spawn(mode)?;
-    child.send(&job).await?;
+    before_deadline(Instant::now() + crate::LEASE, child.send(&job)).await?;
     Ok(child)
 }
 
@@ -34,7 +35,8 @@ pub(super) async fn run(wire: &mut Wire<impl Hosted>, job: Job) -> Result<()> {
     let mut recovered = 0;
     for _ in 0..20 {
         let request = wire.receive().await?;
-        let mut reply = tokio::time::timeout(crate::LEASE, exchange(&child, request)).await??;
+        let mut reply =
+            before_deadline(Instant::now() + crate::LEASE, exchange(&child, request)).await?;
         match reply {
             Reply::Completed(grade) => {
                 executions += 1;

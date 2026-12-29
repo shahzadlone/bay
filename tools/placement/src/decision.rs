@@ -85,24 +85,25 @@ pub(super) fn reader() -> Result<()> {
 }
 
 pub(super) async fn interrupt(job: Job, grade: Grade) -> Result<Grade> {
+    use crate::clock::{Instant, before_deadline};
     let mut frame = [0; MAX_FRAME];
     let len = link::encode(&grade, &mut frame)?;
     let mut child = crate::child::Helper::spawn("decide")?;
     let mut mark = [0];
-    tokio::time::timeout(crate::LEASE, async {
+    before_deadline(Instant::now() + crate::LEASE, async {
         child.send(&job).await?;
         child.send(&frame[..len]).await?;
         child.close_input();
         child.receive(&mut mark).await
     })
-    .await??;
+    .await?;
     child.interrupt()?;
     if mark != *b"!" {
         return Err(Error::Protocol);
     }
     // The replacement sees the job pin, not a copy of the original result.
     let mut reader = crate::child::Helper::spawn("verify")?;
-    tokio::time::timeout(crate::LEASE, async {
+    before_deadline(Instant::now() + crate::LEASE, async {
         reader.send(&job).await?;
         reader.close_input();
         let mut header = [0; 2];
@@ -117,7 +118,7 @@ pub(super) async fn interrupt(job: Job, grade: Grade) -> Result<Grade> {
         }
         Ok(recorded)
     })
-    .await?
+    .await
 }
 
 #[cfg(test)]

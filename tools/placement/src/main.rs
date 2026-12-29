@@ -127,7 +127,8 @@ fn main() -> Result<()> {
             .enable_all()
             .build()?
             .block_on(async {
-                tokio::time::timeout(Duration::from_secs(18), link::run(sender)).await?
+                let until = clock::Instant::now() + Duration::from_secs(18);
+                clock::before_deadline(until, link::run(sender)).await
             }),
         _ => Err(Error::Isolation),
     }

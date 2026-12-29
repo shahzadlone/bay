@@ -8869,8 +8869,12 @@ epoch once. An unsolicited grade cannot win even if all answers match.
 A second heartbeat cannot authorize another dispatch. Repeating the
 request to check a cached result never assigns a new epoch.
 
-The supervisor allows two seconds for a local worker exchange or
-decision-writer acknowledgment, including partial replies. Missing that
+The supervisor allows two seconds each for a worker's initial job pin,
+a local exchange, a decision-writer acknowledgment or an independent
+decision read, including partial replies. These deadlines and the
+18-second outer lab deadline check boot time on each poll and before
+accepting completion. A resumed wait can fail even when the reply is
+already buffered. Missing that
 deadline stops the run and reaps the child. It does not release a
 reservation, retry the work or certify that a write never reached disk.
 An individual exchange cannot extend an existing lease. The outer lab

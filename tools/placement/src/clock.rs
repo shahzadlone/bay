@@ -30,6 +30,24 @@ impl Instant {
     }
 }
 
+// Tokio bounds ordinary waits but its monotonic clock can pause during
+// suspend. Reject a resumed poll or late completion before accepting a
+// result. Cancel the whole exchange: a partial frame is not reusable.
+pub(super) async fn before_deadline<T, F>(until: Instant, exchange: F) -> Result<T>
+where
+    F: Future<Output = Result<T>>,
+{
+    let mut exchange = std::pin::pin!(exchange);
+    let remaining = until.remaining()?;
+    let guarded = std::future::poll_fn(|cx| {
+        until.remaining()?;
+        exchange.as_mut().poll(cx)
+    });
+    let reply = tokio::time::timeout(remaining, guarded).await??;
+    until.remaining()?;
+    Ok(reply)
+}
+
 impl std::ops::Add<Duration> for Instant {
     type Output = Self;
 

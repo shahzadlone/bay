@@ -491,6 +491,13 @@ custody.
 
 #### Additional local controls
 
+- **X4 · Partial — local placement deadlines.** Offline Linux
+  `tools/placement`, nightly 2026-08-20, `--features vm-lab`. The
+  coordinator, worker pipe, decision exchange and outer lab now share
+  a boot-clock check. Exercise the deadline with pending and ready
+  futures at simulated suspend, plus decision journal and slot recovery
+  tests. Not live helper, guest-suspend or network evidence.
+
 - **X4 · Partial — interrupted placement handshake.** Offline Linux
   `tools/placement`, nightly 2026-08-20, `--features vm-lab`, coordinator
   tests. Cut the reservation or heartbeat by immediate failure or by

@@ -1,6 +1,6 @@
 //! A dispatcher's clock governs acceptance. No wall-clock comparison between
 //! guests, no takeover on silence and no automatic replay of uncertain work.
-use crate::clock::Instant;
+use crate::clock::{Instant, before_deadline};
 use std::time::Duration;
 
 use pinc::Hosted;
@@ -85,25 +85,6 @@ impl Assignment {
         self.result = Some(grade);
         Decision::Committed
     }
-}
-
-// Abort the whole stream on timeout: cancellation can leave a partial
-// frame. Never restart the clock between reservation, heartbeat and grade.
-async fn before_deadline<F>(until: Instant, exchange: F) -> Result<Reply>
-where
-    F: Future<Output = Result<Reply>>,
-{
-    // Tokio's timer bounds ordinary waits but its monotonic clock can
-    // pause during system suspend. Fence each poll and the result too.
-    let mut exchange = std::pin::pin!(exchange);
-    let remaining = until.remaining()?;
-    let guarded = std::future::poll_fn(|cx| {
-        until.remaining()?;
-        exchange.as_mut().poll(cx)
-    });
-    let reply = tokio::time::timeout(remaining, guarded).await??;
-    until.remaining()?;
-    Ok(reply)
 }
 
 async fn carrier(state: &str) -> Result<()> {
@@ -328,7 +309,7 @@ mod tests {
             .unwrap();
         runtime.block_on(async {
             let expired = Instant::now();
-            let refused =
+            let refused: Result<()> =
                 before_deadline(expired, async { panic!("polled an expired send") }).await;
             assert!(matches!(refused, Err(Error::Deadline)));
 
