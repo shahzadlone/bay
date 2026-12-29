@@ -5451,6 +5451,18 @@ Discard it after two seconds. Retry `capacity` after the lock is released.
 Reconnect after `stale`. No requests to change access or start a run are
 accepted on this pipe.
 
+**Budget time for a cold job.** Start `bay adapter requirements UUID
+--min-remaining 1800` and require `route_requirements_window_v1`.
+Call `client.requirements_window(&owner, uuid, generation, 1800)`.
+Only `eligible_through` counts grants lasting beyond the interval.
+`expiring` counts usable grants ending within it; `expired` counts
+already expired grants. The counts are disjoint. Compare
+`eligible_through` with `total`, not with the count of saved grants.
+The host fixes the interval (0–86400 seconds) at pipe creation. Even
+explicit zero needs this separate feature. The same empty-input
+`requirements` request cannot select a different duration, reveal
+deadlines or check a running listener. This does not reserve access.
+
 **One running Bay.** Start `bay adapter requirements UUID --run RUN_UUID`
 with the epoch from `bay policy runtime`. Require `runtime_requirements_v1`
 and call `client.runtime_requirements(&owner, uuid, generation, run_epoch)`.

@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 pub const FEATURE: &str = "route_requirements_v1";
+pub const SAVED_WINDOW: &str = "route_requirements_window_v1";
 pub const RUNTIME: &str = "runtime_requirements_v1";
 pub const WINDOW: &str = "runtime_requirements_window_v1";
 
@@ -125,6 +126,51 @@ impl Observation {
     }
 }
 
+/// Disjoint counts: `eligible_through` excludes currently usable grants
+/// that expire within the host-approved interval.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SavedWindow {
+    pub workspace: Uuid,
+    pub generation: u64,
+    pub monotonic_ms: u64,
+    pub total: u8,
+    pub eligible_through: u8,
+    pub expiring: u8,
+    pub missing: u8,
+    pub wrong_operation: u8,
+    pub expired: u8,
+    pub withheld: u8,
+    pub minimum_remaining_seconds: u64,
+}
+
+impl SavedWindow {
+    /// Discard the time horizon to obtain the ordinary saved-route reading.
+    pub fn current(&self) -> Option<Observation> {
+        let eligible = self.eligible_through.checked_add(self.expiring)?;
+        Some(Observation {
+            workspace: self.workspace,
+            generation: self.generation,
+            monotonic_ms: self.monotonic_ms,
+            total: self.total,
+            eligible,
+            missing: self.missing,
+            wrong_operation: self.wrong_operation,
+            expired: self.expired,
+            withheld: self.withheld,
+        })
+    }
+
+    fn valid_for(&self, workspace: Uuid, generation: u64, seconds: u64, now: u64) -> bool {
+        seconds == self.minimum_remaining_seconds
+            && seconds <= 86400
+            && (seconds != 0 || self.expiring == 0)
+            && self
+                .current()
+                .is_some_and(|current| current.valid_for(workspace, generation, now))
+    }
+}
+
 impl<R, W> Client<R, W>
 where
     R: std::io::Read,
@@ -181,6 +227,30 @@ where
             expected_seconds,
             resources::now_ms(),
         )
+    }
+
+    /// Verify the stopped host's fixed interval. The request cannot change it.
+    pub fn requirements_window(
+        &mut self,
+        owner: &str,
+        workspace: Uuid,
+        generation: u64,
+        expected_seconds: u64,
+    ) -> Result<SavedWindow> {
+        let sample: SavedWindow = self.observation(
+            SAVED_WINDOW,
+            owner,
+            Action::Requirements {
+                owner: owner.into(),
+                workspace,
+                generation,
+            },
+            Error::Requirements,
+        )?;
+        if !sample.valid_for(workspace, generation, expected_seconds, resources::now_ms()) {
+            return Err(Error::Frame);
+        }
+        Ok(sample)
     }
 
     pub fn requirements(
@@ -262,6 +332,37 @@ mod tests {
         assert!(report(1).checked(ws, 3, epoch, 1, 2100).is_err());
         let wire = serde_json::to_vec(&report(0)).unwrap();
         assert!(serde_json::from_slice::<Runtime>(&wire).is_err());
+    }
+
+    #[test]
+    fn stopped_window_requires_disjoint_counts_and_exact_duration() {
+        let ws = Uuid::new_v4();
+        let mut view = SavedWindow {
+            workspace: ws,
+            generation: 1,
+            monotonic_ms: 7,
+            minimum_remaining_seconds: 86400,
+            total: 3,
+            eligible_through: 1,
+            expiring: 1,
+            expired: 1,
+            missing: 0,
+            wrong_operation: 0,
+            withheld: 0,
+        };
+        assert!(view.valid_for(ws, 1, 86400, 7));
+        assert!(!view.valid_for(ws, 1, 86399, 7));
+        assert!(!view.valid_for(ws, 1, 86400, 2007));
+        assert!(!view.valid_for(ws, 2, 86400, 7));
+        view.minimum_remaining_seconds = 86401;
+        assert!(!view.valid_for(ws, 1, 86401, 7));
+        view.minimum_remaining_seconds = 0;
+        assert!(!view.valid_for(ws, 1, 0, 7));
+        view.minimum_remaining_seconds = 1;
+        view.expiring = 255;
+        assert!(!view.valid_for(ws, 1, 1, 7));
+        view.expiring = 2;
+        assert!(!view.valid_for(ws, 1, 1, 7));
     }
 
     #[test]

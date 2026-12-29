@@ -293,6 +293,13 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+**W3/W7 · Partial · Stopped dependency windows.** Linux debug
+`4d9526573d62`, four client and three CLI tests plus `rust-routes.py
+--runtime` passed. A five-minute saved grant qualified at zero and
+30 seconds, not at one hour or one day. Ordinary readers could not
+request timed results; mismatched durations and impossible totals
+failed. No service request or reservation was made.
+
 **W3/W7 · Partial · Stopped service preflight.** Linux debug
 `a1a0c0d33ad7`, two Draft tests, one observer test and `rust-routes.py`
 passed. Four damaged endpoint names independently blocked plain and

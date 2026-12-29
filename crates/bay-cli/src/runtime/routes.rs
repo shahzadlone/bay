@@ -20,7 +20,8 @@ pub(crate) fn counts(
     ws: &Path,
     cfg: &Config,
     monotonic_ms: u64,
-) -> Result<bay_execution::requirements::Observation> {
+    minimum: Option<u64>,
+) -> Result<Vec<u8>> {
     let _guard = super::inspect_stopped(ws)?;
     super::require_custody(ws)?;
     require!(
@@ -32,13 +33,17 @@ pub(crate) fn counts(
         "guest network policy is not a Process grant"
     );
     let specs = cfg.network.required.as_deref().unwrap_or_default();
-    let routes = saved(ws, specs)?;
-    let mut sample = bay_execution::requirements::Observation {
+    let mut routes = saved(ws, specs)?;
+    let now = wall_seconds()?;
+    apply_window(&mut routes, now, now + minimum.unwrap_or(0));
+    let mut sample = bay_execution::requirements::SavedWindow {
+        minimum_remaining_seconds: minimum.unwrap_or(0),
+        expiring: 0,
         workspace: cfg.id,
         generation: cfg.generation,
         monotonic_ms,
         total: specs.len() as u8,
-        eligible: 0,
+        eligible_through: 0,
         missing: 0,
         wrong_operation: 0,
         expired: 0,
@@ -46,15 +51,19 @@ pub(crate) fn counts(
     };
     for spec in specs {
         match config::route_status(&routes, spec) {
-            "eligible" => sample.eligible += 1,
+            "eligible" => sample.eligible_through += 1,
             "missing" => sample.missing += 1,
             "wrong_operation" => sample.wrong_operation += 1,
             "expired" => sample.expired += 1,
+            "expiring" => sample.expiring += 1,
             "withheld" => sample.withheld += 1,
             _ => return Err(Error::Refused("unknown route state".into())),
         }
     }
-    Ok(sample)
+    Ok(match minimum {
+        Some(_) => serde_json::to_vec(&sample)?,
+        None => serde_json::to_vec(&sample.current().expect("at most 32 requirements"))?,
+    })
 }
 
 fn wall_seconds() -> Result<u64> {

@@ -74,6 +74,10 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
                 ("history", [flag]) if flag == "--savings" => api::history::SAVINGS,
                 ("wip", []) => api::wip::FEATURE,
                 ("requirements", []) => api::requirements::FEATURE,
+                ("requirements", [option, seconds]) if option == "--min-remaining" => {
+                    required_window = Some(runtime::routes::minimum_seconds(seconds)?);
+                    api::requirements::SAVED_WINDOW
+                }
                 ("requirements", [flag, epoch, rest @ ..]) if flag == "--run" => {
                     let id = Uuid::try_parse(epoch)
                         .ok()
@@ -306,7 +310,7 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
                     },
                 )
                 | (
-                    api::requirements::FEATURE,
+                    api::requirements::FEATURE | api::requirements::SAVED_WINDOW,
                     Action::Requirements {
                         owner,
                         workspace,
@@ -403,6 +407,7 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
                                     | api::history::SAVINGS
                                     | api::wip::FEATURE
                                     | api::requirements::FEATURE
+                                    | api::requirements::SAVED_WINDOW
                                     | api::tools::FEATURE
                                     | api::deadlines::FEATURE
                                     | api::audit::FEATURE
@@ -478,9 +483,14 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
                                         Err(_) => break 'sample State::SetupFailed,
                                     }
                                 }
-                                api::requirements::FEATURE => {
-                                    match runtime::routes::counts(ws, cfg, started.unwrap()) {
-                                        Ok(sample) => Some(serde_json::to_vec(&sample)?),
+                                api::requirements::FEATURE | api::requirements::SAVED_WINDOW => {
+                                    match runtime::routes::counts(
+                                        ws,
+                                        cfg,
+                                        started.unwrap(),
+                                        required_window,
+                                    ) {
+                                        Ok(bytes) => Some(bytes),
                                         Err(
                                             crate::Error::Busy(_)
                                             | crate::Error::History(bay_history::Error::Filesystem(

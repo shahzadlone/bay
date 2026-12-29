@@ -136,7 +136,8 @@ const HELP: &str = "Bay · Rust Linux preview
   bay adapter history UUID --storage     stopped history costs, no host capacity or IDs
   bay adapter history UUID --savings     costs plus deduplication and compression
   bay adapter wip UUID                   local Git shelf only; no remote check or upload
-  bay adapter requirements UUID          stopped: dependency counts, no service names
+  bay adapter requirements UUID [--min-remaining SECONDS]
+                                          stopped: dependency counts, no service names
   bay adapter requirements UUID --run RUN_UUID [--min-remaining SECONDS]
                                           live: required and unavailable counts
   bay adapter tools UUID                 stopped: staged tool counts, no names or hashes

@@ -710,6 +710,55 @@ fn requirements_observer_counts_only_required_routes_and_never_discloses_names()
         (sample.total, sample.eligible, sample.wrong_operation),
         (2, 1, 1)
     );
+    for (duration, expiring) in [(0, 0), (30, 0), (3600, 1), (86400, 1)] {
+        let mut timed = host.pipe(
+            &[
+                "requirements",
+                &id,
+                "--min-remaining",
+                &duration.to_string(),
+            ],
+            bay_execution::requirements::SAVED_WINDOW,
+        );
+        let sample = timed
+            .client
+            .requirements_window(&owner, workspace, generation, duration)
+            .unwrap();
+        assert_eq!(
+            (
+                sample.total,
+                sample.eligible_through,
+                sample.expiring,
+                sample.wrong_operation,
+                sample.expired
+            ),
+            (2, 1 - expiring, expiring, 1, 0)
+        );
+        assert!(matches!(
+            timed
+                .client
+                .requirements_window(&owner, workspace, generation, duration + 1),
+            Err(bay_execution::Error::Frame)
+        ));
+        assert!(matches!(
+            timed.client.requirements(&owner, workspace, generation),
+            Err(bay_execution::Error::Unsupported)
+        ));
+        assert_eq!(timed.call(query(), b"0").0.state, State::PolicyDenied);
+        assert_eq!(
+            timed.call(Action::Inspect { workspace }, &[]).0.state,
+            State::PolicyDenied
+        );
+        let raw = String::from_utf8(timed.call(query(), &[]).1).unwrap();
+        assert!(
+            !raw.contains("private") && !raw.contains("model.chat") && !raw.contains("127.0.0.1")
+        );
+    }
+    assert!(matches!(
+        pipe.client
+            .requirements_window(&owner, workspace, generation, 0),
+        Err(bay_execution::Error::Unsupported)
+    ));
     let raw = String::from_utf8(pipe.call(query(), &[]).1).unwrap();
     for text in [
         "private",
