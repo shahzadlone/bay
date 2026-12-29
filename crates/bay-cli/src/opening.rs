@@ -3,7 +3,7 @@
 use crate::{
     Result, actions,
     config::{self, Config},
-    store,
+    runtime, store,
 };
 use clap::Parser;
 use serde::{Deserialize, Serialize};
@@ -94,10 +94,26 @@ pub(crate) fn pinned(root: &Path, args: &[String]) -> Result<()> {
     } else {
         "Draft: edits stay in the private copy".into()
     };
+    let (revision, effect) = if cfg.barrier.private_kernel() {
+        (None, "Resume or start the guest.".to_owned())
+    } else {
+        match runtime::state(&ws).as_str() {
+            "stopped" => (None, "Cold start with the approved default.".to_owned()),
+            "running" | "detached" => {
+                let (token, current) = runtime::review_terminal(&ws, &cfg, "open")?;
+                (Some(token), format!("Open in the existing run. {current}."))
+            }
+            _ => {
+                return Err(crate::Error::Refused(format!(
+                    "Run state unavailable. Review bay status --id {id} before opening."
+                )));
+            }
+        }
+    };
     let answer = bay_terminal::approval(
         io::stderr(),
         &format!(
-            "{} · {id} · generation {generation}\n{mode}\n{} · network {} · entry {}\nResume or start the approved entry. Type open to continue, Enter to cancel: ",
+            "{} · {id} · generation {generation}\n{mode}\n{} · network {} · default entry {}\n{effect}\nType open to continue, Enter to cancel: ",
             cfg.name, cfg.barrier.kind, cfg.network.mode, cfg.entry.kind
         ),
     )?;
@@ -114,7 +130,10 @@ pub(crate) fn pinned(root: &Path, args: &[String]) -> Result<()> {
     if cfg.barrier.private_kernel() {
         return crate::machine::handle(root, &ws, &cfg, &["open".into()], None);
     }
-    crate::runtime::client(&ws, &cfg, "open")
+    match revision {
+        Some(token) => runtime::enter_reviewed(&ws, &cfg, "open", &token),
+        None => runtime::client(&ws, &cfg, "fresh open"),
+    }
 }
 
 fn record(root: &Path, folder: &Path) -> Result<(PathBuf, Option<Choice>)> {

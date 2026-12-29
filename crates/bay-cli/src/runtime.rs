@@ -1189,7 +1189,7 @@ fn client_with_stream(ws: &Path, cfg: &Config, op: &str, stream: Option<UnixStre
         })?;
         return Ok(());
     }
-    if op == "open"
+    if matches!(op, "open" | "fresh open")
         && stream.is_none()
         && crate::dashboard::process_agent(cfg).is_some()
         && state(ws) == "stopped"
@@ -2211,7 +2211,7 @@ impl Run<'_> {
 fn pinned_launch(action: &str) -> bool {
     matches!(
         action,
-        "open" | "shell" | "shell-only" | "start" | "watch" | "fresh start"
+        "open" | "shell" | "shell-only" | "start" | "watch" | "fresh start" | "fresh open"
     ) || action.starts_with("named ")
         || action.starts_with("fresh named ")
 }

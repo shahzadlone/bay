@@ -24,9 +24,10 @@ impl Run<'_> {
     // A client may leave while the request line is arriving. Reject the
     // stale review without pumping, consuming or discarding writer input.
     fn review_current(&self, digest: &str) -> Result<bool> {
-        if digest != self.shell_review()? {
-            return Ok(false);
-        }
+        Ok(digest == self.shell_review()? && self.clients_current()?)
+    }
+
+    pub(super) fn clients_current(&self) -> Result<bool> {
         for viewer in &self.watchers {
             if terminal::ready(viewer.as_raw_fd(), -1, 0)?.0 {
                 return Ok(false);

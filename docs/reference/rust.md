@@ -3314,6 +3314,15 @@ Git is opt-in. With `--git`, check `git_state` before using `git`: only `observe
 
 A trusted launcher with a dedicated terminal can pass `bay open --id UUID --expect OWNER GENERATION` as separate arguments. Use the owner from the original registry binding and the generation from the selected status observation. Do not rediscover them from the destination at launch. Review the name, full UUID, mode, barrier, network and entry in the terminal. Type `open` to resume or start with the already approved settings, or press Enter to cancel. This form does not offer to adopt pending preferences. Use ordinary `bay open` to review those. Renames, changed settings and a replaced workspace during review require a new selection. A label is never a launch instruction or proof that an existing pane belongs to you.
 
+For Process, Container and gVisor the prompt distinguishes **Cold start**
+from **Open in the existing run**. Check **Current** separately from the
+default entry: another terminal may have opened a named preset or reached
+a successor shell. If there is no primary, Open uses the default in that
+run. An intervening start cannot turn cold approval into attachment. A
+changed terminal census, Stop or replacement run invalidates a warm
+review instead of starting another session. Refresh and review again.
+Guest launchers retain their separate VM custody checks.
+
 **Herdr 0.9.5 on Linux.** Start in the [trusted operator's own terminal and Herdr session](../operator-boundaries.md#before-opening-a-rust-bay-from-herdr). The socket check verifies the host UID, not the person at the keyboard. A separate tab cannot isolate an unrestricted agent under that same account. Supply the private socket and Herdr workspace ID (such as `w1`, **not** a Bay UUID). To choose Bays without typing their IDs:
 
 ```sh

@@ -383,12 +383,34 @@ def exercise(bay, base, stop_review):
         if stop_review:
             process = pinned(first, owner, generation+1)
             try:
-                expect(b'Enter to cancel', b'new-name', first.encode())
+                expect(b'Enter to cancel', b'new-name', first.encode(), b'Cold start')
+                run('start', first)
+                send(b'open\r')
+                expect(b'Workspace started elsewhere')
+                assert process.wait(timeout=5) != 0
+                assert not json.loads(run('terminals', '--id', first))['primary']
+                run('stop', first)
+                process = pinned(first, owner, generation+1)
+                expect(b'Enter to cancel', b'Cold start')
                 send(b'open\r')
                 expect(b'Ctrl-]', timeout=8)
                 send(b'\x1d')
                 assert process.wait(timeout=5) == 0
                 assert json.loads(run('terminals', '--id', first))['primary']
+                process = pinned(first, owner, generation+1)
+                expect(b'Enter to cancel', b'Open in the existing run', b'Current:')
+                send(b'open\r')
+                expect(b'Ctrl-]', timeout=8)
+                send(b'\x1d')
+                assert process.wait(timeout=5) == 0
+                process = pinned(first, owner, generation+1)
+                expect(b'Enter to cancel', b'Open in the existing run', b'Current:')
+                run('stop', first)
+                run('start', first)
+                send(b'open\r')
+                expect(b'Terminal changed')
+                assert process.wait(timeout=5) != 0
+                assert not json.loads(run('terminals', '--id', first))['primary']
                 assert not (state / 'workspaces' / target / 'control.sock').exists()
             finally:
                 if (first_ws / 'control.sock').exists():
@@ -632,6 +654,12 @@ def live_stop(bay, base, env, ident, run):
     refresh = ['config', 'refresh', '--id', ident]
     plan = run(*refresh, '-n').split('Review ID: ')[1].splitlines()[0]
     run(*refresh, '--confirm', plan)
+    # A stopped Trial preview reports the same resolved configuration
+    # digest the supervisor uses, not the hash of the TOML on disk.
+    (ws / 'project/seed').write_text('fixture')
+    run('checkpoint', '--id', ident)
+    preview = run('trial', 'create', '--id', ident, '--path', 'seed', '-n')
+    pin = json.loads(preview)['review']['policy'].encode()
     before = run('checkpoint', 'list', '--id', ident)
     run('start', ident)
     try:
@@ -979,17 +1007,25 @@ def live_stop(bay, base, env, ident, run):
 
             # The server has accepted a partial request but the last
             # viewer leaves before its newline. No fresh admission.
-            for action in (b'watch', b'request', b'separate'):
+            for action in (b'watch', b'request', b'separate', b'terminal-open', b'terminal-watch'):
                 spectator, _ = attach(b'watch')
-                revision = json.loads(response(connect(b'join-status-v1 ' + lease)))['shell_review']
+                if action.startswith(b'terminal-'):
+                    target = action.removeprefix(b'terminal-') + b' ' + pin
+                    revision, _ = json.loads(response(connect(b'terminal-preview ' + target)))
+                    command = b'terminal-enter ' + target
+                    changed = b'Terminal changed'
+                else:
+                    revision = json.loads(response(connect(b'join-status-v1 ' + lease)))['shell_review']
+                    command = b'join-' + action + b' ' + lease
+                    changed = b'Terminal occupancy changed'
                 slow = stack.enter_context(socket.socket(socket.AF_UNIX))
                 slow.settimeout(3)
                 slow.connect(address)
-                slow.sendall(b'join-' + action + b' ' + lease + b' ' + revision.encode())
+                slow.sendall(command + b' ' + revision.encode())
                 time.sleep(.04)
                 spectator.close()
                 slow.sendall(b'\n')
-                assert b'Terminal occupancy changed' in response(slow)
+                assert changed in response(slow)
                 assert census()['writer'] and not census()['request_pending'] and not census()['viewers']
 
             # A terminal can finish while its client socket is still open.

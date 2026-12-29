@@ -293,6 +293,16 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+- **W4/D4 · Partial — pinned host launcher.** Linux debug host
+  `42b76a52b6c8`, disposable Process PTYs, `scripts/rust-console.py
+  --stop-review`: a cold approval refused an intervening Start, a warm
+  approval rejoined the detached primary and refused a replacement run.
+  Open and Watch refused a viewer disconnect during a partial admission
+  request; the existing writer kept control. An earlier pass timed out in
+  the independent search-to-checkpoint screen; the full repeat passed
+  without extending deadlines. CLI Clippy and Dylint passed. No guest,
+  model, external multiplexer or frozen-kit qualification in this drill.
+
 **W7/W3 · Partial — fixed group reader** (Linux debug `65ca4fd4d98c`).
 Six SDK and five adapter tests passed. Separate pipes exercised the
 general, ordinary pinned, closure and fixed-window readers. A 60-second

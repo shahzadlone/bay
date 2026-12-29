@@ -110,7 +110,8 @@ impl Run<'_> {
     pub(super) fn validate_target<'a>(&self, op: &'a str, pin: &str) -> Result<&'a str> {
         let (action, approval) = parts(op)?;
         require!(
-            approval.split_once(' ') == Some((pin, self.target(action, pin)?.as_str())),
+            approval.split_once(' ') == Some((pin, self.target(action, pin)?.as_str()))
+                && self.clients_current()?,
             "Terminal changed; review again"
         );
         Ok(action)
