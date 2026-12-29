@@ -11,6 +11,8 @@ enum Error {
     Pin,
     #[error("inventory published but pin output failed; inspect the existing file and verify its SHA-256 on this host before transfer")]
     Published,
+    #[error("destination published but directory sync failed; keep the source and verify the existing destination before proceeding: {0}")]
+    Unconfirmed(#[source] io::Error),
     #[error("{0}")]
     Invalid(&'static str),
     #[error("unsupported shallow, alternate or nonstandard Git storage: {0}")]
@@ -57,7 +59,7 @@ use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use rustix::fs::{CWD, RenameFlags, renameat_with};
+use rustix::fs::{RenameFlags, renameat_with};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
@@ -116,12 +118,48 @@ fn limits(options: &[OsString]) -> Result<verify::Limits> {
     Ok(verify::Limits { bytes: bytes.unwrap_or(u64::MAX), entries: entries.unwrap_or(u64::MAX) })
 }
 
+// Git writes loose objects, refs and the index independently of the
+// working tree. Flush them all before revealing the repository. Link
+// entries are persisted by their parent; never open a link target.
+fn sync_tree(root: &Path) -> Result<()> {
+    let mut pending = vec![(root.to_owned(), false)];
+    while let Some((path, visited)) = pending.pop() {
+        if visited {
+            File::open(path)?.sync_all()?;
+            continue;
+        }
+        let entries = fs::read_dir(&path)?;
+        pending.push((path, true));
+        for entry in entries {
+            let entry = entry?;
+            let kind = entry.file_type()?;
+            if kind.is_dir() {
+                pending.push((entry.path(), false));
+            } else if kind.is_file() {
+                File::open(entry.path())?.sync_all()?;
+            } else {
+                ensure!(kind.is_symlink(), "unexpected checkout entry");
+            }
+        }
+    }
+    Ok(())
+}
+
+fn publish(stage: &File, parent: &File, dest: &Path) -> Result<()> {
+    let name = dest.file_name().ok_or(Error::Invalid("invalid destination"))?;
+    renameat_with(stage, "item", parent, name, RenameFlags::NOREPLACE)?;
+    let target = parent.sync_all();
+    let source = stage.sync_all();
+    target.and(source).map_err(Error::Unconfirmed)
+}
+
 fn run() -> Result<()> {
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
     let [op, first, second, out, options @ ..] = args.as_slice() else {
         return Err(Error::Usage);
     };
     let (parent, dest) = destination(Path::new(out))?;
+    let directory = File::open(&parent)?;
     let stage = || tempfile::Builder::new().permissions(fs::Permissions::from_mode(0o700)).tempdir_in(&parent);
     if op == "capture" {
         let profile = match first.to_str() {
@@ -140,7 +178,7 @@ fn run() -> Result<()> {
         let mut output = File::options().create_new(true).write(true).mode(0o600).open(&item)?;
         output.write_all(&bytes)?;
         output.sync_all()?;
-        renameat_with(CWD, &item, CWD, dest, RenameFlags::NOREPLACE)?;
+        publish(&File::open(temp.path())?, &directory, &dest)?;
         let mut stdout = io::stdout().lock();
         writeln!(stdout, "{}", digest(&bytes)).and_then(|()| stdout.flush()).map_err(|_| Error::Published)?;
     } else {
@@ -165,7 +203,8 @@ fn run() -> Result<()> {
         if inspect {
             report(&inv, &dest, bytes.len(), verified)?;
         } else {
-            renameat_with(CWD, &item, CWD, dest, RenameFlags::NOREPLACE)?;
+            sync_tree(&item)?;
+            publish(&File::open(temp.path())?, &directory, &dest)?;
         }
     }
     Ok(())
@@ -178,5 +217,44 @@ fn main() -> ExitCode {
             eprintln!("bay-git-profile: {error}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rustix::fs::{Mode, OFlags, open};
+
+    #[test]
+    fn lost_directory_sync_preserves_the_published_name() -> Result<()> {
+        let base = tempfile::tempdir()?;
+        let stage = tempfile::tempdir_in(base.path())?;
+        let dest = base.path().join("result");
+        let source = File::open(stage.path())?;
+        // Linux permits relative rename through O_PATH but not fsync.
+        let target = File::from(open(base.path(), OFlags::PATH | OFlags::DIRECTORY, Mode::empty())?);
+        fs::write(stage.path().join("item"), b"first")?;
+        assert!(matches!(publish(&source, &target, &dest), Err(Error::Unconfirmed(_))));
+        assert_eq!(fs::read(&dest)?, b"first");
+        fs::write(stage.path().join("item"), b"second")?;
+        assert!(matches!(publish(&source, &target, &dest), Err(Error::System(rustix::io::Errno::EXIST))));
+        assert_eq!(fs::read(dest)?, b"first");
+        Ok(())
+    }
+
+    #[test]
+    fn tree_sync_skips_dangling_links_but_refuses_special_entries() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let sub = root.path().join("sub");
+        fs::create_dir(&sub)?;
+        std::os::unix::fs::symlink("not-materialized", sub.join("link"))?;
+        sync_tree(root.path())?;
+        use std::os::fd::AsRawFd;
+        let directory = File::open(sub)?;
+        let _socket = std::os::unix::net::UnixListener::bind(format!(
+            "/proc/self/fd/{}/socket", directory.as_raw_fd()
+        ))?;
+        assert!(matches!(sync_tree(root.path()), Err(Error::Invalid(_))));
+        Ok(())
     }
 }

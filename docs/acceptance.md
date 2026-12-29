@@ -293,6 +293,13 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+**I2/R1 · Partial · Git profile publication.** Linux standalone debug
+`5bedd6820afe`, six profile tests including independent vectors, plus
+two publication tests under a long temporary path. A real directory
+sync failure after rename preserved the first destination and refused
+replacement. Staging handled dangling links and rejected a socket.
+This was not a power-loss or concurrent-writer drill.
+
 **D2/W4 · Partial · Offline controller cleanup.** Linux debug
 `a215288ba619`, six Draft cases, `rust-approvals.py` and `rust-stop-race.py`
 passed. A private PTY showed the exact `stop --reconcile` command for
