@@ -293,6 +293,14 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+- **W3/W6 · Partial — elapsed upstream write limits.** Linux debug
+  `473cd253304c`, eight broker integration cases, three clock/publication
+  unit tests, WIP observer, `rust-wip-publish.py`, broker Clippy and
+  Dylint passed. After a pending socket write, expiry blocked ordinary
+  and vectored writes on the drained socket. A synthetic withdrawal
+  before the acknowledgement left an unconfirmed reservation and no
+  automatic resend. No actual suspend or external provider involved.
+
 - **D4 · Partial — short trusted host label.** Linux debug `8cc791a8577d`,
   three Draft integration cases, CLI Clippy and Dylint passed. Both
   modes print mode first and eight ID digits without the name. Stale

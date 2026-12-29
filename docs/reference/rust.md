@@ -4812,7 +4812,14 @@ the cutoff; shorten `--ttl` and review again. Check
 `review.route.account_expires_unix_seconds` when present. A running
 lease cannot outlive that deadline. Detaching does not renew it.
 WIP publication also needs its full 120-second window at review and
-before sending. A schedule cannot extend the account's lifetime.
+before sending. Suspend counts against that window. For both WIP and
+running broker routes, Bay checks the elapsed deadline before each
+socket write, including buffered TLS output. It cannot recall bytes
+already handed to the OS or received by a service. Bay rechecks the
+running operation's authority before accepting the server's reply.
+If the window ends or access is withdrawn, the attempt can remain
+unconfirmed even after the server received the pack. Check the remote
+before another upload. A schedule cannot extend the account's lifetime.
 Omitting this field does not ask Bay to discover provider expiry.
 
 Changing or removing the binding or header file withholds existing routes; revoke them and review new grants. Bay checks the account file contents as well as its metadata. Older account approvals without a content pin are withheld until revoked and reviewed again. No automatic subscription discovery, login, token renewal or permission transfer. Revoke account-backed routes before reverting to an older controller.

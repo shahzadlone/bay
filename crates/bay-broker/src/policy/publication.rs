@@ -46,13 +46,15 @@ pub type PublicationAuthority<'request> = &'request dyn Fn() -> bool;
 
 pub(crate) struct Approved<'request> {
     authorized: PublicationAuthority<'request>,
+    pub(crate) deadline: Duration,
     active: Active,
     pub(crate) credential: Credential,
 }
 
 impl Approved<'_> {
     pub(crate) fn current(&self) -> bool {
-        (self.authorized)()
+        super::boot_time() < self.deadline
+            && (self.authorized)()
             && self
                 .active
                 .source
@@ -61,6 +63,7 @@ impl Approved<'_> {
                 .is_some_and(|ws| available(ws).is_ok())
             && self.active.source.unchanged()
             && self.credential.current()
+            && super::boot_time() < self.deadline
     }
 }
 
@@ -140,9 +143,12 @@ impl Publication {
         // Bundle verification and durable intent can outlast the review window.
         let until = self.account_expiry();
         require_window(until, SystemTime::now())?;
+        // Tokio's timeout alone does not charge time spent suspended.
+        let deadline = super::boot_time() + WINDOW;
         let credential = self.reference.authorize(Some(self.slot), pin)?;
         let lease = Approved {
             authorized,
+            deadline,
             active: self.active,
             credential,
         };
@@ -161,7 +167,10 @@ impl Publication {
                 tokio::select! {
                     biased;
                     _=withdrawn=>Err(Error::Denied),
-                    result=crate::server::publication::send(&self.endpoint,&lease,&target,commit,bundle)=>result,
+                    result=crate::server::publication::send(&self.endpoint,&lease,&target,commit,bundle)=>{
+                        result?;
+                        if lease.current() { Ok(()) } else { Err(Error::Denied) }
+                    },
                 }
             }).await?
         })

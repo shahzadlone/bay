@@ -124,7 +124,7 @@ async fn request(endpoint: &Endpoint, lease: &Approved<'_>, body: Option<Bytes>)
         .method(method.clone())
         .uri(format!("{}{tail}", endpoint.path))
         .body(Full::new(body))?;
-    let stream = endpoint.connect().await?;
+    let stream = endpoint.connect(lease.deadline).await?;
     let (mut sender, connection) = hyper::client::conn::http1::Builder::new()
         .max_buf_size(MAX_HEAD)
         .handshake(TokioIo::new(stream))

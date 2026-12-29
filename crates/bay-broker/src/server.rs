@@ -284,7 +284,7 @@ impl Session {
         if self.revoked(policy) {
             return Err(Error::Denied);
         }
-        let transport = route.endpoint.connect().await?;
+        let transport = route.endpoint.connect(route.lease.deadline).await?;
         let (mut sender, connection) = hyper::client::conn::http1::Builder::new()
             .max_buf_size(MAX_HEAD)
             .handshake(TokioIo::new(transport))

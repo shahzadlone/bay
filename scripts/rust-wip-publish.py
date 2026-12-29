@@ -43,6 +43,8 @@ class Endpoint(GitEndpoint):
         if self.server.bad_ack:
             self.server.requests.append(('POST', self.path))
             self.server.packet = self.rfile.read(int(self.headers['Content-Length']))
+            if self.server.fence_before_ack:
+                self.server.fence_before_ack.touch()
             return self.reply('result', self.server.bad_ack)
         if self.server.drop:
             # Deliver the real pack, then suppress every byte of the reply.
@@ -163,7 +165,7 @@ def exercise(base, private, bay, fmt):
         server.lab = SimpleNamespace(env=env)
         server.requests = []
         server.drop = False
-        server.fence = server.bad_ack = server.ad = None
+        server.fence = server.fence_before_ack = server.bad_ack = server.ad = None
         server.delay = False
         server.markers = {'receive': marker}
         threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -384,6 +386,19 @@ max_ttl_seconds = 600
                 server.bad_ack = pkt(b'unpack ok\n') + pkt((line + '\n').encode()) + end
                 denied(label, 2)
                 assert b'\x00report-status\n0000PACK' in server.packet
+            label = 'withdrawn-at-ack'
+            target = ref.rsplit('/', 1)[0] + '/' + label
+            server.bad_ack = pkt(b'unpack ok\n') + pkt(f'ok {target}\n'.encode()) + b'0000'
+            server.fence_before_ack = fences[0]
+            before = len(server.requests)
+            approval = wip(*publish, label, '-n')['plan_id']
+            wip(*publish, label, '--confirm', approval, denied=True)
+            assert fences[0].exists() and len(server.requests) == before + 2
+            fences[0].unlink()
+            server.fence_before_ack = None
+            assert wip('status')['publication'] == 'attempted-unconfirmed'
+            wip(*publish, label, '-n', denied=True)
+            assert len(server.requests) == before + 2
         server.ad = server.bad_ack = None
         before = len(server.requests)
         schedule = ['schedule', '--account', 'backup', '--prefix', 'daily-', '--interval-seconds']

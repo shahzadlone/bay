@@ -2,8 +2,11 @@ use crate::{Error, Result, verify};
 use hyper::http::uri::Authority;
 use nix::ifaddrs::getifaddrs;
 use nix::sys::socket::SockaddrStorage;
+use std::io;
 use std::net::{IpAddr, SocketAddr};
+use std::pin::Pin;
 use std::sync::{Arc, LazyLock};
+use std::task::{Context, Poll};
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{TcpStream, lookup_host};
@@ -84,11 +87,11 @@ impl Endpoint {
         format!("{scheme}://{}{}", self.authority, self.path)
     }
 
-    pub async fn connect(&self) -> Result<Box<dyn Transport>> {
-        timeout(Duration::from_secs(12), self.dial()).await?
+    pub async fn connect(&self, deadline: Duration) -> Result<Box<dyn Transport>> {
+        timeout(Duration::from_secs(12), self.dial(deadline)).await?
     }
 
-    async fn dial(&self) -> Result<Box<dyn Transport>> {
+    async fn dial(&self, deadline: Duration) -> Result<Box<dyn Transport>> {
         let stream = if let Ok(ip) = self.host.parse::<IpAddr>() {
             if !ip.is_loopback() {
                 check_addresses(&[SocketAddr::new(ip, self.port)])?;
@@ -102,6 +105,7 @@ impl Endpoint {
             check_addresses(&addresses)?;
             TcpStream::connect(addresses.as_slice()).await?
         };
+        let stream = TimedSocket { stream, deadline };
         if !self.tls {
             return Ok(Box::new(stream));
         }
@@ -120,6 +124,119 @@ impl Endpoint {
                 .await?,
         ))
     }
+}
+
+// Below TLS: even a read or flush can resume a buffered socket write.
+// Bytes already handed to the kernel cannot be recalled.
+struct TimedSocket<T> {
+    stream: T,
+    deadline: Duration,
+}
+
+impl<T> TimedSocket<T>
+where
+    T: Unpin,
+{
+    fn writable(&mut self) -> io::Result<Pin<&mut T>> {
+        if crate::policy::boot_time() >= self.deadline {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        Ok(Pin::new(&mut self.stream))
+    }
+}
+
+impl<T> AsyncRead for TimedSocket<T>
+where
+    T: AsyncRead + Unpin,
+{
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut tokio::io::ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.stream).poll_read(cx, buf)
+    }
+}
+
+impl<T> AsyncWrite for TimedSocket<T>
+where
+    T: AsyncWrite + Unpin,
+{
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        self.writable()?.poll_write(cx, buf)
+    }
+
+    fn is_write_vectored(&self) -> bool {
+        self.stream.is_write_vectored()
+    }
+
+    fn poll_write_vectored(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        bufs: &[io::IoSlice<'_>],
+    ) -> Poll<io::Result<usize>> {
+        self.writable()?.poll_write_vectored(cx, bufs)
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        self.writable()?.poll_flush(cx)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.stream).poll_shutdown(cx)
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn publication_cannot_resume_a_pending_socket_write_after_expiry() {
+    use std::{
+        io::{ErrorKind, IoSlice},
+        task::Waker,
+    };
+    let (stream, peer) = tokio::net::UnixStream::pair().unwrap();
+    stream.writable().await.unwrap();
+    let mut sent = 0;
+    let buf = [0; 8192];
+    loop {
+        match stream.try_write(&buf) {
+            Ok(n) if n > 0 => sent += n,
+            Err(e) if e.kind() == ErrorKind::WouldBlock => break,
+            other => panic!("unexpected socket write: {other:?}"),
+        }
+    }
+    let mut socket = TimedSocket {
+        stream,
+        deadline: Duration::MAX,
+    };
+    let mut cx = Context::from_waker(Waker::noop());
+    assert!(
+        Pin::new(&mut socket)
+            .poll_write(&mut cx, b"next")
+            .is_pending()
+    );
+    let mut drain = [0; 8192];
+    while sent > 0 {
+        peer.readable().await.unwrap();
+        let n = peer.try_read(&mut drain).unwrap();
+        assert_ne!(n, 0);
+        sent -= n;
+    }
+    socket.stream.writable().await.unwrap();
+    socket.deadline = crate::policy::boot_time();
+    for result in [
+        Pin::new(&mut socket).poll_write(&mut cx, b"next"),
+        Pin::new(&mut socket).poll_write_vectored(&mut cx, &[IoSlice::new(b"next")]),
+    ] {
+        assert!(matches!(result, Poll::Ready(Err(e)) if e.kind() == ErrorKind::TimedOut));
+    }
+    assert_eq!(
+        peer.try_read(&mut drain).unwrap_err().kind(),
+        ErrorKind::WouldBlock
+    );
 }
 
 fn valid_domain(name: &str) -> bool {

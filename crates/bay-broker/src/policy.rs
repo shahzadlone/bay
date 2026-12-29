@@ -120,13 +120,13 @@ impl Service {
 #[derive(Clone)]
 pub(crate) struct Lease {
     pub expires: u64,
-    deadline: Duration,
+    pub(crate) deadline: Duration,
     pub credential: Option<Arc<Credential>>,
 }
 
 // Linux CLOCK_MONOTONIC stops during suspend. A simultaneous wall-clock
 // correction must not give a running listener those seconds back.
-fn boot_time() -> Duration {
+pub(crate) fn boot_time() -> Duration {
     let now = rustix::time::clock_gettime(rustix::time::ClockId::Boottime);
     Duration::new(now.tv_sec as u64, now.tv_nsec as u32)
 }
