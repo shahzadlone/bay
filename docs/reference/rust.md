@@ -403,11 +403,21 @@ and check cleanup. Never assume `set -e` or a scope alone checks pressure.
 
 Imported helpers do not start another monitor. The enclosing runner
 must own admission. The daily, review, rebuild and VM paths supply their
-own guards. Standalone `rust-entry-exit.py`, `rust-folder-open.py`,
-`rust-gents-entry.py`, `rust-grace.py`, `rust-operator.py`,
-`rust-restricted.py`, `rust-rolling.py`, `rust-trials.py` and
-`rust-wip-publish.py` use imported helpers without this protection.
-Do not launch those directly as guarded controls.
+own guards. For the other standalone callers below, substitute a drill
+name for `workspaces` in the scoped command above, keep `--bay HOST`
+first and replace `--enrollment` with the drill's own flags. Use
+`python3 -IB scripts/rust_rehearsal.py DRILL --help` to inspect them.
+
+| Drill | What it exercises |
+|---|---|
+| `entry-exit`, `folder-open`, `gents-entry` | Launch, return to a bound folder, or start the Gents preset |
+| `grace`, `operator` | Supervisor shutdown or operator approval |
+| `restricted`, `rolling` | Restricted network policy or checkpoint retention |
+| `trials`, `wip-publish` | Delegated trials or Git publication |
+
+Their original `rust-DRILL.py` commands remain **unguarded**. The
+wrapper provides resource admission and monitoring, not proof of
+cleanup. Check the private scope and registry after any interruption.
 
 **Check an independent rebuild.** Use a trusted source revision and the matching compiler, linker, dependency locks and guest inputs. Build in a separate checkout with empty target directories. Run the same verifier on the rebuilt tarball with the original trusted pins, omitting `--out` for a read-only comparison. It checks the outer archive before reading members, then the host, guest and exact checksum manifest without executing the package. Extraction requires a new destination in a trusted private parent. Neither a matching build nor a receipt establishes who authorized the source.
 
@@ -5648,8 +5658,9 @@ Do not initialize the identity again. This is an executable preset, not a conver
 adapter. Loopback belongs to the confined process, not the host. Do not
 assume a separate terminal has network access to that listener.
 
-Rehearse with `python3 -I scripts/rust-gents-entry.py --bay target/release/bay
---gents /absolute/path/to/gents` in a disposable delegated user scope.
+In a [dedicated guarded scope](#guarded-development-rehearsals), use
+`python3 -IB scripts/rust_rehearsal.py gents-entry --bay target/release/bay
+--gents /absolute/path/to/gents`.
 The rehearsal keeps the empty supervisor alive for explicit Stop.
 
 Enrollment stages the executable without starting a node, installing

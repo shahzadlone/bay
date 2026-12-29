@@ -491,6 +491,13 @@ custody.
 
 #### Additional local controls
 
+- **W4d · Partial — imported-helper callers.** Linux offline
+  `python3 -IB tests/e2e/test_herdr_guard.py` adds 18 refusals for
+  [nine additional wrapper choices](reference/rust.md#guarded-development-rehearsals).
+  High pressure and an unreadable pressure file must each return 125
+  before dispatch. Help requires no scope. These checks do not qualify
+  the underlying workloads or change direct invocations.
+
 - **W4d · Partial — shared [rehearsal guard](reference/rust.md#guarded-development-rehearsals).**
   Linux offline `python3 -IB tests/e2e/test_herdr_guard.py` passed
   nine tests. Across the seven direct runners and two guarded launchers

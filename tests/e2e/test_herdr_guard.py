@@ -13,7 +13,8 @@ RUNNER = Path(__file__).resolve().parents[2] / 'scripts/rust-herdr.py'
 # Only the test's process sees these synthetic kernel readings. Audit hooks
 # block and record even attempted launches. No executable fixture required.
 DRIVER = r'''
-import os, runpy, sys, tempfile
+import os, runpy, shutil, sys, tempfile
+from types import SimpleNamespace
 from pathlib import Path
 case, marker, runner, *options = sys.argv[1:]
 def audit(event, args):
@@ -22,6 +23,7 @@ def audit(event, args):
         Path(marker).write_text(event)
         raise AssertionError('attempted launch')
 sys.addaudithook(audit)
+shutil.disk_usage = lambda path: SimpleNamespace(free=8 * 1024**3)
 samples = iter(('0.00', '2.46', '0.00'))
 cuts = ('post', 'late', 'signal', 'intermediate')
 if case in cuts:
@@ -116,12 +118,14 @@ class HerdrGuard(unittest.TestCase):
                 with self.subTest(command=command, flags=flags, value=value):
                     self.refusal(value, '--bay', RUNNER, *flags, runner=runner)
 
-    def test_pinned_entries_block_before_dispatch(self):
+    def test_wrapped_entries_block_before_dispatch(self):
         runner = RUNNER.with_name('rust_rehearsal.py')
-        for command in ('workspaces', 'clone'):
+        for command in ('workspaces', 'clone', 'entry-exit', 'folder-open', 'gents-entry',
+                        'grace', 'operator', 'restricted', 'rolling', 'trials', 'wip-publish'):
+            flags = ['--gents', RUNNER] if command == 'gents-entry' else []
             for value in ('2.46', 'unreadable'):
                 with self.subTest(command=command, value=value):
-                    self.refusal(value, command, '--bay', RUNNER, runner=runner)
+                    self.refusal(value, command, '--bay', RUNNER, *flags, runner=runner)
 
     def test_no_second_host_even_with_argparse_abbreviations(self):
         runner = RUNNER.with_name('rust_rehearsal.py')

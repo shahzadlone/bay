@@ -90,9 +90,14 @@ def rehearsal(bay, prefix):
 
 
 def main():
-    parser = argparse.ArgumentParser(description='Guard one pinned development rehearsal. '
+    parser = argparse.ArgumentParser(description='Guard one development rehearsal. '
                                      'Blocked before admission: exit 125; never resume a failed run.')
-    parser.add_argument('drill', choices=('clone', 'workspaces'))
+    # Only unguarded entry points. Helpers imported by these scripts
+    # must not start their own watchdog or replace the outer Lab.
+    parser.add_argument('drill', choices=(
+        'clone', 'workspaces', 'entry-exit', 'folder-open', 'gents-entry',
+        'grace', 'operator', 'restricted', 'rolling', 'trials', 'wip-publish',
+    ))
     parser.add_argument('options', nargs=argparse.REMAINDER, help='--bay HOST and drill-specific flags')
     args = parser.parse_args()
     source = Path(__file__).with_name(f'rust-{args.drill}.py')
