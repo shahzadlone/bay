@@ -5,8 +5,11 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import runpy
 import subprocess
-import tempfile
+
+
+safety = runpy.run_path(str(Path(__file__).with_name('rust_rehearsal.py')))
 
 
 def exercise(base, bay, live, fmt, cuts, casefold):
@@ -231,7 +234,8 @@ end'''
         assert wip('save', '--if-changed')['outcome'] == 'unchanged'
         run(bay, 'stop', ident)
     finally:
-        run(bay, 'emergency-stop', '--all')
+        with safety['retiring']():
+            run(bay, 'emergency-stop', '--all')
     second = wip('status')
     assert wip('inspect','1')['save'] == receipt
     assert wip('inspect','2')['save'] == second['latest']
@@ -411,6 +415,7 @@ if __name__ == '__main__':
     if not __debug__ or not os.getuid():
         parser.error('requires unprivileged Linux and asserts')
     os.umask(0o077)
-    with tempfile.TemporaryDirectory(prefix='bay-wip-', dir='/tmp') as lab:
+    with safety['rehearsal'](args.bay, 'bay-wip-') as (guard, lab):
         exercise(Path(lab) / 'a', args.bay, False, 'sha1', args.cuts, args.casefold)
+        safety['preflight'](guard)
         exercise(Path(lab) / 'b', args.bay, True, 'sha256', False, args.casefold)

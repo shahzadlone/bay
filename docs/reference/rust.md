@@ -402,7 +402,7 @@ systemd-run --user --scope -q -p Delegate=yes -p MemoryMax=10G \
 ```
 
 Only `--help` alone skips admission. The direct Herdr, tmux, Zellij,
-console, palette, stalled-client and routes rehearsals use that same
+console, palette, stalled-client, WIP recovery and routes rehearsals use that same
 in-process check at their command-line entry points. Run each in its own
 dedicated scope with the same limits. Exit **125** means no admission,
 not a pass. Stop on **any** nonzero result, keep failure evidence private
@@ -4864,6 +4864,13 @@ and restore a consistent shelf; you can still check other numbers.
 These local checksums do not protect against rollback by the operator.
 
 The [disposable recovery drill](../../scripts/rust-wip.py) checks Git SHA-1 and SHA-256 repositories, Draft and Live, ignored and staged changes, and damaged receipts and bundles. With `--cuts` and a debug build it also changes supervisor epochs during capture and limits the test process's observed space without filling a host disk.
+
+Use `python3 -IB scripts/rust-wip.py --bay "$bay"` in a
+[dedicated guarded scope](#guarded-development-rehearsals). Bay checks
+resources before the first Git command and again before the Live case.
+For the separate publication drill, use the **wrapper**
+`python3 -IB scripts/rust_rehearsal.py wip-publish --bay "$bay"` in its
+own scope. The original publication script has no admission check.
 
 **Recover without running Git on the host.** Stop the source Bay. Use
 its full UUID and the `save.git_commit` returned by `wip inspect`. In

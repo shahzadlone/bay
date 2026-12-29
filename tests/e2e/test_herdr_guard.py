@@ -139,6 +139,7 @@ class HerdrGuard(unittest.TestCase):
             ('tmux', ['--tmux', RUNNER]), ('zellij', ['--zellij', RUNNER]),
             ('console', []), ('console', ['--previous', RUNNER, '--previous-sha256', digest]),
             ('palette', []), ('stalled', []), ('routes', []), ('routes', ['--runtime']),
+            ('wip', []), ('wip', ['--casefold', '--cuts']),
         ):
             runner = RUNNER.with_name(f'rust-{command}.py')
             for value in ('2.46', 'missing'):

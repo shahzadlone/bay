@@ -491,6 +491,12 @@ custody.
 
 #### Additional local controls
 
+- **W6 · Partial — WIP recovery admission.** Linux offline
+  `python3 -IB tests/e2e/test_herdr_guard.py` checks high and missing
+  pressure before any Git or Bay launch with ordinary and combined
+  `--casefold --cuts` arguments. No actual Git, Draft, Live or
+  publication drill ran.
+
 - **D2/D6 · Partial — [guarded recovery drills](reference/rust.md#rehearse-an-upgrade-and-rollback).**
   Linux offline `python3 -IB tests/e2e/test_herdr_guard.py`. Check
   rollback and both handoff roles before dispatch, block the first
@@ -6074,8 +6080,10 @@ controls. Keep the D5 disk, R3 guest and D6 model holds in force.
   and both consoles against the actual ancestor choice. Test stale and
   unreadable dormant records separately. Verify actual bare Open and
   explicit UUID Open; a default must never disambiguate Stop or Apply.
-  On the extracted host run `scripts/rust-folder-open.py --bay "$bay"`
-  alongside the folder-choice, signed-default and workspace rehearsals.
+  For the extracted host use the [guarded entry](reference/rust.md#guarded-development-rehearsals)
+  `python3 -IB scripts/rust_rehearsal.py folder-open --bay "$bay"` in
+  its own scope. Run folder-choice, signed-default and workspace
+  rehearsals separately.
   Keep four cold preference outcomes in the new receipt:
   1. Bare `bay`, change the default while waiting, choose Later. Refuse.
   2. `bay open`, review settings, switch the default before Adopt. Refuse.
@@ -6122,11 +6130,13 @@ controls. Keep the D5 disk, R3 guest and D6 model holds in force.
   nested names and links must still install. A prerequisite refusal or
   the shared-stage `rust-wip.py --casefold` drill is not a pass.
 - **W6 · Optional WIP.** Check withdrawal before acknowledgement,
-  unconfirmed reservation and no replay with `scripts/rust-wip-publish.py`.
-  Repeat with `--bay "$bay" --pressure` for a full 120-second loopback
-  stall on the extraction. The normal runner's short delays do not
-  exercise that timeout. Check conflicting receipts and bounded
-  fallback with `scripts/rust-wip.py`. A verified bundle is not remote
+  unconfirmed reservation and no replay with the [guarded entry](reference/rust.md#guarded-development-rehearsals)
+  `python3 -IB scripts/rust_rehearsal.py wip-publish --bay "$bay"`.
+  Separately add `--pressure` for a 120-second loopback stall on the
+  extraction. The normal runner's short delays do not exercise that
+  timeout. Check conflicting receipts and bounded fallback with
+  `python3 -IB scripts/rust-wip.py --bay "$bay"`. Use a fresh scope
+  for each drill. A verified bundle is not remote
   custody. Neither workflow is needed for ordinary local checkpoints.
 - **R1/X3 · Optional group recovery (`54e05c2`, `515c96f`).** Substitute
   a member directory during review and comparison; reject the changed
