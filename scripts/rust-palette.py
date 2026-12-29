@@ -1351,6 +1351,13 @@ def file_comparisons(bay, base, env, run):
     ui = Console(bay, base, env, '--id', ident, size=(80, 24))
     try:
         ui.step(None, QUIT)
+        summary = ui.step(b'p', b'BAY / Next open', b'o compare latest', BACK)
+        assert b'current-draft' not in summary and b'CHANGE  note' not in summary
+        ui.step(b'o', b'Saved -> current Draft', b'CHANGE  note', b'x inspect file')
+        ui.step(b'x', b'Inspect changed file')
+        ui.step(b'note\r', b'|-draft-only', b'|+current-draft', BACK)
+        ui.step(ESC, b'BAY / Next open', b'o compare latest')
+        ui.step(ESC, QUIT)
         ui.step(b'h', b'BAY / History')
         for key, old, new in [(b'd', b'host-only', b'draft-only'),
                               (b'h', b'initial', b'host-only'),
@@ -1384,6 +1391,19 @@ def file_comparisons(bay, base, env, run):
     assert run('checkpoint', 'list', '--id', ident) == timeline
     assert (host / 'note').read_text() == 'current-host'
     assert (project / 'note').read_text() == 'current-draft'
+    ui = Console(bay, base, env, '--id', ident, size=(60, 12))
+    try:
+        ui.step(None, QUIT)
+        ui.step(b'p', b'o compare latest', BACK)
+        host_save = ('checkpoint', 'create', '--id', ident, '--scope', 'host', '--quiesced')
+        run(*host_save, '--confirm', json.loads(run(*host_save, '-n'))['plan_id'])
+        frame = ui.step(b'o', b'History changed', QUIT)
+        assert b'CHANGE  note' not in frame
+        ui.step(b'p', b'o compare latest', BACK)
+        frame = ui.step(b'o', b'Latest is Host only', QUIT)
+        assert b'CHANGE  note' not in frame
+    finally:
+        ui.abort()
 
 
 def narrow_recovery(bay, base, env, run):
@@ -2014,7 +2034,10 @@ def mixed_history(bay, base, env, run):
                            b'Pi staged', b'network off. No brokered model access.', BACK)
         assert json.loads(run('plan', ident))['agent_readiness'] == 'offline'
         assert neighbor not in frame and b'private-prefix' not in frame and b'private-503' not in frame
-        assert b'J journal' in frame and b'Recorded stop reason:' not in frame
+        assert b'J journal' in frame and b'o compare latest' in frame and b'Recorded stop reason:' not in frame
+        frame = panel.step(b'o', b'ADD  note', b'x inspect file')
+        assert b'private-' not in frame and neighbor not in frame
+        panel.step(ESC, b'BAY / Next open', b'J journal', BACK)
         search = panel.step(b'/J-no-such-journal\r', b'BAY / Next open', b'No match', b'J journal')
         assert b'Current journal' not in search and b'Recorded stop reason:' not in search
         frame = panel.step(b'J', b'Next open / Current journal', sid.encode(),
@@ -2048,7 +2071,7 @@ def mixed_history(bay, base, env, run):
             assert preview['decision'] == 'inspect_history_before_open', preview
             assert preview['conversation'] == {'state': 'not_checked'}
             frame = panel.step(b'p', b'History busy or unavailable', b'Entry prediction withheld', BACK)
-            assert b'J journal' not in frame and sid.encode() not in frame
+            assert b'J journal' not in frame and b'o compare latest' not in frame and sid.encode() not in frame
             panel.step(ESC, QUIT)
         finally:
             os.close(lock)

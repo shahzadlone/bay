@@ -224,6 +224,14 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+**BAY-20 · Partial · Next open comparison.** Linux debug `db1258622b62`,
+`rust-palette.py` → `file_comparisons`, `mixed_history`, `narrow_recovery`.
+Compared current Draft files with the displayed paired save and Beginning.
+The journal shortcut remained independent. A busy index withheld both
+actions. At 60×12 a new Host-only save invalidated the earlier preview;
+the refreshed comparison refused rather than choosing an older save.
+No model requests, attribution or evidence of a successful turn.
+
 **W2 · Partial · Follower revision review.** Linux debug `4d076dab564c`,
 `draft::group_review_covers_only_the_exact_approved_data_revision_and_recipients`.
 Three opted-in followers on two different revisions showed the right

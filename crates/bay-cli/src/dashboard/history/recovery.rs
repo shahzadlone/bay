@@ -177,8 +177,17 @@ fn display(
     }
 }
 
-pub(super) fn compare(root: &Path, row: &Value, ws: &Path, point: &Point, op: char) -> Result<()> {
+pub(super) enum Selection<'a> {
+    History(&'a Point, char),
+    Latest(&'a bay_history::IndexSummary),
+}
+
+pub(super) fn compare(root: &Path, row: &Value, ws: &Path, selected: Selection<'_>) -> Result<()> {
     use bay_history::{CurrentSide, DiffScope};
+    let (id, op) = match selected {
+        Selection::History(point, op) => (&point.id, op),
+        Selection::Latest(index) => (&index.latest, 'o'),
+    };
     let read = |scope: DiffScope<'_>| -> Result<_> {
         let _guard = if op == 'o' {
             runtime::inspect_offline(ws)?
@@ -186,6 +195,16 @@ pub(super) fn compare(root: &Path, row: &Value, ws: &Path, point: &Point, op: ch
             runtime::inspect_stopped(ws)?
         };
         let cfg = current(root, row)?;
+        if let Selection::Latest(index) = selected {
+            require!(
+                bay_history::index_summary(ws)?.index_sha256 == index.index_sha256,
+                "History changed; reopen Next open"
+            );
+            require!(
+                bay_history::latest_point(ws)?.tree_sha256.is_some(),
+                "Latest is Host only; select a workspace save in History"
+            );
+        }
         let (report, label) = match op {
             'o' => {
                 if cfg.workspace.exchange {
@@ -197,32 +216,34 @@ pub(super) fn compare(root: &Path, row: &Value, ws: &Path, point: &Point, op: ch
                     "Draft"
                 };
                 (
-                    bay_history::current_diff(ws, &point.id, CurrentSide::After, scope)?,
+                    bay_history::current_diff(ws, id, CurrentSide::After, scope)?,
                     format!(" Saved -> current {side} files. No turn attribution."),
                 )
             }
             'd' => (
-                bay_history::saved_diff(ws, &point.id, None, false, scope)?,
+                bay_history::saved_diff(ws, id, None, false, scope)?,
                 " Saved host -> saved Draft".to_owned(),
             ),
             'D' | 'h' => {
                 let host = op == 'h';
-                let report = bay_history::parent_diff(ws, &point.id, host, scope)?;
+                let report = bay_history::parent_diff(ws, id, host, scope)?;
                 let side = if host { "Host parent" } else { "Parent" };
                 let label = format!(" {side} {} -> selected", report.parent.as_deref().unwrap());
                 (report, label)
             }
             _ => unreachable!(),
         };
-        require!(
-            report.changes.manifest_sha256 == point.manifest_sha256,
-            "Checkpoint changed; reload first"
-        );
+        if let Selection::History(point, _) = selected {
+            require!(
+                report.changes.manifest_sha256 == point.manifest_sha256,
+                "Checkpoint changed; reload first"
+            );
+        }
         Ok((report, label))
     };
     let (first, label) = read(DiffScope::All)?;
     let plan = first.changes;
-    if !matches!(display(&label, &point.id, &plan, None)?, Decision::Inspect) {
+    if !matches!(display(&label, id, &plan, None)?, Decision::Inspect) {
         return Ok(());
     }
     let Some(path) = choose_path(
@@ -249,8 +270,7 @@ pub(super) fn compare(root: &Path, row: &Value, ws: &Path, point: &Point, op: ch
     let file = review.file.unwrap();
     let diff = bay_reconcile::content_diff(file.previous.as_deref(), file.next.as_deref());
     super::super::details::file_diff(&format!(
-        "{label}\nCheckpoint {}\nPath: {}\n{diff}",
-        point.id,
+        "{label}\nCheckpoint {id}\nPath: {}\n{diff}",
         path.escape_default()
     ))
 }

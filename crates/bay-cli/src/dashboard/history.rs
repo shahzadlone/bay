@@ -8,6 +8,15 @@ mod reset;
 mod save;
 pub(super) use recovery::{input, prompt};
 
+pub(super) fn compare_latest(
+    root: &Path,
+    row: &Value,
+    index: &bay_history::IndexSummary,
+) -> Result<()> {
+    let ws = root.join("workspaces").join(text(row, "id"));
+    recovery::compare(root, row, &ws, recovery::Selection::Latest(index))
+}
+
 pub(super) fn label() -> Result<Option<String>> {
     recovery::prompt(
         "Name checkpoint",
@@ -1831,7 +1840,12 @@ pub(super) fn show(root: &Path, row: &Value) -> Result<()> {
             KeyCode::Char(op @ ('o' | 'd' | 'D' | 'h'))
                 if (key.modifiers - KeyModifiers::SHIFT).is_empty() =>
             {
-                if let Err(e) = recovery::compare(root, row, &ws, &points[at], op) {
+                if let Err(e) = recovery::compare(
+                    root,
+                    row,
+                    &ws,
+                    recovery::Selection::History(&points[at], op),
+                ) {
                     message = format!(" Comparison unavailable: {e}");
                 }
             }

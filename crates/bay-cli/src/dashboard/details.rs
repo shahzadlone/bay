@@ -211,8 +211,8 @@ fn occupancy(ws: &Path, cfg: &crate::config::Config, phase: &str) -> String {
     summary
 }
 
-fn history(index: bay_history::Result<bay_history::IndexSummary>) -> String {
-    let Ok(index) = index else {
+fn history(index: Option<&bay_history::IndexSummary>) -> String {
+    let Some(index) = index else {
         return "History busy or unavailable · retry after the current operation".into();
     };
     let warning = if index.interrupted {
@@ -316,15 +316,17 @@ fn conversation(
         None => "Check the journal before retrying.".to_owned(),
     };
     Ok((
-        format!(
-            "\nConversation: {summary}\nLast turn: outcome unknown. {inspect}\nChanged files: not verified by a saved reply. After Stop, compare a saved workspace to current files:\nbay checkpoint changes POINT --id {}",
-            cfg.id
-        ),
+        format!("\nConversation: {summary}\nLast turn: outcome unknown. {inspect}"),
         journal,
     ))
 }
 
-fn plan(root: &Path, row: &Value, plain: bool) -> Result<(String, Option<String>)> {
+struct NextOpen {
+    journal: Option<String>,
+    comparison: Option<bay_history::IndexSummary>,
+}
+
+fn plan(root: &Path, row: &Value, plain: bool) -> Result<(String, NextOpen)> {
     use std::fmt::Write;
     require!(
         row["version"] == 2,
@@ -393,7 +395,9 @@ fn plan(root: &Path, row: &Value, plain: bool) -> Result<(String, Option<String>
             _ => "Reconcile runtime state before opening.",
         }
     };
-    let mut next = block.map_or_else(|| next.to_owned(), |reason| format!("{next}\n{reason}"));
+    let mut next = block
+        .as_ref()
+        .map_or_else(|| next.to_owned(), |reason| format!("{next}\n{reason}"));
     if let Some(message) = routes.message() {
         next.push('\n');
         next.push_str(message);
@@ -420,12 +424,28 @@ fn plan(root: &Path, row: &Value, plain: bool) -> Result<(String, Option<String>
         next.push_str(text(row, "id"));
     }
     let terminal = occupancy(&ws, &cfg, &phase);
-    let history = history(
-        entry
-            .index
-            .take()
-            .unwrap_or_else(|| bay_history::index_summary(&ws)),
-    );
+    let index = entry
+        .index
+        .take()
+        .unwrap_or_else(|| bay_history::index_summary(&ws))
+        .ok();
+    let mut history = history(index.as_ref());
+    history.push_str("\nChanged files: not checked. A saved reply does not verify edits.");
+    if plain {
+        write!(
+            history,
+            "\nAfter Stop, choose a workspace save (POINT):\nbay checkpoint changes POINT --id {}",
+            cfg.id
+        )
+        .unwrap();
+    }
+    let comparison =
+        index.filter(|i| phase == "stopped" && !plain && !i.interrupted && block.is_none());
+    if comparison.is_some() {
+        history.push_str(
+            "\nCompare latest: scan current files and show paths. Requires a workspace save.",
+        );
+    }
     let (conversation, journal) = conversation(&ws, &cfg, &phase, &entry, plain)?;
     current(root, row)?;
     let policy = &cfg.lifecycle;
@@ -492,7 +512,10 @@ fn plan(root: &Path, row: &Value, plain: bool) -> Result<(String, Option<String>
             cfg.checkpoint_summary(),
             policy.on_detach
         ),
-        journal,
+        NextOpen {
+            journal,
+            comparison,
+        },
     ))
 }
 
@@ -1171,15 +1194,25 @@ pub(super) fn show(root: &Path, selected: Option<&Value>, action: &str) -> Resul
             return crate::resource_view::show(&ws, &cfg);
         }
         ("plan", Some(row)) => loop {
-            let (body, journal) = plan(root, row, false)?;
-            let Some(id) = journal else {
-                return pager("Next open", &body);
-            };
-            if !read_page("Next open", &body, true)? {
-                return Ok(());
+            let (body, view) = plan(root, row, false)?;
+            let action = page_with(
+                "Next open",
+                &body,
+                PageMode::Read,
+                view.journal.as_ref().map(|_| ('J', "J journal")),
+                view.comparison.as_ref().map(|_| ('o', "o compare latest")),
+                &|key| Ok(Some(key)),
+            )?;
+            match action {
+                Some('J') => {
+                    let report = inspect_current(root, row, view.journal.as_deref().unwrap())?;
+                    pager("Next open / Current journal", &report)?;
+                }
+                Some('o') => {
+                    super::history::compare_latest(root, row, view.comparison.as_ref().unwrap())?
+                }
+                _ => return Ok(()),
             }
-            let report = inspect_current(root, row, &id)?;
-            pager("Next open / Current journal", &report)?;
         },
         ("settings" | "sealed" | "audit" | "routes", Some(row)) => {
             return policies(root, row, action);

@@ -1835,6 +1835,14 @@ extracting them; for inherited points substitute `ancestry` for `checkpoint`.
 
 **What was saved most recently?** Next open reports conversation coverage from the newest retained index entry, not the protected checkpoint or the journal that will resume. Older indexes can say unknown. `bay checkpoint list --latest` reads only that entry's manifest and returns one list row with its event, label and coverage. A newer files-only save does not inherit an older conversation. A missing newest manifest or pending cleanup is an error, not a reason to substitute an older save. This shortcut does not check other manifests or file data; use `bay checkpoint verify --all` before relying on the history.
 
+**Did files change since that save?** In **Next open** on a stopped
+Bay, press **o** to compare the latest save with current workspace files.
+This explicitly scans the project and displays paths. Press **x** to
+inspect a changed file. Back returns to Next open. A changed index
+requires a fresh preview. A Host-only latest save never falls back to
+another checkpoint: use History and choose a workspace save. Neither
+the journal nor the file comparison says which turn caused a change.
+
 **Missing checkpoint output?** If stdout fails after a confirmed save,
 Stop or Reset, read stderr for the committed result. Open
 `bay -i --id UUID` and press **h** for History. When stopped, use
