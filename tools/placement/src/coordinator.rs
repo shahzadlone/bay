@@ -200,7 +200,7 @@ impl Assignment {
         }
         for (request, expected) in [
             (Request::Revoke(next), Reply::Interrupted(next)),
-            (Request::Reconcile(next), Reply::Revoked),
+            (Request::Reconcile(next), Reply::Revoked(next)),
             (Request::Inspect(next), Reply::Denied),
             (Request::Retire(next), Reply::Denied),
             (Request::Reserve(next), Reply::Denied),
@@ -442,7 +442,7 @@ mod tests {
                                     Reply::Cached(committed)
                                 }
                                 Request::Revoke(id) if id == next => Reply::Interrupted(next),
-                                Request::Reconcile(id) if id == next => Reply::Revoked,
+                                Request::Reconcile(id) if id == next => Reply::Revoked(next),
                                 _ => Reply::Denied,
                             })
                         },
@@ -462,6 +462,49 @@ mod tests {
                 }
             }
         });
+    }
+
+    #[test]
+    fn revocation_evidence_must_name_the_committed_lease() {
+        assert!(serde_json::from_str::<Reply>(r#""Revoked""#).is_err());
+        let job = [4; 32];
+        let lease = Lease { job, epoch: 2 };
+        let grade = Grade {
+            lease,
+            passed: [true, true, false, true],
+        };
+        let mut assignment = Assignment {
+            lease,
+            until: Instant::now(),
+            dispatched: true,
+            result: Some(grade),
+        };
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        for stale in [
+            Lease { job, epoch: 1 },
+            Lease {
+                job: [5; 32],
+                ..lease
+            },
+        ] {
+            let ack = serde_json::to_vec(&Reply::Revoked(stale)).unwrap();
+            let outcome = runtime.block_on(assignment.revoke(
+                async |request| {
+                    Ok(match request {
+                        Request::Assign(id) if id == lease => Reply::Cached(grade),
+                        Request::Revoke(id) if id == lease => Reply::Interrupted(id),
+                        Request::Reconcile(id) if id == lease => serde_json::from_slice(&ack)?,
+                        _ => panic!("continued after a stale acknowledgment"),
+                    })
+                },
+                Instant::now() + LEASE,
+            ));
+            assert!(matches!(outcome, Err(Error::Protocol)));
+            assert_eq!(assignment.result, Some(grade));
+        }
     }
 
     #[test]

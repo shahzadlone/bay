@@ -207,13 +207,15 @@ impl<'a> Slot<'a> {
         use Request::*;
         use State::*;
         match (self.state, request) {
-            (Revoked(lease), Reconcile(id) | Revoke(id)) if id == lease => Ok(Reply::Revoked),
+            (Revoked(lease), Reconcile(id) | Revoke(id)) if id == lease => {
+                Ok(Reply::Revoked(lease))
+            }
             (Reserved(lease) | Running(lease) | Ready(Grade { lease, .. }), Revoke(id))
                 if id == lease =>
             {
                 self.store(Revoked(lease))?;
                 self.reservation = None;
-                Ok(Reply::Revoked)
+                Ok(Reply::Revoked(lease))
             }
             (Free(next) | Reserved(Lease { epoch: next, .. }), Reserve(lease) | Assign(lease))
                 if lease.job == self.job && lease.epoch == next && next <= 2 =>
@@ -516,7 +518,10 @@ mod tests {
             slot.handle(Request::Inspect(next)).unwrap(),
             Reply::Interrupted(next)
         );
-        assert_eq!(slot.handle(Request::Revoke(next)).unwrap(), Reply::Revoked);
+        assert_eq!(
+            slot.handle(Request::Revoke(next)).unwrap(),
+            Reply::Revoked(next)
+        );
         drop(slot);
         let mut slot = Slot::open(dir.path(), job, true).unwrap();
         let record = dir.path().join("slot");
@@ -536,7 +541,7 @@ mod tests {
         }
         assert_eq!(
             slot.handle(Request::Reconcile(next)).unwrap(),
-            Reply::Revoked
+            Reply::Revoked(next)
         );
         for request in [
             Request::Inspect(next),

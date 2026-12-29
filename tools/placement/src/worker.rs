@@ -54,13 +54,13 @@ pub(super) async fn run(wire: &mut Wire<impl Hosted>, job: Job) -> Result<()> {
                 child = slot(job, "resume").await?;
                 reply = Reply::Interrupted(id);
             }
-            Reply::Revoked => match request {
-                Request::Revoke(id) => {
+            Reply::Revoked(lease) => match request {
+                Request::Revoke(id) if id == lease => {
                     child.interrupt()?;
                     child = slot(job, "resume").await?;
                     reply = Reply::Interrupted(id);
                 }
-                Request::Reconcile(_) => {
+                Request::Reconcile(id) if id == lease => {
                     revoked = true;
                     recovered += 1;
                 }

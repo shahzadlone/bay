@@ -99,7 +99,7 @@ enum Reply {
     Interrupted(#[serde(deserialize_with = "named")] Lease),
     Retired(#[serde(deserialize_with = "named")] Lease),
     Denied,
-    Revoked,
+    Revoked(#[serde(deserialize_with = "named")] Lease),
 }
 
 fn main() -> Result<()> {

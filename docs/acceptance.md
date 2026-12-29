@@ -293,6 +293,12 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+**X4 · Partial · Revocation confirmation.** Linux placement debug `e022230412a6`,
+20 protocol and journal tests, Clippy and Dylint. Use matching binaries in
+both guests. Revocation now names the job and epoch after a worker restart.
+A bare acknowledgment, wrong job or earlier epoch could not confirm
+revocation or erase the accepted result. Local protocol checks only.
+
 **X4 · Partial · Low-memory heartbeat.** Linux placement debug `d37acd91768c`,
 19 protocol and journal tests, Clippy and Dylint. A synthetic worker
 admitted exactly 32 MiB available. One KiB below that on its first or
