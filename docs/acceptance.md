@@ -84,6 +84,30 @@ unshare --map-current-user --keep-caps -m --propagation private sh -eu -c '
   recovery, measure costs and complete the guarded independent six-control
   decision with explicit approval. No model controls were attempted.
 
+#### Offline regression controls on `39787049`
+
+These results apply only to the locally extracted host above. Ran
+the following scripts from the clean `6f08cbd` source with
+`--bay "$KIT/bay"`, checking the host digest at each stage. No real
+account, inference, independent device, rollback nomination or signer.
+
+- `rust-storage.py` passed its guard and synthetic low-space controls,
+  including warning changes before confirmation, failed checkpoint
+  capture, protection after Apply, and ENOSPC at backup, journal, lock
+  and receipt writes. Each ENOSPC case recovered with history intact.
+- `rust-settings-crash.py --sha256 "$host"` passed separately with
+  `--recovery`, `--broker`, `--rotation` and `--transfer`. This included
+  both generations after nine rotation cuts, five broker journal cases
+  and stale transfer progress. `rust-routes.py` checked withheld access,
+  expiry and redaction using local fixtures, not a subscription.
+- `rust-entry-exit.py`, `rust-console.py --stop-review` and
+  `rust-stalled.py` passed. Changes to viewers, shells and pending
+  handoff invalidated Stop. With 15 stalled viewers plus the writer,
+  the reference completed once on the same PTY. This was a shell
+  control, not 16 agent sessions.
+- `rust-approvals.py` rejected queued launch, Apply, Absorb, Undo and
+  Reset confirmations. Fresh transfer and Reset approvals passed.
+
 #### Storage deadlines and evidence retention
 
 One **new**, guarded Btrfs fixture with the same extracted host used a
