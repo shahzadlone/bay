@@ -7062,6 +7062,13 @@ Stop first. No key, backup path or image is needed. Check `local_blockers`:
 - `recurring_upload`: inspect `bay wip status --id UUID`. Even a paused
   schedule counts. Stop the external timer and disable the reviewed
   schedule with `bay wip unschedule --id UUID --policy POLICY_UUID`.
+- `managed_conflict`: a private managed file differs from its approved
+  copy. For a host-managed workspace, run `bay profile status --files`
+  in a private terminal before deciding whether to repair it. VM workspaces
+  do not support that command. Check does not list paths or change files.
+- `profiles_unavailable`: Bay could not verify the installed profile
+  lock and private copies. Resolve missing pins or unreadable files first.
+  A new channel revision alone does not block migration.
 
 The same report compares targets using approved settings. A successful
 command means the inspection ran, **not** that the list is empty. An

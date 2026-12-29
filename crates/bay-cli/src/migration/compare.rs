@@ -153,6 +153,13 @@ pub(super) fn check(
         Err(error) => return Err(error.into()),
     };
     let scheduled = crate::wip::pending_schedule(root, cfg.id, false)?;
+    // Match cutover's installed snapshots, not mutable channel heads.
+    // The general readiness report must not disclose private filenames.
+    let profile_blocker = match bay_profiles::verify_pins(ws, &cfg.pins) {
+        Ok(()) => None,
+        Err(bay_profiles::Error::Conflict(_)) => Some("managed_conflict"),
+        Err(_) => Some("profiles_unavailable"),
+    };
     let blockers: Vec<_> = [
         (cfg.workspace.original().is_some(), "live_workspace"),
         (edited, "local_edits"),
@@ -162,6 +169,7 @@ pub(super) fn check(
     ]
     .into_iter()
     .filter_map(|(blocked, reason)| blocked.then_some(reason))
+    .chain(profile_blocker)
     .collect();
     Ok(super::Reply::Report(json!({
         "workspace": cfg.id,

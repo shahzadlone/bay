@@ -7222,6 +7222,8 @@ fn managed_file_status_distinguishes_every_conflict_without_private_bytes() {
     publish();
     assert_eq!(f.json(&["plan", &id])["settings_review"], "pending");
     fs::rename(&dir, f._dir.path().join("away")).unwrap();
+    let migration = || f.json(&["migrate", "check", "--id", &id]);
+    assert_eq!(migration()["local_blockers"], serde_json::json!([]));
     for name in ["content", "edited", "mode"] {
         fs::set_permissions(home.join(name), fs::Permissions::from_mode(0o600)).unwrap();
     }
@@ -7246,6 +7248,14 @@ fn managed_file_status_distinguishes_every_conflict_without_private_bytes() {
             {"target":"missing","state":"missing"},{"target":"mode","state":"permissions"}
         ])
     );
+    let check = migration();
+    assert_eq!(
+        check["local_blockers"],
+        serde_json::json!(["managed_conflict"])
+    );
+    for hidden in ["canary", "content", "daily@", "edited"] {
+        assert!(!check.to_string().contains(hidden));
+    }
     assert_eq!(read(&home.join("edited")), "private-canary");
     assert!(!ws.join("profile-recovery").exists());
     fs::write(ws.join("profiles.pending"), "pending").unwrap();
@@ -7254,6 +7264,10 @@ fn managed_file_status_distinguishes_every_conflict_without_private_bytes() {
     fs::remove_file(ws.join("profiles.pending")).unwrap();
     fs::remove_file(ws.join("profiles.lock")).unwrap();
     f.bad(&cmd);
+    assert_eq!(
+        migration()["local_blockers"],
+        serde_json::json!(["profiles_unavailable"])
+    );
 }
 
 #[test]

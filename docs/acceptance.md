@@ -293,6 +293,12 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+- **W6 · Partial — migration profile readiness.** Linux debug
+  `02d48bbe5779`, `managed_file_status` and `migration_check_reports`
+  Draft tests, CLI Clippy and Dylint. Pending publication alone did not
+  block migration. Private drift and missing installed pins produced
+  separate redacted blockers. No VM launch or cutover in these checks.
+
 - **W2 · Partial — preserved edit pages.** Linux debug `38ebfbe6b821`,
   three `bay-profiles` repair cases and three Draft CLI cases covering
   follower adoption, excluded bytes and purge. Both packages passed
