@@ -5482,6 +5482,69 @@ only. Its results do not apply to a successor. Do not spend an independent
 host window until a fresh extraction passes the local safety and recovery
 checks. Do not retry model controls on the original host.
 
+#### Successor regression scope after `39787049`
+
+**Not a release result.** Both `73996b78` and `39787049` predate the
+following changes. Retain their receipts as historical evidence only
+for these paths. A clean successor needs one source revision, locked
+inputs, a newly verified extraction, runner and fixture pins, and new
+approval. Use the **extracted executable** on the same disposable
+fixtures for each applicable black-box check. Record source-only unit
+tests and debug fault injection separately. Neither substitutes for
+the extracted executable, an independent host, or any of the six D
+controls. Keep the D5 disk, R3 guest and D6 model holds in force.
+
+**Basic Process Draft and OMP gates**
+
+- **D0/D1 · Folder selection (`9bd0394`, `b6bc4b8`).** In two Drafts
+  bound to one folder, set, clear and reset the same choice. Reject
+  both previous confirmations. Replace the folder during Set and Clear;
+  require the previous choice to survive and a fresh preview to succeed.
+  Repeat with two Settings signers, a changed sibling and a transfer
+  hold. Remove the last nested shortcut and check `bay default --show`
+  and both consoles against the actual ancestor choice. Test stale and
+  unreadable dormant records separately. Verify actual bare Open and
+  explicit UUID Open; a default must never disambiguate Stop or Apply.
+  Use the folder-choice, signed-default and workspace rehearsals.
+- **D3/D4 · Active service expiry (`50915c1`).** Use a synthetic model
+  listener and the reviewed Process route. Check cold admission, warm
+  reconnect, a near-expiry minimum window, rotation and withdrawal
+  during streaming. Backpressure an upstream write across expiry;
+  verify no new application bytes enter the socket after expiry,
+  including buffered TLS writes. Distinguish bytes already queued in
+  the OS. Cover suspend and wall-clock rollback on an authorized lab
+  host, not by changing the operator machine's clock. Confirm the
+  journal outcome and no automatic resend. The local broker socket
+  test exercises a deadline boundary, not physical suspend.
+
+**Conditional setup and optional recovery**
+
+- **D2 · Folderless Git setup (`ea48534`, `7cdea47`).** Required before
+  using clone-based setup; not evidence against a manually seeded
+  offline Draft. Run `scripts/rust-clone.py --bay "$bay"` on the
+  extraction for both Git formats. Interrupt checkout, withdraw fetch
+  permission, recover abandoned staging and verify no partial install
+  or second fetch. Block and close the receipt pipe; verify the installed
+  HEAD offline, released locks and cold Stop. Use `--interrupt` only on
+  a matching debug build for the GDB cut. Separately, run the extracted
+  controller with case-folding and case-sensitive checkout destinations,
+  conflicting spellings, empty subtrees, nested names and links. Neither
+  the normal clone runner nor the shared-stage `rust-wip.py --casefold`
+  drill proves end-to-end clone behavior on folding storage.
+- **W6 · Optional WIP.** Check withdrawal before acknowledgement,
+  unconfirmed reservation and no replay with `scripts/rust-wip-publish.py`.
+  Separately backpressure a real extracted-host send across the full
+  120-second window and verify expiry without replay. The normal runner's
+  short delays do not exercise that timeout. Check conflicting receipts and bounded
+  fallback with `scripts/rust-wip.py`. A verified bundle is not remote
+  custody. Neither workflow is needed for ordinary local checkpoints.
+- **R1/X3 · Optional group recovery (`54e05c2`, `515c96f`).** Substitute
+  a member directory during review and comparison; reject the changed
+  selection. Hold stdout full during fork preview and publication,
+  verify plaintext staging is gone, then recover the exact mapping
+  after losing the reply. This is not a group move or a substitute for
+  the basic independent single-Draft restore.
+
 #### Local successor · `73996b78` · independent run blocked
 
 **D5 restriction · arbitrary-name personal exchanges blocked.** Use this
