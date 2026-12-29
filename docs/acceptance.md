@@ -491,6 +491,16 @@ custody.
 
 #### Additional local controls
 
+- **W4d · Partial — bounded Herdr replies.** Linux debug
+  `79dfcc603229`. Both `cargo test -p bay-cli --bin bay -- herdr::frame::`
+  Unix socket controls passed: an expired action sent no bytes and a
+  partial reply could not extend the deadline. CLI Clippy and Dylint
+  passed. **Excluded PTY result:** the ad hoc shell precheck measured
+  full memory PSI avg10 2.46%. The shell ignored its failure inside
+  an AND-list and ran the disposable `--preferences` rehearsal anyway.
+  It finished but is not accepted. No retry. Use an explicit refusal
+  branch rather than relying on `set -e` in a function.
+
 - **W4d · Partial — remembered Herdr destination.** Linux x86-64
   debug `1a10a5b43cee`, private Herdr 0.9.5, disposable registries:
   `scripts/rust-herdr.py --preferences --bay target/debug/bay --herdr "$herdr"`

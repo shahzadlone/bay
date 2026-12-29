@@ -151,10 +151,7 @@ impl Target {
         Ok(Some(Self {
             path: endpoint.socket,
             workspace: endpoint.workspace,
-            server: Server {
-                socket,
-                identity: endpoint.server,
-            },
+            server: Server::new(socket, endpoint.server),
             revision: Some(revision),
         }))
     }
@@ -231,10 +228,7 @@ pub(super) fn run(root: &Path, args: &[String]) -> Result<()> {
             "Herdr preference changed; preview again"
         );
         if let Some(target) = &receipt.target {
-            let server = Server {
-                socket: target.socket()?,
-                identity: target.server.clone(),
-            };
+            let server = Server::new(target.socket()?, target.server.clone());
             require!(
                 server.channel()?.1 == target.server,
                 "Herdr server changed; preview again"

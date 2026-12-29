@@ -3583,6 +3583,12 @@ This retains only a registry and revision marker. It doesn't stop tabs,
 discard pane registrations or cancel requests already sent to Herdr.
 Use `bay herdr target` after a lost reply.
 
+A partial reply does not reset the wait: Bay allows up to three
+seconds per Herdr request within a five-second exchange budget for
+the action. Time spent reading a review before confirming doesn't use
+that budget. A timeout is **not** proof nothing happened. Inspect the
+server and existing tabs before sending another request.
+
 Select a Bay, press **:** and search `herdr`. Check the displayed name, mode and target.
 
 - **H · Open in Herdr** creates and focuses a new tab after review. The new tab still requires `open` to enter. Press Enter there to cancel without starting a workspace.

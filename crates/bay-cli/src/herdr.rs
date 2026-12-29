@@ -1,5 +1,6 @@
 //! Herdr 0.9.5, protocol 22. layout.apply *without* tab_id creates a
 //! fresh argv terminal. Never use pane.run, which queues interactive input.
+mod frame;
 mod preference;
 use crate::{
     Error, Result, clients, config,
@@ -13,10 +14,9 @@ use serde_json::{Value, json};
 use std::{
     env,
     fs::File,
-    io::{BufRead, BufReader, Read, Write},
     os::{fd::AsRawFd, unix::net::UnixStream},
     path::{Path, PathBuf},
-    time::Duration,
+    time::{Duration, Instant},
 };
 use uuid::Uuid;
 
@@ -56,15 +56,20 @@ fn public_id(value: &str, prefix: &str) -> bool {
 struct Server {
     socket: File,
     identity: String,
+    until: Instant,
 }
 
 impl Server {
-    fn identify(path: &Path) -> Result<(Self, UnixStream)> {
-        let socket = mux::socket(path)?;
-        let mut server = Self {
+    fn new(socket: File, identity: String) -> Self {
+        Self {
             socket,
-            identity: String::new(),
-        };
+            identity,
+            until: Instant::now() + Duration::from_secs(5),
+        }
+    }
+
+    fn identify(path: &Path) -> Result<(Self, UnixStream)> {
+        let mut server = Self::new(mux::socket(path)?, String::new());
         let (stream, identity) = server.channel()?;
         server.identity = identity;
         Ok((server, stream))
@@ -76,7 +81,7 @@ impl Server {
             expected.is_none_or(|pin| server.identity == pin),
             "Herdr server changed"
         );
-        let pong = Self::request(stream, "ping", json!({}))?;
+        let pong = server.request(stream, "ping", json!({}))?;
         require!(
             pong["type"] == "pong" && pong["protocol"] == 22 && pong["version"] == "0.9.5",
             "expected Herdr 0.9.5 protocol 22"
@@ -139,22 +144,18 @@ impl Server {
     fn call(&self, method: &str, params: Value) -> Result<Value> {
         let (stream, identity) = self.channel()?;
         require!(identity == self.identity, "Herdr server changed");
-        Self::request(stream, method, params)
+        self.request(stream, method, params)
     }
 
-    fn request(mut stream: UnixStream, method: &str, params: Value) -> Result<Value> {
-        stream.set_read_timeout(Some(Duration::from_secs(3)))?;
-        stream.set_write_timeout(Some(Duration::from_secs(3)))?;
+    fn request(&self, stream: UnixStream, method: &str, params: Value) -> Result<Value> {
         let mut bytes = serde_json::to_vec(&json!({"id":"bay","method":method,"params":params}))?;
         bytes.push(b'\n');
-        stream.write_all(&bytes)?;
-        bytes.clear();
-        BufReader::new(stream.take(65536)).read_until(b'\n', &mut bytes)?;
         let refuse = || {
             Error::Refused(
                 "Herdr request not confirmed; inspect your session before retrying".into(),
             )
         };
+        frame::exchange(stream, &mut bytes, self.until).map_err(|_| refuse())?;
         require!(bytes.last() == Some(&b'\n'), "incomplete Herdr reply");
         let mut response: Value = serde_json::from_slice(&bytes).map_err(|_| refuse())?;
         if response["id"] != "bay"
