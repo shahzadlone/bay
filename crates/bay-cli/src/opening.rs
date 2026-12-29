@@ -409,11 +409,12 @@ pub(crate) fn choose(root: &Path, matches: &mut Vec<(PathBuf, Config)>) -> Resul
     Ok(())
 }
 
-/// Only folder-based Open depends on the ambient binding. A console row
-/// or explicit selection remains the same Bay if the folder choice moves.
+/// Only Open consults the default. Other implicit commands require one
+/// binding; an explicit ID or console row ignores the folder entirely.
 #[derive(Clone, Copy)]
 pub(crate) enum Origin {
     Folder,
+    Binding,
     Explicit,
 }
 
@@ -423,7 +424,7 @@ impl Origin {
             return Ok(None);
         }
         let guard = store::DirectoryLock::Shared.acquire(root)?;
-        let selected = crate::workspace::select(root, None, true)?;
+        let selected = crate::workspace::select(root, None, matches!(self, Self::Folder))?;
         require!(
             selected.is_some_and(|(path, state)| path == ws && state == *cfg)
                 && matches!(bay_core::resolve(root, None), Err(bay_core::Error::Unbound)),

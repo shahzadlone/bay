@@ -3464,6 +3464,13 @@ another terminal changed the default to a different Bay, neither
 `bay default --show` and reopen. Selecting a specific row or using
 `--id UUID` does not follow folder defaults.
 
+With Start signatures enabled, Bay also checks the implicit selection
+after you sign, before forwarding the approval or admitting a batch.
+Moving your working directory out of the binding while you sign stops
+the launch. `bay open --entry shell` still follows the Open default;
+`bay start`, `bay shell` and `bay exec` still need one unambiguous
+binding or an explicit selection.
+
 **Herdr 0.9.5 on Linux.** Start in the [trusted operator's own terminal and Herdr session](../operator-boundaries.md#before-opening-a-rust-bay-from-herdr). The socket check verifies the host UID, not the person at the keyboard. A separate tab cannot isolate an unrestricted agent under that same account. Supply the private socket and Herdr workspace ID (such as `w1`, **not** a Bay UUID). To choose Bays without typing their IDs:
 
 ```sh

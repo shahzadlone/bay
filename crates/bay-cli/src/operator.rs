@@ -219,19 +219,28 @@ fn prompt(text: &str) -> Result<String> {
     Ok(std::str::from_utf8(&bytes[..128]).unwrap().to_owned())
 }
 
-pub(crate) fn respond(socket: &mut UnixStream, text: &str) -> Result<()> {
+pub(crate) fn respond(
+    socket: &mut UnixStream,
+    text: &str,
+    origin: crate::opening::Origin,
+    ws: &Path,
+    cfg: &Config,
+) -> Result<()> {
     require!(
         text.starts_with("bay-start-v1:"),
         "Unexpected start challenge"
     );
     let answer = prompt(text)?;
+    // The supervisor runs from `/`. Only this terminal still knows
+    // which physical folder the operator used to select the Bay.
+    let _guard = origin.recheck(ws.parent().unwrap().parent().unwrap(), ws, cfg)?;
     writeln!(socket, "{answer}")?;
     Ok(())
 }
 
 pub(crate) enum Start<'a> {
     Supervisor,
-    Batch(&'a [String]),
+    Batch(&'a [String], crate::opening::Origin),
     Unattended,
 }
 
@@ -247,9 +256,10 @@ pub(crate) fn admit(ws: &Path, cfg: &Config, start: Start<'_>) -> Result<()> {
     let issued = now();
     let (challenge, answer) = match start {
         Start::Unattended => return Err(Error::OperatorRequired),
-        Start::Batch(argv) => {
+        Start::Batch(argv, origin) => {
             let text = challenge(cfg, "exec", &config::digest(&argv)?, &public)?;
             let answer = prompt(&text)?;
+            drop(origin.recheck(root, ws, cfg)?);
             (text, answer)
         }
         Start::Supervisor => {

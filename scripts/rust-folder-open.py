@@ -81,6 +81,58 @@ def exercise(bay, base):
         finally:
             ui.abort()
 
+    def signed_launch(ident, default):
+        def openssl(*args):
+            return subprocess.check_output(['/usr/bin/openssl', *args], cwd=base, env=env, timeout=5)
+
+        openssl('genpkey', '-algorithm', 'Ed25519', '-out', 'key')
+        gate = root / f'{ident}.operator-start.pem'
+        gate.write_bytes(openssl('pkey', '-in', 'key', '-pubout'))
+        project = root / 'workspaces' / ident / 'project'
+        moved = base / 'moved'
+        batch = ['exec', '--', '/bin/sh', '-c', 'echo launched > proof']
+        # The parent has two bindings. Only Open can use its default.
+        parent_gate = root / f'{default}.operator-start.pem'
+        parent_gate.write_bytes(gate.read_bytes())
+        override = ['open', '--entry', 'shell']
+        for args, move, accepted, selected in [
+            ([], True, False, ident), (override, True, False, ident),
+            (['start'], True, False, ident), (batch, True, False, ident), (batch, False, True, ident),
+            ([], False, True, ident), (['open', '--id', ident], True, True, ident),
+            (override, False, True, default),
+        ]:
+            cwd = child if selected == ident else folder
+            ui = Console(bay, cwd, env, *args, command=None, size=(120, 30))
+            try:
+                expect(ui, b'Signature (hex)')
+                text = next(row for row in ui.captured.splitlines() if row.startswith(b'bay-start-v1:'))
+                assert text.split(b':')[2] == selected.encode()
+                if move:
+                    child.rename(moved)
+                (base / 'message').write_bytes(text)
+                signature = openssl('pkeyutl', '-sign', '-rawin', '-inkey', 'key', '-in', 'message')
+                ui.send(signature.hex().encode() + b'\r')
+                if not accepted:
+                    expect(ui, b'Folder selection changed')
+                elif args != batch:
+                    expect(ui, b'Ctrl-]')
+                    ui.send(b'cat identity\r')
+                    expect(ui, selected.encode())
+                    ui.send(b'\x1d')
+                assert ui.process.wait(timeout=8) == (0 if accepted else 1)
+                if accepted and args != batch:
+                    run('stop', '--id', selected)
+                if args == batch:
+                    assert (project / 'proof').exists() == accepted
+                assert json.loads(run('status', '--id', selected, '--compact', '--json'))['phase'] == 'stopped'
+            finally:
+                ui.abort()
+                if moved.exists():
+                    moved.rename(child)
+        gate.unlink()
+        parent_gate.unlink()
+        print('Signed launches: moved folder, explicit UUID and stable batch and shell passed')
+
     run('init')
     ids = []
     try:
@@ -104,6 +156,9 @@ def exercise(bay, base):
         enter(folder, first, 'open', '--id', first)
         enter(child, inner)
         run('stop', '--id', inner)
+        run('stop', '--id', second)
+        signed_launch(inner, second)
+        enter(folder, second)
         approve('default', '--id', inner, cwd=child)
         approve('remap', '--clear', '--id', inner, cwd=child)
         decision = json.loads(run('default', '--show', cwd=child))

@@ -1432,7 +1432,7 @@ fn invoke(root: &Path, row: &Value, action: &str, selection: &Selection) -> Resu
             "open" => crate::cold_open(root, &ws, &cfg, crate::opening::Origin::Explicit),
             "start" if row["phase"] == "stopped" => runtime::client(&ws, &cfg, "fresh start"),
             "watch" => Err(crate::Error::Refused("No primary terminal to watch".into())),
-            _ => crate::terminal_action(&ws, &cfg, action),
+            _ => crate::terminal_action(&ws, &cfg, action, crate::opening::Origin::Explicit),
         }
     } else {
         let project = bay_core::resolve(root, Some(text(row, "id")))?;

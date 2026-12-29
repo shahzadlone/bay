@@ -837,22 +837,29 @@ fn dispatch(root: &Path, mut args: Vec<String>, bare: bool) -> Result<()> {
             }
         }
     }
+    let origin = if id.is_some() {
+        opening::Origin::Explicit
+    } else if args[0] == "open" {
+        opening::Origin::Folder
+    } else {
+        opening::Origin::Binding
+    };
     if let Some(command) = choice {
         match command.as_str() {
             "default" => (),
             "none" => args[0] = "start".into(),
             "shell" if cfg.barrier.kind == "fullvm" => (),
             "shell" if cfg.barrier.private_kernel() => args[0] = "shell".into(),
-            "shell" => return terminal_action(&ws, &cfg, "shell-only"),
+            "shell" => return terminal_action(&ws, &cfg, "shell-only", origin),
             name => {
                 require!(
                     !cfg.barrier.private_kernel(),
                     "named entries are inactive on VM barriers"
                 );
                 if cfg.named(name)?.kind == "none" {
-                    return runtime::client(&ws, &cfg, "start");
+                    return runtime::selected_client(&ws, &cfg, "start", origin);
                 }
-                return terminal_action(&ws, &cfg, &format!("named {name}"));
+                return terminal_action(&ws, &cfg, &format!("named {name}"), origin);
             }
         }
     }
@@ -878,7 +885,7 @@ fn dispatch(root: &Path, mut args: Vec<String>, bare: bool) -> Result<()> {
                 "checkpoint --notify [--save-anyway] [--label TEXT]"
             );
         }
-        let result = selected_action(root, ws, cfg, args, session, opening::Origin::Explicit);
+        let result = selected_action(root, ws, cfg, args, session, origin);
         use bay_profiles::DesktopAlert;
         let alert = match (stop, result.is_ok()) {
             (false, true) => DesktopAlert::SaveCompleted,
@@ -895,11 +902,6 @@ fn dispatch(root: &Path, mut args: Vec<String>, bare: bool) -> Result<()> {
         }
         return result;
     }
-    let origin = if id.is_none() {
-        opening::Origin::Folder
-    } else {
-        opening::Origin::Explicit
-    };
     selected_action(root, ws, cfg, args, session, origin)
 }
 
@@ -1202,14 +1204,14 @@ fn selected_action(
             if cmd == "open" {
                 return open_terminal(root, &ws, &cfg, origin);
             }
-            terminal_action(&ws, &cfg, cmd)
+            terminal_action(&ws, &cfg, cmd, origin)
         }
         "exec" => {
             require!(
                 rest.first().is_some_and(|s| s == "--"),
                 "usage: bay exec [ID] -- COMMAND ..."
             );
-            runtime::execute(&ws, &cfg, &rest[1..])
+            runtime::execute(&ws, &cfg, &rest[1..], origin)
         }
         "restore" => actions::stopped_at(root, &ws, &args, Some(cfg.generation)),
         "checkpoint" if matches!(rest, [op, ..] if matches!(op.as_str(), "changes" | "diff")) => {
@@ -1313,11 +1315,16 @@ fn require_terminal() -> Result<()> {
     Ok(())
 }
 
-fn terminal_action(ws: &Path, cfg: &config::Config, cmd: &str) -> Result<()> {
+fn terminal_action(
+    ws: &Path,
+    cfg: &config::Config,
+    cmd: &str,
+    origin: opening::Origin,
+) -> Result<()> {
     if matches!(cmd, "watch" | "shell" | "shell-only") || cmd.starts_with("named ") {
         require_terminal()?;
     }
-    runtime::client(ws, cfg, cmd)
+    runtime::selected_client(ws, cfg, cmd, origin)
 }
 
 fn open_terminal(
@@ -1340,7 +1347,7 @@ fn cold_open(root: &Path, ws: &Path, cfg: &config::Config, origin: opening::Orig
     match workspace::offer(root, ws, cfg, origin) {
         Ok(Some(approved)) => {
             drop(origin.recheck(root, ws, &approved)?);
-            return runtime::client(ws, &approved, "fresh open");
+            return runtime::selected_client(ws, &approved, "fresh open", origin);
         }
         Err(error @ Error::MigrationRequired(_)) if io::stderr().is_terminal() => {
             eprintln!("{error}");
@@ -1357,7 +1364,7 @@ fn cold_open(root: &Path, ws: &Path, cfg: &config::Config, origin: opening::Orig
         Err(error) => return Err(error),
         Ok(None) => {}
     }
-    runtime::client(ws, cfg, "fresh open")
+    runtime::selected_client(ws, cfg, "fresh open", origin)
 }
 
 fn vm(root: &Path, mut args: Vec<String>, id: &str) -> Result<()> {

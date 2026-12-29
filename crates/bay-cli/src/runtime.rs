@@ -652,7 +652,12 @@ fn busy_exec(ws: &Path, cfg: &Config) -> Error {
     ))
 }
 
-pub(crate) fn execute(ws: &Path, cfg: &Config, argv: &[String]) -> Result<()> {
+pub(crate) fn execute(
+    ws: &Path,
+    cfg: &Config,
+    argv: &[String],
+    origin: crate::opening::Origin,
+) -> Result<()> {
     require!(!argv.is_empty(), "exec needs a command after --");
     let _lock = try_transition(ws).map_err(|error| match error {
         Error::Busy(path) if path == ws => busy_exec(ws, cfg),
@@ -660,7 +665,7 @@ pub(crate) fn execute(ws: &Path, cfg: &Config, argv: &[String]) -> Result<()> {
     })?;
     let active = config::load(ws.parent().unwrap().parent().unwrap(), ws)?;
     require!(&active == cfg, "workspace settings changed; retry");
-    let (scope, broker) = prepare(ws, cfg, crate::operator::Start::Batch(argv))?;
+    let (scope, broker) = prepare(ws, cfg, crate::operator::Start::Batch(argv, origin))?;
     if cfg.checkpoints.open() {
         durability::batch_capture(ws, cfg, "open")?;
     }
@@ -714,6 +719,7 @@ fn launch(
     pin: &str,
     fresh: bool,
     preset: Option<(&str, &bay_entry::OneShot)>,
+    origin: crate::opening::Origin,
 ) -> Result<UnixStream> {
     if let Ok(s) = connect(ws) {
         require!(!fresh, "Workspace started elsewhere; review again");
@@ -753,7 +759,7 @@ fn launch(
     parent.set_read_timeout(Some(Duration::from_secs(60)))?;
     let mut msg = message(&mut parent)?;
     if let Some(text) = msg.strip_prefix("approve ") {
-        if let Err(e) = crate::operator::respond(&mut parent, text) {
+        if let Err(e) = crate::operator::respond(&mut parent, text, origin, ws, cfg) {
             drop(parent);
             let _ = proc.wait();
             return Err(e);
@@ -1193,7 +1199,13 @@ pub(crate) fn end_writer(ws: &Path, cfg: &Config, lease: Uuid, review: &str) -> 
 }
 
 pub(crate) fn rejoin(ws: &Path, cfg: &Config, stream: UnixStream) -> Result<()> {
-    client_with_stream(ws, cfg, "open", Some(stream))
+    client_with_stream(
+        ws,
+        cfg,
+        "open",
+        Some(stream),
+        crate::opening::Origin::Explicit,
+    )
 }
 
 pub(crate) fn warn_coverage(ws: &Path, reply: &str) {
@@ -1225,15 +1237,44 @@ pub(crate) fn launch_preset(
     name: &str,
     receipt: &bay_entry::OneShot,
 ) -> Result<()> {
-    let stream = launch(ws, cfg, &config::digest(cfg)?, true, Some((name, receipt)))?;
-    client_with_stream(ws, cfg, &format!("fresh named {name}"), Some(stream))
+    let origin = crate::opening::Origin::Explicit;
+    let stream = launch(
+        ws,
+        cfg,
+        &config::digest(cfg)?,
+        true,
+        Some((name, receipt)),
+        origin,
+    )?;
+    client_with_stream(
+        ws,
+        cfg,
+        &format!("fresh named {name}"),
+        Some(stream),
+        origin,
+    )
 }
 
 pub(crate) fn client(ws: &Path, cfg: &Config, op: &str) -> Result<()> {
-    client_with_stream(ws, cfg, op, None)
+    selected_client(ws, cfg, op, crate::opening::Origin::Explicit)
 }
 
-fn client_with_stream(ws: &Path, cfg: &Config, op: &str, stream: Option<UnixStream>) -> Result<()> {
+pub(crate) fn selected_client(
+    ws: &Path,
+    cfg: &Config,
+    op: &str,
+    origin: crate::opening::Origin,
+) -> Result<()> {
+    client_with_stream(ws, cfg, op, None, origin)
+}
+
+fn client_with_stream(
+    ws: &Path,
+    cfg: &Config,
+    op: &str,
+    stream: Option<UnixStream>,
+    origin: crate::opening::Origin,
+) -> Result<()> {
     if op == "emergency-stop" {
         let status = emergency_one(ws, &cfg.owner, &cfg.id.to_string())?;
         require!(status != "inactive", "workspace is not running");
@@ -1266,7 +1307,7 @@ fn client_with_stream(ws: &Path, cfg: &Config, op: &str, stream: Option<UnixStre
         let mut s = if let Some(stream) = stream {
             stream
         } else if let Some(pin) = pin.as_deref().filter(|_| op != "watch") {
-            launch(ws, cfg, pin, op.starts_with("fresh "), None)?
+            launch(ws, cfg, pin, op.starts_with("fresh "), None, origin)?
         } else {
             connect(ws)?
         };

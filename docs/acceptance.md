@@ -293,6 +293,15 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+- **W1/W3 · Partial — signed launch selection.** Linux debug
+  `7b13a30627ae`, `rust-folder-open.py` (disposable OpenSSL keys),
+  `rust-operator.py`, palette folder choice, 18 Rust cases, CLI Clippy
+  and Dylint passed. Moving the invoking directory out of its binding
+  during Start approval stopped bare Open, shell override, Start and
+  Exec. No batch proof file appeared. Stable implicit batch, shell,
+  two-Draft default override and explicit UUID after move succeeded.
+  Not an extracted-kit or VM result.
+
 - **D2 · Partial — full-controller spelling checks.** Linux debug
   `a6561f98f840`, `rust-clone.py --interrupt`, both formats. On
   sensitive tmpfs, each case pair and composed/decomposed Unicode
@@ -5574,6 +5583,10 @@ controls. Keep the D5 disk, R3 guest and D6 model holds in force.
      the original UUID's private marker, not the new folder choice.
   Record the extracted executable and fixture digests separately from
   the local debug PTYs. Those PTYs cannot satisfy this checklist.
+  Include the signed-launch selection changes in the successor. Use
+  disposable OpenSSL keys for the same script's moved-folder Start
+  checks. Require the batch to leave no marker on refusal, then verify
+  positive batch, explicit UUID and ambiguous-parent override controls.
 - **D3/D4 · Active service expiry (`50915c1`).** Use a synthetic model
   listener and the reviewed Process route. Check cold admission, warm
   reconnect, a near-expiry minimum window, rotation and withdrawal
