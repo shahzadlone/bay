@@ -336,6 +336,43 @@ fn saved_grants_do_not_regain_elapsed_seconds_on_cold_admission() {
     }
 }
 
+#[test]
+fn legacy_and_boot_bound_routes_agree_on_inventory_and_cold_access() {
+    let current = super::Budget::new(600).unwrap();
+    let prior = super::Budget {
+        boot: Uuid::from_u128(current.boot.as_u128() ^ 1),
+        ..current
+    };
+    let future = unix_time() + 300;
+    for mut wire in [
+        json!({"kind":"package","url":"https://example.org/archive","sha256":"a".repeat(64)}),
+        json!({"kind":"git","operation":"fetch","url":"https://example.org/project.git"}),
+        json!({"kind":"git","operation":"push","url":"https://example.org/project.git"}),
+        json!({"kind":"model","model":"demo","url":"https://example.org/v1/chat/completions"}),
+    ] {
+        wire["name"] = json!("fixture");
+        // A legacy approval omits the budget entirely. A foreign boot
+        // with future Unix and elapsed cutoffs is not a legacy approval.
+        for (budget, expires, status, reason) in [
+            (None, future, "eligible", None),
+            (None, 1, "expired", None),
+            (Some(prior), future, "withheld", Some("grant_clock")),
+            (Some(prior), 1, "expired", None),
+            (Some(current), future, "eligible", None),
+        ] {
+            wire["expires"] = json!(expires);
+            if let Some(value) = budget {
+                wire["budget"] = json!(value);
+            }
+            let grant: Grant = serde::Deserialize::deserialize(&wire).unwrap();
+            assert_eq!(grant.status(true), (status, reason));
+            let endpoint = grant.validate().unwrap();
+            let (_, route) = grant.resolve(endpoint).unwrap();
+            assert_eq!(route.lease.live(), status == "eligible");
+        }
+    }
+}
+
 fn listed(ws: &Path) -> Result<(Vec<Grant>, bool, bool)> {
     workspace(ws)?;
     let Some(Record { config, head, .. }) = Config::read(ws)? else {
@@ -887,7 +924,8 @@ fn a_review_from_a_different_boot_cannot_create_the_first_approval_head() {
     else {
         unreachable!()
     };
-    budget.boot = Uuid::new_v4();
+    let reviewed = *budget;
+    budget.boot = Uuid::from_u128(reviewed.boot.as_u128() ^ 1);
     let other = proposal(ws, &config, 60, None, None).unwrap();
     assert_eq!(first.review, other.review);
     let options = Options {
@@ -905,6 +943,23 @@ fn a_review_from_a_different_boot_cannot_create_the_first_approval_head() {
         Err(Error::Invalid("grant changed; review again with -n"))
     ));
     assert!(!ws.join(LOCK).exists());
+
+    // On the reviewed boot, approving one second later advances both
+    // absolute cutoffs. The operator approved the TTL, not either timestamp.
+    let Grant::Package {
+        budget, expires, ..
+    } = &mut config.grants[0]
+    else {
+        unreachable!()
+    };
+    *expires += 1;
+    *budget = Some(super::Budget {
+        deadline: reviewed.deadline + Duration::from_secs(1),
+        ..reviewed
+    });
+    let guard = review_grant(ws, &config, 60, &options, None, None).unwrap();
+    assert!(guard.is_some());
+    assert!(ws.join(LOCK).exists());
 }
 
 fn grant(ws: &Path, command: Command) -> Result<()> {

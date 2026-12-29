@@ -729,6 +729,20 @@ custody.
   with that ID. Restoring Vera allowed one Receive and no replay.
   The sender's receipt stayed identical after the private decision.
 
+<a id="boot-bound-grant-evidence"></a>
+
+- **W3/D3 · Partial — boot identity compatibility.** Linux offline
+  `bay-broker --lib` tests `legacy_and_boot_bound_routes`,
+  `saved_grants_do_not_regain`, `a_review_from_a_different_boot` and
+  `neither_clock_can_extend`; `bay-cli --bin bay` tests
+  `final_group_window`, `expiry_during_review`, `eligibility_must_outlast`
+  and `optional_model_horizons`. Compare missing budget, non-nil foreign
+  boot and fresh budget on model, package, Git fetch and Git push.
+  Advance both absolute cutoffs one second at confirmation on the
+  reviewed boot without changing the approved lifetime.
+  These are synthetic records and direct policy checks without a
+  listener, clock edit, provider request, reboot or frozen build.
+
 - **W3 · Partial — unconsumed reviews.** Linux debug `2446e8ad6f0c`,
   five Rust cases, `scripts/rust-operator.py`, CLI and broker Clippy
   and Dylint passed. Changing only the simulated boot identity refused
@@ -6099,6 +6113,31 @@ controls. Keep the D5 disk, R3 guest and D6 model holds in force.
   disposable OpenSSL keys for the same script's moved-folder Start
   checks. Require the batch to leave no marker on refusal, then verify
   positive batch, explicit UUID and ambiguous-parent override controls.
+- **D3/D4 · Cold grants and pending reviews (`4ffc4c2`, `97a7339`).**
+  Use a new disposable Process Draft and synthetic endpoints only.
+  Follow [cold grant lifetimes](reference/rust.md#omp-and-network-access) and
+  review these independently of the active-stream check below:
+  1. Preview twice on one boot with unchanged policy. Require the same
+     plan ID and no boot identifier in the review. Approve on that boot;
+     check that adding another grant and reopening preserve the first
+     cutoff. Confirm expiry denies access on **two** cold opens.
+     Approve a replacement, revoke it by name and reopen: deny again.
+     Only a fresh reviewed grant may restore eligibility.
+  2. Keep one unapplied confirmation and an approved grant with time
+     remaining. On a separately authorized reboot, confirm the prior
+     plan must fail before creating or advancing the policy head. A
+     signed prior review is not reusable. The saved grant is withheld
+     (`grant_clock`), not eligible merely because its Unix expiry is
+     future. Revoke by name, preview and approve anew. Also test a
+     legacy policy with no elapsed budget: honor the original Unix
+     expiry only, including refusal after expiry; never treat a
+     different boot identity as a missing budget.
+  3. Compare policy inventory, cold admission, group readiness and
+     dashboard advice for the same required route. Recheck after the
+     last member. No combining one model's elapsed window with another's
+     Unix deadline. Saved Unix expiry counts are not live eligibility.
+  The [local simulations](#boot-bound-grant-evidence) are not proof of
+  an actual reboot, suspend, signed cross-boot rejection or model use.
 - **D3/D4 · Active service expiry (`50915c1`).** Use a synthetic model
   listener and the reviewed Process route. Check cold admission, warm
   reconnect, a near-expiry minimum window, rotation and withdrawal
