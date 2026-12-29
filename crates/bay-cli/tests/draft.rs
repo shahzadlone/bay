@@ -15549,6 +15549,71 @@ fn enrollment_bounds_nested_private_input_warnings_and_escapes_names() {
 }
 
 #[test]
+fn enrollment_directory_is_reviewed_without_narrowing_the_project() {
+    let f = Fixture::new();
+    fs::create_dir_all(f.src.join("apps/web ui")).unwrap();
+    std::os::unix::fs::symlink("apps", f.src.join("alias")).unwrap();
+    let args = ["enroll", "web", "--from", ".", "--quiesced"];
+    f.bad(&[&args[..], &["--cwd", "project:/apps", "-n"]].concat());
+    let entry = [&args[..], &["--entry", "shell", "--cwd"]].concat();
+    for invalid in [
+        "apps",
+        "project:/../",
+        "project:/hello",
+        "project:/absent",
+        "project:/alias/web ui",
+        "project:/apps//web ui",
+    ] {
+        f.bad(&[&entry[..], &[invalid, "-n"]].concat());
+    }
+    let sub = "project:/apps/web ui";
+    let (review, _) = enrollment_review(&f, &[&entry[..], &[sub]].concat());
+    f.bad(&[&entry[..], &["project:/apps", "--confirm", &review]].concat());
+    assert_eq!(f.json(&["list", "--json"]), serde_json::json!([]));
+    let id = f.ok(&[&entry[..], &[sub, "--confirm", &review]].concat());
+    let ws = f.root.join("workspaces").join(id);
+    assert_eq!(
+        fs::read_to_string(ws.join("project/hello")).unwrap(),
+        "original"
+    );
+    for path in ["bay.toml", "bay.lock"] {
+        let cfg: toml::Value = toml::from_str(&fs::read_to_string(ws.join(path)).unwrap()).unwrap();
+        assert_eq!(cfg["entry"]["cwd"].as_str(), Some(sub));
+    }
+    f.ok(&["checkpoint", "verify", "origin"]);
+}
+
+#[test]
+fn enrollment_checks_inherited_directory_but_explicit_shell_replaces_it() {
+    let f = Fixture::new();
+    fs::write(
+        f.root.join("defaults.toml"),
+        "[entry]\nkind='exec'\nargv=['false']\ncwd='project:/missing'\n",
+    )
+    .unwrap();
+    f.bad(&["enroll", "empty", "--empty", "-n"]);
+    f.bad(&[
+        "enroll",
+        "live",
+        "--from",
+        ".",
+        "--quiesced",
+        "--live",
+        "-n",
+    ]);
+    f.bad(&[
+        "enroll",
+        "empty",
+        "--empty",
+        "--entry",
+        "shell",
+        "--cwd",
+        "project:/src",
+        "--yes",
+    ]);
+    f.ok(&["enroll", "empty", "--empty", "--entry", "shell", "--yes"]);
+}
+#[test]
 fn enrollment_confirmation_fences_configuration_storage_tools_and_retired_ids() {
     let f = Fixture::new();
     let args = ["enroll", "demo", "--from", ".", "--quiesced"];

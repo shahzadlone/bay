@@ -51,6 +51,9 @@ struct Enroll {
     oci: Option<String>,
     #[arg(long)]
     entry: Option<String>,
+    /// Start the explicit entry in an existing project:/ directory, without changing the workspace root.
+    #[arg(long, requires = "entry")]
+    cwd: Option<String>,
     #[arg(long)]
     omp_binary: Option<PathBuf>,
     #[arg(long)]
@@ -608,7 +611,7 @@ fn create(
         entry: opt.entry.map(|kind| config::Entry {
             kind,
             argv: opt.argv,
-            cwd: "project:/".into(),
+            cwd: opt.cwd.unwrap_or_else(|| "project:/".into()),
             on_exit: None,
             when: None,
         }),
@@ -619,6 +622,13 @@ fn create(
         !locked.barrier.private_kernel(),
         "create a Draft and review bay migrate --barrier microvm before activating a private disk"
     );
+    let nested = locked.entry.cwd != "project:/";
+    if nested {
+        let src = workspace.source.as_deref().ok_or_else(|| crate::Error::Refused(
+            "an empty project has no entry subdirectory; use --entry shell at project:/ or enroll from an existing folder".into()
+        ))?;
+        bay_sandbox::check_project_cwd(&File::open(src)?, &locked.entry.path()?)?;
+    }
     let origins = locked.origins.take().unwrap();
     let mut summary = Vec::new();
     let mut details = Vec::new();
@@ -705,6 +715,12 @@ fn create(
             "Entry command: {:?} · cwd {:?}",
             locked.entry.projected_command(&locked)?,
             locked.entry.path()?
+        )?;
+    }
+    if nested {
+        writeln!(
+            out,
+            "Starting directory only. Access and Beginning cover the whole project."
         )?;
     }
     let policy = &locked.checkpoints;
@@ -911,6 +927,9 @@ fn create(
         seed.verify_beginning(&ws)?;
     } else {
         bay_history::verify_protected(&ws)?;
+    }
+    if nested {
+        crate::runtime::check_entry_directory(&ws, &locked, &locked.entry)?;
     }
     if let Some(src) = workspace.source.as_deref().filter(|_| workspace.exchange) {
         bay_reconcile::seed(&ws, src)?;

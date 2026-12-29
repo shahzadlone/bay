@@ -899,16 +899,20 @@ def exercise(bay, base, runsc):
         print('Approved sh: primary, separate, warm state, successor, manual, and missing image shell refused')
 
     def lost_directory(live):
+        command = ['/bin/bash', '-c', 'echo once >> log; echo task-ready; read line; '
+                   'test x$line = xmove && mv ../src ../renamed && echo moved-ready && read line']
         (state / 'defaults.toml').write_text(
             '[entry]\nkind="exec"\ncwd="project:/src"\n'
-            'argv=["/bin/bash","-c","echo once >> log; echo task-ready; read line; '
-            'test x$line = xmove && mv ../src ../renamed && echo moved-ready && read line"]\n'
+            f'argv={json.dumps(command)}\n'
             '[checkpoints]\non_open=true\nretain=1\n[lifecycle]\non_empty="keep"\n')
         mode = 'live' if live else 'draft'
         root = base / mode
         (root / 'src').mkdir(parents=True)
         flags = ['--live'] if live else []
-        ident = run('enroll', 'cwd-' + mode, '--from', root, '--quiesced', *flags, '--network', 'off', '--yes')
+        args = ['enroll', 'cwd-' + mode, '--from', root, '--quiesced', *flags, '--network', 'off', '--yes']
+        if live:
+            args.extend(['--entry', 'exec', '--cwd', 'project:/src', '--', *command])
+        ident = run(*args)
         ws = state / 'workspaces' / ident
         work = root if live else ws / 'project'
         cwd = work / 'src'

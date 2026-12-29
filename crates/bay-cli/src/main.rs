@@ -80,6 +80,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay trash revoke UUID -n               review withdrawal of an orphaned route approval
   bay trash unschedule UUID -n           review disabling legacy recurring Git uploads
   bay enroll NAME --from DIR --quiesced [--live | --allow-exchange] [-n [--inventory] | --confirm REVIEW | --yes]
+  bay enroll NAME --from DIR --quiesced --entry shell --cwd project:/SUBDIR
   bay enroll NAME --empty --barrier container|gvisor --oci sha256:HEX
   bay enroll NAME --empty [--bind DIR] [--barrier process] [--network off|restricted|balanced]
   bay enroll NAME --empty --pi-binary FILE --entry pi [-- pi OPTIONS]

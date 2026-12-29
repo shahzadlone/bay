@@ -145,6 +145,14 @@ alone did not establish the outcome in any control.
 
 ### Development checks by feature
 
+**W1/W4 · Partial · enrollment directory.** Linux debug `f5576f33e580`,
+10 enrollment/inventory tests and `rust-entry-exit.py`: explicitly selected
+Live and inherited Draft subdirectories reached the expected command in real
+Process terminals. Missing and linked directories blocked cold launch
+without a claim or Open checkpoint; warm rejoin survived a directory move.
+Changing the directory invalidated confirmation. Beginning covered the
+whole project. Not a guest launch or independent pilot result.
+
 **X2 · Evidence by time (Partial).** Linux debug `6be23d99de81`,
 private native DefraDB.rs fixture `007a34a31f28`. Seven catalog cases
 and two CLI cases exercised inclusive timestamps, ties, reversed clock,

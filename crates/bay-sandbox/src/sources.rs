@@ -61,12 +61,6 @@ pub(super) fn system_tool(path: &'static str) -> Result<File> {
 }
 
 fn project_at(ws: &Path, root: &File, original: Option<File>, cwd: &str) -> Result<File> {
-    let dir = Path::new(cwd)
-        .strip_prefix("/work/repo")
-        .map_err(|_| Error::Cwd)?;
-    if cwd.contains('\0') || dir.components().any(|part| part == Component::ParentDir) {
-        return Err(Error::Cwd);
-    }
     let project = match original {
         Some(file) => file,
         None => below(root, Path::new("project"), PATH_DIR)?,
@@ -74,10 +68,23 @@ fn project_at(ws: &Path, root: &File, original: Option<File>, cwd: &str) -> Resu
     if project.metadata()?.uid() != geteuid().as_raw() {
         return Err(Error::InvalidPath(ws.into()));
     }
-    if !dir.as_os_str().is_empty() {
-        below(&project, dir, PATH_DIR).map_err(|_| Error::Cwd)?;
-    }
+    check_project_cwd(&project, cwd)?;
     Ok(project)
+}
+
+/// Resolve the working directory under a supplied project before a workspace exists.
+/// This does not authorize the project root or replace launch-time validation.
+pub fn check_project_cwd(project: &File, cwd: &str) -> Result<()> {
+    let dir = Path::new(cwd)
+        .strip_prefix("/work/repo")
+        .map_err(|_| Error::Cwd)?;
+    if cwd.contains('\0') || dir.components().any(|part| part == Component::ParentDir) {
+        return Err(Error::Cwd);
+    }
+    if !dir.as_os_str().is_empty() {
+        below(project, dir, PATH_DIR).map_err(|_| Error::Cwd)?;
+    }
+    Ok(())
 }
 
 /// Validate a Draft or an authenticated Live root with the launcher's

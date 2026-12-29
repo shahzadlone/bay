@@ -537,6 +537,21 @@ Check **Registry** and **New working copy** before approval. The first reports a
 
 **Check what will run.** `Entry command` shows the configured argument list and working directory; `Policy sources` identifies built-ins, registry defaults, pinned profiles and the new workspace’s private `bay.toml`. A project file with that name does not control Bay. Look for `Inspect project input` warnings: tools may load nested hooks, MCP definitions and build settings. Bay shows known root names and up to eight nested hints. Absence of a warning is not clearance. Inspect the full inventory before copying unfamiliar code.
 
+**Start in a subdirectory.** For example, review the entire monorepo but open its API shell:
+
+```sh
+bay enroll services --from . --quiesced --entry shell --cwd project:/apps/api -n
+bay enroll services --from . --quiesced --entry shell --cwd project:/apps/api --confirm "$review"
+```
+
+`--cwd` needs an explicit `--entry`; changing either requires a fresh review.
+The directory is relative to the project, not the host binding. **It is not an
+access boundary.** Live edits, Draft copies and Beginning still cover the whole
+project. The effective entry, even when inherited, needs an existing directory
+without symlinks. Empty projects start at `project:/`; use `--entry shell` to
+replace a nested default, then change settings after creating the directory.
+A warm rejoin keeps the running terminal's own working directory.
+
 Enrollment and migration also show up to eight additional automation
 paths, such as `justfile`, `pyproject.toml` and editor workspaces. They
 do not displace the hook warnings. Migration reports any excess in
