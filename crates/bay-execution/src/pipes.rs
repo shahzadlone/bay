@@ -1,4 +1,5 @@
 //! Binary pipes for a command already prepared by the barrier provider.
+use crate::resources::now_ms;
 use rustix::{
     fs::{OFlags, fcntl_setfl},
     io::ioctl_fionread,
@@ -8,7 +9,6 @@ use std::{
     io::{self, ErrorKind, Read, Write},
     os::fd::{AsFd, AsRawFd},
     process::{Child, ChildStdin, Command, ExitStatus, Stdio},
-    time::{Duration, Instant},
 };
 
 pub type CancellationCheck<'scope> = &'scope dyn Fn() -> bool;
@@ -18,7 +18,8 @@ pub struct Control<'scope> {
     /// Serialize admission with policy changes through spawn, not for the
     /// lifetime of an already authorized command.
     pub spawn_guard: Option<std::fs::File>,
-    pub deadline: Instant,
+    /// Absolute Linux boot time in milliseconds, including suspend.
+    pub deadline_ms: u64,
     /// Maximum retained bytes on each output, not a limit on bytes drained.
     pub limit: usize,
     pub cancelled: CancellationCheck<'scope>,
@@ -114,12 +115,12 @@ where
     }
 }
 
-fn poll(fds: &mut [libc::pollfd], until: Instant) -> io::Result<bool> {
-    let left = until.saturating_duration_since(Instant::now());
-    if left.is_zero() {
+fn poll(fds: &mut [libc::pollfd], until: u64) -> io::Result<bool> {
+    let left = until.saturating_sub(now_ms());
+    if left == 0 {
         return Ok(false);
     }
-    let millis = left.as_millis().max(1) as i32;
+    let millis = left.min(10) as i32;
     // SAFETY: poll has exclusive access to exactly this initialized slice;
     // each nonnegative descriptor is owned by the caller for the whole call.
     let n = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, millis) };
@@ -146,20 +147,20 @@ fn pump(
     fcntl_setfl(child.stdout.as_ref().unwrap(), OFlags::NONBLOCK)?;
     fcntl_setfl(child.stderr.as_ref().unwrap(), OFlags::NONBLOCK)?;
     let mut buffer = [0; 16384];
-    let mut check = Instant::now();
+    let mut check = 0;
     loop {
         if input.is_empty() {
             child.stdin = None;
         }
-        let now = Instant::now();
-        if now >= control.deadline {
+        let now = now_ms();
+        if now >= control.deadline_ms {
             return Ok(End::TimedOut);
         }
         if now >= check {
             if (control.cancelled)() {
                 return Ok(End::Cancelled);
             }
-            check = (now + Duration::from_millis(10)).min(control.deadline);
+            check = (now + 10).min(control.deadline_ms);
         }
         let mut fds = [
             watch(Some(&exit), libc::POLLIN),
@@ -169,6 +170,11 @@ fn pump(
         ];
         if !poll(&mut fds, check)? {
             continue;
+        }
+        // A readable descriptor can wake us after suspend. Never send
+        // another input block or accept a late exit as on time.
+        if now_ms() >= control.deadline_ms {
+            return Ok(End::TimedOut);
         }
         // A descendant may outlive the leader while retaining every pipe.
         // Service at most one chunk per fd so a busy one cannot starve stop.
@@ -241,7 +247,7 @@ mod tests {
     fn control(limit: usize) -> Control<'static> {
         Control {
             spawn_guard: None,
-            deadline: Instant::now() + Duration::from_secs(3),
+            deadline_ms: now_ms() + 3000,
             limit,
             cancelled: &|| false,
             clear: &|| Ok(()),
@@ -295,9 +301,23 @@ mod tests {
     }
 
     #[test]
+    fn expired_control_never_launches_the_prepared_program() {
+        let mut cmd = Command::new("/usr/bin/true");
+        let control = Control {
+            deadline_ms: now_ms(),
+            clear: &|| panic!("no scope should have been started"),
+            ..control(0)
+        };
+        assert!(matches!(
+            crate::run(&mut cmd, &[], control),
+            Err(crate::Error::Expired)
+        ));
+    }
+
+    #[test]
     fn blocked_input_times_out_and_reports_the_signal() {
         let control = Control {
-            deadline: Instant::now() + Duration::from_millis(60),
+            deadline_ms: now_ms() + 60,
             ..control(0)
         };
         let output = run(

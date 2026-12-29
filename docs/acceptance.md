@@ -293,6 +293,14 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+- **R2 · Partial — active execution deadlines.** Linux debug
+  `dff19f6dc418`, seven execution pipe tests, 14 adapter cases,
+  `rust-trials.py --bay target/debug/bay` under delegated systemd and
+  both packages' Clippy/Dylint. Expired admission refused spawn. A real
+  stale local socket at exit preserved a verifiable Stop checkpoint,
+  reported pending cleanup and blocked another command. Temporary
+  registries only. No physical sleep or cross-reboot clock test.
+
 - **R1 · Partial — reviewed Resume.** Linux debug `fd037b25bee0`,
   30 transfer unit tests, four adapter and two Draft caller tests,
   transfer and CLI Clippy/Dylint. Replayed progress, increased an

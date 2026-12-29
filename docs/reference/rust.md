@@ -5283,7 +5283,15 @@ holding the Trial open. A terminal or an oversized input is refused.
 The receipt records input length; the operation digest binds the bytes.
 
 `--timeout-ms` accepts 1–300000, default 300000. The earlier of the run
-deadline and Trial expiry wins. `--output-limit` bounds each captured
+deadline and Trial expiry wins. During admission Bay translates the
+remaining lease once to Linux boot time. Checking the selected tools
+does not restart that clock. Persisting the initial running receipt,
+command setup and time suspended count
+against the active execution deadline. Bay checks again before spawn
+and on waking from pipe waits. This is supervised cleanup, not a
+real-time guarantee that no instruction can execute after expiry.
+An expired operation can leave files; inspect the receipt before retrying.
+`--output-limit` bounds each captured
 stream separately (0–8388608 bytes, default 8388608). Bay keeps draining
 excess output and reports truncation as failure even for exit code zero.
 These are not disk or RAM quotas. The receipt shows state, exit, signal,
@@ -5300,6 +5308,9 @@ the observed state without cancelling a newer run. `lost` means the
 writer disappeared without a final receipt, not that its writes were
 undone. `cleanup_pending` requires recovery before reuse. Check the
 Trial files and preserve the receipt before discard.
+A command can exit normally and save a checkpoint yet still report
+`cleanup_pending` if an endpoint remains. Keep that checkpoint. Recover
+the Trial before reuse rather than repeating the command.
 
 To run a staged harness in a Trial, add `--tool gents` (or `omp` or `pi`) to **both** creation commands. Review the exact SHA-256 in the preview. Bay copies a pin, not the executable or the parent identity. A parent update does not change an existing Trial. Omit `--tool` to grant no staged binaries. Promotions copy project data only; install any required tools separately.
 

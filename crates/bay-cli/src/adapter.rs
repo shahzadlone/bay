@@ -12,7 +12,6 @@ use std::{
     io::{self, BufRead, Write},
     os::unix::{fs::MetadataExt, process::ExitStatusExt},
     path::{Path, PathBuf},
-    time::{Duration, Instant},
 };
 use uuid::Uuid;
 
@@ -1374,16 +1373,10 @@ fn dispatch(root: &Path, action: Action, input: &[u8], response: &mut Response) 
         .then(|| crate::trial::access(&ws, &current))
         .transpose()?;
     let active = target(&ws, &current, access.as_ref())?;
-    let deadline = if let Some(lease) = &access {
-        let ms = lease.remaining_ms;
-        if ms == 0 {
-            response.meta.state = State::PolicyDenied;
-            return Ok(());
-        }
-        Some(Instant::now() + Duration::from_millis(ms))
-    } else {
-        None
-    };
+    if access.as_ref().is_some_and(crate::trial::Access::expired) {
+        response.meta.state = State::PolicyDenied;
+        return Ok(());
+    }
     match action {
         Action::Inspect { .. } => {
             response.meta.target = Some(active);
@@ -1408,7 +1401,6 @@ fn dispatch(root: &Path, action: Action, input: &[u8], response: &mut Response) 
         } if target == active => {
             let job = Job {
                 access: access.as_ref(),
-                deadline,
                 ws: &ws,
                 cfg: &current,
                 target,
@@ -1516,7 +1508,6 @@ fn observe(
 }
 struct Job<'a> {
     access: Option<&'a crate::trial::Access>,
-    deadline: Option<Instant>,
     ws: &'a Path,
     cfg: &'a Config,
     target: Target,
@@ -1579,19 +1570,25 @@ impl Job<'_> {
                 ..Usage::default()
             },
         };
-        let start = Instant::now();
+        let start = api::resources::now_ms();
         store::put(&path, &serde_json::to_vec(&receipt)?)?;
-        let result = self.perform(task, input, &mut receipt, response);
-        if result.is_err() {
-            receipt.state = if self.ws.join("scope").try_exists()? {
-                State::CleanupPending
-            } else if receipt.state == State::Running {
-                State::SetupFailed
-            } else {
-                State::Lost
-            };
+        let result = if self.access.is_some_and(crate::trial::Access::expired) {
+            receipt.state = State::TimedOut;
+            Ok(())
+        } else {
+            self.perform(start, task, input, &mut receipt, response)
+        };
+        if result.is_err() && receipt.state != State::CleanupPending {
+            receipt.state =
+                if self.ws.join("scope").try_exists()? || runtime::endpoints_present(self.ws)? {
+                    State::CleanupPending
+                } else if receipt.state == State::Running {
+                    State::SetupFailed
+                } else {
+                    State::Lost
+                };
         }
-        receipt.usage.elapsed_ms = start.elapsed().as_millis() as u64;
+        receipt.usage.elapsed_ms = api::resources::now_ms().saturating_sub(start);
         receipt.usage.stdout_bytes = response.out.len();
         receipt.usage.stderr_bytes = response.err.len();
         store::put(&path, &serde_json::to_vec(&receipt)?)?;
@@ -1600,6 +1597,7 @@ impl Job<'_> {
     }
     fn perform(
         &self,
+        start: u64,
         task: Task,
         input: &[u8],
         record: &mut Receipt,
@@ -1629,10 +1627,14 @@ impl Job<'_> {
                     record.state = State::PolicyDenied;
                     return Ok(());
                 }
-                let deadline = Instant::now() + Duration::from_millis(timeout_ms);
+                let deadline = start + timeout_ms;
+                if api::resources::now_ms() >= deadline {
+                    record.state = State::TimedOut;
+                    return Ok(());
+                }
                 let deadline = self
-                    .deadline
-                    .map_or(deadline, |expiry| expiry.min(deadline));
+                    .access
+                    .map_or(deadline, |lease| lease.deadline_ms.min(deadline));
                 let exec = Batch {
                     argv,
                     input,
@@ -1694,7 +1696,7 @@ impl Job<'_> {
         let emergency = std::cell::Cell::new(false);
         let control = api::Control {
             spawn_guard,
-            deadline: exec.deadline,
+            deadline_ms: exec.deadline,
             limit: exec.limit,
             cancelled: &|| {
                 emergency.set(stop.requested(&scope).unwrap_or(true));
@@ -1702,29 +1704,50 @@ impl Job<'_> {
             },
             clear: &|| scope.clear().map_err(io::Error::other),
         };
-        if Instant::now() >= exec.deadline {
+        let output = if api::resources::now_ms() >= exec.deadline {
+            drop(control);
             record.state = State::TimedOut;
-            return Ok(());
-        }
-        if (control.cancelled)() {
+            None
+        } else if (control.cancelled)() {
+            drop(control);
             record.state = State::Cancelled;
-            return Ok(());
-        }
-        record.state = State::Lost;
-        runtime::require_routes(self.cfg, broker.as_ref())?;
-        let output = api::run(&mut command, exec.input, control)?;
+            None
+        } else {
+            record.state = State::Lost;
+            runtime::require_routes(self.cfg, broker.as_ref())?;
+            match api::run(&mut command, exec.input, control) {
+                Err(api::Error::Expired) => {
+                    record.state = State::TimedOut;
+                    None
+                }
+                result => Some(result?),
+            }
+        };
         // A child may exit between the pump's cancellation polls.
-        if !emergency.get() {
+        if output.is_some() && !emergency.get() {
             emergency.set(stop.emergency()?);
         }
         drop(stop);
         drop(command);
         drop(broker);
-        let mut marker = [0];
-        let admitted = io::Read::read(&mut ready, &mut marker)? == 1 && marker == *b"1";
         scope.account(&mut record.usage);
         drop(scope);
-        runtime::retired(self.ws)?;
+        // A failed directory sync remains uncertain even when the scope
+        // marker disappeared. Never infer clean retirement from absence.
+        if runtime::retired(self.ws).is_err() {
+            record.state = State::CleanupPending;
+            return Ok(());
+        }
+        // Stale sockets block reuse, but not the stopped workload's
+        // normal project flush or configured checkpoint.
+        if !matches!(runtime::endpoints_present(self.ws), Ok(false)) {
+            record.state = State::CleanupPending;
+        }
+        let Some(output) = output else {
+            return Ok(());
+        };
+        let mut marker = [0];
+        let admitted = io::Read::read(&mut ready, &mut marker)? == 1 && marker == *b"1";
         record.code = output.status.code();
         record.signal = output.status.signal();
         record.stdout_truncated = output.stdout_truncated;
@@ -1733,6 +1756,9 @@ impl Job<'_> {
         response.err = output.stderr;
         if !emergency.get() {
             record.checkpoint = runtime::finish(self.ws, self.cfg)?;
+        }
+        if record.state == State::CleanupPending {
+            return Ok(());
         }
         record.state = if output.cancelled || emergency.get() {
             State::Cancelled
@@ -1749,6 +1775,6 @@ impl Job<'_> {
 struct Batch<'a> {
     argv: Vec<String>,
     input: &'a [u8],
-    deadline: Instant,
+    deadline: u64,
     limit: usize,
 }

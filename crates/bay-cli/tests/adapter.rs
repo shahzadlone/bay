@@ -3295,6 +3295,42 @@ fn observe_active_batch(host: &Host, scope: &std::path::Path) {
 }
 
 #[test]
+fn stale_endpoint_after_batch_retains_stop_checkpoint_and_blocks_reuse() {
+    let host = Host::new();
+    let ws = host.workspace();
+    let mut pipe = host.connect();
+    let target = pipe.inspect(host.id);
+    let operation = Uuid::new_v4();
+    let program = "touch running; until test -f release; do sleep .02; done; echo done >> work";
+    let action = exec(&target, operation, program, 5000);
+    let reader = std::thread::spawn(move || pipe.call(action, &[]).0);
+    active_scope(&ws);
+    let stale = ws.join("control.sock");
+    use std::os::fd::AsRawFd;
+    let dir = fs::File::open(&ws).unwrap();
+    let endpoint = format!("/proc/self/fd/{}/control.sock", dir.as_raw_fd());
+    let socket = std::os::unix::net::UnixListener::bind(endpoint).unwrap();
+    drop(socket);
+    fs::write(ws.join("project/release"), "").unwrap();
+    let reply = reader.join().unwrap();
+    assert_eq!(reply.state, State::CleanupPending);
+    let receipt = reply.receipt.unwrap();
+    assert_eq!(receipt.code, Some(0));
+    let saved = receipt.checkpoint.unwrap();
+    assert!(!ws.join("scope").exists());
+    assert!(stale.exists());
+    let blocked = host
+        .connect()
+        .call(exec(&target, Uuid::new_v4(), "touch again", 5000), &[])
+        .0;
+    assert_eq!(blocked.state, State::CleanupPending);
+    assert!(!ws.join("project/again").exists());
+    fs::remove_file(stale).unwrap();
+    host.cli(&["checkpoint", "verify", &saved, "--id", "trial"]);
+    assert_eq!(fs::read(ws.join("project/work")).unwrap(), b"done\n");
+}
+
+#[test]
 fn busy_batch_completion_preserves_work_and_never_replays_the_command() {
     use rustix::fs::{FlockOperation, flock};
     let host = Host::new();

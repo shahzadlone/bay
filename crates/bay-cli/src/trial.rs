@@ -218,7 +218,7 @@ pub(crate) fn verdict(root: &Path, parent: &Path, cfg: &Config, args: &[String])
         "Trial does not belong to this parent policy"
     );
     let access = access(&ws, &child_cfg)?;
-    require!(access.remaining_ms > 0, "Trial expired");
+    require!(!access.expired(), "Trial expired");
     let outcome = adapter::verdict(&ws, &child_cfg, &access, parse(operation)?)?;
     Ok(bay_peers::trial_verdict(
         root,
@@ -237,11 +237,15 @@ pub(crate) fn verify_custody(root: &Path, ws: &Path) -> Result<()> {
 }
 
 pub(crate) struct Access {
-    pub remaining_ms: u64,
+    pub deadline_ms: u64,
     pub model: Option<bay_broker::TrialModel>,
     parent: Uuid,
 }
 impl Access {
+    pub(crate) fn expired(&self) -> bool {
+        api::resources::now_ms() >= self.deadline_ms
+    }
+
     pub(crate) fn permits_start(&self, root: &Path) -> bool {
         crate::operator::start_policy(root, self.parent) == crate::operator::StartPolicy::Off
     }
@@ -274,8 +278,11 @@ pub(crate) fn access(ws: &Path, cfg: &Config) -> Result<Access> {
             && !promotion_fenced(root, ws, &trial)?,
         "Trial policy changed or promoted"
     );
+    // Sample before reading wall time. Tool verification after this
+    // point consumes the lease; never rebase a duration at dispatch.
+    let boot = api::resources::now_ms();
     Ok(Access {
-        remaining_ms: trial.expires.saturating_sub(now()?),
+        deadline_ms: boot.saturating_add(trial.expires.saturating_sub(now()?)),
         model: trial.model,
         parent: trial.parent,
     })
@@ -1523,7 +1530,7 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
         Command::Discard { review, .. } => discard(root, &ws, &trial, _guard, review),
         Command::Promote { name, review, .. } => promote(root, &ws, &trial, _guard, name, review),
         Command::Import { options, .. } => {
-            require!(access(&ws, &cfg)?.remaining_ms > 0, "expired Trial");
+            require!(!access(&ws, &cfg)?.expired(), "expired Trial");
             import(root, &ws, &trial, _guard, options)
         }
         _ => unreachable!(),

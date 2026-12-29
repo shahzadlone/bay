@@ -31,6 +31,8 @@ pub use transfer::{Bundle, Entry, project_matches};
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error("execution deadline expired before spawn")]
+    Expired,
     #[error("execution I/O: {0}")]
     Io(#[from] std::io::Error),
     #[error("malformed execution envelope: {0}")]
@@ -73,6 +75,9 @@ pub fn run(
     input: &[u8],
     control: Control<'_>,
 ) -> Result<Output> {
+    if resources::now_ms() >= control.deadline_ms {
+        return Err(Error::Expired);
+    }
     Ok(pipes::run(command, input, control)?)
 }
 pub fn upload(root: &std::path::Path, bundle: &Bundle, data: &[u8]) -> Result<()> {

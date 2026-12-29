@@ -88,7 +88,7 @@ fn inspect(root: &Path, id: Uuid) -> Result<Attempt> {
     let cfg = config::load(root, &ws)?;
     let trial = super::load(&ws, &cfg)?;
     require!(
-        trial.id == id && access(&ws, &cfg)?.remaining_ms > 0,
+        trial.id == id && !access(&ws, &cfg)?.expired(),
         "expired or misplaced Trial"
     );
     Ok(Attempt {
