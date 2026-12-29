@@ -10,6 +10,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import tarfile
 import threading
 import tempfile
 import unittest
@@ -330,18 +331,33 @@ class DailyCard(unittest.TestCase):
                 lines.append(attempt['encode'](event))
         return header['attempt'], lines
 
+    def private_kit(self):
+        kit = self.base / 'kit'
+        kit.mkdir(mode=0o700)
+        self.host = self.host.rename(kit / 'bay')
+        shell = kit / 'shell.tar'
+        shell.write_bytes(b'shell')
+        manifest = kit / 'SHA256SUMS'
+        manifest.write_text(f'{self.digest}  bay\n{card["sha"](shell)}  shell.tar\n')
+        archive = self.base / 'archive'
+        with tarfile.open(archive, 'w', format=tarfile.USTAR_FORMAT) as package:
+            for path in (self.host, shell, manifest):
+                path.chmod(0o500 if path == self.host else 0o400)
+                package.add(path, arcname=path.name)
+        return shell, archive
+
     @unittest.skipUnless(Path('/usr/bin/bwrap').exists() and Path('/usr/bin/cc').exists()
                          and Path('/usr/bin/make').exists(), 'requires daily Linux fixture tools')
     def test_changed_inputs_seal_prior_results_before_the_next_start(self):
+        shell, archive = self.private_kit()
         args = argparse.Namespace(bay=self.host, sha256=self.digest, omp=self.base / 'omp',
-                                  archive=self.base / 'archive', qwen3=self.base / 'model',
+                                  archive=archive, qwen3=self.base / 'model',
                                   scripted_only=False, pins=self.base / 'pins',
                                   withdrawal_only=False, tracked_edit_only=True, delegation_only=False)
-        shell = self.base / 'shell.tar'
         herdr = self.base / 'bin/herdr'
         server = self.base / 'llama/llama-server'
         library = self.base / 'llama/one.so'
-        files = [args.omp, shell, args.archive, args.qwen3, herdr, server, library]
+        files = [args.omp, args.qwen3, herdr, server, library]
         for path in files:
             path.parent.mkdir(exist_ok=True)
             path.write_bytes(path.name.encode())
@@ -357,9 +373,25 @@ class DailyCard(unittest.TestCase):
         pins = dict(protocol='bay-daily-pins-1', coordinator=card['sha'](Path(attempt['__file__'])),
                     inputs=inputs, archive=card['sha'](args.archive), shell=card['sha'](shell),
                     limits=control['limits'])
-        args.pins.write_bytes(attempt['encode'](pins))
+        evidence = runpy.run_path(str(Path(attempt['__file__']).with_name('rust-daily-evidence.py')))
+        args.kit, args.fixtures, args.out = self.host.parent, self.base, args.pins
+        self.host.chmod(0o400)
+        with self.assertRaises(ValueError):
+            evidence['prepare'](args, control['limits'])
+        self.assertFalse(args.pins.exists())
+        self.host.chmod(0o500)
+        alias = self.base / 'kit-alias'
+        alias.symlink_to(args.kit)
+        for parent in (args.kit, alias):
+            args.out = parent / 'pins'
+            with self.assertRaisesRegex(ValueError, 'outside the kit'):
+                evidence['prepare'](args, control['limits'])
+            self.assertFalse(args.out.exists())
+        args.out = args.pins
+        prepared = evidence['prepare'](args, control['limits'])
+        args.pins_sha256 = prepared['pins_sha256']
+        self.assertEqual(args.pins.read_bytes(), attempt['encode'](pins))
         args.pins.chmod(0o600)
-        args.pins_sha256 = card['sha'](args.pins)
         head = attempt['header'](self.digest, args.runner, False, args.pins_sha256)
         lines = [attempt['encode'](head)]
 
@@ -371,8 +403,48 @@ class DailyCard(unittest.TestCase):
         result = attempt['result'](head, 0, attempt['digest'](lines[-1]), 0, self.receipt, approved)
         lines.append(attempt['encode'](result))
         prior = b''.join(lines)
-        for path in [*files, self.host, args.pins]:
+        def sealed():
+            blocked, approval = decide(1)
+            self.assertIsNone(approval)
+            ledger = prior + attempt['encode'](blocked)
+            report = attempt['inspect'](ledger, self.digest, head['attempt'])
+            self.assertEqual(report['blocked_before'], 'journal-cut-only')
+            self.assertEqual(report['passed'], ['withdrawal-only'])
+            self.assertEqual(report['status'], 'blocked')
+            self.assertIsNone(report['interrupted'])
+            resumed = attempt['event'](head, 1, attempt['digest'](ledger.splitlines(True)[-1]),
+                                       state='started')
+            with self.assertRaises(ValueError):
+                attempt['inspect'](ledger + attempt['encode'](resumed), self.digest, head['attempt'])
+
+        kit = self.host.parent
+        self.host.chmod(0o400)
+        sealed()
+        self.host.chmod(0o500)
+        kit.chmod(0o755)
+        sealed()
+        kit.chmod(0o700)
+        extra = kit / 'extra'
+        extra.touch()
+        sealed()
+        extra.unlink()
+        held = (kit / 'SHA256SUMS').rename(self.base / 'held')
+        sealed()
+        held.rename(kit / 'SHA256SUMS')
+        held = self.host.rename(self.base / 'held')
+        self.host.symlink_to(held)
+        sealed()
+        self.host.unlink()
+        held.rename(self.host)
+        former = dict(pins, coordinator='e2b4781444ce0718427a55caa937222cd5dceec834e83aeffb282f006545a945')
+        args.pins.write_bytes(attempt['encode'](former))
+        args.pins_sha256 = card['sha'](args.pins)
+        sealed()
+        args.pins.write_bytes(attempt['encode'](pins))
+        args.pins_sha256 = card['sha'](args.pins)
+        for path in [*files, shell, archive, self.host, args.pins]:
             original = path.read_bytes()
+            mode = path.stat().st_mode & 0o777
             for change in ('replace', 'missing', 'unreadable'):
                 if change == 'unreadable' and not os.getuid():
                     continue
@@ -386,23 +458,22 @@ class DailyCard(unittest.TestCase):
                         replacement.replace(path)
                     else:
                         path.chmod(0)
-                    blocked, approval = decide(1)
-                    self.assertIsNone(approval)
-                    ledger = prior + attempt['encode'](blocked)
-                    report = attempt['inspect'](ledger, self.digest, head['attempt'])
-                    self.assertEqual(report['blocked_before'], 'journal-cut-only')
-                    self.assertEqual(report['passed'], ['withdrawal-only'])
-                    self.assertEqual(report['status'], 'blocked')
-                    self.assertIsNone(report['interrupted'])
+                    sealed()
                     if path.exists():
                         path.chmod(0o600)
                     path.write_bytes(original)
-                    path.chmod(0o600)
-                    resumed = attempt['event'](head, 1, attempt['digest'](ledger.splitlines(True)[-1]),
-                                               state='started')
-                    with self.assertRaises(ValueError):
-                        attempt['inspect'](ledger + attempt['encode'](resumed), self.digest, head['attempt'])
+                    path.chmod(mode)
         self.assertEqual(decide(1)[0]['state'], 'started')
+
+    def test_mismatched_verifier_never_executes(self):
+        scripts = Path(attempt['__file__']).parent
+        for name in ('rust-daily-attempt.py', 'rust_daily_card.py'):
+            shutil.copyfile(scripts / name, self.base / name)
+        local = runpy.run_path(str(self.base / 'rust-daily-attempt.py'))
+        verifier = self.base / 'rust-verify-kit.py'
+        verifier.write_text('raise AssertionError("executed unapproved source")\n')
+        with self.assertRaisesRegex(ValueError, 'unexpected kit verifier'):
+            local['check_kit'](self.base, self.base / 'archive', {})
 
     def test_unapproved_completed_control_is_not_a_launcher_interruption(self):
         with self.record('withdrawal-only') as outcome:
@@ -424,10 +495,7 @@ class DailyCard(unittest.TestCase):
 
     def test_evidence_check_rejects_consistently_wrong_fixtures_and_guard(self):
         evidence = Path(attempt['__file__']).with_name('rust-daily-evidence.py')
-        shell = self.base / 'shell.tar'
-        shell.write_bytes(b'shell')
-        archive = self.base / 'archive'
-        archive.write_bytes(b'archive')
+        shell, archive = self.private_kit()
         ledger, manifest = self.base / 'ledger', self.base / 'pins'
         raw = []
         for name in card['CONTROLS']:
@@ -451,7 +519,7 @@ class DailyCard(unittest.TestCase):
             manifest.write_bytes(attempt['encode'](expected))
             manifest.chmod(0o600)
             result = subprocess.run([sys.executable, '-IB', evidence, 'check', ledger,
-                                     '--attempt', ident, '--pins', manifest, '--kit', self.base,
+                                     '--attempt', ident, '--pins', manifest, '--kit', self.host.parent,
                                      '--archive', archive, '--pins-sha256', digest or card['sha'](manifest)],
                                     capture_output=True, timeout=5)
             self.assertEqual(result.returncode, status, result.stderr)
@@ -465,6 +533,9 @@ class DailyCard(unittest.TestCase):
                 self.assertEqual(report['ledger_sha256'], card['sha'](ledger))
                 return report
 
+        self.host.chmod(0o400)
+        check(pins, 2)
+        self.host.chmod(0o500)
         verdict = check(pins, 0)
         self.assertEqual(verdict['model_correct'], dict(parent=False, nested=True))
         self.assertEqual(verdict['quality_status'], 'incorrect')

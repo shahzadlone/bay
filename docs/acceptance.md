@@ -491,6 +491,15 @@ custody.
 
 #### Additional local controls
 
+- **D6 · Partial — [attempt input layout](#fresh-six-control-run).**
+  Synthetic Linux `test_daily_card.py` admission, verifier and evidence
+  cases only. The prior preflight matched a nonexecutable host, a
+  public kit directory, an extra entry, a missing manifest and a
+  same-byte host symlink. Require all five to seal the next unstarted
+  slot, preserving the first synthetic result. Reject an altered
+  verifier before executing it, old approvals and changed layout at
+  preparation and comparison. No live attempt or model turn.
+
 - **D6 · Partial — [copied kit recheck](reference/rust.md#recheck-a-copied-kit-without-launching-it).**
   Linux, synthetic private archive, `python3 -IB -m unittest discover
   -s tests/e2e -p test_preview_kit.py`. Verify a matching extraction;
@@ -6585,7 +6594,43 @@ machine. The procedures below describe the evidence format only.
 
 **New collection: bind every control before launch.** Use the separately reviewed [attempt coordinator](../scripts/rust-daily-attempt.py) next to the frozen runner. It does not change the runner inputs. The six controls must come from one fresh attempt. Do not pass a directory of loose `bay-daily-2` receipts as evidence of a single attempt, even if their pins match. Old receipts remain historical observations only. This does not authorize a pilot or another model run on the original machine.
 
-**D6 · Independently reviewed inputs · Partial.** Copy the [offline checker](../scripts/rust-daily-evidence.py) and `scripts/rust-daily-attempt.py` beside the frozen scripts. Verify the checker (`5ebf298f75f13e3dccd2e12355acb48f51b9f68e44ebad1c74f2cb5c40e3f2dd`), coordinator and runner independently before using them. Neither checker command launches a control. Set `archive` to the independently verified archive and `pins` to a new file in a private directory. Use the same host, tools, interpreter, CPU affinity and resource settings as the trial:
+**D6 · Independently reviewed inputs · Partial.** For a future authorized
+attempt only, stage these three reviewed files beside the unchanged
+runner in a separate trusted checkout. Do not edit a frozen extraction.
+Check their hashes and the runner independently before use.
+
+| Fresh-attempt tool | SHA-256 |
+|---|---|
+| [Coordinator](../scripts/rust-daily-attempt.py) | `74d0b721f39881282b66150338e7c384c465d2ee89d84d9ea71f71f0959a44c4` |
+| [Offline checker](../scripts/rust-daily-evidence.py) | `7ce9adfd6fb51859131822502578327dac434b74c8095c3a2fc14f0669fc12b8` |
+| [Kit verifier](../scripts/rust-verify-kit.py) | `1028964130f288ab0a32d46913c709feed6fb7830e5de7283c1a27fb13a9febd` |
+
+**Historical inspection only.** For evidence bound to the previous pair,
+use `status` or `check` from revision `aca93e136347577bfde78af21d74a3ed5e24a2b7`
+with coordinator `e2b4781444ce0718427a55caa937222cd5dceec834e83aeffb282f006545a945`
+and checker `5ebf298f75f13e3dccd2e12355acb48f51b9f68e44ebad1c74f2cb5c40e3f2dd`.
+Do not run, extend, rewrite or combine those records. Old pin manifests
+cannot authorize a fresh attempt.
+
+Keep `KIT` private and separate from registry, archive and receipt
+paths. Use the independently approved archive, host and guest hashes,
+**not** hashes derived from the received files. For a signed handoff
+also supply [all three signature options](reference/rust.md#check-an-operator-signature).
+Stop on any failure, never downgrade a signed check to digest-only.
+
+```sh
+python3 -IB scripts/rust-verify-kit.py "$archive" \
+  --archive-sha256 "$archive_sha256" --host-sha256 "$host_sha256" \
+  --guest-sha256 "$guest_sha256" --check-dir "$KIT" || exit 1
+```
+
+`prepare`, each pre-launch decision and `check` require the exact
+[private extraction](reference/rust.md#recheck-a-copied-kit-without-launching-it)
+and matching archive. The coordinator checks the verifier hash before
+loading those same bytes. This checks consistency, not authorization.
+Neither checker command launches a control. Set `pins` to a new file
+in a private directory. Use the same host, tools, interpreter, CPU
+affinity and resource settings as the trial:
 
 ```sh
 systemd-run --user --scope --quiet -p Delegate=yes -p MemoryMax=10G \

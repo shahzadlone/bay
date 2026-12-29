@@ -15,17 +15,21 @@ INPUTS = attempt['INPUTS']
 GUARD = attempt['GUARD']
 
 
-def prepare(args):
+def prepare(args, limits):
     # The two edit/delegation scenarios include every fixture used by the other controls.
-    limits = card['limits']()
     if any(limits[k] != v for k, v in GUARD.items()):
         raise ValueError('unexpected resource guard')
+    if not all(path.is_file() for path in (args.archive, args.kit / 'bay', args.kit / 'shell.tar')):
+        raise ValueError('missing kit files')
     options = argparse.Namespace(bay=args.kit / 'bay', omp=args.omp, qwen3=args.qwen3,
                                  withdrawal_only=False, tracked_edit_only=True, delegation_only=False)
     pins = dict(protocol=PROTOCOL, coordinator=card['sha'](Path(attempt['__file__'])),
                 archive=card['sha'](args.archive), shell=card['sha'](args.kit / 'shell.tar'),
                 inputs=card['inputs'](options, args.fixtures), limits=limits)
     attempt['validate'](pins)
+    attempt['check_kit'](args.kit, args.archive, pins)
+    if args.out.parent.samefile(args.kit):
+        raise ValueError('manifest must be outside the kit')
     data = attempt['encode'](pins)
     fd = os.open(args.out, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o400)
     with os.fdopen(fd, 'wb') as fp:
@@ -37,9 +41,7 @@ def prepare(args):
 
 def check(args):
     pins = attempt['approved'](args.pins, args.pins_sha256)
-    if (card['sha'](args.kit / 'bay') != pins['inputs']['bay'] or card['sha'](args.kit / 'shell.tar') != pins['shell']
-            or card['sha'](args.archive) != pins['archive']):
-        raise ValueError('candidate changed')
+    attempt['check_kit'](args.kit, args.archive, pins)
     ledger = attempt['read'](args.ledger, attempt['MAX'])
     report = attempt['inspect'](ledger, pins['inputs']['bay'], args.attempt)
     lines = ledger.splitlines()
@@ -85,7 +87,7 @@ def main():
     if not __debug__ or not os.getuid():
         parser.error('run unprivileged without -O')
     try:
-        result = prepare(args) if args.verb == 'prepare' else check(args)
+        result = prepare(args, card['limits']()) if args.verb == 'prepare' else check(args)
     except (ValueError, OSError, RecursionError):
         parser.error('invalid or mismatched evidence, inputs or guard; preserve the originals')
     print(json.dumps(result, sort_keys=True))

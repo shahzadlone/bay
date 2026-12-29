@@ -12,6 +12,7 @@ import secrets
 import stat
 import subprocess
 import sys
+import tarfile
 import tempfile
 
 
@@ -19,6 +20,7 @@ HERE = Path(__file__).resolve()
 CARD = runpy.run_path(str(HERE.with_name('rust_daily_card.py')))
 CONTROLS = CARD['CONTROLS']
 PROTOCOL = 'bay-daily-attempt-1'
+VERIFIER = '1028964130f288ab0a32d46913c709feed6fb7830e5de7283c1a27fb13a9febd'
 MAX = 256 << 10
 INPUTS = {'bay', 'omp', 'runner', 'git', 'bwrap', 'herdr', 'model', 'server', 'libraries', 'cc', 'make'}
 GUARD = {'memory.max': str(10 << 30), 'memory.swap.max': '0', 'pids.max': '2048'}
@@ -91,6 +93,27 @@ def header(host, runner, scripted, pins_sha256):
                 pins_sha256=pins_sha256)
 
 
+def check_kit(kit, archive, pins):
+    # Outside the frozen runner set. Recheck the source before every
+    # admission and execute exactly the bytes checked, never a reopened path.
+    path = HERE.with_name('rust-verify-kit.py')
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, 'rb') as source:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ValueError('invalid kit verifier')
+        code = source.read(MAX + 1)
+    if digest(code) != VERIFIER:
+        raise ValueError('unexpected kit verifier')
+    verifier = {'__file__': str(path), '__name__': 'kit_verifier'}
+    exec(compile(code, str(path), 'exec'), verifier)
+    expected = {'bay': pins['inputs']['bay'], 'shell.tar': pins['shell'], 'archive': pins['archive']}
+    try:
+        manifest, sizes = verifier['verify'](archive, expected, None, None)
+        verifier['check_extraction'](kit, expected, manifest, sizes)
+    except (tarfile.TarError, EOFError, OverflowError, RuntimeError) as error:
+        raise ValueError('invalid candidate kit') from error
+
+
 def preflight(args, fixtures):
     pins = approved(args.pins, args.pins_sha256)
     if (args.bay.name != 'bay' or pins['inputs']['bay'] != args.sha256
@@ -98,8 +121,8 @@ def preflight(args, fixtures):
         raise ValueError('unexpected candidate or fixture directory')
     # Rehash all fixtures even before withdrawal. A scripted-only rehearsal
     # never needs to open the model, its server or the server libraries.
-    shell = args.bay.with_name('shell.tar')
-    files = [args.archive, shell, args.bay, args.omp, fixtures / 'bin/herdr',
+    check_kit(args.bay.parent, args.archive, pins)
+    files = [args.omp, fixtures / 'bin/herdr',
              *(CARD['ROOT'] / source for source in CARD['SOURCES'])]
     if args.qwen3:
         files.extend((args.qwen3, fixtures / 'llama/llama-server'))
@@ -112,8 +135,7 @@ def preflight(args, fixtures):
     if args.scripted_only:
         for field in ('model', 'server', 'libraries'):
             del expected[field]
-    if (observed != expected or CARD['sha'](shell) != pins['shell']
-            or CARD['sha'](args.archive) != pins['archive']):
+    if observed != expected:
         raise ValueError('candidate or fixtures changed')
     return pins
 
@@ -224,6 +246,8 @@ def launch(args):
         raise ValueError('run unprivileged without -O')
     head = header(args.sha256, args.runner, args.scripted_only, args.pins_sha256)
     fixtures = Path(os.environ.get('BAY_E2E_FIXTURES', ''))
+    if args.bay.parent.is_dir() and args.out.parent.samefile(args.bay.parent):
+        raise ValueError('attempt directory must be outside the kit')
     args.out.mkdir(mode=0o700)
     ledger = args.out / 'attempt.jsonl'
     fd = os.open(ledger, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_APPEND, 0o400)
