@@ -246,6 +246,7 @@ pub(crate) fn describe(
     let run_model = access::run_model(ws, cfg, phase);
     let operator = crate::operator::Readiness::inspect(root, cfg);
     let recovery = guest_recovery(ws, cfg, phase);
+    let controller = runtime::stop::recovery_hint(root, ws, cfg, phase);
     let entry = cold_entry(root, ws, cfg, phase, conversation)?;
     let next = decision(phase, block.is_some(), &managed, &routes, &operator, &entry);
     value["entry_directory"] = entry.directory.into();
@@ -277,6 +278,9 @@ pub(crate) fn describe(
     .into();
     if let Some(code) = recovery {
         value["guest_recovery"] = code.into();
+    }
+    if controller.is_some() {
+        value["controller_recovery_pending"] = true.into();
     }
     value["operator"] = json!(&operator);
     value["required_routes"] = json!(routes);
@@ -316,6 +320,9 @@ pub(crate) fn describe(
     }
     if let Some(code) = recovery {
         println!("{}", guest_guidance(cfg, code));
+    }
+    if let Some(message) = controller {
+        println!("{message}");
     }
     if let Some(message) = directory_guidance(entry.directory) {
         println!("{message}");

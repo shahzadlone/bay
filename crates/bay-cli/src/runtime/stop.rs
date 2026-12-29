@@ -30,9 +30,65 @@ pub(crate) fn census(ws: &Path, hash: &mut String) -> Result<super::StopCensus> 
     Ok(census)
 }
 
+fn offline_guard(root: &Path, ws: &Path, cfg: &Config) -> Result<std::fs::File> {
+    let lock = store::lock_directory(ws)?;
+    require!(
+        !cfg.barrier.private_kernel()
+            && !crate::machine::present(ws)?
+            && crate::config::load(root, ws)? == *cfg
+            && !crate::workspace::present(&ws.join("migrating"))?,
+        "Requires an unchanged host-managed workspace without guest or migration custody"
+    );
+    super::require_custody(ws)?;
+    Ok(lock)
+}
+
+fn remnants(ws: &Path) -> Result<(bool, bool)> {
+    Ok((
+        crate::workspace::present(&ws.join("scope"))?,
+        super::endpoints_present(ws)?,
+    ))
+}
+
+pub(crate) fn recovery_hint(root: &Path, ws: &Path, cfg: &Config, phase: &str) -> Option<String> {
+    if phase != "unknown" {
+        return None;
+    }
+    let _lock = offline_guard(root, ws, cfg).ok()?;
+    let (scope, sockets) = remnants(ws).ok()?;
+    (scope || sockets).then(|| format!(
+        "Controller cleanup pending. Check and retire abandoned runtime records only:\nbay stop --id {} --reconcile\nRefuses active work. No signal or checkpoint.", cfg.id
+    ))
+}
+
+// No controller connection, no fallback to a normal or emergency Stop.
+// Reconcile may run even if history needs its own independent recovery.
+fn reconcile(root: &Path, ws: &Path, cfg: &Config) -> Result<()> {
+    let lock = offline_guard(root, ws, cfg)?;
+    let (scope, _) = remnants(ws)?;
+    Scope::reconcile(ws)?;
+    let endpoints = super::retire_endpoints(&lock)?;
+    require!(
+        remnants(ws)? == (false, false),
+        "Controller cleanup incomplete; check status"
+    );
+    if !endpoints {
+        lock.sync_all()?;
+    }
+    drop(lock);
+    crate::actions::output(&serde_json::json!({
+        "workspace":cfg.id, "generation":cfg.generation,
+        "action":"reconcile_controller", "retired_scope":scope,
+        "retired_endpoints":endpoints, "checkpoint_created":false
+    }))
+}
+
 /// The same opaque Stop review as History. Never accept a user-supplied
 /// control frame, even when it begins with a well-formed review.
 pub(crate) fn command(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Result<()> {
+    if args[1..] == ["--reconcile"] {
+        return reconcile(root, ws, cfg);
+    }
     if let [flag, run] = &args[1..] {
         if flag == "--receipt" {
             return inspect_completion(root, ws, cfg, run);
@@ -47,7 +103,7 @@ pub(crate) fn command(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> 
         [flag, id] if flag == "--confirm" => Some(id),
         _ => {
             return Err(Error::Refused(
-                "stop [--checkpoint] (--dry-run | --confirm PLAN) or stop --receipt RUN_UUID"
+                "stop [--checkpoint] (--dry-run | --confirm PLAN), stop --receipt RUN_UUID or stop --reconcile"
                     .into(),
             ));
         }

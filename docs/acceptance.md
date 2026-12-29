@@ -293,6 +293,14 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+**D2/W4 · Partial · Offline controller cleanup.** Linux debug
+`a215288ba619`, six Draft cases, `rust-approvals.py` and `rust-stop-race.py`
+passed. A private PTY showed the exact `stop --reconcile` command for
+a closed socket. Repeating cleanup retired nothing. An active successor
+kept its original scope; four custody markers blocked cleanup. History
+and pending preferences stayed independent. No guest repair or power-loss
+durability claim.
+
 **W3/W7 · Partial · Stopped dependency windows.** Linux debug
 `4d9526573d62`, four client and three CLI tests plus `rust-routes.py
 --runtime` passed. A five-minute saved grant qualified at zero and

@@ -16502,6 +16502,66 @@ fn stopped_indicator_requires_retired_controller_endpoints() {
 }
 
 #[test]
+fn reconcile_retires_abandoned_records_but_never_stops_a_successor() {
+    use std::os::fd::AsRawFd;
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let id = ws.file_name().unwrap().to_str().unwrap();
+    let args = ["stop", "--id", id, "--reconcile"];
+    let before = f.json(&["checkpoint", "list"]);
+    let dir = fs::File::open(&ws).unwrap();
+    drop(
+        std::os::unix::net::UnixListener::bind(format!(
+            "/proc/self/fd/{}/control.sock",
+            dir.as_raw_fd()
+        ))
+        .unwrap(),
+    );
+    let scope = ws.join("scope");
+    fs::write(
+        &scope,
+        format!("/sys/fs/cgroup/bay-{}", uuid::Uuid::new_v4()),
+    )
+    .unwrap();
+    fs::set_permissions(&scope, fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(f.json(&["plan"])["controller_recovery_pending"], true);
+    assert!(
+        f.ok(&["status"])
+            .contains(&format!("bay stop --id {id} --reconcile"))
+    );
+    for file in ["machine.json", "updating", "transfer.hold", "migrating"] {
+        let path = ws.join(file);
+        std::os::unix::fs::symlink("missing", &path).unwrap();
+        f.bad(&args);
+        assert!(scope.exists() && ws.join("control.sock").exists());
+        fs::remove_file(path).unwrap();
+    }
+    f.bad(&["stop", "--checkpoint", "--reconcile"]);
+    let marker = ws.join("history/capture");
+    fs::write(&marker, "untouched").unwrap();
+    let result = f.json(&args);
+    assert_eq!(result["workspace"], id);
+    assert_eq!(result["retired_scope"], true);
+    assert_eq!(result["retired_endpoints"], true);
+    assert_eq!(result["checkpoint_created"], false);
+    assert_eq!(read(&marker), "untouched");
+    fs::remove_file(marker).unwrap();
+    assert!(!scope.exists() && !ws.join("control.sock").exists());
+    let again = f.json(&["stop", "demo", "--reconcile"]);
+    assert_eq!(again["retired_scope"], false);
+    assert_eq!(again["retired_endpoints"], false);
+    assert_eq!(f.json(&["checkpoint", "list"]), before);
+    f.ok(&["start"]);
+    let live = read(&scope);
+    let result = f.run(&args);
+    let after = fs::read_to_string(&scope);
+    f.ok(&["emergency-stop", "--all"]);
+    assert!(!result.status.success());
+    assert_eq!(after.unwrap(), live);
+    assert_eq!(f.json(&["checkpoint", "list"]), before);
+}
+
+#[test]
 fn emergency_never_unlinks_unexpected_endpoint_entries() {
     let f = Fixture::new();
     let ws = f.enroll();

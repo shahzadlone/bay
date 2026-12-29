@@ -77,7 +77,23 @@ def exercise(bay, base):
     finally:
         if (ws / 'scope').exists():
             run('emergency-stop', '--id', ident)
-    abandoned.unlink()
+    reader, terminal = pty.openpty()
+    try:
+        os.write(reader, b'plan\rq\r')
+        display = subprocess.run([bay, '-i', '--plain', '--id', ident], cwd=host, env=env,
+                                 stdin=terminal, stdout=terminal, stderr=terminal, timeout=5)
+        frame = bytearray()
+        while select.select([reader], [], [], 0)[0]:
+            frame.extend(os.read(reader, 65536))
+        assert display.returncode == 0 and b'bay stop --id ' + ident + b' --reconcile' in frame, frame
+        assert abandoned.is_socket()
+    finally:
+        os.close(reader)
+        os.close(terminal)
+    cleanup = json.loads(run('stop', '--id', ident, '--reconcile'))
+    assert cleanup['retired_endpoints'] and not cleanup['retired_scope']
+    assert not cleanup['checkpoint_created'] and not abandoned.exists()
+    assert (ws / 'bay.lock').read_bytes() == approved
     global_settings.write_text('[checkpoints]\nretain=1\n[barrier]\nkind="container"\nimage="sha256:' + 'a'*64 + '"\n')
     try:
         answer([], b'open', b'Approved barrier: process', refusal=b'open cancelled')

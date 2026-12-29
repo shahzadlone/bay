@@ -116,6 +116,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay stop [ID] [--checkpoint] -n | --dry-run   inspect expiry and terminals without stopping
   bay stop [ID] [--checkpoint] --confirm PLAN   stop the reviewed host run or guest disk
   bay stop [ID] --receipt RUN_UUID             check a completed host run without stopping
+  bay stop [ID] --reconcile                   clean up an abandoned host run only; never signal a writer
   bay stop [ID] --notify [--checkpoint]  request a generic desktop completion alert
   bay emergency-stop --all               stop owned terminals, batches and Trials (not VMs)
   bay emergency-stop ID|--all --revoke   also withdraw saved Process routes, even if inactive

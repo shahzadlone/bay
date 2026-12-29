@@ -4681,6 +4681,19 @@ cannot confirm the first one. Unexpected files or links at endpoint names
 block cleanup. Inspect them on the host; don't delete the registry or
 scan shared temporary directories.
 
+**Clean up without stopping a new run.** For an interrupted host controller,
+full `bay status` and **Next open** show `bay stop --id UUID --reconcile`
+when Bay can exclusively inspect leftover runtime records. Plan and full
+status JSON flag `controller_recovery_pending: true`. This does not prove
+the records are safe to remove. The command refuses a busy workspace,
+surviving tasks, guest custody, pending settings adoption, migration or
+transfer. It never contacts a controller, starts an entry, creates a
+checkpoint or repairs history. It retires only a verified empty or absent
+scope and recognized sockets. If interrupted, run it again: `retired_scope`
+and `retired_endpoints` describe this invocation only. Both false means
+nothing remained. Recheck `bay status` and history separately. For a
+malformed record, keep the registry intact for inspection.
+
 If you want to end **any** work still running in that Bay, use
 `bay emergency-stop --id UUID` from the host. `retired abandoned endpoints
 without checkpoint` means Bay held exclusive custody, found no recorded

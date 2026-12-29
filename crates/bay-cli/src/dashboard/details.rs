@@ -352,6 +352,9 @@ fn plan(root: &Path, row: &Value, plain: bool) -> Result<(String, NextOpen)> {
     let next: &str = if let Some(code) = super::guest_recovery(&ws, &cfg, &phase) {
         guidance = super::guest_guidance(&cfg, code);
         &guidance
+    } else if let Some(message) = runtime::stop::recovery_hint(root, &ws, &cfg, &phase) {
+        guidance = message;
+        &guidance
     } else {
         match decision(
             &phase,
