@@ -34,7 +34,8 @@ class Console:
         self.resize(*size)
         self.initial = termios.tcgetattr(self.slave)
         self.captured = bytearray()
-        self.process = subprocess.Popen([bay, command, *args], cwd=base, env=env, stdin=self.slave,
+        argv = [bay, *args] if command is None else [bay, command, *args]
+        self.process = subprocess.Popen(argv, cwd=base, env=env, stdin=self.slave,
                                         stdout=self.slave, stderr=self.slave)
 
     def resize(self, width, height):

@@ -293,6 +293,15 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+- **D0/D1 · Partial — full-controller folder launch.** Linux debug
+  `ad28a35bec6a`, [folder Open drill](../scripts/rust-folder-open.py)
+  and `rust-palette.py` folder-choice PTYs passed. Seven attachments
+  checked fresh challenges, private UUID markers and shell continuity
+  across three offline Process Drafts. Bare Open followed the renamed
+  default and nested fallback. Explicit Open reached the other writer.
+  Stale confirmations, replaced directories and ambiguous mutations
+  failed. Not a clean extraction or independent host result.
+
 - **W1/W4 · Partial — dormant folder preferences.** Linux debug
   `ad28a35bec6a`, four Draft tests, `rust-palette.py` folder choice
   PTYs, CLI Clippy and Dylint passed. Both consoles showed an inactive
@@ -5505,7 +5514,8 @@ controls. Keep the D5 disk, R3 guest and D6 model holds in force.
   and both consoles against the actual ancestor choice. Test stale and
   unreadable dormant records separately. Verify actual bare Open and
   explicit UUID Open; a default must never disambiguate Stop or Apply.
-  Use the folder-choice, signed-default and workspace rehearsals.
+  Run `scripts/rust-folder-open.py --bay "$bay"` alongside the
+  folder-choice, signed-default and workspace rehearsals.
 - **D3/D4 · Active service expiry (`50915c1`).** Use a synthetic model
   listener and the reviewed Process route. Check cold admission, warm
   reconnect, a near-expiry minimum window, rotation and withdrawal
