@@ -24,6 +24,10 @@ pub(crate) fn counts(
     let _guard = super::inspect_stopped(ws)?;
     super::require_custody(ws)?;
     require!(
+        !super::endpoints_present(ws)?,
+        "finish controller recovery before cold service checks"
+    );
+    require!(
         !cfg.barrier.private_kernel(),
         "guest network policy is not a Process grant"
     );
@@ -258,6 +262,11 @@ pub(crate) fn required(root: &Path, ws: &Path, generation: u64, args: &[String])
     let guard = super::inspect_stopped(ws)?;
     super::require_custody(ws)?;
     let cfg = config::load(root, ws)?;
+    let recovery = super::endpoints_present(ws)?;
+    require!(
+        !check || !recovery,
+        "Controller recovery pending. Review bay status on the host before checking cold launch."
+    );
     require!(
         cfg.generation == generation,
         "Workspace changed; review again"
@@ -271,7 +280,7 @@ pub(crate) fn required(root: &Path, ws: &Path, generation: u64, args: &[String])
     let now = wall_seconds()?;
     let through = now + minimum.unwrap_or(0);
     apply_window(&mut routes, now, through);
-    let mut blocked = false;
+    let mut blocked = recovery;
     let mut required = BTreeMap::new();
     for spec in specs {
         let status = config::route_status(&routes, spec);
@@ -293,6 +302,9 @@ pub(crate) fn required(root: &Path, ws: &Path, generation: u64, args: &[String])
         "network":cfg.network.mode, "required":required, "blocked":blocked,
         "scope":"saved_requirements_only"
     });
+    if recovery {
+        report["controller_recovery_pending"] = true.into();
+    }
     if minimum.is_some() {
         report["required_through_unix_seconds"] = through.into();
     }

@@ -740,7 +740,14 @@ fn requirements_observer_counts_only_required_routes_and_never_discloses_names()
     assert_eq!(reply.state, State::SetupFailed);
     assert!(out.is_empty() && err.is_empty() && marker.exists());
     fs::remove_file(marker).unwrap();
+    let endpoint = ws.join("broker.sock");
+    std::os::unix::fs::symlink("missing", &endpoint).unwrap();
+    let (reply, out, err) = pipe.call(query(), &[]);
+    assert_eq!(reply.state, State::SetupFailed);
+    assert!(out.is_empty() && err.is_empty() && endpoint.is_symlink());
     host.cli(&["policy", "revoke", "--all", "--id", &id]);
+    assert!(endpoint.is_symlink());
+    fs::remove_file(endpoint).unwrap();
     assert_eq!(read(&mut pipe).missing, 2);
     host.cli(&["rename", "renamed", "--id", &id]);
     assert_eq!(pipe.call(query(), &[]).0.state, State::Stale);

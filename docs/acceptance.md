@@ -293,6 +293,13 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+**W3/W7 · Partial · Stopped service preflight.** Linux debug
+`a1a0c0d33ad7`, two Draft tests, one observer test and `rust-routes.py`
+passed. Four damaged endpoint names independently blocked plain and
+time-window checks even with eligible saved grants. The scoped reader
+returned no counters during recovery; withdrawal still succeeded.
+No live service request or hosted account qualification.
+
 **D5/W4 · Partial · Copied Git metadata.** Linux debug `6be7d49f565a`,
 two parser and four CLI cases. The group reported an equal-size replacement
 with the same fixed mtime that ordinary `git diff --quiet` missed with

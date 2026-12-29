@@ -4329,6 +4329,13 @@ No requirements passes even offline. Optional grants do not count. This
 checks saved metadata only: it neither reserves a grant nor replaces the
 checks at launch.
 
+After a controller interruption, even a leftover socket without a scope
+blocks `--check`. The ordinary `bay policy required` report still shows
+the saved grant states, but `controller_recovery_pending: true` and
+`blocked: true` override any eligible rows. The stopped requirements
+adapter returns `setup_failed`. Inspect `bay status` before recovery.
+These checks never retire endpoints or prevent emergency withdrawal.
+
 **Will a required grant expire during a long job?** Before starting a
 stopped Bay, inspect `bay policy required --min-remaining 1800 --id limited`.
 A required grant that is eligible now but expires at or before the reported

@@ -4612,6 +4612,31 @@ fn settings_adoption_warns_before_withholding_an_unchanged_required_route() {
     assert!(passed.status.success());
     assert!(passed.stdout.is_empty() && passed.stderr.is_empty());
     assert_eq!(f.ok(&["policy", "required", "--id", "demo", "--check"]), "");
+    for name in [
+        "control.sock",
+        "broker.sock",
+        "batch.sock",
+        "batch-metrics.sock",
+    ] {
+        let endpoint = ws.join(name);
+        std::os::unix::fs::symlink("missing", &endpoint).unwrap();
+        let report = status();
+        assert_eq!(report["blocked"], true);
+        assert_eq!(report["controller_recovery_pending"], true);
+        assert_eq!(report["required"]["chat:model.chat"], "eligible");
+        for args in [
+            &check[..],
+            &["policy", "required", "--min-remaining", "0", "--check"],
+        ] {
+            let reply = f.run(args);
+            assert!(!reply.status.success() && reply.stdout.is_empty());
+            let message = String::from_utf8(reply.stderr).unwrap();
+            assert!(message.contains("Controller recovery pending"));
+            assert!(!message.contains("chat") && !message.contains("127.0.0.1"));
+        }
+        assert!(endpoint.is_symlink());
+        fs::remove_file(endpoint).unwrap();
+    }
     assert_eq!(
         f.ok(&["policy", "required", "--check", "--min-remaining", "0"]),
         ""
