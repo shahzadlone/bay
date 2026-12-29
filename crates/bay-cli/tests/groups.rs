@@ -198,6 +198,17 @@ fn group_git_reviews_only_selected_checkouts_and_never_treats_missing_as_clean()
     assert_eq!(member(&replaced, &repo)["git"]["dirty"], 1);
     fs::write(&script, "#!/bin/sh\n").unwrap();
     assert_eq!(review()["needs_review"], 0);
+    let alternate = project.join("private-copy");
+    fs::create_dir(&alternate).unwrap();
+    fs::copy(&script, alternate.join("private-script")).unwrap();
+    git(&["config", "core.worktree", "../private-copy"]);
+    git(&["diff", "--quiet"]);
+    let redirected = review();
+    assert_eq!(redirected["needs_review"], 1);
+    assert!(member(&redirected, &repo)["git"].is_null());
+    git(&["config", "--unset", "core.worktree"]);
+    fs::remove_dir_all(alternate).unwrap();
+    assert_eq!(review()["needs_review"], 0);
     let marker = h.root.join("workspaces").join(&repo).join("machine.json");
     fs::write(&marker, "{}").unwrap();
     let held = review();

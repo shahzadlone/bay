@@ -677,6 +677,19 @@ fn git_counts_distinguish_dirty_from_unpushed_without_disclosing_refs() {
     desktop(false);
     let tracked = project.join("hello");
     let original = fs::metadata(&tracked).unwrap().permissions();
+    // A clean sibling tree is not evidence about the selected checkout.
+    let alternate = project.join("private-copy");
+    fs::create_dir(&alternate).unwrap();
+    fs::copy(&tracked, alternate.join("hello")).unwrap();
+    git(&["config", "core.worktree", "../private-copy"]);
+    git(&["diff", "--quiet"]);
+    desktop(true);
+    assert_eq!(review().as_array().unwrap().len(), 1);
+    assert!(!review().to_string().contains("private-copy"));
+    git(&["config", "core.worktree", ".."]);
+    fs::remove_dir_all(alternate).unwrap();
+    assert_eq!(review(), serde_json::json!([]));
+    git(&["config", "--unset", "core.worktree"]);
     git(&["config", "core.fileMode", "false"]);
     let config = fs::read(project.join(".git/config")).unwrap();
     fs::set_permissions(

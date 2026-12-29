@@ -9,6 +9,11 @@ export GIT_OPTIONAL_LOCKS=0 GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL= GIT_TERMINAL
 # with the commits being compared to the recorded upstream.
 export GIT_NO_REPLACE_OBJECTS=1
 ro() { git -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@"; }
+# A copied .git/config may still select a different checkout. Do not
+# describe that tree as this project. Preserve trailing newlines in names.
+root=$(ro rev-parse --show-toplevel && printf .)
+here=$(pwd -P && printf .)
+[ "$root" = "$here" ] || exit 1
 if ro config --get-regexp '^filter\..*\.(clean|process)$' >/dev/null; then
     exit 1
 else

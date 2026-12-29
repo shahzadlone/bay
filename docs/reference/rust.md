@@ -667,6 +667,11 @@ the second behind. This does not remove replacement refs or fetch updates.
 
 A partial inspection is not a clean result. Bay reports `unknown` for submodules, tracked paths marked `assume-unchanged` or `skip-worktree` (including sparse checkouts), and warnings during `git status`, such as an unreadable subtree. Inspect those cases separately. Bay never clears index flags or changes permissions to obtain a result.
 
+If Git selects a different working directory (for example, a copied
+`core.worktree` setting), Bay withholds the counters even if that other
+checkout is clean. Check `git rev-parse --show-toplevel` inside the Bay
+before relying on Git status. Bay does not rewrite the repository config.
+
 Bay also withholds a fresh Git reading when it cannot establish workspace
 custody, during a pending transfer, or when it detects a checkout replacement
 or supervisor change during the probe. Finish recovery and refresh. Checking

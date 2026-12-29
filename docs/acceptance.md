@@ -293,6 +293,14 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+- **W4/W6 · Partial — Git working directory.** Linux debug
+  `26e31c17e872`: real clean alternate trees selected by `core.worktree`
+  raised attention in `git_counts_` and `group_git_` rather than
+  supplying counters for the wrong target. The original selection
+  recovered with `..` or unset. Two Git parser tests, shell syntax,
+  CLI Clippy and Dylint passed. No fetch or guest boot; concurrent
+  repository changes remain outside the point-in-time guarantee.
+
 - **X2 · Partial — group evidence at an earlier cutoff.** Linux debug
   `2bef193479da`, catalog coverage and CLI `observation_coverage` tests,
   plus `private_defra_scoped_projection` on the disposable native node.
