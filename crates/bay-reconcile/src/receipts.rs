@@ -13,9 +13,19 @@ pub struct UndoReview {
 }
 
 impl UndoReview {
+    pub fn diff_pages(&self) -> usize {
+        crate::diff::pages(self.changes.len())
+    }
+
     /// Inspect the existing approval, including pending recovery. The caller
     /// holds the workspace lock only while loading the bounded comparison.
-    pub fn diff(&self, ws: &Path, host: &Path, policy: &dyn crate::BeforeWrite) -> Result<String> {
+    pub fn diff(
+        &self,
+        ws: &Path,
+        host: &Path,
+        policy: &dyn crate::BeforeWrite,
+        page: usize,
+    ) -> Result<String> {
         use std::fmt::Write;
         let (store, state) = Store::load(ws)?;
         let plan = store.plan(&self.id)?;
@@ -29,18 +39,18 @@ impl UndoReview {
         if plan != crate::review::Plan::build(&pair, &state, &store, request, plan.issued)? {
             return Err(Error::Stale);
         }
-        let diff = crate::diff::Diffs::new(&pair, &store, &plan)?;
+        let diff = crate::diff::Diffs::new(&pair, &store, &plan, page)?;
         let mut text = String::new();
-        if diff.omitted > 0 {
+        if diff.pages > 1 {
             writeln!(
                 text,
-                "[Diff truncated: {} more files not shown]",
-                diff.omitted
+                "File group {page}/{}; return to review to select another group.",
+                diff.pages
             )
             .unwrap();
         }
-        for (entry, file) in plan.entries.iter().zip(diff.files) {
-            writeln!(text, "File: {}\n{}", entry.path.escape_default(), file.text).unwrap();
+        for file in diff.files {
+            writeln!(text, "File: {}\n{}", file.path.escape_default(), file.text).unwrap();
         }
         Ok(text)
     }

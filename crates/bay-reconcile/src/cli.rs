@@ -29,6 +29,9 @@ struct Args {
     /// Show local file contents as a bounded, escaped text diff.
     #[arg(long, requires = "dry_run", conflicts_with = "confirm")]
     diff: bool,
+    /// Display a group of up to 16 paths. Approval still covers the entire review.
+    #[arg(long, requires = "diff", conflicts_with = "confirm")]
+    diff_page: Option<usize>,
     #[arg(long)]
     json: bool,
     #[arg(long, conflicts_with_all = ["path", "from", "undo", "receipt", "choice", "direction", "save_as"])]
@@ -284,7 +287,7 @@ impl Preview<'_> {
                 describe(row.before.as_ref()),
                 describe(row.source.as_ref())
             )?;
-            if let Some(file) = self.diff.as_ref().and_then(|diff| diff.files.get(index)) {
+            if let Some(file) = self.diff.as_ref().and_then(|diff| diff.file(index)) {
                 for line in file.text.lines() {
                     writeln!(out, "    | {line}")?;
                 }
@@ -294,8 +297,8 @@ impl Preview<'_> {
             if diff.omitted > 0 {
                 writeln!(
                     out,
-                    "Diff omitted for {} more paths; select them with --path.",
-                    diff.omitted
+                    "Diff page {}/{} (--diff-page N). {} paths not shown on this page. Approval covers the entire review.",
+                    diff.page, diff.pages, diff.omitted
                 )?;
             }
         }
@@ -548,21 +551,23 @@ pub(crate) fn run<G>(
             && !json
             && io::stdin().is_terminal()
             && io::stdout().is_terminal();
-        let show_diff = args.diff;
+        let diff_page = args.diff.then_some(args.diff_page.unwrap_or(1));
         let request = args.request(&store)?;
         pair.select(&request, policy)?;
         let mut plan = Plan::build(&pair, &state, &store, request, now()?)?;
-        let id = if plan.executable() {
+        let executable = plan.executable();
+        if executable {
             if let Some(policy) = policy {
                 plan.request.checkpoints = policy.checkpoints(
                     plan.request.direction.command(),
                     plan.request.undo.is_some(),
                 )?;
             }
-            Some(store.remember(&plan)?)
-        } else {
-            None
-        };
+        }
+        let diff = diff_page
+            .map(|page| Diffs::new(&pair, &store, &plan, page))
+            .transpose()?;
+        let id = executable.then(|| store.remember(&plan)).transpose()?;
         let preview = Preview {
             selected_draft: policy.and_then(|policy| policy.selected_draft()),
             plan_id: id.as_deref(),
@@ -570,9 +575,7 @@ pub(crate) fn run<G>(
             cost: plan.cost(),
             rename_hints: plan.rename_hints(),
             warning: CONSENT,
-            diff: show_diff
-                .then(|| Diffs::new(&pair, &store, &plan))
-                .transpose()?,
+            diff,
             plan: &plan,
         };
         drop(pair);

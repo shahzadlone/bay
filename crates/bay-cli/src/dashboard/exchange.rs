@@ -129,10 +129,10 @@ fn undo(root: &Path, row: &Value, ws: &Path, cfg: &Config, record: &Receipt) -> 
         record.pending == plan.recovery && record.direction == plan.direction,
         "Exchange changed; refresh first"
     );
-    let diff = || {
+    let diff = |page| {
         let _lock = runtime::exchange(ws)?;
         current(root, row)?;
-        Ok(plan.diff(ws, host, &actions::BeforeWrite::new(ws, cfg))?)
+        Ok(plan.diff(ws, host, &actions::BeforeWrite::new(ws, cfg), page)?)
     };
     if !approve(root, cfg, host, record, &plan, &diff)? {
         return Ok("Cancelled".into());
@@ -166,13 +166,15 @@ pub(super) fn wrap<'a>(lines: impl Iterator<Item = &'a str>, width: u16) -> Resu
     Ok(rows)
 }
 
+type UndoDiff<'review> = dyn Fn(usize) -> Result<String> + 'review;
+
 fn approve(
     root: &Path,
     cfg: &Config,
     host: &Path,
     record: &Receipt,
     plan: &bay_reconcile::UndoReview,
-    diff: &super::history::apply::LoadDiff<'_>,
+    diff: &UndoDiff<'_>,
 ) -> Result<bool> {
     let size @ (width, height) = terminal::size()?;
     require!(width >= 60 && height >= 12, "Enlarge terminal before Undo");
@@ -212,6 +214,8 @@ fn approve(
     body.push_str(&plan.id);
     let lines = wrap(body.lines(), width)?;
     let inspect = !plan.changes.is_empty();
+    let groups = plan.diff_pages();
+    let mut group = 1;
     // At most three header rows, the disclosure hint and the prompt.
     let pages = lines.chunks(usize::from(height - 5));
     let mut index = 0;
@@ -246,7 +250,12 @@ fn approve(
         } else {
             "Page Down to review more"
         };
-        if inspect {
+        if groups > 1 {
+            writeln!(
+                out,
+                " d Diff (may reveal secrets) / [ ] group {group}/{groups}\r"
+            )?;
+        } else if inspect {
             writeln!(out, " d Diff (may reveal secrets)\r")?;
         }
         write!(out, " {prompt} / Esc cancels")?;
@@ -254,12 +263,14 @@ fn approve(
         match review_key(size)? {
             Some(KeyCode::PageDown) if !last => index += 1,
             Some(KeyCode::PageUp) if index > 0 => index -= 1,
+            Some(KeyCode::Char(']')) if group < groups => group += 1,
+            Some(KeyCode::Char('[')) if group > 1 => group -= 1,
             Some(KeyCode::Char('d')) if inspect => {
                 if !super::history::apply::show_diff(
                     size,
                     plan.direction == "absorb",
                     "restored",
-                    &diff()?,
+                    &diff(group)?,
                 )? {
                     return Ok(false);
                 }

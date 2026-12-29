@@ -397,12 +397,12 @@ fn apply_preserves_host_only_edits_and_refuses_stale_undo() -> Result<()> {
     let undo = p.preview(&["undo", &receipt, "--dry-run"])?;
     let review = bay_reconcile::review_undo(&p.ws, &p.host, &receipt, Some(&p))?;
     let plans = p.plans()?;
-    let text = review.diff(&p.ws, &p.host, &p)?;
+    let text = review.diff(&p.ws, &p.host, &p, 1)?;
     assert!(text.contains("-draft only") && text.contains("+initial"));
     assert!(!text.contains("host only"));
     fs::write(p.host.join("src/a"), b"new work")?;
     assert!(matches!(
-        review.diff(&p.ws, &p.host, &p),
+        review.diff(&p.ws, &p.host, &p, 1),
         Err(Error::LaterEdit(_))
     ));
     assert_eq!(p.plans()?, plans);

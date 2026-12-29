@@ -13,26 +13,46 @@ const MAX_OUTPUT_PER_SIDE: usize = 8192;
 // turn file contents into durable metadata.
 #[derive(Serialize)]
 pub(crate) struct Diffs<'a> {
+    pub page: usize,
+    pub pages: usize,
     pub files: Vec<FileDiff<'a>>,
     pub omitted: usize,
 }
 
 #[derive(Serialize)]
 pub(crate) struct FileDiff<'a> {
-    path: &'a str,
+    pub path: &'a str,
     pub text: String,
 }
 
+pub(crate) fn pages(entries: usize) -> usize {
+    entries.div_ceil(MAX_FILES).max(1)
+}
+
 impl<'a> Diffs<'a> {
-    pub fn new(pair: &Pair, store: &Store, plan: &'a Plan) -> Result<Self> {
-        let mut files = Vec::with_capacity(plan.entries.len().min(MAX_FILES));
-        for entry in plan.entries.iter().take(MAX_FILES) {
+    pub fn file(&self, index: usize) -> Option<&FileDiff<'a>> {
+        self.files
+            .get(index.checked_sub((self.page - 1) * MAX_FILES)?)
+    }
+
+    pub fn new(pair: &Pair, store: &Store, plan: &'a Plan, page: usize) -> Result<Self> {
+        let pages = pages(plan.entries.len());
+        if !(1..=pages).contains(&page) {
+            return Err(Error::Unsafe(
+                "diff page outside review; start with --diff-page 1",
+            ));
+        }
+        let entries = &plan.entries[(page - 1) * MAX_FILES..];
+        let mut files = Vec::with_capacity(entries.len().min(MAX_FILES));
+        for entry in entries.iter().take(MAX_FILES) {
             files.push(FileDiff {
                 path: &entry.path,
                 text: render(pair, store, plan, entry)?,
             });
         }
         Ok(Self {
+            page,
+            pages,
             omitted: plan.entries.len() - files.len(),
             files,
         })

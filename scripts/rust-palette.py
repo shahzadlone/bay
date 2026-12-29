@@ -666,6 +666,62 @@ def guided_resolve(bay, base, env, run):
 
 
 def marked_exchange(bay, base, env, run):
+    host = base / 'paged-undo'
+    host.mkdir()
+    for i in range(17):
+        (host / f'file{i:02}').write_text(f'previous-{i:02}\n')
+    ident = run('enroll', host.name, '--from', host, '--allow-exchange', '--quiesced', '--yes')
+    ws = base / 'state/workspaces' / ident.decode()
+    for i in range(17):
+        (ws / 'project' / f'file{i:02}').write_text(f'next-{i:02}\n')
+    preview = ['apply', '--id', ident, '-n', '--diff']
+    forward = json.loads(run(*preview, '--json'))
+    assert len(forward['diff']['files']) == 16 and forward['diff']['omitted'] == 1
+    assert 'next-16' not in str(forward)
+    def reject_paged_commit(verb, token):
+        receipts = run('exchange', 'receipts', '--id', ident)
+        for flags in [('--diff-page', '2'), ('--diff', '--diff-page', '2')]:
+            result = subprocess.run([bay, verb, '--id', ident, '--confirm', token, *flags],
+                                    cwd=base, env=env, capture_output=True, timeout=5)
+            assert result.returncode == 1 and b'--confirm' in result.stderr, result
+            assert run('exchange', 'receipts', '--id', ident) == receipts
+    reject_paged_commit('apply', forward['plan_id'])
+    assert all((host / f'file{i:02}').read_text() == f'previous-{i:02}\n' for i in range(17))
+    run('apply', '--id', ident, '--confirm', forward['plan_id'])
+    undo = ['undo', forward['plan_id'], '--id', ident, '-n']
+    prior = set((ws / 'reconcile').glob('plan-*'))
+    for flags in [('--diff-page', '2'), ('--diff', '--diff-page', '0'),
+                  ('--diff', '--diff-page', '3'), ('--diff', '--diff-page', str(2**64 - 1))]:
+        refused = subprocess.run([bay, *undo, *flags], cwd=base, env=env, capture_output=True, timeout=5)
+        assert refused.returncode == 1 and b'previous-' not in refused.stdout, refused
+    assert set((ws / 'reconcile').glob('plan-*')) == prior
+    second = [*undo, '--diff', '--diff-page', '2']
+    report = json.loads(run(*second, '--json'))
+    assert report['writes'] == 17 and report['diff']['omitted'] == 16
+    assert (report['diff']['page'], report['diff']['pages']) == (2, 2)
+    assert [item['path'] for item in report['diff']['files']] == ['file16']
+    text = run(*second)
+    assert b'Diff page 2/2' in text and b'+previous-15' not in text
+    assert text.index(b'file16') < text.index(b'-next-16') < text.index(b'+previous-16')
+    ui = Console(bay, base, env, '--id', ident, size=(140, 35))
+    try:
+        ui.step(None, QUIT)
+        ui.step(b'e', b'17 planned writes')
+        ui.step(b'u', b'[ ] group 1/2', b'Page Down')
+        ui.step(b']', b'group 2/2')
+        page = ui.step(b'd', b'File group 2/2', b'File: file16', b'-next-16', b'+previous-16')
+        assert b'previous-00' not in page
+        ui.step(ENTER, b'group 2/2')
+        ui.step(b'[', b'group 1/2')
+        ui.step(b'd', b'File group 1/2', b'+previous-00')
+        ui.step(ESC, b'Cancelled')
+        assert all((host / f'file{i:02}').read_text() == f'next-{i:02}\n' for i in range(17))
+    finally:
+        ui.abort()
+    reject_paged_commit('undo', report['plan_id'])
+    assert all((host / f'file{i:02}').read_text() == f'next-{i:02}\n' for i in range(17))
+    run('undo', '--id', ident, '--confirm', report['plan_id'])
+    assert all((host / f'file{i:02}').read_text() == f'previous-{i:02}\n' for i in range(17))
     for key, destination in ((b'a', b'HOST'), (b'b', b'DRAFT')):
         source = base / ('marked-' + key.decode())
         source.mkdir()

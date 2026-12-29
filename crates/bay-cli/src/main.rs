@@ -267,6 +267,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay absorb --file ID [--id UUID] [-n | --confirm REVIEW_ID]  adopt one published tracked file
   bay absorb --file ID --followers -n | --confirm REVIEW_ID  review opted-in managed text recipients
   bay resolve | undo                     review before writing
+  bay undo RECEIPT -n --diff [--diff-page N]  inspect 16 paths at a time; Undo covers all
   bay resolve --direction apply|absorb [--use-source FILE] [--keep-destination FILE] [--accept-deletion FILE] -n
   bay resolve suggest                    prepare a private three-way text candidate
   bay exchange enable|disable [-n | --confirm PLAN]

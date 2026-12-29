@@ -145,6 +145,17 @@ alone did not establish the outcome in any control.
 
 ### Development checks by feature
 
+**D5 · Large Undo review (Partial).** Linux debug `c018906c610f`.
+`rust-palette.py` selected file 17 through text, JSON and the console,
+returned to the first group and cancelled. The final Undo restored
+all 17 files. Zero, excessive, maximum unsigned and missing-diff
+cases issued no approval. Combining page selection with real Apply
+or Undo confirmation IDs failed with and without `--diff`, leaving
+receipts and files unchanged. Passed 29 reconciliation cases, 17
+selected Draft/shared-exchange cases, exchange PTYs, staging, 16
+syscall cuts and per-crate Clippy and Dylint. This does not extend
+the per-file content limits or support partial Undo.
+
 **W1/W6 · Project input warnings (Partial).** Linux debug `ad50587c8947`.
 Enrollment and migration each reported eight additional automation names
 plus an omitted count, without losing nested hook warnings or exposing
