@@ -291,6 +291,89 @@ open:** no completed composer prediction. Not a viewer-load qualification.
 This is independently reported field evidence on the stated revision,
 not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
+#### D0–D4 · Extracted offline baseline · Partial
+
+**Local regression only.** Linux `7.3.8-1-cachyos` x86-64. This is a
+different build from the name matrix and the frozen handoff. Do not
+combine their results. No real account, model, personal registry or
+existing Herdr session was used.
+
+| Input or output | Pin |
+|---|---|
+| Source (including named repository runners) | `b425e5e08c6772fe4e71b0690089fa1103ad50f3` |
+| `git archive --format=tar` SHA-256 | `592c53871fa152c9d6a18c4e652a3afcaf9ff7d4b632f0921d1a68380be50bab` |
+| `Cargo.lock` SHA-256 | `ad76fc310f2fe017b173e8e03bbf091c98726e3cd5eabf841b1fa24aa64a80dd` |
+| Local tar SHA-256 | `ec9b9e669ce885ac81a050384d8605b749553e15d320c55a19becae7c8b21c92` |
+| Extracted `bay` SHA-256 | `7ccd271596e0b7681379ac41f04bb5e2f397382fee35e12c62dbeb59764b7246` |
+| `shell.tar` SHA-256 | `361ed37d3adea99e25331212ad8f0844d89a2a61ce20340fe6d4b5b7814aa76c` |
+| Standalone OMP 19.8.14 | `91383cac9bee60ff5c4c8434a4121766828c4b1e2639c5ef4e0a85637c6a725a` |
+| Private Herdr server | `14d9e8bc8b4a9e0118d77c32266f76d461f09b40342eb23752960bd89f59929d` |
+
+**Build boundary.** Extracted the named revision into an empty tree;
+compared all 766 regular files and executable bits with the archive.
+Started with empty targets, prefetched Cargo and locked Alpine inputs,
+Rust 1.85.1, frozen release builds under the build governor (4 GiB high,
+6 GiB maximum, no swap, 1,536 tasks). The shared compiler lacked musl
+(`E0463`); selecting a compiler path alone did not resolve it. Kept the
+GNU host, passed the matching cached Rust 1.85.1 `--sysroot` explicitly
+to the guest build and used the [packaging script](../scripts/rust-package.sh)
+through tar assembly only. The [verifier](../scripts/rust-verify-kit.py)
+matched all three local pins both without extraction and with `--out`
+to a fresh private directory. No signer, installation, paired guest boot
+or full `make rust-package` smoke: the latter includes exchange work.
+
+**What ran.** From that source, point `--bay` at the extracted `bay`,
+not a checkout binary. Each row below used synthetic data, separate
+delegated scopes (10 GiB maximum, zero swap, 2,048 tasks), the
+[lab guard](../tests/e2e/lab.py) and host digest checks. All twelve
+attempted scopes returned inactive: eleven passed, one refused admission.
+Temporary orchestration used [`guarded`](../scripts/rust_phase_cost.py)
+for runners without their own guard. Named helpers were called in
+isolation, not their wider scenarios. PTY checks used pyte 0.8.2 where
+required.
+
+| Stage | Control and result |
+|---|---|
+| D0 | `scripts/rust-workspaces.py --enrollment` passed naming, inventory, cancellation, competing creator, stale inputs and stopped Draft/Live choices. No exchange executed. |
+| D0–D1 | `scripts/rust-folder-open.py` passed cold/warm selection, nested paths, explicit UUID, folder movement during signed launch and changed defaults during Later/Adopt. Ambiguous Apply refused. |
+| D0 | `rust-palette.py::folder_choice` and `rust-operator.py::defaults` passed filtering, path replacement, old/new signers, wrong second key, transfer hold, concurrent binding and clearing the choice. Disposable Ed25519 keys only. |
+| D1 | Isolated `rust-daily.py::refused_launches` rejected invalid policy, missing staged OMP and unavailable user namespaces. A synthetic Off `exec` wrote private home, work and temp. Python could not read external fixtures, including SSH/config/browser, backup, sibling, registry and history, or reach the two tested loopback ports. Checked symlink, changed cwd, filtered environment and stopped status. A shell child attempted write and unlink; host canaries stayed unchanged. Not a nested-agent test. |
+| D2 | `scripts/rust-clone.py` passed loopback SHA-1/Balanced and SHA-256/Restricted clones, case and Unicode pairs, stale grant, wrong commit, controller loss, emergency stop, atomic installation and historical recovery. No `--casefold` or debugger cut. |
+| D2 | `scripts/rust-cold-git.py` recovered both Live and Draft from full and incremental archives into offline Drafts on this machine. All four preserved Git index, worktree, private home, history and tools. |
+| D3 | `scripts/rust-routes.py` passed saved-route selection, operation, expiry, redaction, withheld credential, offline review and stale settings. **Not** proof of a working subscription. |
+| D3 | In the D1 lab, `rust-daily.py::route_lifetime` observed 502 on a down endpoint and 200 then 403 across expiry with one upstream hit. A separate working grant succeeded before and after `sibling_denial` with no sibling request upstream. Only synthetic loopback HTTP. |
+| D4 | `scripts/rust-stalled.py --omp BIN` drained 42,617 redraw bytes at 100×30, matched the rejoined frame and kept one edited input. `scripts/rust-herdr.py --herdr SERVER --omp BIN --omp-resume` passed abrupt tab loss, unsent input, cold reentry and both encrypted Stop identities. |
+| D4 | `scripts/rust-composer.py --omp BIN` at 80×24: standalone and Draft each made two primary, two prediction and three title requests. Mixed-case ghost replaced, exact skip hidden. Disabling predictions in Draft removed only the two prediction requests. Scripted replies, not inference. |
+
+**Refused at admission.** The separate `rust-routes.py --runtime`
+scope refused before the runner started: host full memory PSI avg10
+1.46%, limit below 1%, 16,301 MiB available, 7,514 MiB lab disk free,
+zero scope OOM kills. No retry. Other distinct controls were deferred
+at 3.95% and admitted separately after pressure subsided. The lease
+probe does not substitute for the runtime listener check.
+
+**Separate W5 control, included in the scope count.** Ran
+`scripts/rust-snapshot.py --bay BIN --boot BOOT --kernel KERNEL`
+in one disposable networkless Q35 guest. The same extracted CLI kept
+Beginning, later editor changes and Draft independent. Frozen writes,
+live nesting, omitted subvolume placeholders (including a directly
+selected stub) and omitted home were refused; a normal empty folder
+passed. This is not a D5 disk run, migration or independent hardware.
+
+| W5 input | SHA-256 |
+|---|---|
+| QEMU | `30e4df64e659597827b767a67e6442fbab6f76e20040484027c6917b71f8eb08` |
+| Kernel | `413f66dd459c2ebf4a5efa4ea546bc101f5faeb2cf33ffd86b9dd27a7643074e` |
+| Base initrd | `b8f57ce297ad62a865dfd722ffd4f719b2c31229909275f9442febbaa9efbc39` |
+| BIOS | `b7dea28b1ab93d43f427232f5f6ab07c828fd97765d9b1daaf1b1712b39946e2` |
+| Snapshot runner | `251eb77570942c5f51d80b14beceeaf9de4a6fdc83ed320e96814f2c64d3784e` |
+| Guest drill | `9d49cc51339a97164639801e3bbc10b64cdc64724973b35e87fa3dfdb624d635` |
+
+**Still required:** quiet-host runtime and confinement evidence, real
+nested tools and exact conversation continuation, independent recovery,
+trusted distribution, controlled costs and operator approval. No D5,
+R3, D6 or held trials ran. No promotion or replacement of frozen kits.
+
 #### Additional local controls
 
 - **R1 · Partial — stable incremental inputs.** Linux debug
