@@ -8217,8 +8217,12 @@ handled that heartbeat within the original reservation. Repeating a
 reservation does not count. Retirement or worker loss discards the
 heartbeat; a cached grade is never another start. The worker reports an
 active reservation only while the original start window is open.
-A delayed reply cannot extend either
-side's deadline. Reservation, heartbeat and first assignment reply share
+A delayed reply cannot extend either side's deadline. Each side uses its
+own Linux boot clock, including suspend time recorded by that kernel.
+The dispatcher checks again before polling a pending exchange and before
+accepting a reply. This does not detect a paused hypervisor that also
+freezes guest boot time. No shared wall clock or restart extension.
+Reservation, heartbeat and first assignment reply share
 one coordinator deadline. A timeout ends the exchange, even mid-frame;
 the coordinator does not retry, release the slot or infer a result.
 A heartbeat does not prove that memory is still available;

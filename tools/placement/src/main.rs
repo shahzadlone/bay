@@ -9,6 +9,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 mod child;
+mod clock;
 mod coordinator;
 mod decision;
 mod journal;
@@ -36,6 +37,8 @@ enum Error {
     Json(#[from] serde_json::Error),
     #[error("placement timed out")]
     Timeout(#[from] tokio::time::error::Elapsed),
+    #[error("placement boot-time deadline expired")]
+    Deadline,
 }
 
 // Derived struct readers accept positional arrays too. Use the same

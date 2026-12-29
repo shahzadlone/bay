@@ -293,6 +293,12 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+- **X4 · Partial — suspend-aware placement lab.** Linux `bay-placement`
+  (`vm-lab`, nightly 2026-08-20), 17 clock, coordinator and slot tests,
+  Clippy and Dylint. Simulated a boot clock jump during a pending send and
+  a ready reply on a single-thread runtime. Neither proceeded after expiry.
+  No machine suspend, VM pause, model run or distributed qualification.
+
 - **X2 · Partial — last sampled group evidence.** Linux debug
   `17f7f02d841f`, three catalog unit cases, group observation CLI,
   `private_defra_scoped_projection` and both packages' Clippy and Dylint.

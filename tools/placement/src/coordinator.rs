@@ -1,6 +1,7 @@
 //! A dispatcher's clock governs acceptance. No wall-clock comparison between
 //! guests, no takeover on silence and no automatic replay of uncertain work.
-use std::time::{Duration, Instant};
+use crate::clock::Instant;
+use std::time::Duration;
 
 use pinc::Hosted;
 
@@ -79,14 +80,16 @@ async fn before_deadline<F>(until: Instant, exchange: F) -> Result<Reply>
 where
     F: Future<Output = Result<Reply>>,
 {
-    // Tokio polls even an already-expired operation before its timer.
-    if Instant::now() >= until {
-        return Err(Error::Protocol);
-    }
-    let reply = tokio::time::timeout_at(until.into(), exchange).await??;
-    if Instant::now() >= until {
-        return Err(Error::Protocol);
-    }
+    // Tokio's timer bounds ordinary waits but its monotonic clock can
+    // pause during system suspend. Fence each poll and the result too.
+    let mut exchange = std::pin::pin!(exchange);
+    let remaining = until.remaining()?;
+    let guarded = std::future::poll_fn(|cx| {
+        until.remaining()?;
+        exchange.as_mut().poll(cx)
+    });
+    let reply = tokio::time::timeout(remaining, guarded).await??;
+    until.remaining()?;
     Ok(reply)
 }
 
@@ -102,10 +105,7 @@ async fn interrupt(until: Instant) -> Result<()> {
         return Err(Error::Protocol);
     }
     carrier("0").await?;
-    if Instant::now() >= until {
-        return Err(Error::Protocol);
-    }
-    tokio::time::sleep_until(until.into()).await;
+    tokio::time::sleep(until.remaining()?).await;
     if console("expired").await? != "up" {
         return Err(Error::Protocol);
     }
@@ -274,6 +274,35 @@ mod tests {
     use super::*;
 
     #[test]
+    fn suspend_during_poll_fences_both_pending_and_ready_exchanges() {
+        use crate::clock::TEST_TIME;
+        use std::task::Poll;
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        for pending in [true, false] {
+            let until = Instant::now() + LEASE;
+            let mut polls = 0;
+            let exchange = std::future::poll_fn(|cx| {
+                polls += 1;
+                assert_eq!(polls, 1, "resumed an expired exchange");
+                TEST_TIME.set(Some(until));
+                if pending {
+                    cx.waker().wake_by_ref();
+                    Poll::Pending
+                } else {
+                    Poll::Ready(Ok(Reply::Denied))
+                }
+            });
+            let outcome = runtime.block_on(before_deadline(until, exchange));
+            TEST_TIME.set(None);
+            assert!(matches!(outcome, Err(Error::Deadline)));
+            assert_eq!(polls, 1);
+        }
+    }
+
+    #[test]
     fn expired_exchange_never_sends_and_lost_reply_does_not_reopen_dispatch() {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_time()
@@ -283,7 +312,7 @@ mod tests {
             let expired = Instant::now();
             let refused =
                 before_deadline(expired, async { panic!("polled an expired send") }).await;
-            assert!(matches!(refused, Err(Error::Protocol)));
+            assert!(matches!(refused, Err(Error::Deadline)));
 
             for stalled in 1..=3 {
                 let mut active = Assignment::start([9; 32], Instant::now());
@@ -306,7 +335,7 @@ mod tests {
                 let lost = tokio::time::timeout(Duration::from_secs(1), exchange)
                     .await
                     .unwrap();
-                assert!(matches!(lost, Err(Error::Timeout(_))));
+                assert!(matches!(lost, Err(Error::Timeout(_) | Error::Deadline)));
                 assert_eq!(sent, stalled);
                 assert_eq!(active.dispatched, stalled == 3);
                 assert!(active.result.is_none());
@@ -414,7 +443,7 @@ mod tests {
                     .expect("retirement deadline not enforced");
                 assert!(slot.result.is_none());
                 if stalled <= 5 {
-                    assert!(matches!(result, Err(Error::Timeout(_))));
+                    assert!(matches!(result, Err(Error::Timeout(_) | Error::Deadline)));
                     assert_eq!(sent, stalled);
                     assert_eq!(slot.lease, first);
                     continue;
@@ -453,7 +482,7 @@ mod tests {
                         .expect("revocation deadline not enforced");
                     assert_eq!(slot.result, Some(committed));
                     if lost <= 7 {
-                        assert!(matches!(outcome, Err(Error::Timeout(_))));
+                        assert!(matches!(outcome, Err(Error::Timeout(_) | Error::Deadline)));
                         assert_eq!(replies, lost);
                     } else {
                         outcome.unwrap();

@@ -1,10 +1,10 @@
 //! The only writer is this child under a directory lock. The journal survives
 //! process loss inside one boot, not guest teardown. Expiry alone never frees
 //! the slot: the authenticated coordinator must reconcile the exact epoch.
+use crate::clock::Instant;
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::path::Path;
-use std::time::Instant;
 
 use rustix::fs::{FlockOperation, flock};
 use serde::{Deserialize, Serialize};
