@@ -15,10 +15,17 @@ enum Decision {
     Fenced,
 }
 
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Dispatch {
+    Fresh,
+    Attempted,
+    Sent,
+}
+
 struct Assignment {
     lease: Lease,
     until: Instant,
-    dispatched: bool,
+    dispatch_state: Dispatch,
     result: Option<Grade>,
 }
 
@@ -27,13 +34,14 @@ impl Assignment {
         Self {
             lease: Lease { job, epoch: 1 },
             until: now + LEASE,
-            dispatched: false,
+            dispatch_state: Dispatch::Fresh,
             result: None,
         }
     }
 
     fn reissue(&mut self, retirement: Reply, now: Instant) -> Result<()> {
         if self.result.is_some()
+            || self.dispatch_state != Dispatch::Sent
             || self.lease.epoch != 1
             || now < self.until
             || retirement != Reply::Retired(self.lease)
@@ -41,22 +49,27 @@ impl Assignment {
             return Err(Error::Protocol);
         }
         self.lease.epoch += 1;
-        self.dispatched = false;
+        self.dispatch_state = Dispatch::Fresh;
         self.until = now + LEASE;
         Ok(())
     }
 
     fn dispatch(&mut self, heartbeat: Reply, now: Instant) -> Result<Request> {
-        if heartbeat != Reply::Reserved(self.lease) || now >= self.until || self.dispatched {
+        if heartbeat != Reply::Reserved(self.lease)
+            || now >= self.until
+            || self.dispatch_state != Dispatch::Attempted
+        {
             return Err(Error::Protocol);
         }
         // Consume the dispatch before I/O. A lost reply cannot reopen the lease.
-        self.dispatched = true;
+        self.dispatch_state = Dispatch::Sent;
         Ok(Request::Assign(self.lease))
     }
 
     fn matches_dispatch(&self, grade: Grade) -> bool {
-        self.dispatched && grade.lease == self.lease && grade.passed == [true, true, false, true]
+        self.dispatch_state == Dispatch::Sent
+            && grade.lease == self.lease
+            && grade.passed == [true, true, false, true]
     }
 
     fn accept(&mut self, grade: Grade, now: Instant) -> Decision {
@@ -131,9 +144,14 @@ impl Assignment {
         F: Exchange,
     {
         let lease = self.lease;
-        if self.dispatched
-            || before_deadline(self.until, ask(Request::Reserve(lease))).await?
-                != Reply::Reserved(lease)
+        if self.dispatch_state != Dispatch::Fresh {
+            return Err(Error::Protocol);
+        }
+        // Even a cancelled reservation can have reached the worker.
+        // Do not reuse a partial exchange or accept a grade for it.
+        self.dispatch_state = Dispatch::Attempted;
+        if before_deadline(self.until, ask(Request::Reserve(lease))).await?
+            != Reply::Reserved(lease)
         {
             return Err(Error::Protocol);
         }
@@ -154,7 +172,7 @@ impl Assignment {
             epoch: 2,
         };
         if first.epoch != 1
-            || !self.dispatched
+            || self.dispatch_state != Dispatch::Sent
             || Instant::now() < self.until
             || self.result.is_some()
         {
@@ -337,7 +355,7 @@ mod tests {
                     .unwrap();
                 assert!(matches!(lost, Err(Error::Timeout(_) | Error::Deadline)));
                 assert_eq!(sent, stalled);
-                assert_eq!(active.dispatched, stalled == 3);
+                assert_eq!(active.dispatch_state == Dispatch::Sent, stalled == 3);
                 assert!(active.result.is_none());
                 assert!(
                     active
@@ -345,6 +363,57 @@ mod tests {
                         .await
                         .is_err()
                 );
+            }
+        });
+    }
+
+    #[test]
+    fn interrupted_reservation_or_heartbeat_consumes_the_attempt_not_the_grade() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            for heartbeat in [false, true] {
+                for cancel in [false, true] {
+                    let mut active = Assignment::start([9; 32], Instant::now());
+                    let lease = active.lease;
+                    let mut cut = false;
+                    {
+                        let exchange = active.dispatch_once(async |request| {
+                            if heartbeat && matches!(request, Request::Reserve(_)) {
+                                return Ok(Reply::Reserved(lease));
+                            }
+                            cut = true;
+                            if cancel {
+                                return std::future::pending().await;
+                            }
+                            Err(Error::Protocol)
+                        });
+                        let mut exchange = std::pin::pin!(exchange);
+                        let poll = std::future::poll_fn(|cx| {
+                            std::task::Poll::Ready(exchange.as_mut().poll(cx))
+                        })
+                        .await;
+                        assert_eq!(poll.is_pending(), cancel);
+                        if let std::task::Poll::Ready(result) = poll {
+                            assert!(matches!(result, Err(Error::Protocol)));
+                        }
+                    }
+                    assert!(cut);
+                    assert!(
+                        active
+                            .dispatch_once(async |_| panic!("replayed reservation"))
+                            .await
+                            .is_err()
+                    );
+                    let grade = Grade {
+                        lease,
+                        passed: [true, true, false, true],
+                    };
+                    assert_eq!(active.accept(grade, Instant::now()), Decision::Fenced);
+                    assert!(active.reissue(Reply::Retired(lease), active.until).is_err());
+                }
             }
         });
     }
@@ -370,7 +439,7 @@ mod tests {
                 .await
                 .is_err()
             );
-            slot.dispatched = true;
+            slot.dispatch_state = Dispatch::Sent;
             for grade in [
                 Grade {
                     passed: [true; 4],
@@ -399,7 +468,7 @@ mod tests {
                     .await;
                 assert!(matches!(result, Err(Error::Protocol)));
                 assert_eq!(slot.lease, first);
-                assert!(slot.dispatched && slot.result.is_none());
+                assert!(slot.dispatch_state == Dispatch::Sent && slot.result.is_none());
             }
         });
     }
@@ -414,7 +483,7 @@ mod tests {
             for stalled in 1..=6 {
                 let mut slot = Assignment::start([4; 32], Instant::now() - LEASE);
                 let first = slot.lease;
-                slot.dispatched = true;
+                slot.dispatch_state = Dispatch::Sent;
                 let grade = Grade {
                     lease: first,
                     passed: [true, true, false, true],
@@ -455,8 +524,19 @@ mod tests {
                     lease: next,
                     ..grade
                 };
-                slot.dispatch(Reply::Reserved(next), Instant::now())
+                let reply = slot
+                    .dispatch_once(async |request| {
+                        Ok(match request {
+                            Request::Reserve(id) | Request::Inspect(id) if id == next => {
+                                Reply::Reserved(id)
+                            }
+                            Request::Assign(id) if id == next => Reply::Completed(committed),
+                            _ => panic!("unexpected second dispatch"),
+                        })
+                    })
+                    .await
                     .unwrap();
+                assert_eq!(reply, Reply::Completed(committed));
                 assert_eq!(slot.accept(committed, Instant::now()), Decision::Committed);
                 for lost in 1..=8 {
                     let mut replies = 0;
@@ -505,7 +585,7 @@ mod tests {
         let mut assignment = Assignment {
             lease,
             until: Instant::now(),
-            dispatched: true,
+            dispatch_state: Dispatch::Sent,
             result: Some(grade),
         };
         let runtime = tokio::runtime::Builder::new_current_thread()
@@ -546,6 +626,7 @@ mod tests {
             passed: [true, true, false, true],
         };
         let deadline = active.until;
+        active.dispatch_state = Dispatch::Attempted;
         assert!(active.dispatch(Reply::Reserved(first), deadline).is_err());
         assert!(active.dispatch(Reply::Interrupted(first), start).is_err());
         assert!(active.reissue(Reply::Retired(first), start).is_err());
@@ -555,6 +636,7 @@ mod tests {
         assert_eq!(active.accept(grade, deadline), Decision::Fenced);
         assert!(active.reissue(Reply::Interrupted(first), deadline).is_err());
         active.reissue(Reply::Retired(first), deadline).unwrap();
+        active.dispatch_state = Dispatch::Attempted;
         assert!(active.dispatch(Reply::Reserved(first), deadline).is_err());
         let next = Grade {
             lease: active.lease,

@@ -8857,6 +8857,10 @@ freezes guest boot time. No shared wall clock or restart extension.
 Reservation, heartbeat and first assignment reply share
 one coordinator deadline. A timeout ends the exchange, even mid-frame;
 the coordinator does not retry, release the slot or infer a result.
+Even an immediate error or cancellation while reserving or checking
+the heartbeat consumes that dispatch attempt. Do not resend it on
+the same connection. A partial exchange cannot authorize a grade
+or a replacement epoch.
 A heartbeat does not prove that memory is still available;
 the worker checks again at dispatch. This is a pre-start check, not
 continuous monitoring of long jobs.

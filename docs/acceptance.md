@@ -491,6 +491,14 @@ custody.
 
 #### Additional local controls
 
+- **X4 · Partial — interrupted placement handshake.** Offline Linux
+  `tools/placement`, nightly 2026-08-20, `--features vm-lab`, coordinator
+  tests. Cut the reservation or heartbeat by immediate failure or by
+  dropping a pending exchange before timeout. Require no second send,
+  no accepted grade and no new epoch. The existing confirmed first
+  dispatch still requires explicit retirement before reissue. No VM,
+  network or independently administered worker.
+
 - **W6 · Partial — WIP recovery admission.** Linux offline
   `python3 -IB tests/e2e/test_herdr_guard.py` checks high and missing
   pressure before any Git or Bay launch with ordinary and combined
