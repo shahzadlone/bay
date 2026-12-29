@@ -481,6 +481,7 @@ fn warm_selection(ws: &Path, cfg: &Config, phase: &str) -> Option<String> {
 struct ColdEntry {
     directory: &'static str,
     tools: &'static str,
+    records_blocked: bool,
     command: Option<actions::CommandReceipt>,
     journal: Option<actions::JournalPreview>,
     warm: Option<String>,
@@ -510,6 +511,7 @@ fn cold_entry(
     let mut preview = ColdEntry {
         directory: "not_checked",
         tools: "not_checked",
+        records_blocked: false,
         command: None,
         journal: None,
         warm: None,
@@ -535,7 +537,10 @@ fn cold_entry(
     let Ok(_guard) = runtime::history_reader(ws) else {
         return Ok(preview);
     };
-    if runtime::require_custody(ws).is_err() || config::load(root, ws)? != *cfg {
+    if runtime::require_custody(ws).is_err()
+        || !matches!(runtime::endpoints_present(ws), Ok(false))
+        || config::load(root, ws)? != *cfg
+    {
         return Ok(preview);
     }
     if guest {
@@ -562,12 +567,17 @@ fn cold_entry(
     } else {
         "unavailable"
     };
-    if cfg.entry.kind == "exec" || (conversation && matches!(cfg.entry.kind.as_str(), "omp" | "pi"))
-    {
+    if cfg.entry.kind == "exec" || conversation {
         preview.index = Some(bay_history::index_summary(ws));
         if preview.history_warning().is_some() {
             return Ok(preview);
         }
+    }
+    // Only explicit Next open may inspect previous adapter state for a
+    // non-agent entry. Ordinary plan/status must not open native journals.
+    if conversation && matches!(cfg.entry.kind.as_str(), "shell" | "exec") {
+        preview.records_blocked =
+            bay_entry::check_launch(ws, &cfg.entry.kind, &cfg.entry.path()?).is_err();
     }
     if cfg.entry.kind == "exec" {
         preview.command = Some(actions::CommandReceipt::inspect(ws, &cfg.entry)?);
@@ -638,6 +648,7 @@ fn decision(
         {
             "inspect_conversation_before_open"
         }
+        "stopped" if entry.records_blocked => "inspect_records_before_open",
         "stopped" if entry.tools == "unavailable" => "inspect_tools_before_open",
         "stopped" => "verify_before_cold_open",
         _ => "reconcile_before_open",

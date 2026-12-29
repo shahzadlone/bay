@@ -869,6 +869,32 @@ def exercise(bay, base, runsc):
             if (ws / 'control.sock').exists():
                 run('emergency-stop', ident)
 
+    def blocked_records(ident, *, command):
+        for plain in (True, False):
+            flags = ['--plain'] if plain else []
+            ui = Console(bay, base, env, '--id', ident, *flags, size=(120, 42))
+            try:
+                ui.step(None, b'| q > ' if plain else b'Workspaces')
+                frame = ui.step(b'plan\r' if plain else b'p', b'Entry records unavailable',
+                                b'bay checkpoint list --sessions --id ' + ident.encode(),
+                                b'| q > ' if plain else b'Snapshot only. Open checks current state again.')
+                if command:
+                    assert b'Unclaimed - cold launch blocked by entry records' in frame, frame
+                assert b'eligible on next entry launch' not in frame and b'private-record' not in frame
+                if not plain:
+                    ui.step(b'\x1b', b'Workspaces')
+            except BaseException:
+                ui.abort()
+                raise
+            if plain:
+                ui.send(b'q\r')
+                try:
+                    assert ui.process.wait(5) == 0
+                finally:
+                    ui.abort()
+            else:
+                ui.close()
+
     def interactive_shell():
         defaults = state / 'defaults.toml'
         defaults.write_text('[lifecycle]\nhost_shell="sh"\non_empty="keep"\n')
@@ -881,6 +907,11 @@ def exercise(bay, base, runsc):
         run(*refresh, '--confirm', run(*refresh, '-n').split('Review ID: ')[1].splitlines()[0])
         plan = json.loads(run('plan', ident))
         assert plan['entry_argv'] == plan['interactive_shell'] == ['/bin/sh', '-i']
+        leftover = ws / 'entry-omp.json'
+        leftover.write_bytes(b'{private-record')
+        blocked_records(ident, command=False)
+        assert leftover.read_bytes() == b'{private-record'
+        leftover.unlink()
         clients = []
 
         def launch(*args):
@@ -1078,6 +1109,7 @@ def exercise(bay, base, runsc):
         record = ws / 'entry-pi.json'
         record.write_bytes(b'{')
         try:
+            blocked_records(ident, command=True)
             for action in ('open', 'shell'):
                 ui = Console(bay, base, env, ident, command=action)
                 try:

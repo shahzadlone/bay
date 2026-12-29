@@ -833,6 +833,12 @@ can show **Last launched or selected** for the configured adapter.
 `/new` may have switched journals. Bay doesn't read the live pointer or
 transcript. After Stop, check again before assuming which ID will resume.
 
+Even when the default is a shell or command, **p** and the plain console's
+`plan` check whether Bay can preserve a previous OMP or Pi switch before
+starting the terminal. **Entry records unavailable** means to check the
+private records and permissions, not reset the command. This check does
+not expose the old selection. Ordinary CLI `plan` and `status` skip it.
+
 Cold predictions also check native launch directories and whether a
 previous switch in the other harness can be preserved. `previous_harness`
 means that switch could not be verified. Check the other harness before

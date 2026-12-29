@@ -293,6 +293,12 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+**W4 · Partial · Next open record checks.** Linux debug `212109e6c0d8`,
+`scripts/rust-entry-exit.py`, Clippy and Dylint. Interactive and plain
+previews reported a blocked shell and an unclaimed command with damaged
+prior harness records. Neither exposed the private marker. Removing the
+blocker allowed normal entry. This checks local records, not inference.
+
 **I2/R1 · Partial · Git publication identity.** Linux lab debug
 `673e3c97adc0`, four unit and nine profile tests, Clippy and Dylint.
 A replaced parent and substituted staging item refused publication.

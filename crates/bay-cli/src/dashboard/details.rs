@@ -252,7 +252,14 @@ fn conversation(
         };
         let result = match receipt {
             Some(OneShot::Exited { code: 0 }) if cfg.entry.cold_exec() => {
-                "Exited 0 - eligible on first Open in a new run".into()
+                if entry.records_blocked {
+                    "Exited 0 - cold launch blocked by entry records".into()
+                } else {
+                    "Exited 0 - eligible on first Open in a new run".into()
+                }
+            }
+            Some(OneShot::Unclaimed) if entry.records_blocked => {
+                "Unclaimed - cold launch blocked by entry records".into()
             }
             Some(OneShot::Unclaimed) => "Unclaimed - eligible on next entry launch".into(),
             Some(OneShot::Claimed) => "Claimed - no exit observed; no automatic replay".into(),
@@ -368,6 +375,7 @@ fn plan(root: &Path, row: &Value, plain: bool) -> Result<(String, NextOpen)> {
                 "Check history before opening. Entry prediction withheld."
             }
             "inspect_command_before_open" => "Review bay entry status before repeating any work.",
+            "inspect_records_before_open" => "Check entry records before opening.",
             "inspect_tools_before_open" => "Check installed tools before opening.",
             "inspect_conversation_before_open" => {
                 "Review the selected conversation before opening."
@@ -421,6 +429,9 @@ fn plan(root: &Path, row: &Value, plain: bool) -> Result<(String, NextOpen)> {
     }
     if entry.tools == "unavailable" {
         write!(next, "\n{}", super::tool_guidance(&cfg)).unwrap();
+    }
+    if entry.records_blocked {
+        write!(next, "\nEntry records unavailable. Check permissions and the previous OMP or Pi selection.\nbay checkpoint list --sessions --id {}", cfg.id).unwrap();
     }
     write!(next, "\n{operator}").unwrap();
     let (review, migration) = preferences(root, &ws, &cfg);
