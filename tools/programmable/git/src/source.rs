@@ -40,14 +40,63 @@ fn absent(path: &Path) -> Result<bool> {
     }
 }
 
-fn inspect_objects(root: &Path, depth: usize) -> Result<()> {
+// This is a drift detector in addition to quiescence, not a snapshot.
+pub struct Watch {
+    fd: std::os::fd::OwnedFd,
+    watches: std::collections::HashSet<i32>,
+}
+
+impl Watch {
+    fn new() -> Result<Self> {
+        use rustix::fs::inotify::{init, CreateFlags};
+        Ok(Self {
+            fd: init(CreateFlags::NONBLOCK | CreateFlags::CLOEXEC)?,
+            watches: Default::default(),
+        })
+    }
+
+    fn directory(&mut self, path: &Path) -> Result<()> {
+        use rustix::fs::inotify::{add_watch, WatchFlags as W};
+        let mask = W::ONLYDIR | W::DONT_FOLLOW | W::ATTRIB | W::CREATE | W::DELETE
+            | W::DELETE_SELF | W::MODIFY | W::MOVE_SELF | W::MOVED_FROM | W::MOVED_TO;
+        self.watches.insert(add_watch(&self.fd, path, mask)?);
+        ensure!(self.watches.len() <= MAX_RECORDS, "too many Git source directories");
+        Ok(())
+    }
+
+    // The first absent component is covered by its existing parent's watch.
+    fn parents(&mut self, root: &Path, name: &Path) -> Result<()> {
+        let mut current = root.to_owned();
+        for part in name.parent().ok_or(Error::Invalid("missing path parent"))?.components() {
+            current.push(part);
+            if absent(&current)? {
+                break;
+            }
+            self.directory(&current)?;
+        }
+        Ok(())
+    }
+
+    pub fn finish(self) -> Result<()> {
+        let mut buf = [0; 512];
+        match rustix::io::read(&self.fd, &mut buf[..]) {
+            Err(rustix::io::Errno::AGAIN) => Ok(()),
+            Err(e) => Err(e.into()),
+            // Any event, including overflow or a lost watch, invalidates the sample.
+            Ok(_) => Err(Error::Invalid("Git source changed or observation interrupted; stop writers and review again")),
+        }
+    }
+}
+
+fn inspect_objects(root: &Path, depth: usize, watch: &mut Watch) -> Result<()> {
     ensure!(depth <= 2, "unsupported Git object layout");
+    watch.directory(root)?;
     for entry in fs::read_dir(root)? {
         let entry = entry?;
         let kind = entry.file_type()?;
         ensure!(!entry.file_name().as_bytes().ends_with(b".promisor"), "partial repositories are unsupported");
         if kind.is_dir() {
-            inspect_objects(&entry.path(), depth + 1)?;
+            inspect_objects(&entry.path(), depth + 1, watch)?;
         } else {
             ensure!(kind.is_file(), "linked or special Git object storage is unsupported");
         }
@@ -56,7 +105,6 @@ fn inspect_objects(root: &Path, depth: usize) -> Result<()> {
 }
 
 fn file_state(root: &Path, name: &[u8], limit: usize) -> Result<State> {
-    check_path(name)?;
     let mut file = root.to_owned();
     let mut parts = path(name).components().peekable();
     while let Some(part) = parts.next() {
@@ -77,8 +125,9 @@ fn file_state(root: &Path, name: &[u8], limit: usize) -> Result<State> {
     Ok(State::File { mode: meta.mode() & 0o777, data: read(&file, limit)? })
 }
 
-fn read_ref(dot: &Path, name: &str, packed: &[u8]) -> Result<String> {
+fn read_ref(dot: &Path, name: &str, packed: &[u8], watch: &mut Watch) -> Result<String> {
     check_ref(name)?;
+    watch.parents(dot, Path::new(name))?;
     let file = dot.join(name);
     if !absent(&file)? {
         return Ok(str::from_utf8(&read(&file, 128)?)?.trim_end_matches('\n').to_owned());
@@ -91,10 +140,15 @@ fn read_ref(dot: &Path, name: &str, packed: &[u8]) -> Result<String> {
     Err(Error::Invalid("missing selected ref or unborn HEAD"))
 }
 
-pub fn capture(profile: Profile, source: &Path, scratch: &Path, args: &[OsString]) -> Result<Inventory> {
+pub fn capture(profile: Profile, source: &Path, scratch: &Path, args: &[OsString]) -> Result<(Inventory, Watch)> {
+    let mut watch = Watch::new()?;
+    watch.directory(source)?;
     let dot = directory(&source.join(".git"))?;
+    watch.directory(&dot)?;
+    watch.parents(&dot, Path::new("info/grafts"))?;
+    watch.parents(&dot, Path::new("refs/replace"))?;
     let objects = directory(&dot.join("objects"))?;
-    inspect_objects(&objects, 0)?;
+    inspect_objects(&objects, 0, &mut watch)?;
     for name in ["shallow", "info/grafts", "objects/info/alternates", "refs/replace", "reftable"] {
         if !absent(&dot.join(name))? {
             return Err(Error::Storage(name));
@@ -108,7 +162,7 @@ pub fn capture(profile: Profile, source: &Path, scratch: &Path, args: &[OsString
     ensure!(head.starts_with("refs/heads/"), "expected symbolic branch HEAD");
     let packed = dot.join("packed-refs");
     let packed = if absent(&packed)? { Vec::new() } else { read(&packed, MAX_BYTES)? };
-    let tip = read_ref(&dot, &head, &packed)?;
+    let tip = read_ref(&dot, &head, &packed, &mut watch)?;
     let format = if tip.len() == 40 { Format::Sha1 } else { Format::Sha256 };
     let mut refs = BTreeMap::from([(head.clone(), tip)]);
     let mut selected = BTreeMap::new();
@@ -117,7 +171,7 @@ pub fn capture(profile: Profile, source: &Path, scratch: &Path, args: &[OsString
         let value = &pair[1];
         if pair[0] == "--ref" {
             let name = value.to_str().ok_or(Error::Invalid("expected UTF-8 ref"))?;
-            ensure!(refs.insert(name.to_owned(), read_ref(&dot, name, &packed)?).is_none() && refs.len() <= MAX_REFS, "duplicate or excessive refs (HEAD already selected)");
+            ensure!(refs.insert(name.to_owned(), read_ref(&dot, name, &packed, &mut watch)?).is_none() && refs.len() <= MAX_REFS, "duplicate or excessive refs (HEAD already selected)");
         } else {
             ensure!(profile == Profile::Workspace, "working paths require workspace");
             let scope = match pair[0].to_str() {
@@ -154,6 +208,10 @@ pub fn capture(profile: Profile, source: &Path, scratch: &Path, args: &[OsString
             ensure!(selected.insert(entry.path.clone(), Scope::Tracked).is_none(), "selected extra is tracked");
         }
         ensure!(selected.len() <= MAX_RECORDS, "too many working paths");
+        for name in selected.keys() {
+            check_path(name)?;
+            watch.parents(source, path(name))?;
+        }
         let mut remaining = MAX_BYTES / 2;
         for (path, scope) in selected {
             let state = file_state(source, &path, remaining)?;
@@ -163,5 +221,33 @@ pub fn capture(profile: Profile, source: &Path, scratch: &Path, args: &[OsString
         }
         git.check_ignored(source, &work)?;
     }
-    Ok(Inventory { version: VERSION.to_owned(), profile, format, head, refs, objects: git.objects(ids)?, index, work })
+    Ok((Inventory { version: VERSION.to_owned(), profile, format, head, refs, objects: git.objects(ids)?, index, work }, watch))
+}
+
+#[test]
+fn reverted_writes_invalidate_even_after_reading_git_objects() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let source = temp.path().join("source");
+    fs::create_dir_all(source.join("a/b"))?;
+    fs::write(source.join("a/b/note"), b"first")?;
+    for args in [
+        &["init", "--template=", "-q", "-b", "main"][..],
+        &["add", "a/b/note"],
+        &["-c", "user.name=Lab", "-c", "user.email=lab@example.invalid", "commit", "-qm", "first"],
+    ] {
+        let status = std::process::Command::new("/usr/bin/git").current_dir(&source)
+            .env_clear().env("GIT_CONFIG_NOSYSTEM", "1").env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .args(args).status()?;
+        assert!(status.success());
+    }
+    for relative in ["a/b/note", ".git/refs/heads/main", ".git/index"] {
+        let scratch = tempfile::tempdir_in(temp.path())?;
+        let (_, watch) = capture(Profile::Workspace, &source, &scratch.path().join("reader"), &[])?;
+        let file = source.join(relative);
+        let before = fs::read(&file)?;
+        fs::write(&file, b"other")?;
+        fs::write(&file, before)?;
+        assert!(matches!(watch.finish(), Err(Error::Invalid(_))), "{relative}");
+    }
+    Ok(())
 }

@@ -191,11 +191,12 @@ fn compare(file: &Path, pin: &OsString, checkout: &Path) -> Result<()> {
     }
     let profile = inv.profile;
     drop(inv);
-    let observed = source::capture(profile, &root, &temp.path().join("reader"), &selection)?;
+    let (observed, watch) = source::capture(profile, &root, &temp.path().join("reader"), &selection)?;
     ensure!(*pin == inventory_pin(&observed)?.as_str(), "selected Git state differs from the pinned inventory");
     let result = json!({"matches_selection":true, "profile":profile,
         "working_state_compared":profile == Profile::Workspace,
         "selected_refs":observed.refs.len(), "selected_work_paths":observed.work.len()});
+    watch.finish()?;
     writeln!(io::stdout().lock(), "{result}")?;
     Ok(())
 }
@@ -222,14 +223,16 @@ fn run() -> Result<()> {
         ensure!(!parent.starts_with(&root), "output must be outside the source");
         let temp = stage()?;
         let item = temp.path().join("item");
-        let inv = source::capture(profile, &root, &temp.path().join("reader"), options)?;
+        let (inv, watch) = source::capture(profile, &root, &temp.path().join("reader"), options)?;
         inv.verify(&temp.path().join("verify"), None)?;
         let bytes = serde_json::to_vec(&inv)?;
         ensure!(bytes.len() <= MAX_BYTES, "inventory too large");
         let mut output = File::options().create_new(true).write(true).mode(0o600).open(&item)?;
         output.write_all(&bytes)?;
         output.sync_all()?;
-        publish(&File::open(temp.path())?, &directory, &dest)?;
+        let staged = File::open(temp.path())?;
+        watch.finish()?;
+        publish(&staged, &directory, &dest)?;
         let mut stdout = io::stdout().lock();
         writeln!(stdout, "{}", digest(&bytes)).and_then(|()| stdout.flush()).map_err(|_| Error::Published)?;
     } else {

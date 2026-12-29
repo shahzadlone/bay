@@ -293,6 +293,13 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+**I2/I4 · Partial · Git capture drift.** Standalone Linux debug
+`bay-git-profile` `2425006f879f`, three unit and seven profile tests,
+Clippy and Dylint. Writes reverted after source capture to a nested
+tracked file, loose HEAD branch ref or index each invalidated the pending
+sample. Fixed inventories still passed the independent reader. This
+requires quiescent sources; it is not cross-store snapshot isolation.
+
 **W4 · Partial · Preset approval.** Linux debug `6e6e55a982e2`,
 `scripts/rust-entry-exit.py`, deferred refresh regression, Clippy and
 Dylint. The picker refused a command and custom shell on damaged Pi

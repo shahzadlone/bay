@@ -29,6 +29,15 @@ inspect the existing output. Do not assume the name survived a crash or
 retry over it. No concurrent-writer, automatic crash recovery or physical
 power-loss guarantee.
 
+Capture and Compare require Linux inotify. They watch the source root,
+Git administrative directories used for refs and objects, and existing
+parents of selected Workspace files (up to 8192 watched directories).
+An observed edit, even if reverted, or a queue overflow blocks publication
+or a match report. An unrelated edit in a watched directory can also
+invalidate a check. Stop writers first: watches start progressively and
+end just before publication or output. They are not an atomic snapshot
+and cannot cover every write mechanism, such as memory-mapped writes.
+
 Use a destination ending in its actual new name (`./copy`, not
 `copy/` or `copy/.`). Capture, inspect and restore reject ambiguous
 endings rather than silently using a shortened path. If capture reports
