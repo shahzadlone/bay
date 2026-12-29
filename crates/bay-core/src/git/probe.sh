@@ -23,6 +23,7 @@ fi
 # Re-enumerate names rather than trusting a cache built under those rules.
 {
     { ro -c core.fileMode=true -c core.ignoreCase=false -c core.untrackedCache=false \
+        -c core.symlinks=true -c core.trustctime=true -c core.checkStat=default \
         status --porcelain=v2 -z --branch --ahead-behind --untracked-files=all --renames --ignore-submodules=none 2>&1 >&3 && printf 'done\n'; } |
         awk 'END { exit (NR != 1 || $0 != "done") }'
 } 3>&1

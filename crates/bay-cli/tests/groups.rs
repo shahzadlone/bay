@@ -144,6 +144,13 @@ fn group_git_reviews_only_selected_checkouts_and_never_treats_missing_as_clean()
     let script = project.join("private-script");
     fs::write(&script, "#!/bin/sh\n").unwrap();
     fs::set_permissions(&script, fs::Permissions::from_mode(0o700)).unwrap();
+    // Keep the entry older than its index so Git's racy-clean fallback
+    // cannot reveal the replacement independently of the stat policy.
+    let stamp = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000);
+    fs::File::open(&script)
+        .unwrap()
+        .set_modified(stamp)
+        .unwrap();
     git(&["add", "--chmod=+x", "private-script"]);
     git(&["commit", "-qm", "base"]);
     let unknown = review();
@@ -174,6 +181,22 @@ fn group_git_reviews_only_selected_checkouts_and_never_treats_missing_as_clean()
     assert_eq!(case_change["needs_review"], 1);
     assert_eq!(member(&case_change, &repo)["git"]["dirty"], 1);
     fs::remove_file(sibling).unwrap();
+    assert_eq!(review()["needs_review"], 0);
+    git(&["config", "core.trustctime", "false"]);
+    git(&["config", "core.checkStat", "minimal"]);
+    let replacement = project.join("replacement");
+    fs::write(&replacement, "#!/bin/xx\n").unwrap();
+    fs::set_permissions(&replacement, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::File::open(&replacement)
+        .unwrap()
+        .set_modified(stamp)
+        .unwrap();
+    fs::rename(&replacement, &script).unwrap();
+    git(&["diff", "--quiet"]);
+    let replaced = review();
+    assert_eq!(replaced["needs_review"], 1);
+    assert_eq!(member(&replaced, &repo)["git"]["dirty"], 1);
+    fs::write(&script, "#!/bin/sh\n").unwrap();
     assert_eq!(review()["needs_review"], 0);
     let marker = h.root.join("workspaces").join(&repo).join("machine.json");
     fs::write(&marker, "{}").unwrap();

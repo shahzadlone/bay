@@ -293,6 +293,14 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+**D5/W4 · Partial · Copied Git metadata.** Linux debug `6be7d49f565a`,
+two parser and four CLI cases. The group reported an equal-size replacement
+with the same fixed mtime that ordinary `git diff --quiet` missed with
+minimal stat checks. Replacing a link with identical target text flagged
+review in the library, desktop snapshot and signed observation without
+changing the index or settings. These local checks do not verify a remote
+or qualify guest filesystems.
+
 **D2 · Partial · Endpoint-only emergency recovery.** Linux Process debug
 `28c66eea9199`, six Draft cases and `rust-approvals.py` passed. A malformed
 later entry left the earlier socket intact. Targeted and registry-wide
