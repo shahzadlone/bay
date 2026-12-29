@@ -3868,6 +3868,15 @@ publication. The older `ancestry POINT --out` form above populates an
 existing empty private directory instead. Neither command applies edits
 or replaces a working tree.
 
+**Was a source checkpoint still saved at export?** Stop the fork and run
+`bay ancestry lookup HISTORY_UUID POINT --id recovered`. Use the source
+`history_id` from `bay ancestry` and the original checkpoint ID. The
+inherited index reports `retention` and `recorded_session` as they
+stood at backup, even for expired points. It cannot recover deleted
+files or verify their contents. Use `bay ancestry --verify` to check
+retained data. The fork has a separate `origin` and history UUID;
+`bay checkpoint lookup` reads only that new history.
+
 **Did the recovered files match the backup?** Before opening the
 recovered Draft, run `ancestry compare` with the digest saved separately
 at export. It checks the current project and private home, archived

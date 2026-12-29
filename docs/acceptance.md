@@ -293,6 +293,14 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+**W5 · Partial · Inherited checkpoint lookup.** Linux debug
+`d0b8e9be2cd2`, Draft paired recovery and Live private fork tests
+passed. After replacing the registry and source folder, the fork
+reported the same retained and expired records. Cross-history `origin`,
+unknown points, busy stores and interrupted capture or restore refused.
+Damaged saved bytes failed verification without rewriting the retention
+record. This was local recovery, not an independent device transfer.
+
 **X4 · Partial · Late result reconciliation.** Linux placement lab
 `a73214708bf0`, four coordinator tests, build, Clippy and Dylint passed.
 An undispatched task made no inspection request. Wrong answers, job or

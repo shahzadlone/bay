@@ -491,6 +491,11 @@ pub(crate) fn ancestry(ws: &Path, args: &[String], guard: crate::runtime::Locks)
             drop(guard);
             actions::output(&json!({"source":source,"verified_points":count}))
         }
+        [cmd, history, point] if cmd == "lookup" => {
+            let record = bay_history::lookup(&old, history, point)?;
+            drop(guard);
+            actions::output(&record)
+        }
         [flag] if flag == "--receipts" => {
             let receipts = bay_history::settled_receipts(&old)?;
             drop(guard);
@@ -517,7 +522,7 @@ pub(crate) fn ancestry(ws: &Path, args: &[String], guard: crate::runtime::Locks)
             Ok(())
         }
         _ => Err(Error::Refused(
-            "ancestry [--verify | --receipts | ID --out EMPTY_PRIVATE_DIR [--host | --receipt]]"
+            "ancestry [--verify | --receipts | lookup HISTORY_UUID POINT | ID --out EMPTY_PRIVATE_DIR [--host | --receipt]]"
                 .into(),
         )),
     }

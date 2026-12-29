@@ -12388,9 +12388,10 @@ fn fork_recovers_both_paired_components_without_a_host_binding() {
     let base = f._dir.path();
     fs::set_permissions(base, fs::Permissions::from_mode(0o700)).unwrap();
     let defaults = f.root.join("defaults.toml");
-    fs::write(&defaults, "[checkpoints]\nallow_pinning=false\n").unwrap();
+    fs::write(&defaults, "[checkpoints]\nallow_pinning=false\nretain=2\n").unwrap();
     fs::set_permissions(&defaults, fs::Permissions::from_mode(0o600)).unwrap();
     let ws = f.enroll();
+    let expired_id = f.ok(&["checkpoint"]);
     fs::write(f.src.join("hello"), "old host").unwrap();
     fs::write(ws.join("project/hello"), "old draft").unwrap();
     let original = ["checkpoint", "create", "--scope", "host", "--quiesced"];
@@ -12409,6 +12410,11 @@ fn fork_recovers_both_paired_components_without_a_host_binding() {
     assert_eq!(host_points[0]["id"], host_id);
     let pair_points = listing("paired");
     assert_eq!(pair_points[0]["id"], id);
+    let history = pair_points[0]["history_id"].as_str().unwrap().to_owned();
+    let expired = f.json(&["checkpoint", "lookup", &history, &expired_id]);
+    assert_eq!(expired["retention"], "expired");
+    assert_eq!(expired["recorded_session"], false);
+    let retained = f.json(&["checkpoint", "lookup", &history, &id]);
     let workspace_points = listing("workspace");
     assert_eq!(
         host_points.as_array().unwrap().len()
@@ -12567,6 +12573,45 @@ fn fork_recovers_both_paired_components_without_a_host_binding() {
     fs::set_permissions(&review, fs::Permissions::from_mode(0o700)).unwrap();
     let points = ["ancestry", "--id", "recovered"];
     let receipts = ["ancestry", "--id", "recovered", "--receipts"];
+    let lookup = ["ancestry", "lookup", &history, &id, "--id", "recovered"];
+    assert_eq!(f.json(&lookup), retained);
+    assert_eq!(
+        f.json(&[
+            "ancestry",
+            "lookup",
+            &history,
+            &expired_id,
+            "--id",
+            "recovered"
+        ]),
+        expired
+    );
+    let fresh = f.json(&["checkpoint", "list", "--id", "recovered"]);
+    let fresh_history = fresh[0]["history_id"].as_str().unwrap();
+    f.bad(&[
+        "ancestry",
+        "lookup",
+        fresh_history,
+        "origin",
+        "--id",
+        "recovered",
+    ]);
+    f.bad(&[
+        "checkpoint",
+        "lookup",
+        &history,
+        "origin",
+        "--id",
+        "recovered",
+    ]);
+    f.bad(&[
+        "ancestry",
+        "lookup",
+        &history,
+        "unknown",
+        "--id",
+        "recovered",
+    ]);
     let extract = [
         "ancestry",
         "--id",
@@ -12584,7 +12629,7 @@ fn fork_recovers_both_paired_components_without_a_host_binding() {
     };
     let unsettled = || {
         unavailable();
-        for args in [&points[..], &receipts, &extract] {
+        for args in [&points[..], &receipts, &extract, &lookup] {
             let result = f.run(args);
             assert!(!result.status.success() && result.stdout.is_empty());
         }
@@ -12619,6 +12664,7 @@ fn fork_recovers_both_paired_components_without_a_host_binding() {
     fs::rename(&host_object, &intact).unwrap();
     let refuse = || {
         unavailable();
+        assert_eq!(f.json(&lookup), retained);
         let local = f.json(&["checkpoint", "verify", "--all", "--id", "recovered"]);
         assert_eq!(local["verified_points"], 1);
         assert_eq!(
