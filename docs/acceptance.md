@@ -293,6 +293,18 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+- **X2 · Partial — private DefraDB to local peer.** Linux debug
+  `7f648bfa868b`, native fixture `007a34a31f28`. Run `python3 -IB
+  scripts/rust-peer-projection.py --bay "$bay" --node "$fixture"`.
+  Capture the disposable Git observation before entering the private
+  network namespace: nested user namespaces do not expose the expected
+  root ownership of the Git launcher. Missing and half-rebuilt projections
+  refused all three historical signals. After verified replay, each
+  offer was recorded once. With the node and relay stopped, sender
+  lookup recovered each exchange, the recipient saw the Git, recovery
+  and profile flags only, and repeat acceptance failed. Temporary
+  registry removed. Not cross-device or production authorization proof.
+
 - **X1/R2 · Partial — derived offer recovery.** Linux debug
   `7f648bfa868b`, 11 peer and CLI cases, peers and CLI Clippy and
   Dylint passed. `python3 -IB scripts/rust-trials.py --bay

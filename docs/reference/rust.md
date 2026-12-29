@@ -9208,4 +9208,12 @@ Verify independently with `bay catalog query --defra`.
 
 For a synthetic private catalog, follow the [pinned DefraDB.rs fixture](../../crates/bay-catalog/src/lib.rs). Scoped replay and independent verification use separate non-admin identities on isolated loopback. `bay catalog rebuild --defra` repairs gaps; `bay catalog query --defra` refuses a stale projection. The v0.20.0 release does not honor the required direct grants. Do not grant admin as a workaround.
 
+To test the boundary between DefraDB and peer delivery, run
+[the disposable projection drill](../../scripts/rust-peer-projection.py)
+with `--bay PATH --node PATH_TO_BAY_PRIVATE_DEFRA`. It needs Linux,
+Bubblewrap, Git, `ip` and `socat`. Use the fixture, not a production
+node. The drill verifies that a partial projection cannot supply a new
+review flag. Once a private offer is recorded, the peer journal can
+recover it without DefraDB. Release and receipt still require approval.
+
 **Not a release replacement:** arbitrary OCI images, unpaired legacy guests, continuous remote synchronization and complete backup compatibility remain outside this preview. See [the release gates](../../PLAN.md).
