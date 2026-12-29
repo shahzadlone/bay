@@ -906,7 +906,7 @@ fn transfer_request(
             *out = progress;
             State::Ready
         }
-        Ok(None) => State::Stale,
+        Ok(None) | Err(bay_transfer::Error::ResumeChanged) => State::Stale,
         Err(bay_transfer::Error::ProgressLimit) => State::PolicyDenied,
         Err(bay_transfer::Error::TransferPublished(_)) => State::Lost,
         Err(_) => State::SetupFailed,

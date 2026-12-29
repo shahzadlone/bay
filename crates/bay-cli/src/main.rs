@@ -154,8 +154,8 @@ const HELP: &str = "Bay · Rust Linux preview
   bay adapter status UUID [--git]        read-only compact status; Git opt-in at launch
   bay adapter transfer --resume ID --key KEY --out DEST ARCHIVE    read-only observation pipe
   bay adapter repair-preview --resume ID --key KEY --out DEST ARCHIVE    read-only missing ranges
-  bay adapter advance --resume ID --sha256 SHA --key KEY --out DEST [--stage-only] [--through-chunk N] [--bytes-per-second BYTES] ARCHIVE
-  bay adapter advance --publish-only --resume ID --sha256 SHA --key KEY --out DEST ARCHIVE
+  bay adapter advance --resume ID --sha256 SHA --key KEY --out DEST [--stage-only] [--through-chunk N | --expect-resume DIGEST] [--bytes-per-second BYTES] ARCHIVE
+  bay adapter advance --publish-only --resume ID --sha256 SHA --key KEY --out DEST [--expect-resume DIGEST] ARCHIVE
   bay trial create | list | inspect | exec | import | promote | discard
   bay trial create [--operation UUID] --path INPUT {-n | --confirm PLAN}   pin a new attempt for retry
   bay trial exec UUID [--operation RUN_ID] [--stdin] [--timeout-ms MS] [--output-limit BYTES] -- ARGV...

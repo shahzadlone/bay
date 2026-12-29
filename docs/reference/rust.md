@@ -4081,6 +4081,27 @@ repair a damaged one. If the reply is lost, inspect again: a completed
 publication reports `complete`; repeating the old request returns `stale`.
 No archive operation changes workspace ownership.
 
+**Delegate a single reviewed step.** An offset alone cannot distinguish
+two incomplete writes within the same chunk. To limit a client to the
+exact generation reviewed on the host, preview **one chunk** and copy
+the resulting `resume_id` to the launcher:
+
+```sh
+bay transfer --resume "$transfer_id" --sha256 "$pin" --key "$key" \
+  --out "$dest" --stage-only --max-chunks 1 -n "$archive"
+bay adapter advance --resume "$transfer_id" --sha256 "$pin" --key "$key" \
+  --out "$dest" --stage-only --expect-resume "$resume_id" "$archive"
+```
+
+For a step allowed to publish, omit `--stage-only` from both commands.
+For publication without copying, use `--publish-only` in both commands
+and omit `--max-chunks 1` from the preview. Match any write rate exactly.
+Do not combine the pin with `--through-chunk`. A changed generation
+returns `stale` even at the same verified offset. Inspection remains
+available after the step: inspect after a lost reply, then preview again
+and open a new pinned pipe for the next change. The client cannot replace
+or remove the launcher's pin.
+
 To limit copying on an advance or staging pipe, set an **absolute** last chunk and a write rate on the host launcher:
 
 ```sh

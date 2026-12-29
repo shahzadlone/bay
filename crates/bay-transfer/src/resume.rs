@@ -252,6 +252,7 @@ impl RepairObserver {
 pub struct TransferStep {
     observer: TransferObserver,
     through_chunk: Option<NonZeroU64>,
+    expect_resume: Option<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -277,6 +278,8 @@ impl TransferStep {
         struct Advance {
             #[command(flatten)]
             host: Binding,
+            #[arg(long, conflicts_with = "through_chunk")]
+            expect_resume: Option<String>,
             #[arg(long)]
             stage_only: bool,
             #[arg(long, conflicts_with_all = ["stage_only", "through_chunk", "bytes_per_second"])]
@@ -296,13 +299,23 @@ impl TransferStep {
         {
             return Err(Error::WrongDigest);
         }
-        observer.0.max_chunks = NonZeroU64::new(1);
+        if opts
+            .expect_resume
+            .as_deref()
+            .is_some_and(|pin| !bay_core::valid_digest(pin))
+        {
+            return Err(Error::ResumeChanged);
+        }
+        if !opts.publish_only {
+            observer.0.max_chunks = NonZeroU64::new(1);
+        }
         observer.0.stage_only = opts.stage_only;
         observer.0.publish_only = opts.publish_only;
         observer.0.bytes_per_second = opts.bytes_per_second;
         Ok(Self {
             observer,
             through_chunk: opts.through_chunk,
+            expect_resume: opts.expect_resume,
         })
     }
 
@@ -339,7 +352,7 @@ impl TransferStep {
         // Compare under the journal lock. Only a complete final chunk can
         // have an unaligned verified offset. copy authenticates all prior
         // chunks before extending the prefix, including any torn tail.
-        let present = stage.payload.metadata()?.len();
+        let present = stage.admit_resume(&plan, args, &key, self.expect_resume.as_deref())?;
         let offset = if present == plan.size {
             present
         } else {
@@ -724,7 +737,13 @@ impl Stage {
 
     // Check before extending or publishing. The manifest still authenticates
     // each chunk; this comparison cannot authorize damaged bytes.
-    fn resume_review(&self, plan: &Plan, args: &Args, before: &Metadata) -> Result<String> {
+    fn resume_review(
+        &self,
+        plan: &Plan,
+        args: &Args,
+        before: &Metadata,
+        expected: Option<&str>,
+    ) -> Result<String> {
         if self.cancelled || self.published {
             return Err(Error::ResumeChanged);
         }
@@ -734,14 +753,26 @@ impl Stage {
             hash.update(limit.map_or(0, NonZeroU64::get).to_be_bytes());
         }
         let id = format!("{:x}", hash.finalize());
-        if args
-            .expect_resume
-            .as_ref()
-            .is_some_and(|expected| *expected != id)
-        {
+        if expected.is_some_and(|pin| pin != id) {
             return Err(Error::ResumeChanged);
         }
         Ok(id)
+    }
+
+    fn admit_resume(
+        &self,
+        plan: &Plan,
+        args: &Args,
+        key: &[u8; 32],
+        expected: Option<&str>,
+    ) -> Result<u64> {
+        let before = self.payload.metadata()?;
+        if expected.is_some() {
+            self.resume_review(plan, args, &before, expected)?;
+            self.recheck(plan, args, key)?;
+            self.check_name(&before, plan)?;
+        }
+        Ok(before.len())
     }
 
     // Cancellation can discard corrupt staging. Bind the observed generation
@@ -1403,7 +1434,7 @@ fn preview_resume(plan: &Plan<'_>, args: &Args, key: &[u8; 32]) -> Result<Outcom
     Ok(Outcome::ResumePreview {
         phase: "resume_preview",
         resume_id: (!stage.published)
-            .then(|| stage.resume_review(plan, args, &before))
+            .then(|| stage.resume_review(plan, args, &before, args.expect_resume.as_deref()))
             .transpose()?,
         current,
         invocation_bytes,
@@ -1491,15 +1522,11 @@ fn copy(root: &Path, args: &Args, key: &[u8; 32], plan: Plan<'_>) -> Result<Prog
     } else {
         Stage::begin(root, args, &plan, key)?
     };
-    let reviewed = if args.expect_resume.is_some() {
-        let before = stage.payload.metadata()?;
-        stage.resume_review(&plan, args, &before)?;
-        stage.recheck(&plan, args, key)?;
-        stage.check_name(&before, &plan)?;
-        Some(before.len())
-    } else {
-        None
-    };
+    let reviewed = args
+        .expect_resume
+        .as_deref()
+        .map(|pin| stage.admit_resume(&plan, args, key, Some(pin)))
+        .transpose()?;
     if args.expect_repair.is_some() && (stage.published || stage.cancelled) {
         return Err(Error::RepairChanged);
     }

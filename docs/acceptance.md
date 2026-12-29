@@ -293,6 +293,13 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+- **R1/W7 · Partial — delegated single-step review.** Linux debug
+  `f3e212dd8a4c`, five transfer and three adapter tests, CLI and transfer
+  Clippy/Dylint passed. Used CLI previews for Advance, Stage and Publish,
+  refused changed torn bytes at the same verified offset, mode mismatch
+  and a second step after successful inspection. Checked launcher
+  diagnostics for malformed pins and conflicting limits. Same host only.
+
 - **R2 · Partial — dual-clock operation bounds.** Linux debug
   `789360dd34bf`, 16 pipe and transfer, two clock and download, 15
   adapter tests, `rust-trials.py`, execution and CLI Clippy/Dylint passed.

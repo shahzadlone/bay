@@ -2425,7 +2425,7 @@ fn advance_pinned_copy(mode: &str) {
     .unwrap();
     let id = begin["transfer_id"].as_str().unwrap();
     let transfer = id.parse().unwrap();
-    let mut args = [
+    let args = [
         "transfer", "--key", key, "--out", to, "--resume", id, "--sha256", &pin, from,
     ];
     let mut watch = h.pipe(&args, TRANSFER_INSPECT);
@@ -2453,7 +2453,33 @@ fn advance_pinned_copy(mode: &str) {
             assert!(String::from_utf8_lossy(&result.stderr).contains(option));
         }
     }
+    let preview = |flags: &[&str]| {
+        let raw = h.cli(&[&args[..], &["-n"], flags].concat());
+        serde_json::from_str::<serde_json::Value>(&raw).unwrap()["resume_id"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let old = preview(&["--max-chunks", "1"]);
+    let mut args = args;
     args[0] = "advance";
+    for (extra, diagnostic) in [
+        (&["--expect-resume", "short"][..], "resume review changed"),
+        (
+            &["--expect-resume", &old, "--through-chunk", "2"],
+            "--through-chunk",
+        ),
+    ] {
+        let result = h
+            .command()
+            .arg("adapter")
+            .args(args)
+            .args(extra)
+            .output()
+            .unwrap();
+        assert!(!result.status.success() && result.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&result.stderr).contains(diagnostic));
+    }
     let bounded = [
         &args[..],
         &["--through-chunk", "2", "--bytes-per-second", "4194304"],
@@ -2485,6 +2511,13 @@ fn advance_pinned_copy(mode: &str) {
     let mut staged = fs::OpenOptions::new().append(true).open(&payload).unwrap();
     staged.write_all(&bytes[1 << 20..(1 << 20) + 13]).unwrap();
     drop(staged);
+    // The verified offset is unchanged, but the staged generation is not.
+    let mut pinned = h.pipe(
+        &[&args[..], &["--expect-resume", &old]].concat(),
+        TRANSFER_ADVANCE,
+    );
+    assert_eq!(pinned.call(action(&owner), &[]).0.state, State::Stale);
+    assert_eq!(payload.metadata().unwrap().len(), (1 << 20) + 13);
     let start = Instant::now();
     assert_eq!(
         step.client
@@ -2527,7 +2560,18 @@ fn advance_pinned_copy(mode: &str) {
     assert_eq!(payload.metadata().unwrap().len(), (2 << 20) + 27);
     assert!(!out.exists());
     let progress = step.client.inspect_transfer(&owner, transfer).unwrap();
-    let next = step.client.advance_transfer(&owner, &progress).unwrap();
+    let review = preview(&["--max-chunks", "1"]);
+    let mut reviewed = h.pipe(
+        &[&args[..], &["--expect-resume", &review]].concat(),
+        TRANSFER_ADVANCE,
+    );
+    let next = reviewed.client.advance_transfer(&owner, &progress).unwrap();
+    let observed = reviewed.client.inspect_transfer(&owner, transfer).unwrap();
+    assert_eq!(observed.verified_bytes, next.verified_bytes);
+    assert!(matches!(
+        reviewed.client.advance_transfer(&owner, &observed),
+        Err(bay_execution::Error::Transfer(State::Stale))
+    ));
     assert_eq!(next.verified_bytes, 3 << 20);
     assert!(!out.exists());
     if mode == "copy" {
@@ -2573,7 +2617,20 @@ fn advance_pinned_copy(mode: &str) {
         step.client.stage_transfer(&owner, &next),
         Err(bay_execution::Error::Unsupported)
     ));
-    let staged = staging.client.stage_transfer(&owner, &next).unwrap();
+    let stage_pin = preview(&["--stage-only", "--max-chunks", "1"]);
+    let mut mismatch = h.pipe(
+        &[&args[..], &["--expect-resume", &stage_pin]].concat(),
+        TRANSFER_ADVANCE,
+    );
+    assert!(matches!(
+        mismatch.client.advance_transfer(&owner, &next),
+        Err(bay_execution::Error::Transfer(State::Stale))
+    ));
+    let mut approved = h.pipe(
+        &[&private[..], &["--expect-resume", &stage_pin]].concat(),
+        bay_execution::TRANSFER_STAGE,
+    );
+    let staged = approved.client.stage_transfer(&owner, &next).unwrap();
     assert_eq!(staged.phase, TransferPhase::Staged);
     assert_eq!(staged.missing_bytes, 0);
     assert!(!out.exists());
@@ -2629,6 +2686,11 @@ fn advance_pinned_copy(mode: &str) {
             State::PolicyDenied
         );
         assert!(!out.exists());
+        let publish_pin = preview(&["--publish-only"]);
+        let mut pipe = h.pipe(
+            &[&publication[..], &["--expect-resume", &publish_pin]].concat(),
+            bay_execution::TRANSFER_PUBLISH,
+        );
         let done = pipe.client.publish_transfer(&owner, &staged).unwrap();
         assert_eq!(done.phase, TransferPhase::Complete);
         assert_eq!(done.verified_bytes, staged.verified_bytes);
