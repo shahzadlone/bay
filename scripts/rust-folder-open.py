@@ -121,6 +121,7 @@ def exercise(bay, base):
         change_during_review(second, first)
         change_during_review(first, second, review=True)
         change_during_review(second, first, explicit=True)
+        before = json.loads(run('status', '--id', first, '--compact', '--json'))['generation']
         ui = Console(bay, folder, env, command=None, size=(120, 35))
         try:
             expect(ui, b'Preferences changed')
@@ -128,11 +129,15 @@ def exercise(bay, base):
             expect(ui, b'Type adopt')
             ui.send(b'adopt\r')
             expect(ui, b'Ctrl-]')
+            ui.send(b'cat identity\r')
+            expect(ui, first.encode())
             ui.send(b'\x1d')
             assert ui.process.wait(timeout=8) == 0
             run('stop', '--id', first)
         finally:
             ui.abort()
+        assert json.loads(run('status', '--id', first, '--compact', '--json'))['generation'] == before + 1
+        print('Preferences: changed Later and Adopt refused; explicit UUID and stable adoption passed')
         settings.unlink()
         stale = review(*clear)
         folder.rename(base / 'prior')

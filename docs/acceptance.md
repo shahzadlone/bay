@@ -5535,7 +5535,8 @@ controls. Keep the D5 disk, R3 guest and D6 model holds in force.
 
 **Basic Process Draft and OMP gates**
 
-- **D0/D1 · Folder selection (`9bd0394`, `b6bc4b8`).** In two Drafts
+- **D0/D1 · Folder selection.** Require `9bd0394`, `b6bc4b8` and
+  `9e6ed4b` in the successor source. In two Drafts
   bound to one folder, set, clear and reset the same choice. Reject
   both previous confirmations. Replace the folder during Set and Clear;
   require the previous choice to survive and a fresh preview to succeed.
@@ -5544,10 +5545,19 @@ controls. Keep the D5 disk, R3 guest and D6 model holds in force.
   and both consoles against the actual ancestor choice. Test stale and
   unreadable dormant records separately. Verify actual bare Open and
   explicit UUID Open; a default must never disambiguate Stop or Apply.
-  Switch the default during both cold preference prompts. Confirm no
-  implicit launch or adoption; compare with a deliberate UUID Open.
-  Run `scripts/rust-folder-open.py --bay "$bay"` alongside the
-  folder-choice, signed-default and workspace rehearsals.
+  On the extracted host run `scripts/rust-folder-open.py --bay "$bay"`
+  alongside the folder-choice, signed-default and workspace rehearsals.
+  Keep four cold preference outcomes in the new receipt:
+  1. Bare `bay`, change the default while waiting, choose Later. Refuse.
+  2. `bay open`, review settings, switch the default before Adopt. Refuse.
+     For both refusals verify both Bays stayed stopped and the selected
+     settings lock is byte-for-byte unchanged.
+  3. Keep the default stable, review and adopt. Verify the selected
+     generation advances and the expected Draft opens.
+  4. Use `bay open --id UUID`, change the default, choose Later. Read
+     the original UUID's private marker, not the new folder choice.
+  Record the extracted executable and fixture digests separately from
+  the local debug PTYs. Those PTYs cannot satisfy this checklist.
 - **D3/D4 · Active service expiry (`50915c1`).** Use a synthetic model
   listener and the reviewed Process route. Check cold admission, warm
   reconnect, a near-expiry minimum window, rotation and withdrawal
