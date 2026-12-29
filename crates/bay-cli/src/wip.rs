@@ -403,24 +403,36 @@ fn list(dir: Option<&Path>, cfg: &Config, before: Option<u64>) -> Result<Value> 
     }))
 }
 
-fn selected(dir: &Path, seq: u64) -> Result<Save> {
+fn selected(dir: &Path, cfg: &Config, seq: u64) -> Result<Save> {
     let history = dir.join("history");
-    let mut path = dir.join("latest.json");
+    let latest = dir.join("latest.json");
     if workspace::present(&history)? {
         store::private(&history)?;
         let saved = history.join(format!("{seq}.json"));
         if workspace::present(&saved)? {
-            path = saved;
+            let archived = receipt_at(&saved)?;
+            require!(archived.sequence == seq, "no matching Git recovery receipt");
+            // A cut can leave two identical receipts. A lost or damaged
+            // pointer must not prevent recovery from independent history.
+            if let Ok(current) = receipt_at(&latest) {
+                require!(
+                    current.sequence != seq
+                        || current.validate(cfg).is_err()
+                        || current == archived,
+                    "conflicting Git recovery receipts for save {seq}; restore a consistent shelf"
+                );
+            }
+            return Ok(archived);
         }
     }
-    let save = receipt_at(&path)?;
+    let save = receipt_at(&latest)?;
     require!(save.sequence == seq, "no matching Git recovery receipt");
     Ok(save)
 }
 
 fn inspect(dir: &Path, cfg: &Config, seq: u64) -> Result<Value> {
     let _lock = store::DirectoryLock::Shared.acquire(dir)?;
-    let save = selected(dir, seq)?;
+    let save = selected(dir, cfg, seq)?;
     save.verify(dir, cfg)?;
     Ok(json!({"save":save,"bundle":dir.join(format!("{}.bundle",save.bundle_sha256))}))
 }
@@ -447,7 +459,7 @@ impl Recovery {
         store::private(&shelf)?;
         store::private(&dir)?;
         let shelf = store::DirectoryLock::Shared.acquire(&dir)?;
-        let save = selected(&dir, seq)?;
+        let save = selected(&dir, &cfg, seq)?;
         require!(
             save.git_commit == commit,
             "Git save does not match the expected commit"
@@ -848,7 +860,7 @@ fn transact(
     }
     let prior = match args {
         [_, sequence] if comparing => {
-            let save = selected(&dir, number(sequence)?)?;
+            let save = selected(&dir, cfg, number(sequence)?)?;
             save.verify(&dir, cfg)?;
             Some(save)
         }

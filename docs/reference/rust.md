@@ -4508,8 +4508,11 @@ the previous receipt under `$BAY_HOME/wip/UUID/history/`. An archived save
 can still be checked if the latest bundle or receipt is lost. This cannot
 reconstruct receipts discarded by older versions. Preserve the whole shelf:
 a matching copy of the current receipt can also mean an interrupted save,
-not proof that a newer save never existed. These local checksums do not
-protect against rollback by the operator.
+not proof that a newer save never existed. If the current and archived
+receipts claim the same number for different saves in this Bay, `inspect`,
+`compare NUMBER` and `clone --wip` refuse that number. Keep both copies
+and restore a consistent shelf; you can still check other numbers.
+These local checksums do not protect against rollback by the operator.
 
 The [disposable recovery drill](../../scripts/rust-wip.py) checks Git SHA-1 and SHA-256 repositories, Draft and Live, ignored and staged changes, and damaged receipts and bundles. With `--cuts` and a debug build it also changes supervisor epochs during capture and limits the test process's observed space without filling a host disk.
 

@@ -293,6 +293,13 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+- **W6 · Partial — ambiguous WIP numbers.** Linux debug `4d431343a29c`,
+  `rust-wip.py` (SHA-1 Draft and SHA-256 Live), adapter WIP observer,
+  CLI Clippy and Dylint passed. Two internally consistent receipts for
+  different saves at number one blocked inspection, comparison and clone
+  preview. Identical duplicates and independent recovery with a damaged
+  latest pointer passed. No remote durability or rollback claim.
+
 - **R1 · Partial — group fork output stalls.** Linux debug `c9946e9ffc07`,
   four group tests, one replacement cleanup test with stderr sent to
   `/dev/full`, CLI Clippy and Dylint passed. A synthetic fork blocked on

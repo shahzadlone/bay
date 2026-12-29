@@ -237,7 +237,17 @@ end'''
     assert wip('inspect','2')['save'] == second['latest']
     assert wip('save')['latest']['sequence'] == 3
     latest = record.read_bytes()
+    # Two intact bundles can have conflicting receipts for the same number
+    # after a partial shelf restore. Do not silently pick the archived one.
+    forked = dict(json.loads((archive / '2.json').read_bytes())['latest'], sequence=1)
+    checksum = hashlib.sha256(json.dumps(forked, separators=(',', ':')).encode()).hexdigest()
+    record.write_text(json.dumps(dict(latest=forked, checksum=checksum)))
+    for verb in ('inspect', 'compare'):
+        run(bay, 'wip', verb, '1', '--id', ident, denied=True)
+    run(*recover, '-n', denied=True)
+    assert not list(destination.iterdir())
     record.write_bytes(first.read_bytes())
+    assert wip('inspect', '1')['save'] == receipt
     run(bay,'wip','save','--id',ident,denied=True)
     assert wip('inspect','2')['save'] == second['latest']
     record.unlink()
