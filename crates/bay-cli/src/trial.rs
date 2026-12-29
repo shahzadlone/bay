@@ -198,9 +198,10 @@ fn load(ws: &Path, cfg: &Config) -> Result<Trial> {
 }
 
 pub(crate) fn verdict(root: &Path, parent: &Path, cfg: &Config, args: &[String]) -> Result<()> {
-    let [peer, channel, child, operation] = args else {
+    let (target, rest) = bay_peers::OfferTarget::parse(args)?;
+    let [child, operation] = rest else {
         return Err(Error::Refused(
-            "peer verdict PEER_UUID CHANNEL TRIAL_UUID OPERATION_UUID".into(),
+            "peer verdict PEER_UUID CHANNEL TRIAL_UUID OPERATION_UUID [--request UUID]".into(),
         ));
     };
     let parse = |value: &str| {
@@ -231,8 +232,7 @@ pub(crate) fn verdict(root: &Path, parent: &Path, cfg: &Config, args: &[String])
     Ok(bay_peers::trial_verdict(
         root,
         parent,
-        peer,
-        channel,
+        target,
         cfg.generation,
         expiry,
         outcome,

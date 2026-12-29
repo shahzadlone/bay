@@ -557,7 +557,18 @@ fn projection_requires_reciprocal_pins_and_current_approvals() {
     let p = Pair::new();
     let root = p.root.path();
     let ws = p.ws(p.a);
-    let permit = || projection(root, &ws, &p.b.to_string(), "review");
+    let request = Uuid::new_v4();
+    let permit = || {
+        projection(
+            root,
+            &ws,
+            OfferTarget {
+                peer: p.b,
+                channel: "review",
+                request: Some(request),
+            },
+        )
+    };
     let pins = format!(
         "[peers.channels.transform]\nmodule_sha256=\"{}\"\nengine_sha256=\"{}\"\n",
         "a".repeat(64),
@@ -594,6 +605,15 @@ fn projection_requires_reciprocal_pins_and_current_approvals() {
     let review = permit().unwrap().prepare(root, &ws, "ok".into()).unwrap();
     assert_eq!(review["escaped_text"], "ok");
     assert_eq!(review["state"], "pending-local");
+    assert!(matches!(
+        permit().unwrap().prepare(root, &ws, "replacement".into()),
+        Err(Error::DuplicateRequest)
+    ));
+    let receipt = p
+        .act(p.a, Action::Request(request), now().unwrap())
+        .unwrap();
+    assert_eq!(receipt[0]["exchange_id"], review["exchange_id"]);
+    assert!(receipt[0].get("escaped_text").is_none());
     assert!(matches!(
         Host::lock(root, &ws, p.b).unwrap().execute(
             Action::Note {

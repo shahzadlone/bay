@@ -293,6 +293,18 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+- **X1/R2 · Partial — derived offer recovery.** Linux debug
+  `7f648bfa868b`, 11 peer and CLI cases, peers and CLI Clippy and
+  Dylint passed. `python3 -IB scripts/rust-trials.py --bay
+  target/debug/bay --offer-recovery` recovered and released the original
+  verdict after discarding its Process Trial. The receiver saw no
+  operation UUID, Trial UUID, request ID or captured output. With
+  Wasmtime helper `3cd54060ab0e`, a one-page module changed the first
+  byte of `Zabc` to `X`. Repeating the request with different input
+  failed. After removing the disposable module and helper, sender lookup
+  returned metadata only and release preview showed `Xabc`. Local
+  Git, recovery and profile flags passed. No remote catalog claim.
+
 - **X1 · Partial — sender lost both output streams.** Linux debug
   `9113f0544073`, 25 peer cases and four CLI cases passed, plus CLI
   and peer Clippy/Dylint. The real bridge fixture ran separately. With

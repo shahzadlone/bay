@@ -7943,7 +7943,9 @@ Review it with `release ... -n` before deciding whether to send it.
 
 **If the terminal itself might disappear**, generate and save a random
 UUIDv4 on the sender before creating the offer. Append `--request UUID`
-to `note`, `file`, `reference` or `change` (after `--diff` if used).
+to `note`, `file`, `reference`, `change`, `transform`, `verdict`,
+`git-review`, `recovery-review` or `profile-review`. Put the request
+last, after `--diff` or `--defra` if used.
 Even if both output streams are lost, the sender can recover the
 exchange number without submitting the content again:
 
@@ -7963,6 +7965,13 @@ it to learn about a private offer. `[]` is not proof nothing happened:
 check both IDs and the two-hour journal retention window. Never recycle
 IDs or automatically retry after that window. A staged receipt is not
 a read notification.
+
+Use `list` to recover a transformed note or Trial verdict even after
+removing the module or discarding the Trial. It doesn't rerun anything
+or display the result. Creating an offer again can run the transform
+or inspect the Trial **before** Bay checks for a duplicate. The request
+prevents a duplicate offer, not repeated computation. Upgrade all
+controllers before using this field; older readers can refuse the journal.
 
 **What needs my review?** `list OTHER_UUID --pending` shows your unreleased offers and the other Bay's staged offers awaiting your decision, earliest deadline first. An unreleased offer stays invisible to its recipient. Once released it leaves the sender's queue regardless of the receiver's decision. Like `list`, this can retire expired or revoked offers. It does not open payloads, display file paths or grant approval. Use `release`, `receive` or `accept-file` with `-n` to review one exchange. After an interrupted file import, check checkpoint receipts first: pending journal settlement does not mean the file is absent.
 

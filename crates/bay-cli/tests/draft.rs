@@ -3349,7 +3349,13 @@ fn local_review_flags_require_matching_samples_and_independent_release() {
         f.bad(&["peer", "--id", a, &verb, &b, wrong]);
         f.bad(&[&offer[..], &["--defra"]].concat());
         f.bad(&[&offer[..], &["true"]].concat());
-        let private = f.json(&offer);
+        let request = uuid::Uuid::new_v4().to_string();
+        let tracked = [&offer[..], &["--request", &request]].concat();
+        let private = f.json(&tracked);
+        f.bad(&tracked);
+        let receipt = f.json(&["peer", "--id", a, "list", &b, "--request", &request]);
+        assert_eq!(receipt[0]["exchange_id"], private["exchange_id"]);
+        assert!(receipt[0].get("needs_review").is_none());
         assert_eq!(private["needs_review"], expected);
         f.ok(&["observe", "--policy"]);
         f.bad(&offer);
@@ -3448,7 +3454,12 @@ fn git_signal_requires_same_event_and_reveals_only_a_historical_flag() {
     git(&["branch", "-u", "origin/private-ref"]);
     f.ok(&observe);
     f.ok(&["observe", "--id", &b]);
-    let sealed = f.json(&offer);
+    let request = uuid::Uuid::new_v4().to_string();
+    let tracked = [&offer[..], &["--request", &request]].concat();
+    let sealed = f.json(&tracked);
+    f.bad(&tracked);
+    let receipt = f.json(&["peer", "--id", a, "list", &b, "--request", &request]);
+    assert_eq!(receipt[0]["exchange_id"], sealed["exchange_id"]);
     assert_eq!(sealed["needs_review"], false);
     let id = sealed["exchange_id"].as_str().unwrap();
     let receive = ["peer", "--id", &b, "receive", a, id];

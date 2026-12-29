@@ -212,22 +212,58 @@ impl TrialDeadline {
     }
 }
 
+/// The request stays in the local sender journal, not the derived payload.
+pub struct OfferTarget<'a> {
+    peer: Uuid,
+    channel: &'a str,
+    request: Option<Uuid>,
+}
+
+fn split_request(args: &[String]) -> Result<(&[String], Option<Uuid>)> {
+    match args {
+        [rest @ .., flag, id] if flag == "--request" => Ok((rest, Some(uuid(id)?))),
+        _ => Ok((args, None)),
+    }
+}
+
+impl<'a> OfferTarget<'a> {
+    pub fn parse(args: &'a [String]) -> Result<(Self, &'a [String])> {
+        let [peer, channel, rest @ ..] = args else {
+            return Err(Error::Usage);
+        };
+        let (rest, request) = split_request(rest)?;
+        Ok((
+            Self {
+                peer: uuid(peer)?,
+                channel,
+                request,
+            },
+            rest,
+        ))
+    }
+
+    fn lock<'w>(&self, root: &'w Path, ws: &'w Path) -> Result<Host<'w>> {
+        let mut host = Host::lock(root, ws, self.peer)?;
+        host.request = self.request;
+        Ok(host)
+    }
+}
+
 /// Called by the host while it holds the Trial lease, never from note input.
 pub fn trial_verdict(
     root: &Path,
     ws: &Path,
-    peer: &str,
-    channel: &str,
+    target: OfferTarget<'_>,
     generation: u64,
     trial_deadline: TrialDeadline,
     outcome: Verdict,
 ) -> Result<()> {
-    let peer = uuid(peer)?;
-    let host = Host::lock(root, ws, peer)?;
+    let host = target.lock(root, ws)?;
     let actor = host.actor.0;
+    let peer = target.peer;
     let result = host.execute(
         Action::Verdict {
-            channel,
+            channel: target.channel,
             generation,
             trial_deadline,
             outcome,
@@ -264,18 +300,17 @@ impl Signal {
 pub fn review(
     root: &Path,
     ws: &Path,
-    peer: &str,
-    channel: &str,
+    target: OfferTarget<'_>,
     lock: &str,
     deadline: u64,
     signal: Signal,
 ) -> Result<()> {
-    let peer = uuid(peer)?;
-    let host = Host::lock(root, ws, peer)?;
+    let host = target.lock(root, ws)?;
     let actor = host.actor.0;
+    let peer = target.peer;
     let result = host.execute(
         Action::Review {
-            channel,
+            channel: target.channel,
             lock,
             deadline,
             signal,
@@ -844,13 +879,10 @@ where
     // Read bounded standard input before taking either workspace lock. The
     // note never appears in command arguments, subprocesses or diagnostics.
     let (args, request) = match args {
-        [body @ .., flag, id]
-            if flag == "--request"
-                && body.get(1).is_some_and(|verb| {
-                    matches!(verb.as_str(), "note" | "file" | "reference" | "change")
-                }) =>
+        [_, verb, _, _, ..]
+            if matches!(verb.as_str(), "note" | "file" | "reference" | "change") =>
         {
-            (body, Some(uuid(id)?))
+            split_request(args)?
         }
         _ => (args, None),
     };

@@ -83,12 +83,13 @@ fn request(root: &Path, call: &Call) -> Result<(File, String)> {
 }
 
 pub(crate) fn project(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
-    let [peer, channel, module] = args else {
+    let (target, rest) = bay_peers::OfferTarget::parse(args)?;
+    let [module] = rest else {
         return Err(Error::Refused(
-            "expected peer transform PEER_UUID CHANNEL MODULE < TEXT".into(),
+            "expected peer transform PEER_UUID CHANNEL MODULE [--request UUID] < TEXT".into(),
         ));
     };
-    let permit = bay_peers::projection(root, ws, peer, channel)?;
+    let permit = bay_peers::projection(root, ws, target)?;
     let call = Call {
         operation: "transform-v1".into(),
         module: module.into(),

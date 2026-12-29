@@ -1,9 +1,9 @@
 //! Host-side contract for the trusted transform runner. Never carry a
 //! workspace lock across operator input or a worker invocation.
 use super::{
-    Action, Endpoint, Error, Host, Result, Value, Zeroizing, now,
+    Action, Endpoint, Error, Host, OfferTarget, Result, Value, Zeroizing, now,
     policy::{Revision, Transform},
-    store, uuid,
+    store,
 };
 use std::path::Path;
 
@@ -12,10 +12,12 @@ pub struct Projection {
     target: Revision,
     pub(crate) channel: String,
     pins: Transform,
+    request: Option<uuid::Uuid>,
 }
 
-pub fn projection(root: &Path, ws: &Path, peer: &str, channel: &str) -> Result<Projection> {
-    let host = Host::lock(root, ws, uuid(peer)?)?;
+pub fn projection(root: &Path, ws: &Path, offer: OfferTarget<'_>) -> Result<Projection> {
+    let channel = offer.channel;
+    let host = offer.lock(root, ws)?;
     let owner = store::owner(root)?;
     let source = Endpoint::load(ws, host.actor.0, &owner)?;
     let target = Endpoint::load(&host.peer.1, host.peer.0, &owner)?;
@@ -28,6 +30,7 @@ pub fn projection(root: &Path, ws: &Path, peer: &str, channel: &str) -> Result<P
         target: target.revision,
         channel: channel.into(),
         pins,
+        request: offer.request,
     })
 }
 
@@ -71,7 +74,8 @@ impl Projection {
         if text.is_empty() || text.len() > super::policy::MAX_BYTES {
             return Err(Error::Text);
         }
-        let host = Host::lock(root, ws, self.target.id)?;
+        let mut host = Host::lock(root, ws, self.target.id)?;
+        host.request = self.request;
         host.execute(
             Action::Projected {
                 permit: &self,

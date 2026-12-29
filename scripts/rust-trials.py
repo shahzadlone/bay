@@ -321,7 +321,60 @@ def result_view(bay, base, env, parent, child, sibling, *needles, hidden=()):
             ui.abort()
 
 
-def exercise(bay, base):
+def verdict_recovery(run, approved, source, state):
+    (source / 'check').write_text('private-trial-output')
+    run('init')
+    parent = run('enroll', 'source', '--from', '.', '--quiesced', '--network', 'off', '--yes')
+    receiver = run('enroll', 'reviewer', '--empty', '--network', 'off', '--yes')
+    for actor, peer, direction in [(parent, receiver, 'out'), (receiver, parent, 'in')]:
+        with (state / 'workspaces' / actor / 'bay.toml').open('a') as config:
+            config.write(f'''
+[peers]
+direction = "{direction}"
+local_only = true
+[[peers.channels]]
+peer = "{peer}"
+channel = "result"
+direction = "{direction}"
+type = "trial-verdict.v1"
+review = "each"
+max_bytes = 256
+ttl_seconds = 300
+''')
+        refresh = ('config', 'refresh', '--id', actor)
+        pin = run(*refresh, '-n').split('Review ID: ')[1].split()[0]
+        run(*refresh, '--confirm', pin)
+    child = approved('create', '--id', parent, '--from', 'latest', '--path', 'check')
+    op, request = str(uuid.uuid4()), str(uuid.uuid4())
+    assert run('trial', 'exec', child, '--operation', op, '--', 'cat', 'check') == 'private-trial-output'
+    send, receive = ('peer', '--id', parent), ('peer', '--id', receiver)
+    offer = (*send, 'verdict', receiver, 'result', child, op, '--request', request)
+    run(*offer)  # Lose the exchange ID and approval.
+    run(*offer, ok=False)
+    approved('discard', child)
+    run(*offer, ok=False)
+    assert json.loads(run(*receive, 'list', parent, '--request', request)) == []
+    lookup = (*send, 'list', receiver, '--request', request)
+    row, = json.loads(run(*lookup))
+    assert row['state'] == 'pending-local' and 'plan_id' not in row and 'outcome' not in row
+    exchange = row['exchange_id']
+    release = (*send, 'release', receiver, exchange)
+    preview = json.loads(run(*release, '-n'))
+    assert preview['outcome'] == 'passed'
+    run(*release, '--confirm', preview['plan_id'])
+    staged, = json.loads(run(*lookup))
+    assert staged['state'] == 'staged'
+    inbox = (*receive, 'receive', parent, exchange)
+    review = json.loads(run(*inbox, '-n'))
+    assert review['outcome'] == 'passed'
+    for private in (op, child, request, 'private-trial-output'):
+        assert private not in json.dumps([row, staged, review])
+    run(*inbox, '--confirm', review['plan_id'])
+    assert json.loads(run(*lookup)) == [staged]
+    print('Recovered the sealed verdict after discard without exposing the operation or private decision')
+
+
+def exercise(bay, base, offer_recovery=False):
     state = base / 'state'
     source = base / 'source'
     source.mkdir()
@@ -339,6 +392,9 @@ def exercise(bay, base):
 
     def approved(*args):
         return run('trial', *args, '--confirm', preview(*args))
+
+    if offer_recovery:
+        return verdict_recovery(run, approved, source, state)
 
     def lost_output(action, *args, confirmation=None):
         plan = confirmation or preview(*args)
@@ -1052,7 +1108,9 @@ def exercise(bay, base):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bay', type=Path, required=True)
-    parser.add_argument('--relay', action='store_true', help='exercise isolated delegated listeners')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--relay', action='store_true', help='exercise isolated delegated listeners')
+    mode.add_argument('--offer-recovery', action='store_true', help='recover a private verdict after Trial discard')
     options = parser.parse_args()
     if not __debug__ or os.geteuid() == 0:
         raise SystemExit('run unprivileged without -O')
@@ -1079,4 +1137,4 @@ if __name__ == '__main__':
             shutil.rmtree(base)
     else:
         with tempfile.TemporaryDirectory(dir='/tmp', prefix='bay-trial-') as tmp:
-            exercise(bay, Path(tmp))
+            exercise(bay, Path(tmp), options.offer_recovery)
