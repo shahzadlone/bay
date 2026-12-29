@@ -374,6 +374,62 @@ nested tools and exact conversation continuation, independent recovery,
 trusted distribution, controlled costs and operator approval. No D5,
 R3, D6 or held trials ran. No promotion or replacement of frozen kits.
 
+#### D2 · First keys, occupied imports and rollback · Partial
+
+Five additional guarded scopes passed on the **same** extracted
+`7ccd271596e0` host above. Each ended inactive. Separate local registries,
+synthetic data, no original registry shared between versions. No change
+to the runtime refusal or the other holds.
+
+- **First conversation key.** `scripts/rust-settings-crash.py --bay BIN
+  --sha256 HOST_PIN --recovery` from `b425e5e` passed the interrupted
+  first save, empty/partial/conflicting staged keys, a late `key.next`,
+  five failed directory syncs and successful retry with the original
+  inode and a verified encrypted session. Recovery and export each
+  passed unsupported, created, copied, collision and sync cuts, plus
+  the custody ancestor check. Not the entire rotation crash suite.
+- **Cold transfer.** Used the supplemental
+  [handoff drill](../scripts/rust-cold-handoff.py), SHA-256
+  `5eb0b51a5fdbd6bb568eb5ef8e3ab006915f194f1d2a87583fe2f0fd13cbda8c`,
+  for both `prepare` and `receive --compare-import`. Used `--with-tools`
+  and distinct `--harness pi` and `--harness omp` fixtures. Copied
+  media and keys separately, removed temporary source copies before
+  receiving, and checked the inventory pin. Both verified dirty Git,
+  home, ancestry, Beginning, pinned bytes, fresh journal, earlier note
+  and current work; OMP also verified the referenced attachment.
+  The test tool was `/usr/bin/true`, not a running agent.
+- **Occupied ID.** For each adapter, the original confirmation and
+  repeat preview refused the **reviewed ID** with the journal alone,
+  recovered note alone and both. All twelve refusals preserved home
+  inventory and shell entry status. Comparison still matched after
+  putting both artifacts back. A separate note-free test below refused
+  an orphan note at the proposed ID even without a note in the save.
+- **Rollback.** `scripts/rust-rollback.py` from `b425e5e` used previous
+  host `2673bf592d6262afc632b333789fa00c7b07a9dea69745cc7741f9e25054b900`
+  only as the rollback baseline. Four registry owners. The candidate
+  and rollback forks matched the prior inventory and verified the pin.
+  Wrong key, substituted archive, stale pin, occupied name and host
+  Apply preview refused. The candidate recovered **later** work inertly
+  from its separate archive. Not a claim that the older reader accepts
+  newer data, or that a production downgrade is approved.
+- **Twelve extracted-host assertions.** Compiled `draft.rs` and
+  `parallel_readers.rs` from the archive with Rust 1.85.1, its release
+  dependencies and `CARGO_BIN_EXE_bay` set to the absolute extraction.
+  Each case ran individually with a fresh `IN_OPEN` watch on that
+  executable, checking the host digest before and after the set.
+  The three-way Pi imports retained the original selections and
+  refused replay. Unique test prefixes:
+
+```text
+note_free_restore managed_verification_after_live_loss mixed_harness_verification
+managed_key_rotation_preserves managed_key_rotation_resumes managed_key_continuity
+managed_session_round_trip a_damaged_rolling verified_export_records
+compare_export_checks fork_approval_cannot private_imports_share_registry
+```
+
+This is one machine and login, not an independent operator, independent
+media, a native conversation resume or a D6 qualification.
+
 #### Additional local controls
 
 - **R1 · Partial — stable incremental inputs.** Linux debug

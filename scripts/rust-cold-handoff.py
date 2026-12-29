@@ -124,6 +124,30 @@ def reinstall(host, bundle, data, target, harness):
             and not json.loads(host.run('policy', 'list', '--id', target)), 'tool install changed access')
 
 
+def check_replay(host, target, restore, review, journal, selection):
+    """A lost reply is not permission to replace a journal or adopt an orphan note."""
+    home = host.workspace(target) / 'home'
+    status = ['entry', 'status', '--id', target]
+    require(host.run(*status) == selection, 'import changed selection')
+    occupied = 'Conversation ID occupied or reserved: ' + review['new_id']
+
+    def refused():
+        before = tree(home)
+        for flags in (['--confirm', review['plan_id']], ['-n']):
+            host.run(*restore, *flags, refused=occupied)
+            require(tree(home) == before and host.run(*status) == selection,
+                    'occupied import changed private state or selection')
+
+    refused()
+    # Each artifact must independently reserve the ID. Only move synthetic
+    # files in this temporary fork, never the archive or sender's originals.
+    for artifact in (journal, home / '.bay/recovered-notes' / review['new_id']):
+        held = host.home / 'withheld'
+        artifact.rename(held)
+        refused()
+        held.rename(artifact)
+
+
 def receive(host, media, keys, data, with_tools, compare_import, harness):
     archive = media / 'draft.bay'
     outer, inner = keys / 'archive.key', keys / 'session.key'
@@ -170,9 +194,16 @@ def receive(host, media, keys, data, with_tools, compare_import, harness):
     restore = ['restore', data['point'], '--ancestry', '--session-only', '--id', target, '--key']
     host.run(*restore, outer, '-n', refused='authentication failed')
     require(tree(ws / 'home') == data['roots']['home'], 'wrong key changed private files')
-    result = json.loads(approve(host, *restore, inner))
+    if compare_import:
+        selection = host.run('entry', 'status', '--id', target)
+        current = json.loads(selection)
+        require(current['omp'] is None and current['pi'] is None, 'fork inherited a selection')
+    restore.append(inner)
+    review = json.loads(host.run(*restore, '-n'))
+    result = json.loads(host.run(*restore, '--confirm', review['plan_id']))
     fresh = str(uuid.UUID(result['imported']))
-    require(not result['files_restored'] and fresh != data['session'], 'not a separate conversation')
+    require(not result['files_restored'] and fresh != data['session'] and fresh == review['new_id'],
+            'not the reviewed fresh conversation')
     journal, = sessions_dir(ws, harness).rglob('*.jsonl')
     header, body = journal.read_bytes().split(b'\n', 1)
     require(json.loads(header)['id'] == fresh, 'unexpected imported identity')
@@ -186,11 +217,13 @@ def receive(host, media, keys, data, with_tools, compare_import, harness):
         require(not any((inert / 'home/.omp/agent/blobs').iterdir())
                 and digest(blobs / attachment) == attachment, 'OMP attachment missing or changed')
     if compare_import:
+        check_replay(host, target, restore, review, journal, selection)
         compare = ['ancestry', 'browse', data['point'], '--id', target, '--conversation',
                    '--compare-import', fresh, '--key']
         host.run(*compare, outer, refused='authentication failed')
         require(json.loads(host.run(*compare, inner))['matching_import'] == fresh,
                 'ancestry package did not match the recovered journal and note')
+        require(host.run('entry', 'status', '--id', target) == selection, 'comparison changed selection')
     require(digest(ws / 'home/.bay/recovered-notes' / fresh) == data['note']
             and digest(ws / 'home/private-note') == digest(inert / 'home/private-note')
             and tree(ws / 'project') == data['roots']['project'], 'recovery changed current work')
@@ -207,7 +240,7 @@ def main():
     parser.add_argument('--harness', choices=['pi', 'omp'], default='pi',
                         help='synthetic journal format; OMP also checks a referenced attachment')
     parser.add_argument('--compare-import', action='store_true',
-                        help='also check recovered bytes with the receiving Bay’s import comparison')
+                        help='also check occupied IDs, replay refusal and recovered bytes on the receiver')
     parser.add_argument('--with-tools', action='store_true',
                         help='also transfer and reinstall the unencrypted synthetic tool bundle')
     args = parser.parse_args()
@@ -257,6 +290,8 @@ def main():
     else:
         label = 'OMP conversation and attachment' if args.harness == 'omp' else 'Pi conversation'
         print(f'Verified dirty Git, home, history, pin, isolated fork and synthetic {label}. Temporary registry removed.')
+        if args.compare_import:
+            print('Journal, note and both together blocked replay and preview; selection, home and comparison verified.')
         if args.with_tools:
             print(f'Reinstalled and verified the pinned synthetic {args.harness} tool offline. No executable launched from media.')
 

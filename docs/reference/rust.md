@@ -477,7 +477,12 @@ with new media and keys. This selects a synthetic OMP journal and a
 referenced attachment. The source removes both working copies before
 backup. The receiver checks the fresh journal ID, normalized transcript,
 attachment digest and recovered note independently. Add `--compare-import`
-on receive to also compare the imported package with the saved point.
+on receive to compare the imported package with the saved point. In the
+disposable receiver, the drill first repeats confirmation and preview
+with both files present, then with just the recovered note or just
+the journal. Each must reserve the reviewed ID without changing private
+files or selection. The drill puts both files back before comparing.
+Do not move journals or replay approvals in real Bays.
 Omit `--harness` for the original Pi drill. A different adapter on the
 receiver is a mismatch, not permission to translate the journal.
 
