@@ -491,11 +491,11 @@ fn plan(root: &Path, row: &Value, plain: bool) -> Result<(String, NextOpen)> {
         crate::config::OnExit::Close => "",
     };
     let mut presets = String::new();
-    let receipts = if phase == "stopped"
+    let reports = if phase == "stopped"
         && !cfg.barrier.private_kernel()
-        && cfg.entries.values().any(|e| e.kind == "exec")
+        && cfg.entries.values().any(|e| e.kind != "none")
     {
-        crate::actions::preset_receipts(root, &ws, &cfg).ok()
+        crate::actions::preset_reports(root, &ws, &cfg, crate::actions::PresetCheck::Combined).ok()
     } else {
         None
     };
@@ -503,13 +503,26 @@ fn plan(root: &Path, row: &Value, plain: bool) -> Result<(String, NextOpen)> {
         write!(presets, "\n  --entry {name} · {}", entry.kind).unwrap();
         if cfg.barrier.private_kernel() {
             presets.push_str(" · inactive on VM");
+        } else if entry.kind == "none" {
+            continue;
+        } else if let Some(rows) = &reports {
+            let row = &rows[name.as_str()];
+            if let Some(command) = &row.command {
+                write!(presets, " · {}", command.label()).unwrap();
+            }
+            if !row.directory {
+                presets.push_str(" · directory unavailable");
+            }
+            if !row.tools {
+                presets.push_str(" · tools unavailable");
+            }
+            if !row.records {
+                presets.push_str(" · entry records unavailable");
+            }
+        } else if phase == "stopped" {
+            presets.push_str(" · checks unavailable");
         } else if entry.kind == "exec" {
-            let label = match &receipts {
-                Some(rows) => rows[name.as_str()].label(),
-                None if phase == "stopped" => "receipt unavailable",
-                None => "receipt not checked",
-            };
-            write!(presets, " · {label}").unwrap();
+            presets.push_str(" · receipt not checked");
         }
     }
     let impact = if cfg.workspace.original().is_some() {

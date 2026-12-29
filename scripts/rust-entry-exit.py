@@ -105,6 +105,14 @@ def preset_picker(bay, base, env, run):
         record = ws / 'entry-pi.json'
         record.write_bytes(b'{"private-selection":')
         assert check_entries(True) == {n: ['entry_records'] for n in tools if n != 'idle'}
+        preview = client((120, 75))
+        frame = preview.step(b'p', b'--entry custom', b'entry records unavailable',
+                             b'Snapshot only. Open checks current state again.')
+        assert b'private-selection' not in frame and b'read hidden' not in frame
+        assert '--entry custom · shell · entry records unavailable'.encode() in frame
+        assert '--entry build · exec · no prior claim · entry records unavailable'.encode() in frame
+        assert '--entry idle · none'.encode() in frame and '--entry idle · none ·'.encode() not in frame
+        preview.step(b'\x1b', b'Workspaces')
         for keys, title in [(b'', b'Preset: build'), (b'j', b'Preset: custom')]:
             ui = choose()
             if keys:
@@ -1150,7 +1158,8 @@ def exercise(bay, base, runsc):
                     '--network', 'off', '--yes')
         ws = state / 'workspaces' / ident
         with (ws / 'bay.toml').open('a') as f:
-            f.write('\n[entries.staged]\nkind="exec"\nargv=["/opt/bay/bin/gents","private-argument"]\n')
+            f.write('\n[entries.staged]\nkind="exec"\ncwd="project:/private-folder"\n'
+                    'argv=["/opt/bay/bin/gents","private-argument"]\n')
             f.write('[entries.terminal]\nkind="shell"\n[entries.task]\nkind="exec"\n'
                     'argv=["/opt//bay/bin/pi"]\n[entries.wait]\nkind="none"\n')
         refresh = ['config', 'refresh', '--id', ident]
@@ -1174,6 +1183,18 @@ def exercise(bay, base, runsc):
                 assert ('tools' in row['blockers']) == (report['tools'][name] == 'unavailable')
 
         check_presets('available', 'available')
+        plain = Console(bay, base, env, '--plain', '--id', ident)
+        try:
+            plain.step(None, b'| q > ')
+            frame = plain.step(b'plan\r', b'--entry staged', b'tools unavailable', b'| q > ')
+            rows = {line.split()[1]:line for line in frame.splitlines() if line.strip().startswith(b'--entry ')}
+            assert b'tools unavailable' in rows[b'staged'] and b'no prior claim' in rows[b'staged']
+            assert b'directory unavailable' in rows[b'staged'] and b'private-folder' not in frame
+            (ws / 'project/private-folder').mkdir()
+            assert all(b'unavailable' not in rows[n] for n in (b'terminal', b'task', b'wait'))
+            assert b'private-argument' not in frame and b'/opt/' not in frame
+        finally:
+            plain.abort()
         # The default has Pi, but the selected preset needs a different tool.
         picker = Console(bay, base, env, '--id', ident, size=(108, 25))
         try:

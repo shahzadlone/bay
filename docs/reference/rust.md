@@ -1269,6 +1269,11 @@ a report. Check `bay status --id UUID` before attempting reconciliation.
 To compare **all named commands** after Stop without printing their
 arguments or directories, run `bay entry list --receipts`. **Next open**
 (`p`, or `plan` in the plain library) shows the same replay distinctions.
+Alongside each named shell or command, the stopped preview also reports
+unavailable directories, tools and entry records. A command with **no
+prior claim** can still be blocked by any of these. **Checks unavailable**
+means the inspection failed, not that a launch will succeed. Use
+`bay entry list --check` after resolving a busy or interrupted workspace.
 `commands` excludes shell, headless and default entries. `eligible` only
 checks the receipt against the command schedule, not all launch conditions.
 Aliases can share a receipt yet have different schedules. A damaged

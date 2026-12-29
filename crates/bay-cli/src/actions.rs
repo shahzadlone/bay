@@ -2341,6 +2341,83 @@ pub(crate) enum PresetCheck {
     Combined,
 }
 
+pub(crate) struct PresetReport {
+    pub directory: bool,
+    pub tools: bool,
+    pub records: bool,
+    pub command: Option<CommandReceipt>,
+}
+
+impl PresetReport {
+    fn blockers(&self) -> Vec<&'static str> {
+        let mut blocked = Vec::new();
+        if !self.directory {
+            blocked.push("directory");
+        }
+        if !self.tools {
+            blocked.push("tools");
+        }
+        if !self.records {
+            blocked.push("entry_records");
+        }
+        if let Some(command) = &self.command {
+            if command.receipt.is_none() {
+                blocked.push("receipt_unavailable");
+            } else if command.blocked() {
+                blocked.push("replay");
+            }
+        }
+        blocked
+    }
+}
+
+pub(crate) fn preset_reports<'a>(
+    root: &Path,
+    ws: &Path,
+    cfg: &'a Config,
+    check: PresetCheck,
+) -> Result<std::collections::BTreeMap<&'a str, PresetReport>> {
+    let _guard = inspect_presets(root, ws, cfg)?;
+    let mounts = (!matches!(check, PresetCheck::Directories)
+        && cfg.entries.values().any(|e| e.kind != "none"))
+    .then(|| crate::tools::LaunchTools::inspect(ws).ok())
+    .flatten();
+    let mut reports = std::collections::BTreeMap::new();
+    let mut records = std::collections::BTreeMap::new();
+    let combined = matches!(check, PresetCheck::Combined);
+    for (name, entry) in &cfg.entries {
+        let terminal = entry.kind != "none";
+        let directory = !terminal
+            || matches!(check, PresetCheck::Tools)
+            || runtime::check_entry_directory(ws, cfg, entry).is_ok();
+        let tools = !terminal
+            || matches!(check, PresetCheck::Directories)
+            || mounts
+                .as_ref()
+                .is_some_and(|m| m.check(Some(entry)).is_ok());
+        let writable = !terminal
+            || !combined
+            || *records.entry((&entry.kind, &entry.cwd)).or_insert_with(|| {
+                entry
+                    .path()
+                    .is_ok_and(|path| bay_entry::check_launch(ws, &entry.kind, &path).is_ok())
+            });
+        let command = (combined && entry.kind == "exec")
+            .then(|| CommandReceipt::inspect(ws, entry))
+            .transpose()?;
+        reports.insert(
+            name.as_str(),
+            PresetReport {
+                directory,
+                tools,
+                records: writable,
+                command,
+            },
+        );
+    }
+    Ok(reports)
+}
+
 pub(crate) fn preset_checks(
     root: &Path,
     ws: &Path,
@@ -2348,71 +2425,35 @@ pub(crate) fn preset_checks(
     check: PresetCheck,
 ) -> Result<()> {
     use PresetCheck::*;
-    let guard = inspect_presets(root, ws, cfg)?;
-    let mounts = (!matches!(check, Directories) && cfg.entries.values().any(|e| e.kind != "none"))
-        .then(|| crate::tools::LaunchTools::inspect(ws).ok())
-        .flatten();
-    let mut checks = serde_json::Map::new();
-    let mut available = true;
-    let mut records = std::collections::BTreeMap::new();
-    for (name, entry) in &cfg.entries {
-        let terminal = entry.kind != "none";
-        let directory = || runtime::check_entry_directory(ws, cfg, entry).is_ok();
-        let tools = || {
-            mounts
-                .as_ref()
-                .is_some_and(|m| m.check(Some(entry)).is_ok())
-        };
-        let result = match check {
-            Combined => {
-                let mut blocked = Vec::new();
-                if terminal {
-                    if !directory() {
-                        blocked.push("directory");
-                    }
-                    if !tools() {
-                        blocked.push("tools");
-                    }
-                    let writable = records.entry((&entry.kind, &entry.cwd)).or_insert_with(|| {
-                        entry.path().is_ok_and(|path| {
-                            bay_entry::check_launch(ws, &entry.kind, &path).is_ok()
-                        })
-                    });
-                    if !*writable {
-                        blocked.push("entry_records");
-                    }
-                    if entry.kind == "exec" {
-                        let command = CommandReceipt::inspect(ws, entry)?;
-                        if command.receipt.is_none() {
-                            blocked.push("receipt_unavailable");
-                        } else if command.blocked() {
-                            blocked.push("replay");
-                        }
-                    }
-                }
-                available &= blocked.is_empty();
-                serde_json::json!({"kind":entry.kind, "blockers":blocked})
-            }
-            _ if !terminal => "not_applicable".into(),
-            Tools if tools() => "available".into(),
-            Directories if directory() => "available".into(),
-            _ => {
-                available = false;
-                "unavailable".into()
-            }
-        };
-        checks.insert(name.clone(), result);
-    }
-    drop(guard);
     let field = match check {
         Tools => "tools",
         Directories => "directories",
         Combined => "presets",
     };
+    let mut checks = serde_json::Map::new();
+    let mut available = true;
+    let combined = matches!(check, Combined);
+    for (name, report) in preset_reports(root, ws, cfg, check)? {
+        let kind = &cfg.entries[name].kind;
+        let ready = report.directory && report.tools;
+        let result = if combined {
+            let blockers = report.blockers();
+            available &= blockers.is_empty();
+            serde_json::json!({"kind":kind, "blockers":blockers})
+        } else if kind == "none" {
+            "not_applicable".into()
+        } else if ready {
+            "available".into()
+        } else {
+            available = false;
+            "unavailable".into()
+        };
+        checks.insert(name.to_owned(), result);
+    }
     output(&serde_json::json!({
         "workspace": cfg.id, "generation": cfg.generation, (field): checks
     }))?;
-    if matches!(check, Combined) {
+    if combined {
         require!(available, "Review preset blockers before opening.");
     } else {
         require!(

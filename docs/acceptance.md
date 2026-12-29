@@ -293,6 +293,13 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+**W4 · Partial · Preset blockers by name.** Linux debug `8c0a655ed340`,
+`scripts/rust-entry-exit.py`, Clippy and Dylint. Plain `plan` separated
+a missing directory and staged executable from an unclaimed command.
+Interactive Next open identified unusable prior records for shell and
+command presets but not Start only. Neither view showed private arguments
+or record text. This is a stopped preview, not program admission.
+
 **I2/R1 · Partial · [Exact restored checkout](../tools/programmable/git/PROFILE.md#comparing-after-a-lost-restore-reply).**
 Linux lab debug `f7ab81cf0e01`, four unit and nine profile tests,
 Clippy and Dylint. After source loss, `compare --restored` recognized
