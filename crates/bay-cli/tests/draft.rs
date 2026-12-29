@@ -7087,11 +7087,26 @@ fn profile_head_changes_require_review_for_each_follower() {
     assert_eq!(first["copy"]["profile"], plan["profile"]);
     assert_eq!(first["copy"]["bytes"], 10);
     assert!(!first.to_string().contains("later edit"));
+    let copies = [&inventory[..], &["--list"]].concat();
+    let list = f.json(&copies);
+    assert_eq!(list["page"]["copies"], serde_json::json!([first["copy"]]));
+    assert!(list["page"]["next_after"].is_null());
+    assert!(!list.to_string().contains("later edit"));
+    for bad in [
+        &["--after"][..],
+        &["--after", "0"],
+        &["--after", "01"],
+        &["1"],
+        &["--after", "1", "--after", "2"],
+    ] {
+        f.bad(&[&copies[..], bad].concat());
+    }
     for bad in ["0", "01", "+1", "../bay.lock", "2", "18446744073709551616"] {
         f.bad(&[&inventory[..], &[bad]].concat());
     }
     fs::write(&saved, "other edit").unwrap();
     f.bad(&[&inventory[..], &["1"]].concat());
+    f.bad(&copies);
     fs::write(&saved, "later edit").unwrap();
     let index = ws.join("profile-recovery-index/1");
     let record = fs::read(&index).unwrap();
@@ -7148,6 +7163,11 @@ fn profile_head_changes_require_review_for_each_follower() {
     assert_eq!(read(&saved), "later edit");
     assert_eq!(detail("1"), first);
     assert_eq!(read(&left), "set nonumber\n");
+    let later = f.json(&[&copies[..], &["--after", "1"]].concat());
+    assert_eq!(
+        later["page"]["copies"][0]["preserved"],
+        repeated["preserved"]
+    );
     assert_eq!(read(&right), "set number\n");
     assert_eq!(f.json(&["plan", "left"])["settings_review"], "current");
     assert_eq!(f.json(&["plan", "right"])["settings_review"], "pending");

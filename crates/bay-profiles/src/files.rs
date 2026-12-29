@@ -136,6 +136,15 @@ impl Dir {
         Ok(Some(child))
     }
 
+    pub(super) fn private_stamp(&self) -> Result<(u64, u64, i64, i64)> {
+        let meta = self.0.metadata()?;
+        require(
+            owned(&meta) && meta.mode() & 0o077 == 0,
+            "unsafe private directory",
+        )?;
+        Ok((meta.dev(), meta.ino(), meta.ctime(), meta.ctime_nsec()))
+    }
+
     pub fn tree_stamp(&self) -> Result<(i64, i64)> {
         let meta = self.0.metadata()?;
         require(

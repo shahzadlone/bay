@@ -527,6 +527,34 @@ fn conflicts_preflight_all_mappings_including_removed_managed_files() -> Result<
 }
 
 #[test]
+fn repair_pages_skip_gaps_and_bound_private_reads() -> Result<()> {
+    let a = workspace();
+    let page = |after| serde_json::to_value(repair_page(a.path(), after)?).map_err(Error::from);
+    assert_eq!(page(None)?["copies"], serde_json::json!([]));
+    let dir = a.path().join("profile-recovery");
+    fs::create_dir(&dir)?;
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o2700))?;
+    for n in (1u64..=16).rev().map(|n| n * 3).chain([u64::MAX]) {
+        let path = dir.join(n.to_string());
+        fs::write(&path, "sensitive edits")?;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
+    }
+    let first = page(None)?;
+    assert_eq!(first["next_after"], 48);
+    assert_eq!(first["copies"][0]["preserved"], "profile-recovery/3");
+    assert_eq!(first["copies"][15]["preserved"], "profile-recovery/48");
+    assert!(!first.to_string().contains("sensitive edits"));
+    let last = page(Some("48"))?;
+    assert_eq!(last["copies"].as_array().unwrap().len(), 1);
+    assert!(last["copies"][0]["target"].is_null() && last["next_after"].is_null());
+    fs::remove_file(dir.join(u64::MAX.to_string()))?;
+    symlink("missing", dir.join(u64::MAX.to_string()))?;
+    assert_eq!(page(None)?, first);
+    assert!(page(Some("48")).is_err());
+    Ok(())
+}
+
+#[test]
 fn repair_copy_rejects_other_workspace_and_modified_origin() -> Result<()> {
     let root = private();
     let source = private();

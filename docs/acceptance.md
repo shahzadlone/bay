@@ -293,6 +293,13 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+- **W2 · Partial — preserved edit pages.** Linux debug `38ebfbe6b821`,
+  three `bay-profiles` repair cases and three Draft CLI cases covering
+  follower adoption, excluded bytes and purge. Both packages passed
+  Clippy and Dylint. Inspected gaps up to `u64::MAX`, private setgid
+  directories, an absent record, changed bytes and a later-page link.
+  Disposable local state only. Listing is not a backup or recovery proof.
+
 - **W3 · Partial — active lease clock.** Linux debug `aeb0359f2bbd`,
   one dual-clock case, seven isolated broker integration tests,
   `rust-routes.py --bay target/debug/bay --runtime`, broker Clippy and

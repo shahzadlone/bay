@@ -2961,6 +2961,20 @@ Only the listed file is restored, with mode `0400`. Seed files, links, unsafe fi
 
 **Lost the repair output?** With the Bay stopped, run `bay profile status --recovery --id "$id"`. `recovery.count` and `bytes` describe the remaining plaintext copies and their total logical size. `latest` is the highest numbered copy relative to `$BAY_HOME/workspaces/<UUID>/`, or `null` if none remain. The inventory reads metadata only. Numbers may have gaps.
 
+**Which edits did I preserve?** On a stopped Bay, use a private terminal:
+
+```sh
+bay profile status --recovery --list --id "$id"
+bay profile status --recovery --list --after 16 --id "$id"
+```
+
+Read `page.copies` in numeric order. Use the returned `page.next_after`
+instead of guessing the next number; null ends the list. Each call is a
+fresh snapshot. Bay checks at most 16 copies per page, skipping gaps.
+A bad record on that page stops the report; later pages aren't checked
+until requested. The output can identify private destinations but never
+prints the edits. Without `--list` or a number the report stays metadata-only.
+
 For `profile-recovery/3`, use `bay profile status --recovery 3 --id "$id"`
 in a private terminal. Bay checks the copy's bytes, workspace UUID,
 number, target and pinned profile against the host-only checksum in

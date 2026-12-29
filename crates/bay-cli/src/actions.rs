@@ -3036,6 +3036,26 @@ pub(crate) fn stopped_at(
         return crate::migration::command(root, ws, &cfg, args, _guard);
     }
     if inventory {
+        if let [_, _, _, flag, tail @ ..] = args {
+            if flag == "--list" {
+                let after = match tail {
+                    [] => None,
+                    [option, number] if option == "--after" => Some(number.as_str()),
+                    _ => {
+                        return Err(Error::Refused(
+                            "usage: bay profile status --recovery --list [--after NUMBER]".into(),
+                        ));
+                    }
+                };
+                let page = bay_profiles::repair_page(ws, after)?;
+                drop(_guard);
+                return output(&serde_json::json!({
+                    "workspace":cfg.id,
+                    "page":page,
+                    "storage":"Host-only plaintext outside exports. A null target means no record. Copies do not prove repair completed."
+                }));
+            }
+        }
         if let [_, _, _, number] = args {
             let copy = bay_profiles::repair_copy(ws, number)?;
             drop(_guard);
@@ -3047,7 +3067,7 @@ pub(crate) fn stopped_at(
         }
         require!(
             args.len() == 3,
-            "usage: bay profile status --recovery [NUMBER]"
+            "usage: bay profile status --recovery [NUMBER | --list [--after NUMBER]]"
         );
         let recovery = bay_profiles::repair_inventory(ws)?;
         drop(_guard);

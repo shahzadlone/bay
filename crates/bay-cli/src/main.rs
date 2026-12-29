@@ -310,6 +310,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay profile refresh --followers NAME -n | --confirm REVIEW_ID
   bay profile status --files              inspect all approved managed destinations while stopped
   bay profile status --recovery [NUMBER]  count host-only repair copies or check one target
+  bay profile status --recovery --list [--after NUMBER]   inspect a page of preserved edits
   bay profile repair PATH [-n | --confirm PLAN]  restore one approved managed file
   bay operator inventory [--expect SHA256]   compare registry and workspace signing pins
   bay operator inventory --effective UUID [--expect SHA256]   compare roles across a fork

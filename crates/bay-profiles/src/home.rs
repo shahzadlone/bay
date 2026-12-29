@@ -571,16 +571,32 @@ pub fn repair_copy(ws: &Path, number: &str) -> Result<RepairCopy> {
     let dir = root
         .private_child(RECOVERY, false)?
         .ok_or(Error::Invalid("no private repair copies"))?;
-    let bytes = files::read(&copy_member(&dir, number)?.0, TEXT)?;
+    read_copy(
+        ws,
+        &dir,
+        root.private_child(REPAIR_INDEX, false)?.as_ref(),
+        revision,
+        number,
+    )
+}
+
+fn read_copy(
+    ws: &Path,
+    dir: &Dir,
+    index: Option<&Dir>,
+    revision: u64,
+    number: &str,
+) -> Result<RepairCopy> {
+    let bytes = files::read(&copy_member(dir, number)?.0, TEXT)?;
     let mut copy = RepairCopy {
         preserved: format!("{RECOVERY}/{number}"),
         bytes: bytes.len(),
         target: None,
         profile: None,
     };
-    if let Some(index) = root.private_child(REPAIR_INDEX, false)? {
+    if let Some(index) = index {
         if index.inspect(number)?.is_some() {
-            let data = files::read(&copy_member(&index, number)?.0, 1024)?;
+            let data = files::read(&copy_member(index, number)?.0, 1024)?;
             let origin: CopyOrigin = serde_json::from_slice(&data)
                 .map_err(|_| Error::Invalid("invalid repair copy record"))?;
             safe_path(origin.target)?;
@@ -603,6 +619,63 @@ pub fn repair_copy(ws: &Path, number: &str) -> Result<RepairCopy> {
         }
     }
     Ok(copy)
+}
+
+#[derive(Default, Serialize)]
+pub struct RepairPage {
+    copies: Vec<RepairCopy>,
+    next_after: Option<u64>,
+}
+
+/// Inspect at most 16 private files while holding stopped custody.
+/// Numbers need not be contiguous; never count up to a stored revision.
+pub fn repair_page(ws: &Path, after: Option<&str>) -> Result<RepairPage> {
+    const LIMIT: usize = 16;
+    let after = after.map(copy_number).transpose()?.unwrap_or(0);
+    let root = Dir::open(ws)?;
+    let Some(dir) = root.private_child(RECOVERY, false)? else {
+        return Ok(RepairPage::default());
+    };
+    let stamp = dir.private_stamp()?;
+    let index = root.private_child(REPAIR_INDEX, false)?;
+    let origin_stamp = index.as_ref().map(Dir::private_stamp).transpose()?;
+    let mut page = BTreeSet::new();
+    let mut more = false;
+    for entry in dir.entries()? {
+        let name = entry?.file_name();
+        let number = copy_number(
+            name.to_str()
+                .ok_or(Error::Invalid("invalid repair copy name"))?,
+        )?;
+        if number > after {
+            page.insert(number);
+            if page.len() > LIMIT {
+                more = true;
+                page.pop_last();
+            }
+        }
+    }
+    let next_after = page.last().copied().filter(|_| more);
+    let copies = page
+        .into_iter()
+        .map(|n| read_copy(ws, &dir, index.as_ref(), n, &n.to_string()))
+        .collect::<Result<_>>()?;
+    require(
+        Some(stamp)
+            == root
+                .private_child(RECOVERY, false)?
+                .as_ref()
+                .map(Dir::private_stamp)
+                .transpose()?
+            && origin_stamp
+                == root
+                    .private_child(REPAIR_INDEX, false)?
+                    .as_ref()
+                    .map(Dir::private_stamp)
+                    .transpose()?,
+        "repair inventory changed; list again",
+    )?;
+    Ok(RepairPage { copies, next_after })
 }
 
 /// Local plaintext only. A preserved copy is not evidence that repair
