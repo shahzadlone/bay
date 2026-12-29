@@ -469,12 +469,21 @@ native continuation. Both operators retain their input copies. Record
 the two hosts and accounts independently: success on one host is only
 a rehearsal, not proof of an independent restore.
 
+**Rehearse OMP recovery.** Add `--harness omp` to **both** commands
+with new media and keys. This selects a synthetic OMP journal and a
+referenced attachment. The source removes both working copies before
+backup. The receiver checks the fresh journal ID, normalized transcript,
+attachment digest and recovered note independently. Add `--compare-import`
+on receive to also compare the imported package with the saved point.
+Omit `--harness` for the original Pi drill. A different adapter on the
+receiver is a mismatch, not permission to translate the journal.
+
 **Include staged tools in the rehearsal.** With a development binary
 supporting `bay tool verify --id`, add `--with-tools` to **both**
 commands. Use fresh media. Transfer `toolkit/` alongside `draft.bay`
 and `inventory.json`, preserving private permissions. The toolkit is
 **not encrypted**. It contains a recipe and a copy of `/usr/bin/true`
-as a synthetic Pi executable, not an agent, account or conversation.
+in the selected harness slot, not an agent, account or conversation.
 The independently transmitted inventory pin covers both the recipe pin
 and the source executable digest. The receiver verifies the complete
 bundle before import, checks that the new fork has no staged tools,

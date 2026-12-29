@@ -293,6 +293,16 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+**D2/D4 · Partial · Cold OMP and Pi recovery.** Linux debug `8c0a655ed340`.
+Ran the [two-operator drill](../scripts/rust-cold-handoff.py) locally
+with `prepare` then `receive --compare-import`, both `--harness omp`
+and default Pi, each with and without `--with-tools`. Four synthetic
+round trips passed after source registry removal. Wrong adapter refused
+each time. Dirty Git, private home, note, pinned history, fresh journal
+and OMP attachment matched; restored tool slots stayed offline. Temporary
+registries and fixtures removed. Still requires independent operators and
+hardware; no harness, model, account or frozen-kit attempt.
+
 **W4 · Partial · Preset blockers by name.** Linux debug `8c0a655ed340`,
 `scripts/rust-entry-exit.py`, Clippy and Dylint. Plain `plan` separated
 a missing directory and staged executable from an unclaimed command.

@@ -27,7 +27,11 @@ def approve(host, *args):
     return host.run(*args, '--confirm', review['plan_id'])
 
 
-def prepare(host, media, keys, with_tools):
+def sessions_dir(ws, harness):
+    return ws / ('home/.omp/agent/sessions/--work-repo--' if harness == 'omp' else 'home/.pi/agent/sessions')
+
+
+def prepare(host, media, keys, with_tools, harness):
     project = host.home / 'checkout'
     project.mkdir()
     subprocess.run(['/bin/sh', '-ec', '''git init -q -b main --template=
@@ -37,20 +41,30 @@ def prepare(host, media, keys, with_tools):
         printf ignored >ignored; mkdir empty; ln -s tracked link'''],
         cwd=project, env=host.env, check=True, timeout=15)
     source = host.run('enroll', 'source', '--from', project, '--quiesced', '--allow-exchange',
-                      '--network', 'balanced', '--entry', 'pi', '--pi-binary', '/usr/bin/true', '--yes')
+                      '--network', 'balanced', '--entry', harness, f'--{harness}-binary', '/usr/bin/true', '--yes')
     ws = host.workspace(source)
     beginning = tree(project)
     require(beginning == tree(ws / 'project'), 'dirty Git seed changed')
     host.run('policy', 'grant-model', 'fixture', '--id', source, '--model', 'fixture', '--ttl', '15m',
              '--url', 'http://127.0.0.1:48891/v1/chat/completions')
     require(len(json.loads(host.run('policy', 'list', '--id', source))) == 1, 'missing grant control')
-    # Synthetic Pi-format data. The configured executable is never launched.
+    # Synthetic adapter data. The configured executable is never launched.
     sid = str(uuid.uuid4())
-    sessions = ws / 'home/.pi/agent/sessions'
+    sessions = sessions_dir(ws, harness)
     sessions.mkdir(parents=True)
     journal = sessions / f'2026-01-01T00-00-00-000Z_{sid}.jsonl'
     header = dict(type='session', version=3, id=sid, cwd='/work/repo', timestamp='2026-01-01T00:00:00.000Z')
     message = dict(type='message', id='a', parentId=None, message=dict(role='user', content=uuid.uuid4().hex))
+    if harness == 'omp':
+        payload = os.urandom(1024)
+        attachment = hashlib.sha256(payload).hexdigest()
+        blob = ws / 'home/.omp/agent/blobs' / attachment
+        blob.parent.mkdir(parents=True)
+        blob.write_bytes(payload)
+        message['message']['content'] = [
+            dict(type='text', text=message['message']['content']),
+            dict(type='image', mimeType='image/png', data=f'blob:sha256:{attachment}'),
+        ]
     journal.write_text(json.dumps(header) + '\n' + json.dumps(message) + '\n')
     transcript = digest(journal)
     note = ws / 'home/private-note'
@@ -69,6 +83,8 @@ def prepare(host, media, keys, with_tools):
             'missing pinned conversation or Beginning')
     # Only the encrypted checkpoint can supply the earlier conversation and note.
     journal.unlink()
+    if harness == 'omp':
+        blob.unlink()
     note.write_bytes(os.urandom(128))
     (ws / 'project/untracked').write_bytes(os.urandom(256))
     roots = {name: tree(ws / name) for name in ('project', 'home', 'history')}
@@ -82,13 +98,15 @@ def prepare(host, media, keys, with_tools):
         args = ['recipe', '--id', source, '--bundle', media / 'toolkit']
         review = json.loads(host.run(*args, '-n'))
         pins = review['review']['recipe']['tools']
-        require(pins == {'pi': digest(Path('/usr/bin/true'))}, 'unexpected source recipe')
+        require(pins == {harness: digest(Path('/usr/bin/true'))}, 'unexpected source recipe')
         host.run(*args, '--confirm', review['plan_id'])
         data.update(schema=2, tools=pins, manifest=review['review']['manifest_sha256'])
+    if harness == 'omp':
+        data.update(schema=3, harness=harness, attachment=attachment)
     return data
 
 
-def reinstall(host, bundle, data, target):
+def reinstall(host, bundle, data, target, harness):
     # The archive alone must not activate a tool. Check the reviewed recipe
     # and the installed object separately, without ever launching the tool.
     check = ['tool', 'verify', '--id', target]
@@ -99,22 +117,24 @@ def reinstall(host, bundle, data, target):
             '--artifacts', bundle, '--manifest-sha256', pin)
     installed = json.loads(host.run(*check))
     require(installed['workspace'] == target and installed['complete'] and installed['staged'] == {
-        'pi': dict(kind='shared', state='verified', sha256=data['tools']['pi'])
+        harness: dict(kind='shared', state='verified', sha256=data['tools'][harness])
     }, 'installed executable differs from source')
     plan = json.loads(host.run('plan', target))
     require(plan['entry_kind'] == 'shell' and plan['network'] == 'off' and plan['phase'] == 'stopped'
             and not json.loads(host.run('policy', 'list', '--id', target)), 'tool install changed access')
 
 
-def receive(host, media, keys, data, with_tools, compare_import):
+def receive(host, media, keys, data, with_tools, compare_import, harness):
     archive = media / 'draft.bay'
     outer, inner = keys / 'archive.key', keys / 'session.key'
-    require(data['schema'] == (2 if with_tools else 1) and data['host'] == digest(host.binary),
-            'wrong version or executable')
+    schema = 3 if harness == 'omp' else (2 if with_tools else 1)
+    require(data['schema'] == schema and data.get('harness', 'pi') == harness
+            and ('tools' in data) == with_tools and data['host'] == digest(host.binary),
+            'wrong version, harness, tools or executable')
     if with_tools:
         report = json.loads(host.run('tool', 'verify', '--bundle', media / 'toolkit',
                                      '--sha256', data['manifest']))
-        require(report['tools'] == data['tools'] and set(data['tools']) == {'pi'}
+        require(report['tools'] == data['tools'] and set(data['tools']) == {harness}
                 and report['verified_artifacts'] == 1, 'unexpected bundle inventory')
     require(host.owner != data['owner'] and digest(archive) == data['archive'], 'owner or archive mismatch')
     fork = ['fork', 'recovered', '--sha256', data['archive'], '--key']
@@ -132,7 +152,7 @@ def receive(host, media, keys, data, with_tools, compare_import):
             and json.loads(host.run('policy', 'list', '--id', target)) == [], 'inherited launch or access')
     host.run('apply', '--id', target, '-n', refused='no approved exchange')
     if with_tools:
-        reinstall(host, media / 'toolkit', data, target)
+        reinstall(host, media / 'toolkit', data, target, harness)
     for name in ('project', 'home'):
         require(tree(ws / name) == data['roots'][name], f'fork {name} differs')
     ancestry = json.loads(host.run('ancestry', '--id', target))
@@ -153,11 +173,18 @@ def receive(host, media, keys, data, with_tools, compare_import):
     result = json.loads(approve(host, *restore, inner))
     fresh = str(uuid.UUID(result['imported']))
     require(not result['files_restored'] and fresh != data['session'], 'not a separate conversation')
-    journal, = (ws / 'home/.pi/agent/sessions').rglob('*.jsonl')
+    journal, = sessions_dir(ws, harness).rglob('*.jsonl')
     header, body = journal.read_bytes().split(b'\n', 1)
     require(json.loads(header)['id'] == fresh, 'unexpected imported identity')
     normalized = header.replace(fresh.encode(), data['session'].encode(), 1) + b'\n' + body
     require(hashlib.sha256(normalized).hexdigest() == data['journal'], 'conversation differs')
+    if harness == 'omp':
+        attachment = data['attachment']
+        require(len(attachment) == 64 and all(c in '0123456789abcdef' for c in attachment)
+                and f'blob:sha256:{attachment}'.encode() in body, 'missing OMP blob reference')
+        blobs = ws / 'home/.omp/agent/blobs'
+        require(not any((inert / 'home/.omp/agent/blobs').iterdir())
+                and digest(blobs / attachment) == attachment, 'OMP attachment missing or changed')
     if compare_import:
         compare = ['ancestry', 'browse', data['point'], '--id', target, '--conversation',
                    '--compare-import', fresh, '--key']
@@ -177,10 +204,12 @@ def main():
     parser.add_argument('--media', type=Path, required=True)
     parser.add_argument('--keys', type=Path, required=True)
     parser.add_argument('--manifest-sha256')
+    parser.add_argument('--harness', choices=['pi', 'omp'], default='pi',
+                        help='synthetic journal format; OMP also checks a referenced attachment')
     parser.add_argument('--compare-import', action='store_true',
                         help='also check recovered bytes with the receiving Bay’s import comparison')
     parser.add_argument('--with-tools', action='store_true',
-                        help='also transfer and reinstall the unencrypted synthetic Pi tool bundle')
+                        help='also transfer and reinstall the unencrypted synthetic tool bundle')
     args = parser.parse_args()
     require(os.getuid() != 0, 'use an ordinary account')
     os.umask(0o077)
@@ -217,18 +246,19 @@ def main():
     with tempfile.TemporaryDirectory(dir='/tmp', prefix='bay-cold-') as folder:
         host = Host(Path(folder), binary, args.operation)
         if preparing:
-            data = prepare(host, media, keys, args.with_tools)
+            data = prepare(host, media, keys, args.with_tools, args.harness)
         else:
-            receive(host, media, keys, json.loads(raw), args.with_tools, args.compare_import)
+            receive(host, media, keys, json.loads(raw), args.with_tools, args.compare_import, args.harness)
     require(digest(binary) == args.bay_sha256, 'executable changed')
     if preparing:
         with manifest.open('x') as out:
             print(json.dumps(data, sort_keys=True), file=out)
         print('manifest_sha256:', digest(manifest))
     else:
-        print('Verified dirty Git, home, history, pin, isolated fork and synthetic Pi conversation. Temporary registry removed.')
+        label = 'OMP conversation and attachment' if args.harness == 'omp' else 'Pi conversation'
+        print(f'Verified dirty Git, home, history, pin, isolated fork and synthetic {label}. Temporary registry removed.')
         if args.with_tools:
-            print('Reinstalled and verified the pinned synthetic Pi tool offline. No executable launched from media.')
+            print(f'Reinstalled and verified the pinned synthetic {args.harness} tool offline. No executable launched from media.')
 
 
 if __name__ == '__main__':
