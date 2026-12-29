@@ -213,7 +213,7 @@ fn apply_window(routes: &mut [bay_broker::RouteSummary], now: u64, through: u64)
     }
 }
 
-fn minimum_seconds(value: &str) -> Result<u64> {
+pub(crate) fn minimum_seconds(value: &str) -> Result<u64> {
     value
         .parse()
         .ok()
@@ -463,7 +463,7 @@ impl Reading {
         (reading.schema == 1 && reading.minimum_remaining_seconds == minimum).then_some(reading)
     }
 
-    fn read_window(ws: &Path, cfg: &Config, minimum: Option<u64>) -> Result<Self> {
+    pub(crate) fn read_window(ws: &Path, cfg: &Config, minimum: Option<u64>) -> Result<Self> {
         let unavailable = || {
             Error::Refused(
                 "Run-local route status unavailable; select a running Process Bay".into(),

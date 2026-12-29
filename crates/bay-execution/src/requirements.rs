@@ -5,6 +5,60 @@ use uuid::Uuid;
 
 pub const FEATURE: &str = "route_requirements_v1";
 pub const RUNTIME: &str = "runtime_requirements_v1";
+pub const WINDOW: &str = "runtime_requirements_window_v1";
+
+/// A separate wire schema: an ordinary live reading never implies that
+/// the host checked a requested service lifetime.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Window {
+    pub workspace: Uuid,
+    pub generation: u64,
+    pub run_epoch: Uuid,
+    pub monotonic_ms: u64,
+    pub total: u8,
+    pub unavailable: u8,
+    pub minimum_remaining_seconds: u64,
+}
+
+impl Window {
+    pub fn new(sample: Runtime, minimum_remaining_seconds: u64) -> Self {
+        Self {
+            workspace: sample.workspace,
+            generation: sample.generation,
+            run_epoch: sample.run_epoch,
+            monotonic_ms: sample.monotonic_ms,
+            total: sample.total,
+            unavailable: sample.unavailable,
+            minimum_remaining_seconds,
+        }
+    }
+
+    fn checked(
+        self,
+        workspace: Uuid,
+        generation: u64,
+        epoch: Uuid,
+        seconds: u64,
+        now: u64,
+    ) -> Result<Runtime> {
+        let sample = Runtime {
+            workspace: self.workspace,
+            generation: self.generation,
+            run_epoch: self.run_epoch,
+            monotonic_ms: self.monotonic_ms,
+            total: self.total,
+            unavailable: self.unavailable,
+        };
+        if self.minimum_remaining_seconds != seconds
+            || seconds > 86400
+            || !sample.valid_for(workspace, generation, epoch, now)
+        {
+            return Err(Error::Frame);
+        }
+        Ok(sample)
+    }
+}
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -100,6 +154,35 @@ where
         Ok(sample)
     }
 
+    /// Check the host-selected interval, never a caller-controlled duration.
+    /// A positive result is evidence at the sample time, not a reservation.
+    pub fn runtime_requirements_window(
+        &mut self,
+        owner: &str,
+        workspace: Uuid,
+        generation: u64,
+        run_epoch: Uuid,
+        expected_seconds: u64,
+    ) -> Result<Runtime> {
+        let sample: Window = self.observation(
+            WINDOW,
+            owner,
+            Action::RuntimeRequirements {
+                owner: owner.into(),
+                workspace,
+                generation,
+            },
+            Error::RuntimeRequirements,
+        )?;
+        sample.checked(
+            workspace,
+            generation,
+            run_epoch,
+            expected_seconds,
+            resources::now_ms(),
+        )
+    }
+
     pub fn requirements(
         &mut self,
         owner: &str,
@@ -147,6 +230,38 @@ mod tests {
         assert!(!report.valid_for(workspace, 1, epoch, 5));
         report.total = 33;
         assert!(!report.valid_for(workspace, 1, epoch, 5));
+    }
+
+    #[test]
+    fn window_requires_both_approved_time_and_matching_run() {
+        let ws = Uuid::new_v4();
+        let epoch = Uuid::new_v4();
+        let report = |seconds| {
+            Window::new(
+                Runtime {
+                    workspace: ws,
+                    generation: 3,
+                    run_epoch: epoch,
+                    monotonic_ms: 100,
+                    total: 3,
+                    unavailable: 1,
+                },
+                seconds,
+            )
+        };
+        assert_eq!(
+            report(86400)
+                .checked(ws, 3, epoch, 86400, 100)
+                .unwrap()
+                .unavailable,
+            1
+        );
+        assert!(report(86401).checked(ws, 3, epoch, 86401, 100).is_err());
+        assert!(report(0).checked(ws, 3, epoch, 1, 100).is_err());
+        assert!(report(1).checked(ws, 3, Uuid::new_v4(), 1, 100).is_err());
+        assert!(report(1).checked(ws, 3, epoch, 1, 2100).is_err());
+        let wire = serde_json::to_vec(&report(0)).unwrap();
+        assert!(serde_json::from_slice::<Runtime>(&wire).is_err());
     }
 
     #[test]

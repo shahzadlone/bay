@@ -38,6 +38,7 @@ fn audit_sample(ws: &Path, cfg: &Config, monotonic_ms: u64) -> Option<api::audit
 pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
     let mut meter = None;
     let mut required_run = None;
+    let mut required_window = None;
     let mut group_reader = None;
     let mut writer_closure = false;
     let mut repair = None;
@@ -73,13 +74,24 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
                 ("history", [flag]) if flag == "--savings" => api::history::SAVINGS,
                 ("wip", []) => api::wip::FEATURE,
                 ("requirements", []) => api::requirements::FEATURE,
-                ("requirements", [flag, epoch]) if flag == "--run" => {
+                ("requirements", [flag, epoch, rest @ ..]) if flag == "--run" => {
                     let id = Uuid::try_parse(epoch)
                         .ok()
                         .filter(|id| api::resources::valid_epoch(*id))
                         .ok_or_else(|| crate::Error::Refused("expected a run UUID".into()))?;
                     required_run = Some(id);
-                    api::requirements::RUNTIME
+                    match rest {
+                        [] => api::requirements::RUNTIME,
+                        [option, seconds] if option == "--min-remaining" => {
+                            required_window = Some(runtime::routes::minimum_seconds(seconds)?);
+                            api::requirements::WINDOW
+                        }
+                        _ => {
+                            return Err(crate::Error::Refused(
+                                "expected --min-remaining SECONDS".into(),
+                            ));
+                        }
+                    }
                 }
                 ("tools", []) => api::tools::FEATURE,
                 ("deadlines", []) => api::deadlines::FEATURE,
@@ -286,7 +298,7 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
                     },
                 )
                 | (
-                    api::requirements::RUNTIME,
+                    api::requirements::RUNTIME | api::requirements::WINDOW,
                     Action::RuntimeRequirements {
                         owner,
                         workspace,
@@ -434,8 +446,12 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
                                         Err(_) => break 'sample State::SetupFailed,
                                     }
                                 }
-                                api::requirements::RUNTIME => {
-                                    match runtime::routes::Reading::read(ws, cfg) {
+                                api::requirements::RUNTIME | api::requirements::WINDOW => {
+                                    match runtime::routes::Reading::read_window(
+                                        ws,
+                                        cfg,
+                                        required_window,
+                                    ) {
                                         Ok(reading) => {
                                             let sample = reading.counts(cfg);
                                             if Some(sample.run_epoch) != required_run {
@@ -443,7 +459,14 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
                                                 break 'sample State::Stale;
                                             }
                                             started = Some(sample.monotonic_ms);
-                                            Some(serde_json::to_vec(&sample)?)
+                                            Some(match required_window {
+                                                Some(seconds) => serde_json::to_vec(
+                                                    &api::requirements::Window::new(
+                                                        sample, seconds,
+                                                    ),
+                                                )?,
+                                                None => serde_json::to_vec(&sample)?,
+                                            })
                                         }
                                         Err(_)
                                             if !valid().unwrap_or(false)

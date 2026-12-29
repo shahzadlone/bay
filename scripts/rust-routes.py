@@ -490,11 +490,13 @@ def runtime(bay, base, private):
 
     api = runpy.run_path(str(Path(__file__).with_name('rust-adapter.py')))
 
-    def observe(ident, sample):
-        return api['connect'](bay, env, ['runtime_requirements_v1'],
-                              ['requirements', ident, '--run', sample['run_epoch']])
+    def observe(ident, sample, seconds=None):
+        extra = [] if seconds is None else ['--min-remaining', str(seconds)]
+        feature = 'runtime_requirements_v1' if seconds is None else 'runtime_requirements_window_v1'
+        return api['connect'](bay, env, [feature],
+                              ['requirements', ident, '--run', sample['run_epoch'], *extra])
 
-    def counts(client, sample, total, unavailable):
+    def counts(client, sample, total, unavailable, seconds=None):
         request = dict(op='runtime_requirements', workspace=sample['workspace_id'],
                        generation=sample['generation'], owner=run('owner').strip())
         inspect = dict(op='inspect', workspace=sample['workspace_id'])
@@ -505,6 +507,8 @@ def runtime(bay, base, private):
         assert reply['state'] == 'ready' and not err
         value = json.loads(data)
         assert value.pop('monotonic_ms') > 0
+        if seconds is not None:
+            assert value.pop('minimum_remaining_seconds') == seconds
         assert value == dict(workspace=sample['workspace_id'], generation=sample['generation'],
                              run_epoch=sample['run_epoch'], total=total, unavailable=unavailable)
 
@@ -571,7 +575,10 @@ def runtime(bay, base, private):
         # The optional model lease expires before the required fetch lease.
         assert not run('policy', 'runtime', '--check', both['run_epoch'],
                        '--min-remaining', '1800', '--id', mixed)
-        git_header.unlink()
+        with observe(mixed, both, 1800) as client:
+            counts(client, both, 1, 0, 1800)
+            git_header.unlink()
+            counts(client, both, 1, 1, 1800)
         model(mixed, both['run_epoch'], 'observed', 1, 1)
         assert 'Required access missing' in run('status', mixed)
         # Withdrawing one route invalidates the entire run's policy.
@@ -622,6 +629,19 @@ def runtime(bay, base, private):
             run('policy', 'runtime', '--min-remaining', '1', '--id', ident, refused=True)
             with observe(ident, first) as client:
                 counts(client, first, 1, 0)
+            for seconds in (0, 300, 3600, 86400):
+                with observe(ident, first, seconds) as client:
+                    counts(client, first, 1, int(seconds >= 3600), seconds)
+            ordinary = 'runtime_requirements_v1'
+            window = 'runtime_requirements_window_v1'
+            for mode, feature in [(None, window), ('300', ordinary), ('86401', window),
+                                  ('-1', window), ('bad', window)]:
+                extra = [] if mode is None else ['--min-remaining', mode]
+                denied = subprocess.run([bay, 'adapter', 'requirements', ident, '--run',
+                                         first['run_epoch'], *extra], env=env, cwd=base, timeout=5,
+                                        capture_output=True,
+                                        input=api['frame'](1, dict(major=1, required=[feature])))
+                assert denied.returncode != 0 and not denied.stdout
             show(b'1 of 1 leases eligible',b'model.chat: 1')
             model(ident, first['run_epoch'], 'observed', 1)
             assert 'eligible model leases: 1. Provider not verified.' in run('status', ident)
@@ -658,15 +678,17 @@ def runtime(bay, base, private):
             model(ident, None, 'unknown')
         finally:
             scope.write_bytes(original)
-        with observe(ident, first) as client:
+        with observe(ident, first) as client, observe(ident, first, 60) as timed:
             counts(client, first, 1, 1)
+            counts(timed, first, 1, 1, 60)
             show(b'Stopped. Saved routes are for next start.', b'eligible for launch check', transition='stop')
             run('start',ident)
             request = dict(op='runtime_requirements', workspace=ident, generation=first['generation'],
                            owner=run('owner').strip())
             for _ in range(2):
-                result, data, err = api['call'](client, request)
-                assert result['state'] == 'stale' and not data and not err
+                for reader in (client, timed):
+                    result, data, err = api['call'](reader, request)
+                    assert result['state'] == 'stale' and not data and not err
         current = check(ident)
         stale = subprocess.run([bay, 'adapter', 'requirements', ident, '--run', first['run_epoch']],
                                env=env, cwd=base, timeout=5, capture_output=True,

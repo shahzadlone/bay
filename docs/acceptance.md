@@ -293,6 +293,14 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+**W3/W7 · Partial · Fixed service lifetime for host readers.** Linux
+Process debug `24e26a62cbd1`, three requirements tests and
+`rust-routes.py --runtime` passed. Separate negotiation rejected an
+ordinary reader on a timed pipe and vice versa. Explicit zero, five
+minutes, one hour and one day returned required counts only. Removing a
+required binding changed the reading; a shorter optional lease did not.
+Both pipes refused the replacement run. No provider probe or real login.
+
 **D2 · Partial · Stop review and recovery key.** Linux Process debug
 `9968f2997f16`, `rust-grace.py` and `rust-console.py --stop-review` passed.
 The preview's run UUID matched the live terminal census and recovered

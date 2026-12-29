@@ -5438,6 +5438,24 @@ account details or optional lease counts. A missing reading is not zero.
 Discard after two seconds. After Stop or restart, select a new run and
 reconnect; a stale pipe cannot follow a replacement. No upstream probes.
 
+**Will required services last through a task?** The trusted launcher can
+set one fixed threshold, for example:
+
+```sh
+bay adapter requirements UUID --run RUN_UUID --min-remaining 300
+```
+
+Negotiate `runtime_requirements_window_v1` **instead of** the ordinary
+feature. Use the same empty-input `runtime_requirements` request. The
+reply includes `minimum_remaining_seconds`; the Rust client checks that
+field with `client.runtime_requirements_window(&owner, uuid, generation,
+run_epoch, 300)`. The observer cannot select another threshold. The host
+accepts 0–86400 seconds; even explicit zero uses the new protocol.
+`unavailable` includes required leases expiring at or before the threshold
+on either clock, not optional services. This check does not reserve
+access: account changes, revocation or time spent since the reading can
+still invalidate it. Do not treat zero requirements as proof of access.
+
 ### Staged tool health
 
 Start `bay adapter tools UUID`, negotiate `staged_tools_v1` and call
