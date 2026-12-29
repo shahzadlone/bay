@@ -192,14 +192,65 @@ fn cancellation_preview_counts_damaged_bytes_but_verifies_publication() -> Resul
     let path = f.stage(id).join("payload");
     let tail = b"damaged";
     fs::write(&path, tail)?;
-    assert_eq!(f.options(&args)?["staged_bytes"], tail.len());
+    let review = f.options(&args)?;
+    let token = review["cancel_id"].as_str().unwrap();
+    assert_eq!(review["staged_bytes"], tail.len());
     assert_eq!(fs::read(&path)?, tail);
     let complete = f.options(&["--resume", id, "--repair"])?;
     assert_eq!(complete["phase"], "complete");
     assert_eq!(f.options(&args)?, f.inspect(id)?);
+    assert_eq!(
+        f.options(&["--resume", id, "--cancel", "--expect-cancel", token])?,
+        f.inspect(id)?
+    );
     fs::write(&f.out, tail)?;
     assert!(f.options(&args).is_err());
     assert_eq!(fs::read(&f.out)?, tail);
+    Ok(())
+}
+
+#[test]
+fn cancellation_review_does_not_follow_progress_or_interrupted_retirement() -> Result<()> {
+    let f = Fixture::new(MIB * 2 + 13)?;
+    let first = f.copy(None, "1")?;
+    let id = first["transfer_id"].as_str().unwrap();
+    let preview = ["--resume", id, "--cancel", "-n"];
+    let review = f.options(&preview)?;
+    let old = review["cancel_id"].as_str().unwrap();
+    assert!(
+        f.options(&["--resume", id, "--expect-cancel", old])
+            .is_err()
+    );
+    assert!(f.options(&["--begin", id, "--expect-cancel", old]).is_err());
+    // Each review flag can otherwise waive the other's required action.
+    for extra in [&["--expect-repair", old][..], &["--after-chunk", "1", "-n"]] {
+        let flags = [&["--resume", id, "--expect-cancel", old][..], extra].concat();
+        assert!(matches!(f.options(&flags), Err(Error::Usage(_))));
+    }
+    assert_eq!(f.inspect(id)?["verified_bytes"], MIB);
+    assert!(!f.out.exists());
+    for other in ["--repair", "--inspect", "--stage-only", "--publish-only"] {
+        assert!(matches!(
+            f.options(&["--resume", id, "--expect-cancel", old, other]),
+            Err(Error::Usage(_))
+        ));
+    }
+    let cancel = |pin: &str| f.options(&["--resume", id, "--cancel", "--expect-cancel", pin]);
+    let next = f.copy(Some(id), "1")?;
+    assert!(matches!(cancel(old), Err(Error::CancelChanged)));
+    assert_eq!(f.inspect(id)?["verified_bytes"], next["verified_bytes"]);
+    let next = f.options(&preview)?;
+    let pin = next["cancel_id"].as_str().unwrap();
+    let retired = f.stage(id).join("cancelled");
+    fs::rename(f.stage(id).join("payload"), &retired)?;
+    assert!(matches!(cancel(pin), Err(Error::CancelChanged)));
+    assert_eq!(retired.metadata()?.len(), (2 * MIB) as u64);
+    let interrupted = f.options(&preview)?;
+    let pin = interrupted["cancel_id"].as_str().unwrap();
+    assert_eq!(cancel(pin)?["phase"], "cancelled");
+    assert_eq!(retired.metadata()?.len(), 0);
+    assert!(matches!(cancel(pin), Err(Error::CancelChanged)));
+    assert_eq!(f.inspect(id)?["phase"], "cancelled");
     Ok(())
 }
 
@@ -254,7 +305,8 @@ fn cancellation_is_terminal_even_across_a_cut_before_space_reclamation() -> Resu
         assert_eq!(fs::read(name)?, before);
         assert_eq!(retired.exists(), cut);
         assert!(!f.out.exists());
-        let receipt = f.options(&cancel)?;
+        let pin = report["cancel_id"].as_str().unwrap();
+        let receipt = f.options(&[&cancel[..], &["--expect-cancel", pin]].concat())?;
         assert_eq!(receipt["phase"], "cancelled");
         assert_eq!(receipt["missing_bytes"], started["total_bytes"]);
         assert_eq!(retired.metadata()?.len(), 0);

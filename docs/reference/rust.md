@@ -3688,6 +3688,15 @@ for pending writes and retirement to sync before reporting. A published
 archive is verified instead. A damaged publication fails. As with Cancel,
 keep the original source, paths, key and any digest pin available.
 
+**Cancel only what you reviewed.** Copy `cancel_id` from the preview
+and add `--expect-cancel "$cancel_id"` to the same Cancel command without
+`-n`. This optional check binds the transfer, paths, staged file and
+manifest identities, change times, length, allocated blocks and retirement
+state. It does not verify damaged contents. If another client resumed or
+retired the copy, inspect it and preview again before discarding more data.
+After a lost reply use `--inspect`; never drop the pin as an automatic retry.
+A published destination still returns verified `complete` without deleting it.
+
 **Estimate a repair first.** Add `-n` to `--resume ID --repair` with
 the original paths and pin. `repair_preview` authenticates replacement
 chunks without rewriting staging or publishing. `staged_bytes` is a

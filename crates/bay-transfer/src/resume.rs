@@ -37,6 +37,11 @@ pub(super) struct Args {
     /// Retire this unpublished copy and release its payload space.
     #[arg(long, requires = "resume", conflicts_with_all = ["inspect","repair","max_chunks","bytes_per_second"])]
     cancel: bool,
+    /// Cancel only the exact staged generation shown by --cancel --dry-run.
+    #[arg(long, value_name = "DIGEST", requires_all = ["resume", "cancel"],
+        conflicts_with_all = ["begin", "repair", "expect_repair", "after_chunk", "inspect",
+                              "max_chunks", "through_chunk", "bytes_per_second", "stage_only", "publish_only"])]
+    expect_cancel: Option<String>,
     /// Pick a UUID before the first call. Repeating Begin only inspects.
     // Clap can waive a required --resume when --begin conflicts with it.
     #[arg(long, value_name = "ID", conflicts_with_all = ["resume","inspect","cancel","repair","publish_only","after_chunk"])]
@@ -161,6 +166,7 @@ impl TransferObserver {
             sha256: host.sha256,
             dry_run: false,
             cancel: false,
+            expect_cancel: None,
             begin: None,
             repair: false,
             after_chunk: None,
@@ -651,9 +657,54 @@ impl Stage {
         Ok(())
     }
 
-    fn retire(mut self, plan: &Plan, args: &Args, key: &[u8; 32]) -> Result<Progress> {
+    // Cancellation can discard corrupt staging. Bind the observed generation
+    // and allocation, not a claim that these bytes verified as a backup.
+    fn cancel_review(
+        &self,
+        plan: &Plan,
+        args: &Args,
+        key: &[u8; 32],
+    ) -> Result<(Metadata, String)> {
+        if self.cancelled {
+            self.dir.sync_all()?;
+        }
+        self.payload.sync_all()?;
+        let before = self.payload.metadata()?;
         self.recheck(plan, args, key)?;
-        self.check_name(&self.payload.metadata()?, plan)?;
+        if !self.cancelled {
+            plan.out.require_new()?;
+        }
+        self.check_name(&before, plan)?;
+        let mut hash = Sha256::new();
+        hash.update(b"bay.transfer.cancel.v1");
+        hash.update(plan.binding);
+        hash.update([u8::from(self.cancelled)]);
+        for meta in [&self.manifest, &before] {
+            hash.update(meta.dev().to_be_bytes());
+            hash.update(meta.ino().to_be_bytes());
+            hash.update(meta.len().to_be_bytes());
+            hash.update(meta.ctime().to_be_bytes());
+            hash.update(meta.ctime_nsec().to_be_bytes());
+        }
+        hash.update(before.blocks().to_be_bytes());
+        let id = format!("{:x}", hash.finalize());
+        if args
+            .expect_cancel
+            .as_ref()
+            .is_some_and(|expected| *expected != id)
+        {
+            return Err(Error::CancelChanged);
+        }
+        Ok((before, id))
+    }
+
+    fn retire(mut self, plan: &Plan, args: &Args, key: &[u8; 32]) -> Result<Progress> {
+        if args.expect_cancel.is_some() {
+            self.cancel_review(plan, args, key)?;
+        } else {
+            self.recheck(plan, args, key)?;
+            self.check_name(&self.payload.metadata()?, plan)?;
+        }
         if args.cancel && !self.cancelled {
             plan.out.require_new()?;
             sys::renameat_with(
@@ -1074,6 +1125,7 @@ pub(super) enum Outcome {
     Progress(Progress),
     CancelPreview {
         phase: &'static str,
+        cancel_id: String,
         transfer_id: Uuid,
         total_bytes: u64,
         staged_bytes: u64,
@@ -1204,20 +1256,10 @@ fn preview_resume(plan: &Plan<'_>, args: &Args, key: &[u8; 32]) -> Result<Outcom
         if stage.published {
             return stage.observe(plan, args, key).map(Outcome::Progress);
         }
-        // An earlier Cancel may have exited just after rename or truncate.
-        // Acknowledge only durable retirement and durable payload length.
-        if stage.cancelled {
-            stage.dir.sync_all()?;
-        }
-        stage.payload.sync_all()?;
-        let before = stage.payload.metadata()?;
-        stage.recheck(plan, args, key)?;
-        stage.check_name(&before, plan)?;
-        if !stage.cancelled {
-            plan.out.require_new()?;
-        }
+        let (before, cancel_id) = stage.cancel_review(plan, args, key)?;
         return Ok(Outcome::CancelPreview {
             phase: "cancel_preview",
+            cancel_id,
             transfer_id: plan.id,
             total_bytes: plan.size,
             staged_bytes: before.len(),

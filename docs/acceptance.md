@@ -293,6 +293,12 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+**R1 · Partial · Cancellation review.** Linux debug `5734dcd2dec3`,
+34 transfer and three adapter tests, Clippy and Dylint. A pinned Cancel
+refused later progress, changed retirement and conflicting repair options.
+A new review could release interrupted retirement bytes. Publication
+remained intact. This binds a local staging observation, not ownership.
+
 **R1 · Partial · Transfer repair offsets.** Linux debug `68ab15ce5c4a`,
 33 transfer tests, three CLI adapter tests, Clippy and Dylint. Moving
 damage either way between equal chunks after admission, or damaging a

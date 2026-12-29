@@ -158,6 +158,8 @@ pub enum Error {
     Transfer,
     #[error("repair review does not match; inspect this transfer and preview repair again")]
     RepairChanged,
+    #[error("cancellation review changed; inspect this transfer and preview cancellation again")]
+    CancelChanged,
     #[error(
         "Transfer destination published but final verification or durability uncertain. Preserve both files and the journal. Inspect with the same inputs and --resume {0} --inspect."
     )]
