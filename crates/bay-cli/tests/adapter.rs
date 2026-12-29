@@ -1568,8 +1568,24 @@ fn group_writers_report_nested_access_without_disclosing_other_projects() {
     let group_id = id.to_string();
     let scoped = &["group", &group_id, "--revision", "1"][..];
     let closure_args = &["group", &group_id, "--revision", "1", "--closure"][..];
+    let window_args = &[
+        "group",
+        &group_id,
+        "--revision",
+        "1",
+        "--min-remaining",
+        "60",
+    ][..];
     for (args, required) in [
         (closure_args, vec![bay_execution::GROUP_READER.into()]),
+        (window_args, vec![bay_execution::GROUP_READER.into()]),
+        (
+            scoped,
+            vec![
+                bay_execution::GROUP_READER.into(),
+                bay_execution::GROUP_CHECK_WINDOW.into(),
+            ],
+        ),
         (
             scoped,
             vec![
@@ -1674,6 +1690,56 @@ fn group_writers_report_nested_access_without_disclosing_other_projects() {
     );
     assert_eq!(pinned.call(request(), &[]).0.state, State::PolicyDenied);
     assert_eq!(pipe.call(request(), &[]).0.state, State::Unsupported);
+    let window = |seconds| Action::GroupCheckWindow {
+        owner: owner.clone(),
+        group: id,
+        revision: 1,
+        minimum_remaining_seconds: seconds,
+    };
+    assert_eq!(closure.call(window(0), &[]).0.state, State::PolicyDenied);
+    assert_eq!(pinned.call(window(0), &[]).0.state, State::PolicyDenied);
+    assert_eq!(pipe.call(window(86401), &[]).0.state, State::PolicyDenied);
+    let mut fixed = h.negotiated(
+        window_args,
+        vec![
+            bay_execution::GROUP_READER.into(),
+            bay_execution::GROUP_CHECK_WINDOW.into(),
+        ],
+    );
+    let selected = fixed.client.group_inventory(&owner, id, 1).unwrap();
+    assert_eq!(
+        fixed.call(window(60), b"payload").0.state,
+        State::PolicyDenied
+    );
+    for other in [0, 59, 61, 86400] {
+        assert_eq!(fixed.call(window(other), &[]).0.state, State::PolicyDenied);
+    }
+    assert_eq!(
+        fixed
+            .call(
+                Action::GroupCheck {
+                    owner: owner.clone(),
+                    group: id,
+                    revision: 1
+                },
+                &[]
+            )
+            .0
+            .state,
+        State::PolicyDenied
+    );
+    assert!(matches!(
+        closure.client.group_check_window(&owner, &original, 0),
+        Err(bay_execution::Error::Unsupported)
+    ));
+    assert_eq!(
+        fixed
+            .client
+            .group_check_window(&owner, &selected, 60)
+            .unwrap()
+            .minimum_remaining_seconds,
+        60
+    );
     assert_eq!(
         closure
             .call(
@@ -1936,7 +2002,14 @@ fn cold_group_and_adapter_require_the_same_named_operation_without_starting() {
             .output()
             .unwrap()
     };
+    let mut reader = h.pipe(&[], bay_execution::GROUP_CHECK_WINDOW);
     for (seconds, ok) in [(0, true), (60, true), (3600, false), (86400, false)] {
+        let received = reader
+            .client
+            .group_check_window(&owner, &inventory, seconds)
+            .unwrap();
+        assert_eq!(received.ok, ok);
+        assert_eq!(received.minimum_remaining_seconds, seconds);
         let result = window(&seconds.to_string(), "1");
         assert!(result.status.success());
         let report: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();

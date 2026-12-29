@@ -6212,6 +6212,18 @@ unknowns visible when reviewing a potential move.
 
 For the deeper check negotiate `group_check_v1` as well. Pass the trusted owner and that inventory to `Client::group_check`. The client compares the exact ordered IDs, approved generations and barriers of inspected members. A changed generation requires refreshing the inventory. A blocked member can still be reported without opening it. A report with missing members, inconsistent totals, a claimed runtime probe or a writer transfer is rejected.
 
+For a long task, require `group_check_window_v1` and call
+`Client::group_check_window(&owner, &inventory, 1800)`. The general
+adapter accepts caller-selected windows. To give a display a fixed check,
+launch `bay adapter group UUID --revision N --min-remaining 1800` and
+require both `group_reader_v1` and `group_check_window_v1`. This reader
+allows inventory and the host-selected interval only. Neither the ordinary
+group reader nor the writer-closure reader allows window requests.
+The result must echo the exact requested window (0–86400 seconds)
+and pass the same inventory checks. Inspect `ok` and member blockers.
+An unsupported feature is not permission to fall back to a shorter check.
+No route names, individual deadlines or credentials are returned.
+
 For export reminders negotiate `group_exports_v1` and call
 `Client::group_exports(owner, &inventory, max_age_seconds)` on the same
 host. The reader checks sample time, requested age limit, membership,

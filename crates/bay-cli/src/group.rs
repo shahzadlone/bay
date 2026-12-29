@@ -393,7 +393,7 @@ pub(crate) fn selections(root: &Path, id: Uuid) -> Result<Vec<Selection>> {
 
 pub(crate) enum Observation {
     Inventory,
-    Check,
+    Check(Option<u64>),
     Writers,
     WriterClosure,
     Exports(u64),
@@ -456,7 +456,7 @@ pub(crate) fn observation(
         return Ok(None);
     }
     let report = match kind {
-        Observation::Check => serde_json::to_vec(&check::inspect(root, selected, None)?)?,
+        Observation::Check(window) => serde_json::to_vec(&check::inspect(root, selected, window)?)?,
         Observation::Exports(limit) => serde_json::to_vec(&check::exports(root, selected, limit)?)?,
         Observation::Inventory => serde_json::to_vec(&Inventory::inspect(root, selected)?)?,
         Observation::Writers => serde_json::to_vec(&writers::inspect(root, selected)?)?,

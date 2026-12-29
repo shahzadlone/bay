@@ -293,6 +293,14 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+**W7/W3 · Partial — fixed group reader** (Linux debug `65ca4fd4d98c`).
+Six SDK and five adapter tests passed. Separate pipes exercised the
+general, ordinary pinned, closure and fixed-window readers. A 60-second
+reader denied 0, 59, 61 and 86400, nonempty input and ordinary checks;
+inventory and the agreed check succeeded. SDK rejected changed thresholds,
+wrong schemas and stale inspected generations. CLI help, Clippy and
+Dylint passed. No grant reservation or cross-machine readiness claim.
+
 **W3/W7 · Partial — group lease window** (Linux debug `809ce36d3c3b`).
 Ten focused unit, two adapter and six group tests passed, plus Clippy
 and Dylint. A deterministic final horizon rejected equality, retained

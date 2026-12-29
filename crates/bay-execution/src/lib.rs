@@ -2,9 +2,10 @@
 //! No process inside a workspace receives this transport.
 mod group;
 pub use group::{
-    ExportBlock, ExportState, GROUP_CHECK, GROUP_EXPORTS, GROUP_INVENTORY, GROUP_WRITER_CLOSURE,
-    GROUP_WRITERS, GroupCheck, GroupExports, GroupInventory, GroupMember, GroupWriterClosure,
-    GroupWriters, INVENTORY_UNKNOWNS, MemberCheck, MemberExport, Resource, WriterReview,
+    ExportBlock, ExportState, GROUP_CHECK, GROUP_CHECK_WINDOW, GROUP_EXPORTS, GROUP_INVENTORY,
+    GROUP_WRITER_CLOSURE, GROUP_WRITERS, GroupCheck, GroupCheckWindow, GroupExports,
+    GroupInventory, GroupMember, GroupWriterClosure, GroupWriters, INVENTORY_UNKNOWNS, MemberCheck,
+    MemberExport, Resource, WriterReview,
 };
 pub mod audit;
 pub mod deadlines;
@@ -105,6 +106,7 @@ pub const FEATURES: &[&str] = &[
     "trial_model",
     GROUP_INVENTORY,
     GROUP_CHECK,
+    GROUP_CHECK_WINDOW,
     GROUP_EXPORTS,
     GROUP_WRITERS,
 ];
@@ -276,6 +278,12 @@ pub enum Action {
         owner: String,
         group: Uuid,
         revision: u64,
+    },
+    GroupCheckWindow {
+        owner: String,
+        group: Uuid,
+        revision: u64,
+        minimum_remaining_seconds: u64,
     },
     GroupExports {
         owner: String,

@@ -7,6 +7,7 @@ use uuid::Uuid;
 
 pub const GROUP_INVENTORY: &str = "group_inventory_v1";
 pub const GROUP_CHECK: &str = "group_check_v1";
+pub const GROUP_CHECK_WINDOW: &str = "group_check_window_v1";
 pub const GROUP_EXPORTS: &str = "group_exports_v1";
 pub const GROUP_WRITERS: &str = "group_writers_v1";
 pub const GROUP_WRITER_CLOSURE: &str = "group_writer_closure_v1";
@@ -201,6 +202,19 @@ pub struct GroupCheck {
     pub schema: String,
     pub id: Uuid,
     pub revision: u64,
+    pub members: Vec<MemberCheck>,
+    pub ok: bool,
+    pub runtime_probed: bool,
+    pub writer_transfer: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GroupCheckWindow {
+    pub schema: String,
+    pub id: Uuid,
+    pub revision: u64,
+    pub minimum_remaining_seconds: u64,
     pub members: Vec<MemberCheck>,
     pub ok: bool,
     pub runtime_probed: bool,
@@ -405,16 +419,30 @@ impl GroupCheck {
             && self.revision == expected.revision
             && !self.runtime_probed
             && !self.writer_transfer
-            && !self.members.is_empty()
-            && self.members.len() == expected.members.len()
-            && self
-                .members
-                .iter()
-                .zip(&expected.members)
-                .all(|(m, e)| m.matches(e))
-            && self.ok
-                == self
-                    .members
+            && expected.checks_match(&self.members, self.ok)
+    }
+}
+
+impl GroupCheckWindow {
+    fn matches(&self, expected: &GroupInventory, seconds: u64) -> bool {
+        self.schema == "bay.group.check-window.v1"
+            && seconds <= 86400
+            && self.minimum_remaining_seconds == seconds
+            && self.id == expected.id
+            && self.revision == expected.revision
+            && !self.runtime_probed
+            && !self.writer_transfer
+            && expected.checks_match(&self.members, self.ok)
+    }
+}
+
+impl GroupInventory {
+    fn checks_match(&self, members: &[MemberCheck], ok: bool) -> bool {
+        !members.is_empty()
+            && members.len() == self.members.len()
+            && members.iter().zip(&self.members).all(|(m, e)| m.matches(e))
+            && ok
+                == members
                     .iter()
                     .all(|m| matches!(m, MemberCheck::Checked { ok: true, .. }))
     }
@@ -704,6 +732,33 @@ where
             },
         )?;
         if !result.matches(expected) {
+            return Err(Error::Frame);
+        }
+        Ok(result)
+    }
+
+    /// Check required service lifetimes as well as stopped Draft readiness.
+    /// A successful observation neither starts a member nor reserves a grant.
+    pub fn group_check_window(
+        &mut self,
+        owner: &str,
+        expected: &GroupInventory,
+        minimum_remaining_seconds: u64,
+    ) -> Result<GroupCheckWindow> {
+        if minimum_remaining_seconds > 86400 {
+            return Err(Error::Frame);
+        }
+        let result: GroupCheckWindow = self.group_report(
+            owner,
+            GROUP_CHECK_WINDOW,
+            Action::GroupCheckWindow {
+                owner: owner.to_owned(),
+                group: expected.id,
+                revision: expected.revision,
+                minimum_remaining_seconds,
+            },
+        )?;
+        if !result.matches(expected, minimum_remaining_seconds) {
             return Err(Error::Frame);
         }
         Ok(result)
@@ -1045,6 +1100,16 @@ mod tests {
                 "profiles_verified":true,"project_readable":true,"home_readable":true,
                 "verified_points":1,"verified_ancestry":0,"image_verified":true}]});
         assert!(serde_json::from_value::<GroupCheck>(reply.clone())?.matches(&inventory));
+        let mut window = reply.clone();
+        window["schema"] = json!("bay.group.check-window.v1");
+        window["minimum_remaining_seconds"] = json!(300);
+        let report: GroupCheckWindow = serde_json::from_value(window.clone())?;
+        assert!(report.matches(&inventory, 300));
+        assert!(!report.matches(&inventory, 301));
+        assert!(serde_json::from_value::<GroupCheckWindow>(reply.clone()).is_err());
+        assert!(serde_json::from_value::<GroupCheck>(window.clone()).is_err());
+        window["members"][0]["generation"] = json!(2);
+        assert!(!serde_json::from_value::<GroupCheckWindow>(window)?.matches(&inventory, 300));
         for (path, value) in [
             ("/ok", json!(false)),
             ("/runtime_probed", json!(true)),

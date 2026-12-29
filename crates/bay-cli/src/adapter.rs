@@ -41,6 +41,7 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
     let mut required_window = None;
     let mut group_reader = None;
     let mut writer_closure = false;
+    let mut group_window = None;
     let mut repair = None;
     let step;
     let read_only;
@@ -127,6 +128,10 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
             writer_closure = match options {
                 [] => false,
                 [opt] if opt == "--closure" => true,
+                [opt, seconds] if opt == "--min-remaining" => {
+                    group_window = Some(runtime::routes::minimum_seconds(seconds)?);
+                    false
+                }
                 _ => {
                     return Err(crate::Error::Refused(
                         "unexpected group reader arguments".into(),
@@ -162,6 +167,12 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
             api::GROUP_READER,
             api::GROUP_INVENTORY,
             api::GROUP_WRITER_CLOSURE,
+        ]
+    } else if group_window.is_some() {
+        &[
+            api::GROUP_READER,
+            api::GROUP_INVENTORY,
+            api::GROUP_CHECK_WINDOW,
         ]
     } else if group_reader.is_some() {
         &[
@@ -224,6 +235,8 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
             && (meter.is_none() || hello.required.iter().any(|s| s == features[0]))
             && (repair.is_none() || hello.required.iter().any(|s| s == api::repair::FEATURE))
             && (group_reader.is_none() || hello.required.iter().any(|s| s == api::GROUP_READER))
+            && (group_window.is_none()
+                || hello.required.iter().any(|s| s == api::GROUP_CHECK_WINDOW))
             && (!writer_closure
                 || hello
                     .required
@@ -676,6 +689,12 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
                     group,
                     revision,
                 }
+                | Action::GroupCheckWindow {
+                    owner: who,
+                    group,
+                    revision,
+                    ..
+                }
                 | Action::GroupExports {
                     owner: who,
                     group,
@@ -684,9 +703,15 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
                 } if who == &owner
                     && *group == pin.id
                     && *revision == pin.revision
-                    && (matches!(req.action, Action::GroupInventory { .. })
-                        || matches!(req.action, Action::GroupWriterClosure { .. })
-                            == writer_closure)
+                    && match &req.action {
+                        Action::GroupInventory { .. } => true,
+                        Action::GroupWriterClosure { .. } => writer_closure,
+                        Action::GroupCheckWindow {
+                            minimum_remaining_seconds,
+                            ..
+                        } => group_window == Some(*minimum_remaining_seconds),
+                        _ => !writer_closure && group_window.is_none(),
+                    }
                     && bytes.is_empty() =>
                 {
                     let state = match group_request(root, req.action, Some(pin), &mut response.out)
@@ -1093,7 +1118,18 @@ fn group_request(
             owner,
             group,
             revision,
-        } => (owner, group, revision, Observation::Check),
+        } => (owner, group, revision, Observation::Check(None)),
+        Action::GroupCheckWindow {
+            owner,
+            group,
+            revision,
+            minimum_remaining_seconds,
+        } if minimum_remaining_seconds <= 86400 => (
+            owner,
+            group,
+            revision,
+            Observation::Check(Some(minimum_remaining_seconds)),
+        ),
         Action::GroupExports {
             owner,
             group,
@@ -1146,6 +1182,7 @@ fn dispatch(root: &Path, action: Action, input: &[u8], response: &mut Response) 
         Action::GroupWriters { .. }
         | Action::GroupInventory { .. }
         | Action::GroupCheck { .. }
+        | Action::GroupCheckWindow { .. }
         | Action::GroupExports { .. } => {
             response.meta.state = if input.is_empty() {
                 group_request(root, action, None, &mut response.out)?
