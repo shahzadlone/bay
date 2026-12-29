@@ -208,6 +208,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay entry list                         list approved presets without arguments
   bay entry list --receipts              stopped: named command outcomes and cold replay policy
   bay entry list --directories           stopped: check named shell and command directories privately
+  bay entry list --tools                 stopped: check staged mounts required by each preset
   bay entry status|reset --entry NAME     inspect a stopped preset or clear its exec claim
   bay entry verify [--expect-id UUID]     check the selected OMP/Pi package without saving
   bay entry inspect UUID                  check one journal without selecting it
@@ -890,8 +891,8 @@ fn selected_action(
 ) -> Result<()> {
     let cmd = args[0].as_str();
     let rest = &args[1..];
-    if cmd == "entry" && rest == ["list", "--directories"] {
-        return actions::preset_directories(root, &ws, &cfg);
+    if cmd == "entry" && (rest == ["list", "--directories"] || rest == ["list", "--tools"]) {
+        return actions::preset_checks(root, &ws, &cfg, rest[1] == "--tools");
     }
     if cmd == "entry" && rest == ["list", "--receipts"] {
         let reports = actions::preset_receipts(root, &ws, &cfg)?;

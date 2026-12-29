@@ -252,9 +252,10 @@ fn review(
     }
     if entry.kind != "none" && crate::tools::check_launch(ws, Some(entry)).is_err() {
         return Ok(Some(Review::Blocked(format!(
-            "Preset: {name}\nID: {}\nNo launch or reset.\n{}",
+            "Preset: {name}\nID: {}\nNo launch or reset.\n{}\nAfter repair:\nbay entry list --tools --id {}",
             cfg.id,
-            super::tool_guidance(cfg)
+            super::tool_guidance(cfg),
+            cfg.id
         ))));
     }
     let prior = match receipt {

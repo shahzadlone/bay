@@ -2321,28 +2321,41 @@ pub(crate) fn inspect_presets(root: &Path, ws: &Path, cfg: &Config) -> Result<ru
     Ok(guard)
 }
 
-pub(crate) fn preset_directories(root: &Path, ws: &Path, cfg: &Config) -> Result<()> {
+pub(crate) fn preset_checks(root: &Path, ws: &Path, cfg: &Config, tools: bool) -> Result<()> {
     let guard = inspect_presets(root, ws, cfg)?;
-    let mut directories = serde_json::Map::new();
+    let mounts = (tools && cfg.entries.values().any(|e| e.kind != "none"))
+        .then(|| crate::tools::LaunchTools::inspect(ws).ok())
+        .flatten();
+    let ready = |entry: &config::Entry| {
+        if tools {
+            mounts
+                .as_ref()
+                .is_some_and(|m| m.check(Some(entry)).is_ok())
+        } else {
+            runtime::check_entry_directory(ws, cfg, entry).is_ok()
+        }
+    };
+    let mut checks = serde_json::Map::new();
     let mut available = true;
     for (name, entry) in &cfg.entries {
         let status = if entry.kind == "none" {
             "not_applicable"
-        } else if runtime::check_entry_directory(ws, cfg, entry).is_ok() {
+        } else if ready(entry) {
             "available"
         } else {
             available = false;
             "unavailable"
         };
-        directories.insert(name.clone(), status.into());
+        checks.insert(name.clone(), status.into());
     }
     drop(guard);
+    let field = if tools { "tools" } else { "directories" };
     output(&serde_json::json!({
-        "workspace": cfg.id, "generation": cfg.generation, "directories": directories
+        "workspace": cfg.id, "generation": cfg.generation, (field): checks
     }))?;
     require!(
         available,
-        "Check unavailable preset directories before opening."
+        "Check unavailable preset {field} before opening."
     );
     Ok(())
 }

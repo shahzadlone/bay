@@ -13,41 +13,63 @@ use std::{
 // Host-managed barriers bind every staged tool. A shell override bypasses
 // the configured command, not the validation of any existing mounts.
 pub(crate) fn check_launch(ws: &Path, entry: Option<&config::Entry>) -> Result<()> {
-    let tools = ws.join("tools");
-    match tools.symlink_metadata() {
-        Ok(_) => store::private(&tools)?,
-        Err(e) if e.kind() == ErrorKind::NotFound => (),
-        Err(e) => return Err(e.into()),
-    }
-    let explicit = entry.and_then(|e| e.argv.first()).and_then(|arg| {
-        Path::new(arg)
-            .strip_prefix("/opt/bay/bin")
-            .ok()
-            .map(|rest| (arg, rest))
-    });
-    for name in bay_sandbox::tools::NAMES {
-        let staged = explicit.is_some_and(|(_, rest)| rest.starts_with(name));
-        if staged
-            && explicit.is_some_and(|(arg, rest)| rest != Path::new(name) || !arg.ends_with(name))
-        {
-            return Err(Error::Refused("staged tool is not a directory".into()));
+    LaunchTools::inspect(ws)?.check(entry)
+}
+
+pub(crate) struct LaunchTools([bool; bay_sandbox::tools::NAMES.len()]);
+
+impl LaunchTools {
+    pub(crate) fn inspect(ws: &Path) -> Result<Self> {
+        let tools = ws.join("tools");
+        match tools.symlink_metadata() {
+            Ok(_) => store::private(&tools)?,
+            Err(e) if e.kind() == ErrorKind::NotFound => {
+                return Ok(Self([false; bay_sandbox::tools::NAMES.len()]));
+            }
+            Err(e) => return Err(e.into()),
         }
-        let required = entry.is_some_and(|e| e.kind == name) || staged;
-        if !required
-            && tools
+        let mut installed = [false; bay_sandbox::tools::NAMES.len()];
+        for (slot, name) in installed.iter_mut().zip(bay_sandbox::tools::NAMES) {
+            if tools
                 .join(name)
                 .symlink_metadata()
                 .is_err_and(|e| e.kind() == ErrorKind::NotFound)
-        {
-            continue;
+            {
+                continue;
+            }
+            bay_sandbox::tools::shared_digest(ws, name).map_err(|_| unavailable(name))?;
+            *slot = true;
         }
-        bay_sandbox::tools::shared_digest(ws, name).map_err(|_| {
-            Error::Refused(format!(
-                "staged {name} unavailable; inspect the tool installation before opening"
-            ))
-        })?;
+        Ok(Self(installed))
     }
-    Ok(())
+
+    pub(crate) fn check(&self, entry: Option<&config::Entry>) -> Result<()> {
+        let explicit = entry.and_then(|e| e.argv.first()).and_then(|arg| {
+            Path::new(arg)
+                .strip_prefix("/opt/bay/bin")
+                .ok()
+                .map(|rest| (arg, rest))
+        });
+        for (installed, name) in self.0.iter().zip(bay_sandbox::tools::NAMES) {
+            let staged = explicit.is_some_and(|(_, rest)| rest.starts_with(name));
+            if staged
+                && explicit
+                    .is_some_and(|(arg, rest)| rest != Path::new(name) || !arg.ends_with(name))
+            {
+                return Err(Error::Refused("staged tool is not a directory".into()));
+            }
+            if !installed && (entry.is_some_and(|e| e.kind == name) || staged) {
+                return Err(unavailable(name));
+            }
+        }
+        Ok(())
+    }
+}
+
+fn unavailable(name: &str) -> Error {
+    Error::Refused(format!(
+        "staged {name} unavailable; inspect the tool installation before opening"
+    ))
 }
 
 #[derive(Clone, Copy, PartialEq)]

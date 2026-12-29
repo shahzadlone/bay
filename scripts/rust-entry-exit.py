@@ -46,6 +46,8 @@ def preset_picker(bay, base, env, run):
                 'argv=["/bin/bash","-c","echo once >> log; echo job-ready; read hidden"]\n')
     refresh = ['config', 'refresh', '--id', ident]
     run(*refresh, '--confirm', run(*refresh, '-n').split('Review ID: ')[1].splitlines()[0])
+    tools = json.loads(run('entry', 'list', '--tools', '--id', ident))['tools']
+    assert tools['idle'] == 'not_applicable' and tools['build'] == tools['custom'] == 'available'
     lock = ws / 'bay.lock'
     approved = lock.read_text()
     other = approved.replace('read hidden', 'read replacement')
@@ -1011,10 +1013,24 @@ def exercise(bay, base, runsc):
         ws = state / 'workspaces' / ident
         with (ws / 'bay.toml').open('a') as f:
             f.write('\n[entries.staged]\nkind="exec"\nargv=["/opt/bay/bin/gents","private-argument"]\n')
+            f.write('[entries.terminal]\nkind="shell"\n[entries.task]\nkind="exec"\n'
+                    'argv=["/opt//bay/bin/pi"]\n[entries.wait]\nkind="none"\n')
         refresh = ['config', 'refresh', '--id', ident]
         run(*refresh, '--confirm', run(*refresh, '-n').split('Review ID: ')[1].splitlines()[0])
         assert json.loads(run('plan', ident))['entry_tools'] == 'available'
         guidance = f'bay tool verify --id {ident}'
+
+        def check_presets(task, terminal):
+            result = subprocess.run([bay, 'entry', 'list', '--tools', '--id', ident],
+                                    cwd=base, env=env, capture_output=True, timeout=10)
+            assert result.returncode != 0
+            report = json.loads(result.stdout)
+            assert report['workspace'] == ident and report['tools'] == dict(
+                staged='unavailable', task=task, terminal=terminal, wait='not_applicable')
+            for secret in (b'private-argument', b'/opt/', b'gents'):
+                assert secret not in result.stdout + result.stderr
+
+        check_presets('available', 'available')
         # The default has Pi, but the selected preset needs a different tool.
         picker = Console(bay, base, env, '--id', ident, size=(108, 25))
         try:
@@ -1031,6 +1047,7 @@ def exercise(bay, base, runsc):
         try:
             for file in [obj, descriptor]:
                 file.rename(saved)
+                check_presets('unavailable', 'unavailable' if file == obj else 'available')
                 plan = json.loads(run('plan', ident))
                 assert plan['entry_tools'] == 'unavailable' and plan['decision'] == 'inspect_tools_before_open'
                 assert plan['entry_command']['eligible'] is True
@@ -1089,6 +1106,9 @@ def exercise(bay, base, runsc):
         try:
             expect(primary, b'waiting-for-shell')
             history = run('checkpoint', 'list', '--id', ident)
+            active = subprocess.run([bay, 'entry', 'list', '--tools', '--id', ident],
+                                    cwd=base, env=env, capture_output=True, timeout=10)
+            assert active.returncode and not active.stdout
             obj.rename(saved)
             assert json.loads(run('plan', ident))['entry_tools'] == 'not_checked'
             other = Console(bay, base, env, ident, command='open', size=(120, 32))

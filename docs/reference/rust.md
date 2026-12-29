@@ -1247,6 +1247,16 @@ directory, symlink or changed mount. Start-only entries report
 eligible command before offering launch. Neither check runs a command,
 resets a claim or guarantees the folder will still exist at launch.
 
+**Check preset tools independently.** `bay entry list --tools --id UUID`
+checks the staged mounts once for all approved named presets while stopped.
+The `tools` map uses the same three statuses as `--directories`. Missing
+slots block only presets that require them. A broken staged object blocks
+every terminal because each would mount it. An unavailable preset makes
+the command exit nonzero **after** printing the full map. It omits paths,
+tool names and arguments. `available` does not check command receipts,
+arbitrary binaries on `PATH` or model access. Verify the affected tool
+privately with `bay tool verify --id UUID`.
+
 `bay entry list` also works while attached or detached. Its `when`
 is null for shells and headless presets. `bay terminals` reports
 `primary_preset` while a named terminal is live, otherwise null.

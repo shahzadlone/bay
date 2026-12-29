@@ -293,6 +293,13 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+**W4 · Partial · Preset tool report.** Linux debug `553bba327243`.
+Nine focused Rust tests, Clippy and Dylint passed. `rust-entry-exit.py`
+checked mixed slot absence, broken pins, successful and headless entries,
+redaction and active-run refusal. The on-disk executable later timed out
+at 15 s on `exact-held` entry status. The full drill passed with identical
+bytes on tmpfs and unchanged deadlines. Cause unknown; not a disk pass.
+
 **W4 · Partial · Launch-tool warnings.** Linux debug `838d248e05a8`.
 `rust-entry-exit.py` refused an unstaged Gents preset while its default
 Pi slot was healthy, then reported default slot and object loss in Plan,
