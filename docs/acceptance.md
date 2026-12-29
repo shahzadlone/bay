@@ -293,6 +293,14 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+**X2 · Partial · Signed head by observation time.** Linux debug
+`b2e86a23b562`. Seven `bay-catalog` lookup/time cases, CLI
+`observation_anchor` and `private_defra_scoped_projection` with local
+DefraDB.rs `007a34a31f28`. Tied timestamps selected the last sequence;
+an earlier cutoff with no observation, a reversed clock and a damaged
+suffix refused. The local and projected anchors agreed. This checks
+a recorded prefix, not incident time accuracy or remote custody.
+
 **BAY-20 · Partial · Next open comparison.** Linux debug `db1258622b62`,
 `rust-palette.py` → `file_comparisons`, `mixed_history`, `narrow_recovery`.
 Compared current Draft files with the displayed paired save and Beginning.

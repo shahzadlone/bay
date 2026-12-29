@@ -4,7 +4,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Error, Result, defra, journal};
+use crate::{Error, Result, defra, journal, query::Cutoff};
 
 #[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -15,13 +15,14 @@ pub(crate) struct Anchor {
     pub signature: String,
 }
 
-pub(crate) fn load(root: &Path, project: bool, at: Option<u64>) -> Result<(Anchor, u64)> {
+pub(crate) fn load(root: &Path, project: bool, cutoff: Cutoff) -> Result<(Anchor, u64)> {
     let snapshot = journal::replay(
         root,
         project,
         None,
         Some(journal::Selection {
-            at,
+            at: cutoff.at,
+            at_ms: cutoff.at_ms,
             anchor: true,
             ..Default::default()
         }),
@@ -49,10 +50,12 @@ fn read(input: impl Read) -> Result<Anchor> {
     Ok(saved)
 }
 
-pub(crate) fn run(root: &Path, project: bool, at: Option<u64>, check: bool) -> Result<()> {
+pub(crate) fn run(root: &Path, project: bool, mut cutoff: Cutoff, check: bool) -> Result<()> {
     let saved = check.then(|| read(io::stdin().lock())).transpose()?;
-    let position = saved.as_ref().map(|a| a.sequence).or(at);
-    let (anchor, cursor) = load(root, project, position)?;
+    if let Some(saved) = &saved {
+        cutoff.at = Some(saved.sequence);
+    }
+    let (anchor, cursor) = load(root, project, cutoff)?;
     let mut output = io::stdout().lock();
     if let Some(saved) = saved {
         if anchor != saved {

@@ -205,7 +205,7 @@ pub enum Error {
         | catalog checkpoint HISTORY_UUID POINT --id WORKSPACE_UUID [--at SEQUENCE | --at-ms UNIX_MS] [--defra] \
         | catalog receipt UUID --id WORKSPACE_UUID [--at SEQUENCE | --at-ms UNIX_MS] [--defra] \
         | catalog staged EXCHANGE_UUID --id SENDER_UUID [--at SEQUENCE | --at-ms UNIX_MS] [--defra] \
-        | catalog anchor [--at SEQUENCE | --check] [--defra] \
+        | catalog anchor [--at SEQUENCE | --at-ms UNIX_MS | --check] [--defra] \
         | catalog rebuild --defra [--id UUID] [--limit 1..100] (--dry-run | --confirm PLAN) [--json] \
         | catalog rebuild --defra -n --json --by-workspace [--limit 1..100]"
     )]
@@ -287,9 +287,9 @@ enum Action {
     },
     /// Export one signed observation head or compare a retained head from stdin.
     Anchor {
-        #[arg(long)]
-        at: Option<u64>,
-        #[arg(long, conflicts_with = "at")]
+        #[command(flatten)]
+        at: query::Cutoff,
+        #[arg(long, conflicts_with_all = ["at", "at_ms"])]
         check: bool,
         #[arg(long)]
         defra: bool,

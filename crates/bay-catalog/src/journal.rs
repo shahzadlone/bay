@@ -789,14 +789,6 @@ pub(crate) fn replay(
             }
             previous_ms = observed;
         }
-        if anchoring && sequence == at.unwrap_or(cursor) {
-            snapshot.anchor = Some(crate::anchor::Anchor {
-                issuer: hex::encode(key.as_bytes()),
-                sequence,
-                head: digest.clone(),
-                signature: record.signature.clone(),
-            });
-        }
         let selected = timeline.is_some()
             && id == Some(record.observation.id)
             && since.is_none_or(|(position, _)| position < sequence)
@@ -858,6 +850,24 @@ pub(crate) fn replay(
             });
         }
         // History bounds the result only, never signature or projection verification.
+        if anchoring {
+            // A time cutoff may move forward on each event, including ties.
+            // Retain only the most recent qualifying signed head.
+            if sequence == snapshot.as_of_sequence.unwrap_or(cursor) {
+                let anchor = snapshot
+                    .anchor
+                    .get_or_insert_with(|| crate::anchor::Anchor {
+                        issuer: hex::encode(key.as_bytes()),
+                        sequence,
+                        head: String::new(),
+                        signature: String::new(),
+                    });
+                anchor.sequence = sequence;
+                anchor.head.clone_from(predecessor.as_ref().unwrap());
+                anchor.signature = record.signature;
+            }
+            continue;
+        }
         if timeline.is_some() {
             if selected && !snapshot.more {
                 snapshot.timeline.push(record.observation);
@@ -957,10 +967,9 @@ pub(crate) fn replay(
                 return Err(Error::ReceiptConflict);
             }
         }
-        if !anchoring
-            && snapshot
-                .as_of_sequence
-                .is_none_or(|position| sequence <= position)
+        if snapshot
+            .as_of_sequence
+            .is_none_or(|position| sequence <= position)
         {
             snapshot.latest.insert(workspace, record.observation);
         }
@@ -1055,6 +1064,28 @@ fn time_snapshots_include_all_ties_and_refuse_a_reversed_clock() -> Result<()> {
     add(100, 2)?;
     add(101, 3)?;
     assert!(through(99)?.latest.is_empty());
+    let anchor = |ms| {
+        crate::anchor::load(
+            root,
+            false,
+            crate::query::Cutoff {
+                at: None,
+                at_ms: Some(ms),
+            },
+        )
+    };
+    assert!(matches!(anchor(99), Err(Error::Position)));
+    assert_eq!(
+        anchor(100)?,
+        crate::anchor::load(
+            root,
+            false,
+            crate::query::Cutoff {
+                at: Some(2),
+                at_ms: None,
+            }
+        )?
+    );
     let tied = through(100)?;
     assert_eq!(tied.as_of_sequence, Some(2));
     assert_eq!(tied.latest[&id].dirty, Some(2));
@@ -1068,6 +1099,7 @@ fn time_snapshots_include_all_ties_and_refuse_a_reversed_clock() -> Result<()> {
         || Ok(99),
     )?;
     assert!(matches!(through(100), Err(Error::TimeOrder)));
+    assert!(matches!(anchor(100), Err(Error::TimeOrder)));
     assert_eq!(read(root, false, None)?.latest[&id].dirty, Some(3));
     Ok(())
 }

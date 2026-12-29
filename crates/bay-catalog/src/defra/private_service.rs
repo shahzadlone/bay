@@ -379,7 +379,14 @@ fn private_defra_scoped_projection() -> Result<()> {
             Err(Error::Stale)
         ));
         assert!(matches!(
-            crate::anchor::load(root, true, Some(1)),
+            crate::anchor::load(
+                root,
+                true,
+                crate::query::Cutoff {
+                    at: Some(1),
+                    at_ms: None
+                }
+            ),
             Err(Error::Stale)
         ));
         // This other member is current, but the operator projection is not.
@@ -561,10 +568,20 @@ fn private_defra_scoped_projection() -> Result<()> {
         assert_eq!(same, token);
     }
 
-    for at in [Some(1), None] {
+    for cutoff in [
+        crate::query::Cutoff {
+            at: Some(1),
+            at_ms: None,
+        },
+        crate::query::Cutoff {
+            at: None,
+            at_ms: Some(u64::MAX),
+        },
+        crate::query::Cutoff::default(),
+    ] {
         assert_eq!(
-            crate::anchor::load(root, true, at)?,
-            crate::anchor::load(root, false, at)?
+            crate::anchor::load(root, true, cutoff)?,
+            crate::anchor::load(root, false, cutoff)?
         );
     }
     let projected = journal::read(root, true, None)?;

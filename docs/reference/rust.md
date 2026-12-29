@@ -8107,6 +8107,15 @@ head outside the registry in a new private file, then check it later:
 bay catalog anchor --check < observation-head.json
 ```
 
+To save the prefix visible at an incident time, use
+`bay catalog anchor --at-ms "$unix_ms"` in place of `bay catalog anchor`
+when creating the file. This includes every observation at that
+millisecond across the registry. A cutoff before the first observation
+or a backward clock anywhere in the journal fails. The exported anchor
+binds the resolved **sequence**, not the time. Keep the original file:
+a later observation with the same timestamp can change a repeated
+export. Use `--check` alone to check that saved position.
+
 The JSON contains only the issuer public key, sequence, observation digest
 (`head`) and its existing signature. It can correlate registries; keep it
 private. Use `--at 12` to export an earlier head. `--check` reads one

@@ -944,7 +944,13 @@ fn observation_anchor_compares_an_independent_prefix_without_disclosing_samples(
     f.bad(&anchor);
     f.ok(&["observe", "--barrier"]);
     let first = f.ok(&anchor);
-    let check = |fixture: &Fixture, data: &str, expected: bool| {
+    let ms =
+        f.json(&["catalog", "query", "--json"])["observations"][0]["observed_at_ms"].to_string();
+    let timed = ["catalog", "anchor", "--at-ms", &ms];
+    assert_eq!(first, f.ok(&timed));
+    f.bad(&["catalog", "anchor", "--at-ms", "0"]);
+    f.bad(&["catalog", "anchor", "--at-ms", &ms, "--at", "1"]);
+    let check_with = |fixture: &Fixture, data: &str, expected: bool, options: &[&str]| {
         let input = fixture._dir.path().join("saved-anchor");
         fs::write(&input, data).unwrap();
         let out = Command::new(env!("CARGO_BIN_EXE_bay"))
@@ -952,6 +958,7 @@ fn observation_anchor_compares_an_independent_prefix_without_disclosing_samples(
             .env("BAY_HOME", &fixture.root)
             .current_dir(&fixture.src)
             .args(["catalog", "anchor", "--check"])
+            .args(options)
             .stdin(fs::File::open(input).unwrap())
             .output()
             .unwrap();
@@ -960,8 +967,14 @@ fn observation_anchor_compares_an_independent_prefix_without_disclosing_samples(
             assert!(out.stdout.is_empty());
             assert!(!String::from_utf8_lossy(&out.stderr).contains("private-marker"));
         }
+        if !options.is_empty() {
+            assert!(String::from_utf8_lossy(&out.stderr).contains("usage: catalog"));
+        }
         out.stdout
     };
+    let check = |fixture: &Fixture, data: &str, expected| check_with(fixture, data, expected, &[]);
+    check_with(&f, &first, false, &["--at-ms", &ms]);
+    check_with(&f, &first, false, &["--at", "1"]);
     assert!(!first.contains(ws.file_name().unwrap().to_str().unwrap()));
     assert!(!first.contains("process"));
     f.ok(&["observe", "--git"]);
@@ -980,9 +993,9 @@ fn observation_anchor_compares_an_independent_prefix_without_disclosing_samples(
     check(&f, &changed.to_string(), false);
     check(&f, &format!("{first}private-marker"), false);
     check(&f, &format!("{first}{}", " ".repeat(1025)), false);
-    f.bad(&["catalog", "anchor", "--check", "--at", "1"]);
     fs::write(f.root.join("catalog/00000000000000000002"), b"damaged").unwrap();
     check(&f, &first, false);
+    f.bad(&timed);
 }
 
 #[test]
