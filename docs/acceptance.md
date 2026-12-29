@@ -491,6 +491,14 @@ custody.
 
 #### Additional local controls
 
+- **D6 · Partial — [package smoke admission](reference/rust.md#build-a-private-preview-kit).**
+  Linux offline `python3 -IB tests/e2e/test_herdr_guard.py` checks high,
+  unreadable and changing pressure before the first extracted executable.
+  Preflight must return 125 with no launch attempt. A denied process
+  launch after admission must instead fail and retain the disposable
+  registry directory. Archive verification remains nonexecuting.
+  No build, executable probe or workspace workload qualifies from this test.
+
 - **W4d · Partial — imported-helper callers.** Linux offline
   `python3 -IB tests/e2e/test_herdr_guard.py` adds 18 refusals for
   [nine additional wrapper choices](reference/rust.md#guarded-development-rehearsals).

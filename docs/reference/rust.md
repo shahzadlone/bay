@@ -360,7 +360,14 @@ to read the existing identity without initializing anything.
 
 ## Build a private preview kit
 
-Use a trusted checkout with the prerequisites below. Run `cargo fetch --locked --target x86_64-unknown-linux-gnu`, install the `x86_64-unknown-linux-musl` Rust target and run `scripts/rust-guest-image.py --fetch` once. Then `make rust-package` builds the optimized GNU/Linux host and paired musl guest image offline. It checks the extracted package in an empty registry and exercises Process and Container terminals, including loss of the controller. No KVM or Go is needed to package. The command prints the digest and local path of a successful tarball. It never replaces an installed CLI.
+Use a trusted checkout with the prerequisites below. Run `cargo fetch --locked --target x86_64-unknown-linux-gnu`, install the `x86_64-unknown-linux-musl` Rust target and run `scripts/rust-guest-image.py --fetch` once. For an authorized build use a dedicated scope:
+
+```sh
+systemd-run --user --scope -q -p Delegate=yes -p MemoryMax=10G \
+  -p MemorySwapMax=0 -p TasksMax=2048 make rust-package
+```
+
+The build produces the optimized GNU/Linux host and paired musl guest image offline. Verification and extraction do not execute the kit. Before even `bay version`, the [resource guard](#guarded-development-rehearsals) must admit the smoke test. It checks an empty registry, rechecks resources and exercises Process and Container terminals, including loss of the controller. Initial admission refusal stops the packaging script with 125. A failed recheck after launch is a test failure, not a deferral. Make reports a failed recipe in both cases, not necessarily the same exit code. Do not retry a blocked run or count a staged digest as success. Only a successful smoke permits publication of the tarball. No KVM or Go is needed to package. This never replaces an installed CLI.
 
 ```sh
 # Obtain all three pins independently of the download.
@@ -379,9 +386,9 @@ A digest is not a signature. This is a local qualification artifact, not a publi
 **Do not run `rust-workspaces.py` or `rust-clone.py` directly.** These
 pinned scripts have **no intrinsic resource admission**. The wrapper
 below protects only commands launched through it. It does not change
-historical evidence, make a package build guarded or authorize held
-controls. `rust-package.sh` runs its own workspace smoke test directly;
-do not treat that as guarded qualification.
+historical evidence or authorize held controls. The [package smoke
+test](#build-a-private-preview-kit) owns a separate guard covering both
+the initial probes and the workspace drill, not compilation.
 
 For a separately authorized, disposable Linux test, select **one**
 drill. Use `workspaces` with `--enrollment` for setup only, or `clone`

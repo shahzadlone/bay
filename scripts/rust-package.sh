@@ -35,17 +35,8 @@ guest=$(sha256sum "$work/kit/shell.tar")
 python3 -I scripts/rust-verify-kit.py "$work/preview.tar" \
     --archive-sha256 "${sha%% *}" --host-sha256 "${host%% *}" \
     --guest-sha256 "${guest%% *}" --out "$work/check"
-(
-    cd "$work/check"
-    run() { env -i PATH=/usr/bin:/bin HOME="$work/home" BAY_HOME="$work/state" ./bay "$@"; }
-    run version
-    owner=$(run init)
-    test -n "$owner" && test "$owner" = "$(run owner)"
-    test "$(run list --json)" = '[]'
-    digest=$(sha256sum shell.tar)
-    test "$(run image add --sha256 "${digest%% *}" shell.tar)" = "${digest%% *}"
-)
-python3 -I scripts/rust-workspaces.py --bay "$work/check/bay"
+# A refusal must never reach archive publication, even without errexit.
+python3 -IB scripts/rust-package-smoke.py --bay "$work/check/bay" || exit "$?"
 test "$(sha256sum "$work/preview.tar")" = "$sha"
 out="$root/.build/bay-preview-linux-x86_64-${sha%% *}.tar"
 if ! ln -- "$work/preview.tar" "$out" 2>/dev/null; then

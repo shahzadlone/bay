@@ -29,7 +29,7 @@ cuts = ('post', 'late', 'signal', 'intermediate')
 if case in cuts:
     create = tempfile.mkdtemp
     def private(*args, **kwargs):
-        if kwargs.get('prefix') == 'bay-herdr-':
+        if kwargs.get('prefix') in ('bay-herdr-', 'bay-package-'):
             kwargs['dir'] = os.getcwd()
         return create(*args, **kwargs)
     tempfile.mkdtemp = private
@@ -97,7 +97,8 @@ class HerdrGuard(unittest.TestCase):
                     self.assertIn('host reserve/pressure gate' if value == 'late' else 'interrupted during retirement', result.stderr)
                 self.assertIn('retained private directory', result.stderr)
                 self.assertNotIn('preflight blocked', result.stderr)
-                self.assertTrue(any(Path(home).glob('bay-herdr-*')))
+                prefix = 'bay-package-' if runner.name == 'rust-package-smoke.py' else 'bay-herdr-'
+                self.assertTrue(any(Path(home).glob(prefix + '*')))
                 return
             self.assertFalse(marker.exists(), 'entry point reached a process launch')
             self.assertEqual(result.returncode, 125, result.stderr)
@@ -117,6 +118,12 @@ class HerdrGuard(unittest.TestCase):
             for value in ('2.46', 'missing'):
                 with self.subTest(command=command, flags=flags, value=value):
                     self.refusal(value, '--bay', RUNNER, *flags, runner=runner)
+
+    def test_package_blocks_even_version_and_reports_launch_failure_separately(self):
+        runner = RUNNER.with_name('rust-package-smoke.py')
+        for value in ('2.46', 'unreadable', 'changing', 'post'):
+            with self.subTest(value=value):
+                self.refusal(value, '--bay', RUNNER, runner=runner)
 
     def test_wrapped_entries_block_before_dispatch(self):
         runner = RUNNER.with_name('rust_rehearsal.py')
