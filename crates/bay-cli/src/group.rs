@@ -515,7 +515,7 @@ fn apply(
     // Keep the selected lock generations stable through publication. Removed
     // members need no access: the prior UUID set and revision are reviewed too.
     let members = inventory::lock_members(root, &group.members)?;
-    let mut proposed = Inventory::inspect(root, &group)?;
+    let mut proposed = Inventory::inspect_members(root, &group, Some(&members))?;
     let plan_id = config::digest(&(
         "bay.group.selection.v1",
         &registry.owner,
@@ -523,6 +523,7 @@ fn apply(
         &proposed,
         proposed.approvals()?,
     ))?;
+    inventory::verify_locks(root, &group.members, &members)?;
     let Some(approval) = change.confirm else {
         drop(members);
         return report(

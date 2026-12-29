@@ -293,6 +293,14 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+- **R1/X3 · Partial — group directory identity.** Linux debug
+  `471156822daf`, member replacement unit test, 11 group backup, fork,
+  rename and receipt cases, CLI Clippy and Dylint passed. Refused a
+  replacement directory and an alias pointing to the previously locked
+  inode. Original path restoration and whole-group archive comparison
+  passed. Not protection against hostile concurrent host writers or
+  evidence of independent-device custody.
+
 - **D2/W6 · Partial — stalled clone reply.** Linux debug `04321a49b204`,
   `rust-clone.py`, `rust-wip.py`, CLI Clippy and Dylint passed. While
   the Restricted clone blocked on a full output pipe, a second controller

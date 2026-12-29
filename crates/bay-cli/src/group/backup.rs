@@ -123,9 +123,10 @@ fn review_backup(
     let mut members = Vec::with_capacity(group.members.len());
     for (id, lock) in group.members.iter().zip(locks) {
         let ws = root.join("workspaces").join(id.to_string());
-        check_lock(&ws, lock)?;
+        inventory::check_member(&ws, lock)?;
         members.push(inspect(root, &ws, options)?);
     }
+    inventory::verify_locks(root, &group.members, locks)?;
     let review = json!({"action":"group_backup","group":group,"members":members,"output":options.out,
         "coverage":["project","private home with login exclusions","history","portable configuration"],
         "excluded":["originals","tool binaries","image layers","active grants","host bindings","external volumes","running sessions","sealed inputs","Git WIP shelves"],
@@ -142,16 +143,6 @@ fn review_backup(
         key.ctime_nsec(),
     ))?;
     Ok((plan, review))
-}
-
-fn check_lock(ws: &Path, lock: &fs::File) -> Result<()> {
-    let held = lock.metadata()?;
-    let current = ws.symlink_metadata()?;
-    require!(
-        current.is_dir() && current.dev() == held.dev() && current.ino() == held.ino(),
-        "group member changed during backup"
-    );
-    Ok(())
 }
 
 fn kit(group: &Group) -> bay_transfer::GroupKit {
@@ -179,7 +170,7 @@ pub(super) fn compare(
     );
     for (id, lock) in group.members.iter().zip(&locks) {
         let ws = base.join(id.to_string());
-        check_lock(&ws, lock)?;
+        inventory::check_member(&ws, lock)?;
         stopped(&ws)?;
         let cfg = config::load(root, &ws)?;
         require!(
@@ -197,9 +188,7 @@ pub(super) fn compare(
         bay_profiles::verify_pins(&ws, &cfg.pins)?;
     }
     bay_transfer::compare_group_export(root,key,archive,pin,&kit(group)).map_err(|_|Error::Refused("Could not match the whole group. Check the kit with bay verify and review membership, revision and current Drafts.".into()))?;
-    for (id, lock) in group.members.iter().zip(&locks) {
-        check_lock(&base.join(id.to_string()), lock)?;
-    }
+    inventory::verify_locks(root, &group.members, &locks)?;
     drop(locks);
     drop(guard);
     actions::committed(

@@ -6602,7 +6602,11 @@ revision, current UUIDs, owner, per-member receipts and original names
 and IDs in the archived settings. It checks all retained ancestral
 checkpoints without waiting for a history writer or finishing interrupted
 work. Busy or unsettled ancestry, a changed selection or a missing
-member fails the check. Renaming a recovered Bay is fine: the receipt
+member fails the check. Bay checks the registered directories against
+the locks it acquired, not just the names printed on the receipt.
+Replacing a member directory under the same UUID during the check can
+invalidate the result. Keep other writers stopped.
+Renaming a recovered Bay is fine: the receipt
 returns the original name. It does not verify today's working files.
 Inspect the registry and independent archive instead of overwriting it.
 This is local consistency evidence, not a signature or a transfer of authority.

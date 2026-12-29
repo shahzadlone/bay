@@ -68,10 +68,15 @@ pub(super) fn inspect(
                 .all(|pair| pair[0].source < pair[1].source),
         "group selection changed since recovery"
     );
-    let _locks = inventory::lock_members(root, &group.members)?;
+    let locks = inventory::lock_members(root, &group.members)?;
     let mut revision = None;
     for member in &receipt.members {
         let ws = root.join("workspaces").join(member.id.to_string());
+        let index = group
+            .members
+            .binary_search(&member.id)
+            .map_err(|_| crate::Error::Refused("group selection changed since recovery".into()))?;
+        inventory::check_member(&ws, &locks[index])?;
         let cfg = config::load(root, &ws)?;
         if comparison.is_some() {
             super::backup::stopped(&ws)?;
@@ -113,7 +118,8 @@ pub(super) fn inspect(
         };
         let destinations: Vec<_> = receipt.members.iter().map(|m| m.id).collect();
         bay_transfer::compare_group_fork(root, key, archive, digest, &source, &destinations)?;
-        drop(_locks);
+        inventory::verify_locks(root, &group.members, &locks)?;
+        drop(locks);
         drop(guard);
         return actions::committed(
             &serde_json::json!({
@@ -124,7 +130,8 @@ pub(super) fn inspect(
             "Group comparison output failed; repeat bay group receipt --compare.",
         );
     }
-    drop(_locks);
+    inventory::verify_locks(root, &group.members, &locks)?;
+    drop(locks);
     drop(guard);
     actions::committed(&receipt, "Receipt output failed; repeat bay group receipt.")
 }

@@ -5,7 +5,7 @@ use crate::{
     store,
 };
 use serde::Serialize;
-use std::{fs::File, io::ErrorKind, path::Path};
+use std::{fs::File, io::ErrorKind, os::unix::fs::MetadataExt, path::Path};
 use uuid::Uuid;
 
 #[derive(Serialize)]
@@ -57,16 +57,79 @@ pub(super) fn lock_members(root: &Path, members: &[Uuid]) -> Result<Vec<File>> {
         store::private(&ws)?;
         locks.push(store::lock_directory(&ws)?);
     }
+    verify_locks(root, members, &locks)?;
     Ok(locks)
+}
+
+// Locks are acquired in UUID order, not in a fork receipt's source order.
+pub(super) fn verify_locks(root: &Path, members: &[Uuid], locks: &[File]) -> Result<()> {
+    require!(
+        members.len() == locks.len(),
+        "incomplete group member locks"
+    );
+    let base = root.join("workspaces");
+    store::private(&base)?;
+    for (id, lock) in members.iter().zip(locks) {
+        check_member(&base.join(id.to_string()), lock)?;
+    }
+    Ok(())
+}
+
+pub(super) fn check_member(ws: &Path, lock: &File) -> Result<()> {
+    store::private(ws)?;
+    let held = lock.metadata()?;
+    let current = ws.symlink_metadata()?;
+    require!(
+        current.is_dir() && current.dev() == held.dev() && current.ino() == held.ino(),
+        "group member changed during review"
+    );
+    Ok(())
+}
+
+#[test]
+fn member_replacement_cannot_borrow_an_earlier_directory_lock() -> Result<()> {
+    use std::os::unix::fs::symlink;
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let base = root.join("workspaces");
+    store::dir(&base)?;
+    let ids = [Uuid::from_u128(1), Uuid::from_u128(2)];
+    for id in ids {
+        store::dir(&base.join(id.to_string()))?;
+    }
+    let locks = lock_members(root, &ids)?;
+    let current = base.join(ids[0].to_string());
+    let held = base.join("original");
+    std::fs::rename(&current, &held)?;
+    store::dir(&current)?;
+    assert!(verify_locks(root, &ids, &locks).is_err());
+    std::fs::remove_dir(&current)?;
+    symlink(&held, &current)?;
+    assert!(verify_locks(root, &ids, &locks).is_err());
+    std::fs::remove_file(&current)?;
+    std::fs::rename(&held, &current)?;
+    verify_locks(root, &ids, &locks)
 }
 
 impl Inventory {
     pub fn inspect(root: &Path, group: &Group) -> Result<Self> {
+        Self::inspect_members(root, group, None)
+    }
+
+    pub(super) fn inspect_members(
+        root: &Path,
+        group: &Group,
+        locks: Option<&[File]>,
+    ) -> Result<Self> {
         let base = root.join("workspaces");
         store::private(&base)?;
         let mut members = Vec::with_capacity(group.members.len());
-        for &id in &group.members {
-            members.push(member(root, &base.join(id.to_string()), id)?);
+        for (index, &id) in group.members.iter().enumerate() {
+            let ws = base.join(id.to_string());
+            if let Some(locks) = locks {
+                check_member(&ws, &locks[index])?;
+            }
+            members.push(member(root, &ws, id)?);
         }
         Ok(Self {
             schema: "bay.group.inventory.v1",
