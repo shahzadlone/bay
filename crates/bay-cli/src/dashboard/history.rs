@@ -636,6 +636,14 @@ fn actions(
             ));
         }
         if point.host_sha256.is_some() {
+            if point.parent.is_some() {
+                items.push(action(
+                    "Inspect",
+                    "h",
+                    "Host parent",
+                    "Compare saved Host files with the immediate parent. No current host access.",
+                ));
+            }
             items.push(action(
                 "Recover",
                 "H",
@@ -1814,8 +1822,10 @@ pub(super) fn show(root: &Path, row: &Value) -> Result<()> {
                     message = format!(" Saved files unavailable: {e}");
                 }
             }
-            KeyCode::Char(op @ ('d' | 'D')) if (key.modifiers - KeyModifiers::SHIFT).is_empty() => {
-                if let Err(e) = recovery::compare(&ws, &points[at], op == 'D') {
+            KeyCode::Char(op @ ('d' | 'D' | 'h'))
+                if (key.modifiers - KeyModifiers::SHIFT).is_empty() =>
+            {
+                if let Err(e) = recovery::compare(&ws, &points[at], op) {
                     message = format!(" Comparison unavailable: {e}");
                 }
             }

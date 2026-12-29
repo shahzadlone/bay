@@ -34,6 +34,39 @@ fn set_layout(ws: &Path, layout: &str) -> Result<()> {
 }
 
 #[test]
+fn paired_parent_keeps_sealed_selections_out_of_host_diffs() -> Result<()> {
+    let (tmp, ws) = workspace()?;
+    let host = tmp.path().join("host");
+    private(&host)?;
+    set_layout(&ws, "chunked")?;
+    save(&ws, "origin", None, None)?;
+    let capture = |op: &str, revision| -> Result<String> {
+        let mut review = bay_history::review_host(&ws, &host, true)?;
+        review.bind_sealed(vec![bay_history::SealedRef {
+            revision,
+            ciphertext_sha256: op.repeat(64),
+        }])?;
+        bay_history::save_host(&ws, &host, &review, op, None, None)
+    };
+    let a = Uuid::new_v4();
+    let b = Uuid::new_v4();
+    let first = capture("a", a)?;
+    fs::write(host.join("addition"), b"host")?;
+    let second = capture("b", b)?;
+    fs::rename(&host, tmp.path().join("offline"))?;
+    let draft = bay_history::parent_diff(&ws, &second, false)?;
+    assert_eq!(draft.changes.sealed_refs_added, [b]);
+    assert_eq!(draft.changes.sealed_refs_removed, [a]);
+    assert!(draft.changes.added.is_empty());
+    let original = bay_history::parent_diff(&ws, &second, true)?;
+    assert_eq!(original.parent, first);
+    assert_eq!(original.changes.added, ["addition"]);
+    assert!(original.changes.sealed_refs_added.is_empty());
+    assert!(original.changes.sealed_refs_removed.is_empty());
+    Ok(())
+}
+
+#[test]
 fn portable_review_rejects_divergent_evidence_for_one_revision() -> Result<()> {
     let (_tmp, ws) = workspace()?;
     set_layout(&ws, "chunked")?;
@@ -60,7 +93,7 @@ fn portable_review_rejects_divergent_evidence_for_one_revision() -> Result<()> {
     }
     assert_eq!(bay_history::verify_all(&ws)?, 3);
     let latest = bay_history::latest_point(&ws)?;
-    assert!(bay_history::parent_diff(&ws, &latest.id).is_err());
+    assert!(bay_history::parent_diff(&ws, &latest.id, false).is_err());
     Ok(())
 }
 

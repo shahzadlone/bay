@@ -145,6 +145,15 @@ alone did not establish the outcome in any control.
 
 ### Development checks by feature
 
+**D2/W5 · Saved Host parent (Partial).** Linux debug `2419446efa61`.
+Compared adjacent Host and Paired points after removal of the current
+host and from offline fork ancestry. Workspace comparisons exposed
+changed sealed references; Host comparisons omitted them. Missing sides,
+Beginning and expired parents did not fall through to another save.
+Two capture tests, five Draft cases, the 78×12 History comparison in
+`rust-palette.py`, Clippy and Dylint passed. This inspects retained
+snapshots, not current host drift or authorship.
+
 **D5 · Reopen a specific review (Partial).** Linux debug `a6f0bcc06153`.
 The transfer PTY and staging drills reopened Apply, Absorb, saved
 Keep both and Undo with the original ID and timestamp. A change

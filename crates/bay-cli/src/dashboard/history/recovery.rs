@@ -37,7 +37,9 @@ fn display(
     } else {
         source
     };
-    let warning = if long_target {
+    let warning = if long_target && approval.is_none() {
+        " Saved comparison only. See TARGET below."
+    } else if long_target {
         " LIVE: replace host folder. Stop external writers first."
     } else {
         target
@@ -157,13 +159,15 @@ fn display(
     }
 }
 
-pub(super) fn compare(ws: &Path, point: &Point, parent: bool) -> Result<()> {
+pub(super) fn compare(ws: &Path, point: &Point, op: char) -> Result<()> {
     let guard = runtime::inspect_stopped(ws)?;
-    let (plan, label) = if parent {
-        let comparison = bay_history::parent_diff(ws, &point.id)?;
+    let (plan, label) = if op != 'd' {
+        let host = op == 'h';
+        let comparison = bay_history::parent_diff(ws, &point.id, host)?;
+        let side = if host { "Host parent" } else { "Parent" };
         (
             comparison.changes,
-            format!(" Parent {} -> selected", comparison.parent),
+            format!(" {side} {} -> selected", comparison.parent),
         )
     } else {
         (

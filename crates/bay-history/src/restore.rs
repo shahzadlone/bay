@@ -169,22 +169,39 @@ pub struct ParentDiff {
     pub changes: Preview,
 }
 
-/// Never substitute a nearby retained row for an expired or host-only parent.
-pub fn parent_diff(ws: &Path, id: &str) -> Result<ParentDiff> {
+/// Compare the same saved side on adjacent points, never a nearby retained
+/// row or the current filesystem when a side is missing.
+pub fn parent_diff(ws: &Path, id: &str, host: bool) -> Result<ParentDiff> {
     let store = crate::cold_history(ws)?;
     let selected = store.verified(id)?;
-    let after = selected.workspace_tree()?;
+    let after = if host {
+        selected
+            .host
+            .as_ref()
+            .ok_or(Error::Invalid("checkpoint has no saved host component"))?
+    } else {
+        selected.workspace_tree()?
+    };
     let prior = selected
         .parent
         .as_deref()
         .ok_or(Error::Invalid("Beginning has no parent"))?;
     let parent = store.verified(prior)?;
-    let before = parent
-        .tree
-        .as_ref()
-        .ok_or(Error::Invalid("parent has no saved workspace"))?;
+    let before = if host {
+        parent
+            .host
+            .as_ref()
+            .ok_or(Error::Invalid("parent has no saved host component"))?
+    } else {
+        parent
+            .tree
+            .as_ref()
+            .ok_or(Error::Invalid("parent has no saved workspace"))?
+    };
     let mut changes = saved_changes(store, id, before, after)?;
-    compare_inputs(&mut changes, parent.sealed_refs(), selected.sealed_refs())?;
+    if !host {
+        compare_inputs(&mut changes, parent.sealed_refs(), selected.sealed_refs())?;
+    }
     Ok(ParentDiff {
         parent: parent.id,
         checkpoint: selected.id,

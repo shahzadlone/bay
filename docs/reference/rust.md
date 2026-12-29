@@ -2087,6 +2087,7 @@ if the original is gone.
 ```sh
 bay checkpoint diff POINT           # current workspace -> saved workspace
 bay checkpoint diff POINT --parent  # previous saved workspace -> selected saved workspace
+bay checkpoint diff POINT --parent --host  # previous saved host -> selected saved host
 bay checkpoint diff POINT --paired  # saved host -> saved Draft
 bay checkpoint diff A B             # saved workspace A -> saved workspace B
 bay checkpoint diff A B --host      # saved host A -> saved host B
@@ -2103,6 +2104,13 @@ access revoked. The comparison needs no key or local ciphertext. Host,
 paired-side and current-file comparisons show file changes only.
 
 **What changed between saves?** In History press **D** (uppercase) for the same comparison as `--parent`. Bay verifies both saved points, even when a filter hides the parent. Additions and removals run from the immediate parent to the selected checkpoint, including ignored files and Git metadata. This does not identify the writer or prove what a particular agent turn did. Beginning has no parent. If the parent expired or either point is host-only, choose two retained workspace IDs explicitly. Bay never silently skips a missing save.
+
+**What changed on the host between saves?** Within History press **h**
+(**Host parent**) on a Host or Paired checkpoint. This compares the
+saved Host tree of the immediate parent to the selected saved Host tree.
+No current host folder is needed. If either side lacks Host coverage
+or the parent expired, choose two retained IDs explicitly with `--host`.
+After a fork use `bay ancestry diff POINT --parent --host --id recovered`.
 
 ### Encrypted conversation checkpoints
 

@@ -12358,6 +12358,18 @@ fn fork_recovers_both_paired_components_without_a_host_binding() {
     f.bad(&[&browse[..], &["--text", "../hello"]].concat());
     f.bad(&["ancestry", "diff", &id, "--id", "recovered"]);
     f.bad(&["ancestry", "diff", &id, "--parent", "--id", "recovered"]);
+    let historical = f.json(&[
+        "ancestry",
+        "diff",
+        &id,
+        "--parent",
+        "--host",
+        "--id",
+        "recovered",
+    ]);
+    assert_eq!(historical["parent"], host_id);
+    assert_eq!(historical["checkpoint"], id);
+    assert_eq!(historical["modified"], serde_json::json!([]));
     for marker in ["transfer.hold", "history/capture"] {
         let marker = current.join(marker);
         fs::write(&marker, "held").unwrap();
@@ -14597,6 +14609,7 @@ fn saved_changes_do_not_need_the_live_original_or_run_cleanup() {
 fn saved_changes_never_skip_a_host_only_or_expired_parent() {
     let f = Fixture::new();
     let ws = f.enroll();
+    fs::write(f.src.join("host-only"), "saved on host").unwrap();
     let host = ["checkpoint", "create", "--scope", "host", "--quiesced"];
     let review = f.json(&[&host[..], &["-n"]].concat());
     let only = f.ok(&[
@@ -14604,8 +14617,16 @@ fn saved_changes_never_skip_a_host_only_or_expired_parent() {
         &["--confirm", review["plan_id"].as_str().unwrap()],
     ]
     .concat());
+    fs::remove_file(f.src.join("host-only")).unwrap();
+    let old = f.json(&["checkpoint", "diff", &only, "--parent", "--host"]);
+    assert_eq!(old["parent"], "origin");
+    assert_eq!(old["checkpoint"], only);
+    assert_eq!(old["added"], serde_json::json!(["host-only"]));
+    assert!(old.get("sealed_refs_added").is_none());
+    f.bad(&["checkpoint", "diff", "origin", "--parent", "--host"]);
     let save = || f.ok(&["checkpoint"]);
     let child = save();
+    f.bad(&["checkpoint", "diff", &child, "--parent", "--host"]);
     for id in [&only, &child] {
         f.bad(&["checkpoint", "diff", id, "--parent"]);
     }

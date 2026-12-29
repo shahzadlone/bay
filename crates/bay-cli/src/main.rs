@@ -178,7 +178,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay checkpoint list --scope workspace|host|paired   match the saved file trees exactly
   bay checkpoint list --limit N [--cursor TOKEN] [FILTER]   inspect 1..100 points; repeat the same filter
   bay checkpoint lookup HISTORY_UUID POINT   retained or expired in that history (index only)
-  bay checkpoint diff ID [--parent | --paired | TO [--host]]   compare current or saved files
+  bay checkpoint diff ID [--parent [--host] | --paired | TO [--host]]   compare current or saved files
   bay checkpoint receipts [--exchange EXCHANGE_UUID]
   bay checkpoint usage
   bay checkpoint pin ID [-n | --confirm PLAN]    also while running under a host supervisor
@@ -360,7 +360,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay ancestry extract ID --out NEW_DIRECTORY [--host | --paired | --receipt] [-n]
   bay ancestry browse ID [--host] [--text FILE]   inspect inherited files only
   bay ancestry browse ID --conversation [--compare-import UUID] [--key KEY] [--adapter omp|pi --cwd project:/PATH]
-  bay ancestry diff ID (--parent | --paired | TO [--host])   compare inherited saves
+  bay ancestry diff ID (--parent [--host] | --paired | TO [--host])   compare inherited saves
   bay export --key KEY --out ARCHIVE [--verify]  verify and record full export on request
   bay export --compare ARCHIVE --key KEY --sha256 DIGEST  match stopped files to a full export
   bay import [--vm] --key KEY [--sha256 DIGEST] --out NEW_DIR ARCHIVE

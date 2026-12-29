@@ -1361,6 +1361,10 @@ def narrow_recovery(bay, base, env, run):
             if not live:
                 ui.palette(b':apply', b'Review Apply of one saved file to the HOST')
                 ui.step(ESC, b'BAY / History')
+                ui.palette(b':host parent', b'Compare saved Host files')
+                frame = ui.step(ENTER, b'Host parent origin -> selected', b'No Apply or Restore', b'Any key returns')
+                assert b'CHANGE  long-' not in frame and b'confirm restore' not in frame
+                ui.step(b'Y', b'BAY / History')
                 ui.palette(b':compare parent', b'No turn attribution')
                 frame = ui.step(ENTER, b'Parent origin -> selected', b'CHANGE  long-', b'No Apply or Restore')
                 assert b'unsaved' not in frame and b'confirm restore' not in frame

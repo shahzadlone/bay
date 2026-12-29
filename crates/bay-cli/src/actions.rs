@@ -1701,8 +1701,8 @@ fn compare_saved(root: &Path, ws: &Path, args: &[String], generation: Option<u64
     );
     let source = saved_source(ws, args[0] == "ancestry")?;
     let diff = match &args[2..] {
-        [id, flag] if flag == "--parent" => {
-            let comparison = bay_history::parent_diff(&source, id)?;
+        [id, flag, opts @ ..] if flag == "--parent" && (opts.is_empty() || opts == ["--host"]) => {
+            let comparison = bay_history::parent_diff(&source, id, !opts.is_empty())?;
             drop(guard);
             return output(&comparison);
         }
@@ -1714,7 +1714,7 @@ fn compare_saved(root: &Path, ws: &Path, args: &[String], generation: Option<u64
         }
         _ => {
             return Err(Error::Refused(format!(
-                "{} diff ID (--parent | --paired | TO [--host])",
+                "{} diff ID (--parent [--host] | --paired | TO [--host])",
                 args[0]
             )));
         }
