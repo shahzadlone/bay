@@ -1750,6 +1750,44 @@ fn strict_guest_reset_replaces_a_source_free_beginning_with_the_reviewed_omp_ses
 }
 
 #[test]
+fn native_resume_prediction_requires_valid_launch_state_but_saves_do_not() {
+    let f = Fixture::in_dir(tempfile::tempdir_in("/tmp").unwrap());
+    let (uuid, id, journal, bytes) = managed_pi(&f);
+    let ws = f.root.join("workspaces").join(uuid);
+    let selection = ws.join("entry-pi.json");
+    let before = fs::read(&selection).unwrap();
+    let other = ws.join("entry-omp.json");
+    fs::write(&other, b"{private-omp").unwrap();
+    let blocked = f.json(&["plan", "--conversation"]);
+    assert_eq!(blocked["decision"], "inspect_conversation_before_open");
+    assert_eq!(blocked["conversation"]["reason"], "previous_harness");
+    assert_eq!(blocked["conversation"]["last_selection"], id);
+    assert!(blocked["conversation"]["will_resume"].is_null());
+    assert!(!blocked.to_string().contains("private-omp"));
+    assert!(
+        f.ok(&["status", "--conversation"])
+            .contains("other harness selection")
+    );
+    assert_eq!(fs::read(&other).unwrap(), b"{private-omp");
+    fs::remove_file(other).unwrap();
+    let marker = ws.join("home/.bay/pi-active");
+    fs::create_dir_all(&marker).unwrap();
+    let status = f.json(&["entry", "status"]);
+    assert_eq!(status["conversation"]["reason"], "pointer");
+    assert!(status["conversation"]["will_resume"].is_null());
+    let point = f.ok(&["checkpoint"]);
+    assert!(f.ok(&["checkpoint", "list", "--sessions"]).contains(&point));
+    assert!(marker.is_dir());
+    fs::remove_dir(marker).unwrap();
+    assert_eq!(
+        f.json(&["plan", "--conversation"])["conversation"]["will_resume"],
+        id
+    );
+    assert_eq!(fs::read(selection).unwrap(), before);
+    assert_eq!(read(&journal), bytes);
+}
+
+#[test]
 fn native_resume_previews_leave_pending_pi_switch_for_cold_launch() {
     let f = Fixture::in_dir(tempfile::tempdir_in("/tmp").unwrap());
     let (uuid, last, journal, bytes) = managed_pi(&f);

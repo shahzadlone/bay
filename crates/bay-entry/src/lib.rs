@@ -64,6 +64,10 @@ pub enum Error {
     IncompleteRecord,
     #[error("invalid or conflicting native session pointer or transcript path")]
     Pointer,
+    #[error(
+        "cannot preserve the previous harness selection before switching; check its native history and entry records"
+    )]
+    Retirement,
     #[error("unsafe or oversized entry metadata or transcript path")]
     UnsafeFile,
     #[error("native history exceeds the bounded search limit")]
@@ -284,22 +288,35 @@ fn prepare_entry(
 /// Inspect cold launch prerequisites without persisting switches, allocating
 /// identifiers or claiming a command. The actual launch must check again.
 pub fn check_launch(ws: &Path, kind: &str, cwd: &str) -> Result<()> {
+    if matches!(kind, "omp" | "pi") {
+        return preview_launch(ws, kind, cwd).map(drop);
+    }
     check_cwd(cwd)?;
     let root = history::workspace(ws)?;
-    if matches!(kind, "omp" | "pi" | "exec") {
+    if kind == "exec" {
         history::writable_dir(&root)?;
     }
-    if kind != "pi" {
-        pi::retire(&root, false)?;
+    pi::retire(&root, false)?;
+    omp::retire_terminal(&root, false)
+}
+
+/// Predict a cold native selection only when launch metadata can be recorded
+/// and the other harness can relinquish its pointer. Never commit either.
+pub fn preview_launch(ws: &Path, kind: &str, cwd: &str) -> Result<Conversation> {
+    check_cwd(cwd)?;
+    let root = history::workspace(ws)?;
+    history::writable_dir(&root)?;
+    match kind {
+        "omp" => {
+            pi::retire(&root, false).map_err(|_| Error::Retirement)?;
+            omp::check_launch(&root, cwd)
+        }
+        "pi" => {
+            omp::retire_terminal(&root, false).map_err(|_| Error::Retirement)?;
+            pi::check_launch(&root, cwd)
+        }
+        _ => Err(Error::Arguments),
     }
-    if kind == "omp" {
-        return omp::check_launch(&root, cwd);
-    }
-    omp::retire_terminal(&root, false)?;
-    if kind == "pi" {
-        pi::check_launch(&root, cwd)?;
-    }
-    Ok(())
 }
 
 /// After preparing OMP, register the newly allocated slave's pts number

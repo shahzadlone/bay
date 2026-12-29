@@ -827,6 +827,12 @@ can show **Last launched or selected** for the configured adapter.
 `/new` may have switched journals. Bay doesn't read the live pointer or
 transcript. After Stop, check again before assuming which ID will resume.
 
+Cold predictions also check native launch directories and whether a
+previous switch in the other harness can be preserved. `previous_harness`
+means that switch could not be verified. Check the other harness before
+resetting anything. A blocked launch need not prevent saving an intact
+selected journal. A successful prediction is not a tool or network test.
+
 For stopped host-managed OMP or Pi, `unverified` gives a reason and
 guidance, not permission to choose another journal. `not_checked` means
 no reliable observation, for example during Restore or without a recorded

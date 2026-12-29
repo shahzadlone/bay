@@ -249,13 +249,17 @@ fn previous(ws: &File, cwd: &str) -> Result<Option<Selection>> {
     Ok(Some(selection))
 }
 
-pub(super) fn preview(ws: &File, cwd: &str) -> Result<crate::Conversation> {
+fn conversation(selected: Option<Selection>) -> crate::Conversation {
     use crate::Conversation;
-    Ok(match previous(ws, cwd)? {
+    match selected {
         None => Conversation::New,
         Some(s) if s.path.is_none() => Conversation::AwaitingFirstTurn(s.id),
         Some(s) => Conversation::Resume(s.id),
-    })
+    }
+}
+
+pub(super) fn preview(ws: &File, cwd: &str) -> Result<crate::Conversation> {
+    previous(ws, cwd).map(conversation)
 }
 
 pub(super) fn launch(ws: &File, argv: &[String], cwd: &str) -> Result<Vec<String>> {
@@ -307,8 +311,8 @@ fn launch_selection(ws: &File, cwd: &str) -> Result<Option<Selection>> {
     Ok(selected)
 }
 
-pub(super) fn check_launch(ws: &File, cwd: &str) -> Result<()> {
-    launch_selection(ws, cwd).map(|_| ())
+pub(super) fn check_launch(ws: &File, cwd: &str) -> Result<crate::Conversation> {
+    launch_selection(ws, cwd).map(conversation)
 }
 
 pub(super) fn retire_terminal(ws: &File, commit: bool) -> Result<()> {

@@ -193,9 +193,15 @@ fn cold_switch_checks_both_harnesses_without_retiring_either() -> Result<()> {
     prepare(ws, "pi", &[], CWD)?;
     fs::write(ws.join(ACTIVE), OTHER)?;
     let before = fs::read(ws.join("entry-pi.json"))?;
-    for kind in ["omp", "shell"] {
-        assert!(matches!(check_launch(ws, kind, CWD), Err(Error::Missing)));
-    }
+    assert!(matches!(
+        check_launch(ws, "shell", CWD),
+        Err(Error::Missing)
+    ));
+    assert!(matches!(
+        preview_launch(ws, "omp", CWD),
+        Err(Error::Retirement)
+    ));
+    assert_eq!(preview(ws, "omp", CWD)?, Conversation::New);
     journal(ws, OTHER)?;
     check_launch(ws, "omp", CWD)?;
     assert_eq!(fs::read(ws.join("entry-pi.json"))?, before);
@@ -207,7 +213,11 @@ fn cold_switch_checks_both_harnesses_without_retiring_either() -> Result<()> {
     point(ws, &guest(ws, &path), false)?;
     fs::remove_file(&path)?;
     let marker = fs::read(ws.join(POINTER))?;
-    assert!(matches!(check_launch(ws, "pi", CWD), Err(Error::Missing)));
+    assert!(matches!(
+        preview_launch(ws, "pi", CWD),
+        Err(Error::Retirement)
+    ));
+    assert_eq!(preview(ws, "pi", CWD)?, Conversation::Resume(OTHER.into()));
     transcript(ws, OTHER)?;
     check_launch(ws, "pi", CWD)?;
     assert_eq!(fs::read(ws.join(POINTER))?, marker);

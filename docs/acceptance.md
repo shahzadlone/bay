@@ -293,6 +293,13 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+**W4/D4 · Partial · Native cold prediction.** Linux debug `e7f0b9434832`,
+six entry, three Draft and two group tests plus Clippy and Dylint on
+both packages. An invalid OMP record withheld the Pi prediction without
+revealing its contents. A blocked Pi marker still allowed a session
+checkpoint. Removing the blocker restored the original predicted ID.
+This did not exercise a live provider or a released kit.
+
 **R1 · Partial · Transfer journal capacity.** Linux debug `4e3be2116717`,
 35 transfer and three adapter tests, Clippy and Dylint. Synthetic capacity
 cases refused six and admitted seven free inodes. Unreported capacity

@@ -2158,6 +2158,10 @@ pub(crate) fn conversation_issue(
             "unfinished",
             "Unfinished journal. Preserve it and restore or select a complete conversation.",
         ),
+        Retirement => (
+            "previous_harness",
+            "Cannot preserve the other harness selection. Check its session records and saved history before switching.",
+        ),
         DirectoryChanged => (
             "directory_changed",
             "Working directory changed. Review the entry directory.",
@@ -2227,7 +2231,7 @@ impl JournalPreview {
     ) -> Result<Self> {
         let kind = &entry.kind;
         let next = match &last {
-            Ok(_) => bay_entry::preview(ws, kind, &entry.path()?)
+            Ok(_) => bay_entry::preview_launch(ws, kind, &entry.path()?)
                 .map_err(|e| conversation_issue(kind, &e)),
             Err(error) => Err(conversation_issue(kind, error)),
         };

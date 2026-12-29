@@ -126,7 +126,7 @@ pub(super) fn retire(ws: &File, commit: bool) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn check_launch(ws: &File, cwd: &str) -> Result<()> {
+pub(super) fn check_launch(ws: &File, cwd: &str) -> Result<crate::Conversation> {
     let selected = previous(ws, cwd)?;
     if let Some(dir) = history::preview_dir(ws, STATE)? {
         history::writable_dir(&dir)?;
@@ -148,7 +148,7 @@ pub(super) fn check_launch(ws: &File, cwd: &str) -> Result<()> {
             history::check_pi_sessions(&dir)?;
         }
     }
-    Ok(())
+    Ok(conversation(selected))
 }
 
 fn previous(ws: &File, cwd: &str) -> Result<Option<Selection>> {
@@ -167,9 +167,13 @@ fn previous(ws: &File, cwd: &str) -> Result<Option<Selection>> {
     Ok(Some(selection))
 }
 
-pub(super) fn preview(ws: &File, cwd: &str) -> Result<crate::Conversation> {
+fn conversation(selected: Option<Selection>) -> crate::Conversation {
     use crate::Conversation;
-    Ok(previous(ws, cwd)?.map_or(Conversation::New, |s| Conversation::Resume(s.id)))
+    selected.map_or(Conversation::New, |s| Conversation::Resume(s.id))
+}
+
+pub(super) fn preview(ws: &File, cwd: &str) -> Result<crate::Conversation> {
+    previous(ws, cwd).map(conversation)
 }
 
 pub(super) fn launch(ws: &File, argv: &[String], cwd: &str) -> Result<Vec<String>> {
