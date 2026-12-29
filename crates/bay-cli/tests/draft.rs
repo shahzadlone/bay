@@ -14653,6 +14653,48 @@ fn live_history_can_be_extracted_elsewhere_after_directory_loss() {
 }
 
 #[test]
+fn scoped_comparisons_distinguish_alias_bytes_from_permissions_without_targets() {
+    let f = Fixture::new();
+    fs::hard_link(f.src.join("hello"), f.src.join("second")).unwrap();
+    std::os::unix::fs::symlink("hello", f.src.join("link")).unwrap();
+    let id = f.ok(&["enroll", "private", "--from", ".", "--quiesced", "--yes"]);
+    let project = f.root.join("workspaces").join(id).join("project");
+    let work = project.join("hello");
+    let alias = ["checkpoint", "changes", "origin", "--path", "second"];
+    let initial = f.json(&alias);
+    let original = &initial["scope_details"]["before"];
+    assert_eq!(original["kind"], "hardlink");
+    assert_eq!(original["bytes"], 8);
+    let stamp = work.metadata().unwrap().modified().unwrap();
+    fs::write(&work, b"\0private").unwrap();
+    fs::File::open(&work).unwrap().set_modified(stamp).unwrap();
+    let changed = f.json(&alias);
+    assert_eq!(changed["modified"], serde_json::json!(["second"]));
+    assert_eq!(changed["scope_details"]["content_changed"], true);
+    assert_eq!(changed["scope_details"]["mtime_changed"], false);
+    assert_eq!(
+        changed["scope_details"]["before"],
+        changed["scope_details"]["after"]
+    );
+    let all = f.json(&["checkpoint", "changes", "origin"]);
+    assert_eq!(all["modified"], serde_json::json!(["hello", "second"]));
+    let point = f.ok(&["checkpoint"]);
+    let saved = f.json(&["checkpoint", "diff", &point, "--parent", "--path", "second"]);
+    assert_eq!(saved["scope_details"], changed["scope_details"]);
+    fs::set_permissions(&work, fs::Permissions::from_mode(0o700)).unwrap();
+    let mode = f.json(&["checkpoint", "changes", &point, "--path", "second"]);
+    assert_eq!(mode["scope_details"]["after"]["mode"], "0700");
+    assert_eq!(mode["scope_details"]["content_changed"], false);
+    let link = f.json(&["checkpoint", "changes", "origin", "--path", "link"]);
+    assert_eq!(link["scope_details"]["after"]["kind"], "symlink");
+    assert!(link["scope_details"]["after"]["bytes"].is_null());
+    for report in [changed, saved, mode, link] {
+        let text = report.to_string();
+        assert!(!text.contains("hello") && !text.contains("private"));
+    }
+}
+
+#[test]
 fn scoped_comparisons_match_inventory_components_in_either_direction() {
     let f = Fixture::new();
     fs::create_dir(f.src.join("src")).unwrap();
@@ -14709,6 +14751,9 @@ fn scoped_comparisons_match_inventory_components_in_either_direction() {
     fs::write(project.join("src"), "replacement").unwrap();
     let replaced = f.json(&["checkpoint", "changes", &point, "--path", "src/"]);
     assert_eq!(replaced["modified"], serde_json::json!(["src"]));
+    assert_eq!(replaced["scope_details"]["before"]["kind"], "directory");
+    assert_eq!(replaced["scope_details"]["after"]["bytes"], 11);
+    assert!(replaced["scope_details"]["content_changed"].is_null());
     assert_eq!(replaced["removed"], serde_json::json!(["src/new"]));
 }
 

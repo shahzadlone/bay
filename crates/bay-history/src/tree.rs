@@ -85,6 +85,33 @@ enum Kind {
     Hardlink(String),
 }
 
+#[derive(Debug, Serialize)]
+pub struct FileFacts {
+    pub kind: &'static str,
+    pub mode: String,
+    /// Logical bytes of the selected path, not additional storage.
+    pub bytes: Option<u64>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ScopeDetails {
+    pub before: Option<FileFacts>,
+    pub after: Option<FileFacts>,
+    pub content_changed: Option<bool>,
+    pub mtime_changed: Option<bool>,
+}
+
+impl Entry {
+    fn kind_name(&self) -> &'static str {
+        match self.kind {
+            Kind::Directory => "directory",
+            Kind::File(_) => "file",
+            Kind::Symlink(_) => "symlink",
+            Kind::Hardlink(_) => "hardlink",
+        }
+    }
+}
+
 fn selected(scope: &str, name: &str) -> bool {
     name == scope || name.strip_prefix(scope).is_some_and(|s| s.starts_with('/'))
 }
@@ -216,6 +243,23 @@ fn metadata(path: &Path, dev: u64, mount: u64) -> Result<Metadata> {
         return Ok(meta);
     };
     Err(Error::Unsupported(path.to_owned(), reason))
+}
+
+#[cfg(test)]
+#[test]
+fn reset_refuses_a_rolling_inventory_with_a_dangling_alias() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    fs::write(root.join("first"), "work")?;
+    fs::hard_link(root.join("first"), root.join("second"))?;
+    let current = Tree::scan(root, None)?;
+    let mut rolling = Tree::scan(root, None)?;
+    rolling.entries.remove("first");
+    assert!(matches!(
+        rolling.reset_changes(&current),
+        Err(Error::Invalid("unknown hardlink target"))
+    ));
+    Ok(())
 }
 
 #[cfg(test)]
@@ -652,11 +696,10 @@ impl Tree {
     /// per-file digests. Escape even printable Unicode to avoid bidi controls.
     pub(crate) fn write_inventory(&self, out: &mut dyn io::Write, limit: usize) -> Result<usize> {
         for (name, entry) in self.entries.iter().take(limit) {
-            let (kind, size) = match &entry.kind {
-                Kind::Directory => ("directory", 0),
-                Kind::File(content) => ("file", content.size),
-                Kind::Symlink(_) => ("symlink", 0),
-                Kind::Hardlink(_) => ("hardlink", 0),
+            let kind = entry.kind_name();
+            let size = match &entry.kind {
+                Kind::File(content) => content.size,
+                _ => 0,
             };
             let path = if name.is_empty() { "." } else { name };
             writeln!(
@@ -960,8 +1003,36 @@ impl Tree {
         project(self).eq(project(other))
     }
 
+    /// Reset compares an unverified rolling inventory to a fresh scan.
+    /// Check its structure without reading the objects about to retire.
+    pub(crate) fn reset_changes(&self, current: &Self) -> Result<crate::Preview> {
+        validate(&self.entries)?;
+        Ok(self.changes(current))
+    }
+
     pub fn changes(&self, target: &Self) -> crate::Preview {
         self.changes_matching(target, None)
+    }
+
+    // Validation guarantees that an alias points directly to a file in
+    // this same inventory. Never resolve symlinks or expose either target.
+    fn content<'a>(&'a self, entry: &'a Entry) -> Option<&'a Content> {
+        let kind = match &entry.kind {
+            Kind::Hardlink(main) => &self.entries.get(main)?.kind,
+            kind => kind,
+        };
+        match kind {
+            Kind::File(data) => Some(data),
+            _ => None,
+        }
+    }
+
+    fn facts(&self, entry: &Entry) -> FileFacts {
+        FileFacts {
+            kind: entry.kind_name(),
+            mode: format!("{:04o}", entry.mode),
+            bytes: self.content(entry).map(|data| data.size),
+        }
     }
 
     /// Select by inventory spelling, never by walking a path on the host.
@@ -987,6 +1058,17 @@ impl Tree {
         }
         let mut result = self.changes_matching(target, Some(scope));
         result.file_scope = Some(scope.to_owned());
+        result.scope_details = Some(Box::new(ScopeDetails {
+            before: before.map(|entry| self.facts(entry)),
+            after: after.map(|entry| target.facts(entry)),
+            content_changed: before
+                .and_then(|entry| self.content(entry))
+                .zip(after.and_then(|entry| target.content(entry)))
+                .map(|(old, new)| old.sha256 != new.sha256),
+            mtime_changed: before
+                .zip(after)
+                .map(|(old, new)| (old.seconds, old.nanos) != (new.seconds, new.nanos)),
+        }));
         Ok(result)
     }
 
@@ -999,11 +1081,20 @@ impl Tree {
             }
             match self.entries.get(name) {
                 None => preview.added.push(name.clone()),
-                Some(old) if old != next => preview.modified.push(if name.is_empty() {
-                    ".".to_owned()
-                } else {
-                    name.clone()
-                }),
+                // A write through another name can leave the alias's own
+                // metadata identical, even the timestamp.
+                Some(old)
+                    if old != next
+                        || matches!(old.kind, Kind::Hardlink(_))
+                            && self.content(old).map(|file| &file.sha256)
+                                != target.content(next).map(|file| &file.sha256) =>
+                {
+                    preview.modified.push(if name.is_empty() {
+                        ".".to_owned()
+                    } else {
+                        name.clone()
+                    })
+                }
                 _ => {}
             }
         }

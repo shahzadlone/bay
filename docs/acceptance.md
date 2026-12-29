@@ -145,6 +145,13 @@ alone did not establish the outcome in any control.
 
 ### Development checks by feature
 
+**W5 · Partial · comparison metadata.** Linux debug `856826f58273`,
+ten CLI and five history cases. A same-length binary edit with the
+original timestamp restored appeared under both hardlink names, including
+in an exact-parent comparison. Mode-only changes, directory replacement,
+linked names and withheld targets remained distinct. Reset rejected a
+dangling alias in a rolling inventory before comparison.
+
 **D2/W5 · Partial · scoped file comparisons.** Linux debug `077dc6ab1a21`,
 seven CLI cases and four history cases. Current files in both directions,
 retained points, paired trees, exact parents and offline ancestry support

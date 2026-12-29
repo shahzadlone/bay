@@ -14,6 +14,8 @@ pub struct Preview {
     /// Filters file listings only; tree digests and logical size remain complete.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub file_scope: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scope_details: Option<Box<crate::ScopeDetails>>,
     pub history_id: String,
     pub before_sha256: String,
     pub after_sha256: String,

@@ -2129,6 +2129,14 @@ reached through a symlink. A missing selection on both sides is an error.
 Digests, logical bytes and sealed revision changes still describe the whole
 comparison. An empty list does **not** mean the whole project is unchanged.
 
+`scope_details` describes the selected entry itself, not a subtree total.
+`before` or `after` is null when absent. Compare the kind, octal mode and
+logical bytes (files and hardlinks only). `content_changed` compares file
+bytes when both sides have them; `mtime_changed` compares timestamps when
+both entries exist. Null means not applicable, not unchanged. A write
+through a hardlink is visible even with a preserved timestamp. No link
+targets or file contents are printed.
+
 Only `changes POINT` and `diff POINT` scan the current workspace. Both
 require stopped, settled custody. Neither finishes an interrupted save,
 clears a hold or repairs a Restore. Complete the pending operation first.

@@ -392,8 +392,8 @@ pub fn reset_impact(ws: &Path, host: Option<&Path>) -> Result<ResetImpact> {
     let mut retiring_bytes = 0;
     let mut changes = None;
     let points = store.points(&mut |manifest, digest| {
-        if let Some(tree) = &manifest.tree {
-            changes.get_or_insert_with(|| tree.changes(&project));
+        if let (None, Some(tree)) = (&changes, &manifest.tree) {
+            changes = Some(tree.reset_changes(&project)?);
         }
         retiring_bytes = plus(retiring_bytes, stored_bytes(&store.manifests, digest)?)?;
         for key in manifest.objects() {

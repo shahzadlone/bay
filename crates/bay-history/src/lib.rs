@@ -37,6 +37,7 @@ pub use store::{
     review_running_pin, running_pin, session_bytes, session_issue, try_latest_session,
     verified_point, verified_protected_point, verify_sessions,
 };
+pub use tree::{FileFacts, ScopeDetails};
 
 use rustix::fs::{CWD, RenameFlags, renameat_with};
 use std::collections::{BTreeMap, BTreeSet};
