@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::{ErrorKind, Read};
@@ -145,7 +145,7 @@ fn read_ref(dot: &Path, name: &str, packed: &[u8], watch: &mut Watch) -> Result<
     Err(Error::Invalid("missing selected ref or unborn HEAD"))
 }
 
-pub fn capture(profile: Profile, source: &Path, scratch: &Path, args: &[OsString]) -> Result<(Inventory, Watch)> {
+pub fn capture(profile: Profile, source: &Path, scratch: &Path, args: &[OsString], restored: Option<(Vec<Entry>, Vec<Work>)>) -> Result<(Inventory, Watch)> {
     let mut watch = Watch::new()?;
     watch.directory(source)?;
     let dot = directory(&source.join(".git"))?;
@@ -196,17 +196,7 @@ pub fn capture(profile: Profile, source: &Path, scratch: &Path, args: &[OsString
     let mut index = Vec::new();
     let mut work = Vec::new();
     if profile == Profile::Workspace {
-        for name in ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply", "sequencer", "info/sparse-checkout", "index.lock"] {
-            if !absent(&dot.join(name))? {
-                return Err(Error::Workspace(name));
-            }
-        }
-        let exclude = dot.join("info/exclude");
-        if !absent(&exclude)? {
-            ensure!(read(&exclude, MAX_BYTES)?.split(|&b| b == b'\n').all(|l| l.is_empty() || l.starts_with(b"#")), "local ignore rules cannot travel");
-        }
-        fs::write(scratch.join(".git/index"), read(&dot.join("index"), MAX_BYTES)?)?;
-        index = git.index().map_err(|e| Error::Index(Box::new(e)))?;
+        index = read_index(&dot, &git)?;
         for entry in &index {
             format.check(&entry.oid)?;
             ids.insert(entry.oid.clone());
@@ -216,6 +206,10 @@ pub fn capture(profile: Profile, source: &Path, scratch: &Path, args: &[OsString
         for name in selected.keys() {
             check_path(name)?;
             watch.parents(source, path(name))?;
+        }
+        if let Some((expected, work)) = restored {
+            ensure!(index == expected, "restored index differs from Workspace");
+            exact_paths(source, work.iter().filter(|w| !matches!(w.state, State::Deleted)).map(|w| w.path.as_slice()))?;
         }
         let mut remaining = MAX_BYTES / 2;
         for (path, scope) in selected {
@@ -227,6 +221,70 @@ pub fn capture(profile: Profile, source: &Path, scratch: &Path, args: &[OsString
         git.check_ignored(source, &work)?;
     }
     Ok((Inventory { version: VERSION.to_owned(), profile, format, head, refs, objects: git.objects(ids)?, index, work }, watch))
+}
+
+fn read_index(dot: &Path, git: &Git<'_>) -> Result<Vec<Entry>> {
+    for name in ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply", "sequencer", "info/sparse-checkout", "index.lock"] {
+        if !absent(&dot.join(name))? {
+            return Err(Error::Workspace(name));
+        }
+    }
+    let exclude = dot.join("info/exclude");
+    if !absent(&exclude)? {
+        ensure!(read(&exclude, MAX_BYTES)?.split(|&b| b == b'\n').all(|l| l.is_empty() || l.starts_with(b"#")), "local ignore rules cannot travel");
+    }
+    fs::write(git.root.join(".git/index"), read(&dot.join("index"), MAX_BYTES)?)?;
+    git.index().map_err(|e| Error::Index(Box::new(e)))
+}
+
+// Check names separately from file contents. Enumerate only expected parents,
+// never descend into an unexpected directory or open additional file data.
+fn exact_paths<'a>(root: &Path, leaves: impl Iterator<Item = &'a [u8]>) -> Result<usize> {
+    let mut dirs = BTreeSet::from([Path::new("")]);
+    let mut files = BTreeSet::new();
+    for raw in leaves {
+        let leaf = path(raw);
+        files.insert(leaf);
+        for dir in leaf.ancestors().skip(1) {
+            if !dirs.insert(dir) { break; }
+        }
+    }
+    let mut seen = 0;
+    for dir in &dirs {
+        let opened = open(&root.join(dir), OFlags::DIRECTORY)?;
+        for child in fs::read_dir(format!("/proc/self/fd/{}", std::os::fd::AsRawFd::as_raw_fd(&opened)))? {
+            let name = dir.join(child?.file_name());
+            if name == Path::new(".git") { continue; }
+            ensure!(files.contains(name.as_path()) || dirs.contains(name.as_path()), "unexpected path in restored checkout");
+            seen += 1;
+        }
+    }
+    ensure!(seen == files.len() + dirs.len() - 1, "missing path in restored checkout");
+    Ok(files.len())
+}
+
+pub(super) fn restored_files(root: &Path, inv: &Inventory, verified: &Path, reader: &Path, watch: &mut Watch) -> Result<usize> {
+    if inv.profile == Profile::Workspace {
+        return Ok(inv.work.iter().filter(|w| !matches!(w.state, State::Deleted)).count());
+    }
+    let expected = Git { root: verified, objects: None }.index()?;
+    let actual = read_index(&root.join(".git"), &Git { root: reader, objects: None })?;
+    ensure!(actual == expected, "restored index differs from HEAD");
+    // A repeated HEAD blob can expand far beyond the inventory byte limit.
+    // Read at most one copy at a time; never materialize a second checkout.
+    for entry in &expected {
+        watch.parents(root, path(&entry.path))?;
+        let bytes = inv.blob(&entry.oid)?;
+        let state = file_state(root, &entry.path, bytes.len())?;
+        let mode = match state {
+            State::File { mode: 0o644, .. } => "100644",
+            State::File { mode: 0o755, .. } => "100755",
+            State::Symlink { .. } => "120000",
+            _ => return Err(Error::Invalid("missing file or changed restored permissions")),
+        };
+        ensure!(mode == entry.mode && state.bytes() == bytes, "restored file differs from HEAD");
+    }
+    exact_paths(root, expected.iter().map(|e| e.path.as_slice()))
 }
 
 #[test]
@@ -247,7 +305,7 @@ fn reverted_writes_invalidate_even_after_reading_git_objects() -> Result<()> {
     }
     for relative in ["a/b/note", ".git/refs/heads/main", ".git/index"] {
         let scratch = tempfile::tempdir_in(temp.path())?;
-        let (_, watch) = capture(Profile::Workspace, &source, &scratch.path().join("reader"), &[])?;
+        let (_, watch) = capture(Profile::Workspace, &source, &scratch.path().join("reader"), &[], None)?;
         let file = source.join(relative);
         let before = fs::read(&file)?;
         fs::write(&file, b"other")?;

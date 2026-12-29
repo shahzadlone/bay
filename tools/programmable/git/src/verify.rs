@@ -37,7 +37,7 @@ fn entries<'a>(paths: impl Iterator<Item = &'a [u8]>) -> u64 {
 }
 
 impl Inventory {
-    fn blob(&self, id: &str) -> Result<&[u8]> {
+    pub(super) fn blob(&self, id: &str) -> Result<&[u8]> {
         let i = self.objects.binary_search_by_key(&id, |o| o.oid.as_str())
             .map_err(|_| Error::Invalid("missing blob"))?;
         let obj = &self.objects[i];

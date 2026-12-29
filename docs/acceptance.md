@@ -293,6 +293,14 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+**I2/R1 · Partial · [Exact restored checkout](../tools/programmable/git/PROFILE.md#comparing-after-a-lost-restore-reply).**
+Linux lab debug `f7ab81cf0e01`, four unit and nine profile tests,
+Clippy and Dylint. After source loss, `compare --restored` recognized
+both profiles and refused unexpected paths, staged changes, permission
+and link replacements, a missing empty file and a reappearing deletion.
+Only the selected history and restored index and working paths are in
+scope. This is not a general backup or a stable transfer format.
+
 **W4 · Partial · Next open record checks.** Linux debug `212109e6c0d8`,
 `scripts/rust-entry-exit.py`, Clippy and Dylint. Interactive and plain
 previews reported a blocked shell and an unclaimed command with damaged

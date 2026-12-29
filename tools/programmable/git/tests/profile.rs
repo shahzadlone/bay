@@ -178,7 +178,11 @@ fn selected_history_and_dirty_state() {
         if count == 8 { assert_eq!(files(&dest, &dest), paths); } else { assert!(git(&dest, &["status", "--porcelain"]).is_empty()); }
         assert!(!tool(d, &["restore", file, pin, target]).status.success());
         let compare = || tool(d, &["compare", file, pin, target]);
+        let restored = || tool(d, &["compare", file, pin, target, "--restored"]);
         let index = fs::read(dest.join(".git/index")).unwrap();
+        let strict: Value = serde_json::from_slice(&ok(restored())).unwrap();
+        assert_eq!(strict["working_state_compared"], true);
+        assert_eq!(strict["restored_files"], files(&dest, &dest).len());
         let report: Value = serde_json::from_slice(&ok(compare())).unwrap();
         assert_eq!(report["working_state_compared"], count == 8);
         assert_eq!(report["selected_refs"], 4);
@@ -186,7 +190,22 @@ fn selected_history_and_dirty_state() {
         assert_eq!(fs::read(dest.join(".git/index")).unwrap(), index);
         fs::write(dest.join("unselected"), "not captured").unwrap();
         ok(compare());
+        let extra = restored();
+        assert!(!extra.status.success() && extra.stdout.is_empty());
+        fs::remove_file(dest.join("unselected")).unwrap();
+        fs::create_dir(dest.join("unexpected")).unwrap();
+        assert!(!restored().status.success());
+        fs::remove_dir(dest.join("unexpected")).unwrap();
+        ok(restored());
         if count == 8 {
+            let unexpected = dest.join("sub/.gitignore");
+            fs::write(&unexpected, b"u\n").unwrap();
+            let mismatch = restored();
+            assert!(String::from_utf8_lossy(&mismatch.stderr).contains("unexpected path in restored checkout"));
+            fs::remove_file(unexpected).unwrap();
+            fs::write(dest.join("missing"), b"").unwrap();
+            assert!(!restored().status.success());
+            fs::remove_file(dest.join("missing")).unwrap();
             for name in ["note", "ignored", "sub/u"] {
                 let path = dest.join(name);
                 let data = fs::read(&path).unwrap();
@@ -199,9 +218,33 @@ fn selected_history_and_dirty_state() {
             ok(compare());
             git(&dest, &["add", "note"]);
             assert!(!compare().status.success());
+            fs::write(dest.join("added"), b"private").unwrap();
+            git(&dest, &["add", "added"]);
+            fs::hard_link(dest.join("added"), d.join("alias")).unwrap();
+            let mismatch = restored();
+            assert!(String::from_utf8_lossy(&mismatch.stderr).contains("restored index differs from Workspace"));
         } else {
+            fs::remove_file(dest.join("empty")).unwrap();
+            assert!(!restored().status.success());
+            fs::write(dest.join("empty"), b"").unwrap();
+            fs::set_permissions(dest.join("empty"), fs::Permissions::from_mode(0o644)).unwrap();
+            let run = dest.join("run");
+            fs::set_permissions(&run, fs::Permissions::from_mode(0o700)).unwrap();
+            assert!(!restored().status.success());
+            fs::set_permissions(&run, fs::Permissions::from_mode(0o755)).unwrap();
+            let link = dest.join("link");
+            fs::remove_file(&link).unwrap();
+            fs::write(&link, "note").unwrap();
+            assert!(!restored().status.success());
+            fs::remove_file(&link).unwrap();
+            symlink("note", link).unwrap();
+            ok(restored());
             fs::write(dest.join("note"), b"new").unwrap();
+            assert!(!restored().status.success());
             git(&dest, &["add", "note"]);
+            fs::write(dest.join("note"), b"head\n").unwrap();
+            let mismatch = restored();
+            assert!(String::from_utf8_lossy(&mismatch.stderr).contains("restored index differs from HEAD"));
             ok(compare());
             git(&dest, &["tag", "-d", "v1"]);
             assert!(!compare().status.success());

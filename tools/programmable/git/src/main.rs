@@ -5,7 +5,7 @@ type Result<T, E = Error> = std::result::Result<T, E>;
 
 #[derive(Debug, thiserror::Error)]
 enum Error {
-    #[error("usage: bay-git-profile capture repository|workspace SOURCE OUT [--ref REF] [--untracked PATH] [--ignored PATH] | inspect INVENTORY PIN NEW_DEST | compare INVENTORY PIN CHECKOUT | restore INVENTORY PIN NEW_DEST [--max-checkout-bytes N] [--max-checkout-entries N]")]
+    #[error("usage: bay-git-profile capture repository|workspace SOURCE OUT [--ref REF] [--untracked PATH] [--ignored PATH] | inspect INVENTORY PIN NEW_DEST | compare INVENTORY PIN CHECKOUT [--restored] | restore INVENTORY PIN NEW_DEST [--max-checkout-bytes N] [--max-checkout-entries N]")]
     Usage,
     #[error("inventory pin mismatch")]
     Pin,
@@ -191,13 +191,14 @@ fn load_inventory(file: &Path, expected: &OsString) -> Result<(Inventory, usize)
     Ok((inv, bytes.len()))
 }
 
-fn compare(file: &Path, pin: &OsString, checkout: &Path) -> Result<()> {
+fn compare(file: &Path, pin: &OsString, checkout: &Path, restored: bool) -> Result<()> {
     use inventory::Scope;
     let (inv, _) = load_inventory(file, pin)?;
     let root = source::directory(checkout)?;
     let parent = root.parent().ok_or(Error::Invalid("checkout needs a parent"))?;
     let temp = tempfile::Builder::new().permissions(fs::Permissions::from_mode(0o700)).tempdir_in(parent)?;
-    inv.verify(&temp.path().join("verify"), None)?;
+    let verified = temp.path().join("verify");
+    inv.verify(&verified, None)?;
     let mut selection = Vec::new();
     for name in inv.refs.keys().filter(|name| **name != inv.head) {
         selection.extend([OsString::from("--ref"), name.into()]);
@@ -211,12 +212,18 @@ fn compare(file: &Path, pin: &OsString, checkout: &Path) -> Result<()> {
         selection.extend([OsString::from(flag), std::ffi::OsStr::from_bytes(&item.path).into()]);
     }
     let profile = inv.profile;
-    drop(inv);
-    let (observed, watch) = source::capture(profile, &root, &temp.path().join("reader"), &selection)?;
+    let expected = (restored && profile == Profile::Workspace).then_some((inv.index, inv.work));
+    drop(inv.objects);
+    let reader = temp.path().join("reader");
+    let (observed, mut watch) = source::capture(profile, &root, &reader, &selection, expected)?;
     ensure!(*pin == inventory_pin(&observed)?.as_str(), "selected Git state differs from the pinned inventory");
-    let result = json!({"matches_selection":true, "profile":profile,
-        "working_state_compared":profile == Profile::Workspace,
+    let mut result = json!({"matches_selection":true, "profile":profile,
+        "working_state_compared":restored || profile == Profile::Workspace,
         "selected_refs":observed.refs.len(), "selected_work_paths":observed.work.len()});
+    if restored {
+        let files = source::restored_files(&root, &observed, &verified, &reader, &mut watch)?;
+        result["restored_files"] = json!(files);
+    }
     watch.finish()?;
     writeln!(io::stdout().lock(), "{result}")?;
     Ok(())
@@ -228,8 +235,12 @@ fn run() -> Result<()> {
         return Err(Error::Usage);
     };
     if op == "compare" {
-        if !options.is_empty() { return Err(Error::Usage); }
-        return compare(Path::new(first), second, Path::new(out));
+        let restored = match options {
+            [] => false,
+            [flag] if flag == "--restored" => true,
+            _ => return Err(Error::Usage),
+        };
+        return compare(Path::new(first), second, Path::new(out), restored);
     }
     let (parent, dest) = destination(Path::new(out))?;
     let directory = source::open(&parent, rustix::fs::OFlags::DIRECTORY)?;
@@ -244,7 +255,7 @@ fn run() -> Result<()> {
         ensure!(!parent.starts_with(&root), "output must be outside the source");
         let temp = stage()?;
         let item = temp.path().join("item");
-        let (inv, watch) = source::capture(profile, &root, &temp.path().join("reader"), options)?;
+        let (inv, watch) = source::capture(profile, &root, &temp.path().join("reader"), options, None)?;
         inv.verify(&temp.path().join("verify"), None)?;
         let bytes = serde_json::to_vec(&inv)?;
         ensure!(bytes.len() <= MAX_BYTES, "inventory too large");

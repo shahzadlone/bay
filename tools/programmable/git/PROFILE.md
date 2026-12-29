@@ -53,6 +53,7 @@ untrusted transfer does not establish the original bytes.
 
 ```sh
 bay-git-profile compare dirty.json "$pin" EXISTING_CHECKOUT
+bay-git-profile compare dirty.json "$pin" EXISTING_CHECKOUT --restored
 ```
 
 Use the original independently held pin. Compare validates the inventory
@@ -62,11 +63,21 @@ writable. The original source is unnecessary. A mismatch or incomplete
 check exits nonzero, without overwriting the checkout or offering a new pin.
 
 `matches_selection: true` covers symbolic HEAD, selected refs and their
-reachable objects. Only Workspace compares the index and selected work
+reachable objects. By default only Workspace compares the index and selected work
 (including deletions, modes, links and explicitly selected extras).
 Repository reports `working_state_compared: false` even on a dirty checkout.
-Neither profile checks additional refs or unselected files, proves an
-earlier Restore ran, or proves the current branch was pushed.
+The default comparison ignores unselected files.
+
+Add `--restored` immediately after recovery to also check the checkout
+Restore should have produced. Repository requires the HEAD index, exact
+blob bytes, 0644/0755 file modes and link targets. Workspace requires the
+saved index and working state, not a clean HEAD. Both refuse extra files,
+links and empty directories outside `.git`, even ignored ones. The check
+lists expected parent directories via `/proc/self/fd` without opening
+extra files. `restored_files` counts present files and links, not
+directories or deleted paths. This does not cover directory permissions,
+timestamps, additional refs or all Git administrative data, prove an
+earlier Restore ran, or prove the current branch was pushed.
 
 ### Reviewing pending Git changes offline
 
