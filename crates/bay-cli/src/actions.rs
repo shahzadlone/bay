@@ -687,7 +687,7 @@ fn extract_command(
 ) -> Result<()> {
     let usage = || {
         Error::Refused(format!(
-            "{} extract ID (--out NEW_DIRECTORY | --verify EXISTING_DIRECTORY) [--host | --paired | --receipt] [--dry-run with --out only]",
+            "{} extract ID (--out NEW_DIRECTORY | --verify EXISTING_DIRECTORY) [--host | --paired | --receipt] [--expect-source SHA256 | --dry-run with --out only]",
             if ancestry { "ancestry" } else { "checkpoint" }
         ))
     };
@@ -697,9 +697,12 @@ fn extract_command(
     if !matches!(flag.as_str(), "--out" | "--verify") {
         return Err(usage());
     }
-    let (options, dry_run) = match options {
-        [options @ .., last] if matches!(last.as_str(), "-n" | "--dry-run") => (options, true),
-        _ => (options, false),
+    let (options, dry_run, expected) = match options {
+        [options @ .., last] if matches!(last.as_str(), "-n" | "--dry-run") => {
+            (options, true, None)
+        }
+        [options @ .., pin, digest] if pin == "--expect-source" => (options, false, Some(digest)),
+        _ => (options, false, None),
     };
     let component = match options {
         [] => bay_history::Component::Workspace,
@@ -708,6 +711,16 @@ fn extract_command(
         [flag] if flag == "--receipt" => bay_history::Component::Receipt,
         _ => return Err(usage()),
     };
+    if let Some(pin) = expected {
+        let source = ancestry.then(|| crate::fork::ancestor(ws)).transpose()?;
+        bay_history::require_extraction_source(
+            source.as_deref().unwrap_or(ws),
+            ancestry,
+            id,
+            &component,
+            pin,
+        )?;
+    }
     if flag == "--verify" {
         if dry_run {
             return Err(usage());
@@ -2942,7 +2955,7 @@ pub(crate) fn stopped_at(
     let inspecting = !changing_entry && args.first().is_some_and(|cmd| cmd == "entry");
     let saved_only = matches!(args,[cmd,sub,..] if cmd=="checkpoint" && matches!(sub.as_str(),"list"|"receipts"|"extract"));
     let preview_extract = matches!(args,[cmd,sub,rest @ ..] if cmd=="checkpoint" && sub=="extract"
-        && rest.iter().any(|arg| matches!(arg.as_str(), "-n" | "--dry-run" | "--verify")));
+        && rest.iter().any(|arg| matches!(arg.as_str(), "-n" | "--dry-run" | "--verify" | "--expect-source")));
     let migration_review = matches!(args, [cmd, op, ..] if cmd == "migrate" && matches!(op.as_str(), "verify" | "identify" | "check"));
     let comparing = args[0] == "export"
         && args

@@ -1022,8 +1022,62 @@ pub fn verify_extraction(ws: &Path, id: &str, dest: &Path, component: &Component
     watch.check()
 }
 
+fn extraction_source(
+    store: &Store,
+    inherited: bool,
+    id: &str,
+    component: &Component,
+) -> Result<String> {
+    let scope = match component {
+        Component::Workspace => "workspace",
+        Component::Host => "host",
+        Component::Paired => "paired",
+        Component::Receipt => {
+            // Reset retains receipts under their original history identity.
+            let receipt = store
+                .state
+                .receipts
+                .iter()
+                .find(|r| r.id == id)
+                .ok_or(Error::Invalid("unknown restore receipt"))?;
+            return disk::digest(&(
+                "extraction-receipt.v1",
+                &store.state.workspace,
+                inherited,
+                receipt,
+            ));
+        }
+    };
+    disk::digest(&(
+        "extraction-point.v1",
+        &store.state.workspace,
+        inherited,
+        &store.state.history_id,
+        id,
+        scope,
+        store.manifest_digest(id)?,
+    ))
+}
+
+/// Reject a stale source before creating staging or reading a recovered
+/// directory. Hold workspace custody through the subsequent file checks.
+pub fn require_extraction_source(
+    ws: &Path,
+    inherited: bool,
+    id: &str,
+    component: &Component,
+    expected: &str,
+) -> Result<()> {
+    let store = cold_history(ws)?;
+    check(
+        extraction_source(&store, inherited, id, component)? == expected,
+        "extraction source changed; preview again",
+    )
+}
+
 #[derive(serde::Serialize)]
 pub struct ExtractionPreview<'a> {
+    pub source_sha256: String,
     pub id: &'a str,
     pub inherited: bool,
     pub logical_bytes: u128,
@@ -1073,6 +1127,7 @@ pub fn preview_extraction<'a>(
         "extraction estimate overflow",
     )?;
     Ok(ExtractionPreview {
+        source_sha256: extraction_source(&store, inherited, id, component)?,
         id,
         inherited,
         logical_bytes: logical,

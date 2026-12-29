@@ -1813,6 +1813,23 @@ In `bay -i`, History shows the same byte and inode requirements after
 you enter a new destination for Extract workspace, Extract host or
 Extract both. Esc cancels without creating the directory.
 
+**Pin the source when the name may be reused.** After a history reset,
+`origin` means a different Beginning even if the files are identical.
+Keep `source_sha256` from the preview and use it for the copy and for
+checking an existing directory after a lost reply:
+
+```sh
+bay checkpoint extract origin --out "$private/start" -n
+bay checkpoint extract origin --out "$private/start" --expect-source "$source_sha256"
+bay checkpoint extract origin --verify "$private/start" --expect-source "$source_sha256"
+```
+
+The pin identifies the saved workspace, local or inherited history,
+point and selected side, or the retained Undo receipt. It does not
+reserve space, grant access or bind an output path. New unrelated
+checkpoints do not invalidate it. If the source changes, inspect a
+new preview rather than automatically accepting the new Beginning.
+
 Before extracting a checkpoint tree, Bay checks free space at the
 destination. Each independent file counts in whole filesystem blocks.
 Hard-link aliases share one allocation; directories and symlinks need

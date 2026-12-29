@@ -13212,6 +13212,10 @@ fn fork_recovers_both_paired_components_without_a_host_binding() {
     f.bad(&[&no_pair[..], &["-n"]].concat());
     let forecast = f.json(&[&paired[..], &["--dry-run"]].concat());
     assert_eq!(forecast["inherited"], true);
+    let source_pin = [
+        "--expect-source",
+        forecast["source_sha256"].as_str().unwrap(),
+    ];
     assert!(forecast["new_inodes"].as_u64().unwrap() >= 5);
     assert!(!both.exists());
     assert!(f.ok(&browse).contains("hello"));
@@ -13379,11 +13383,14 @@ fn fork_recovers_both_paired_components_without_a_host_binding() {
     fs::rename(intact, host_object).unwrap();
     assert_eq!(f.json(&verify), expected);
     assert!(!both.exists());
-    f.ok(&paired);
+    f.ok(&[&paired[..], &source_pin].concat());
     assert_eq!(read(&both.join("workspace/hello")), "old draft");
     let mut compare = paired;
     compare[5] = "--verify";
-    assert_eq!(f.json(&compare)["inherited"], true);
+    assert_eq!(
+        f.json(&[&compare[..], &source_pin].concat())["inherited"],
+        true
+    );
     assert_eq!(read(&both.join("host/hello")), "old host");
     fs::write(both.join("host/hello"), "review edits").unwrap();
     f.bad(&paired);
@@ -16025,7 +16032,21 @@ fn paired_capture_keeps_divergent_trees_without_moving_protection() {
         pair["new_inodes"].as_u64().unwrap() + 4
     );
     assert!(fs::read_dir(&review_dir).unwrap().next().is_none());
-    f.ok(&extract);
+    for other in [&workspace, &original] {
+        f.bad(
+            &[
+                &extract[..],
+                &["--expect-source", other["source_sha256"].as_str().unwrap()],
+            ]
+            .concat(),
+        );
+    }
+    assert!(fs::read_dir(&review_dir).unwrap().next().is_none());
+    f.ok(&[
+        &extract[..],
+        &["--expect-source", pair["source_sha256"].as_str().unwrap()],
+    ]
+    .concat());
     f.bad(&[&extract[..], &["-n"]].concat());
     f.bad(&extract);
     assert_eq!(read(&both.join("workspace/hello")), "draft only");
@@ -16235,6 +16256,94 @@ fn extraction_publishes_only_new_review_trees_outside_the_source() {
 }
 
 #[test]
+fn pinned_extraction_detects_even_an_identical_replacement_beginning() {
+    let f = Fixture::new();
+    f.enroll();
+    let parent = f._dir.path().join("recovery");
+    fs::create_dir(&parent).unwrap();
+    fs::set_permissions(&parent, fs::Permissions::from_mode(0o700)).unwrap();
+    let dest = parent.join("result");
+    let out = [
+        "checkpoint",
+        "extract",
+        "origin",
+        "--out",
+        dest.to_str().unwrap(),
+    ];
+    let forecast = f.json(&[&out[..], &["-n"]].concat());
+    let pin = [
+        "--expect-source",
+        forecast["source_sha256"].as_str().unwrap(),
+    ];
+    f.bad(&[&out[..], &pin, &["-n"]].concat());
+    let reset = f.ok(&["checkpoint", "reset", "-n"]);
+    f.ok(&[
+        "checkpoint",
+        "reset",
+        "--confirm",
+        reset.split_once("Review ID: ").unwrap().1,
+    ]);
+    let changed = f.run(&[&out[..], &pin].concat());
+    assert!(
+        !changed.status.success()
+            && String::from_utf8_lossy(&changed.stderr).contains("extraction source changed")
+    );
+    assert!(!dest.exists());
+    let next = f.json(&[&out[..], &["-n"]].concat());
+    let fresh = ["--expect-source", next["source_sha256"].as_str().unwrap()];
+    f.ok(&["checkpoint"]);
+    f.ok(&[&out[..], &fresh].concat());
+    let mut verify = out;
+    verify[3] = "--verify";
+    f.bad(&[&verify[..], &pin].concat());
+    assert_eq!(f.json(&[&verify[..], &fresh].concat())["status"], "matches");
+}
+
+#[test]
+fn extraction_pin_follows_a_retired_receipt_across_reset() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    fs::write(ws.join("project/hello"), "before restore").unwrap();
+    let plan = f.json(&["restore", "origin", "-n"]);
+    f.ok(&[
+        "restore",
+        "origin",
+        "--confirm",
+        plan["plan_id"].as_str().unwrap(),
+    ]);
+    let receipts = f.json(&["checkpoint", "receipts"]);
+    let receipt = receipts[0]["id"].as_str().unwrap();
+    let base = f._dir.path();
+    fs::set_permissions(base, fs::Permissions::from_mode(0o700)).unwrap();
+    let dest = base.join("retired");
+    let mut cmd = [
+        "checkpoint",
+        "extract",
+        receipt,
+        "--out",
+        dest.to_str().unwrap(),
+        "--receipt",
+    ];
+    let preview = f.json(&[&cmd[..], &["-n"]].concat());
+    let pin = [
+        "--expect-source",
+        preview["source_sha256"].as_str().unwrap(),
+    ];
+    let reset = f.ok(&["checkpoint", "reset", "-n"]);
+    f.ok(&[
+        "checkpoint",
+        "reset",
+        "--confirm",
+        reset.split_once("Review ID: ").unwrap().1,
+    ]);
+    f.ok(&[&cmd[..], &pin].concat());
+    assert_eq!(read(&dest.join("hello")), "before restore");
+    cmd[3] = "--verify";
+    assert_eq!(f.json(&[&cmd[..], &pin].concat())["status"], "matches");
+    f.bad(&["restore", "--undo", receipt, "-n"]);
+}
+
+#[test]
 fn retained_points_extract_independently_after_restore_and_undo() {
     let f = Fixture::new();
     let ws = f.enroll();
@@ -16303,9 +16412,16 @@ fn retained_points_extract_independently_after_restore_and_undo() {
         output.to_str().unwrap(),
         "--receipt",
     ];
-    f.ok(&receipt_cmd);
+    let pin = [
+        "--expect-source",
+        receipt_preview["source_sha256"].as_str().unwrap(),
+    ];
+    f.ok(&[&receipt_cmd[..], &pin].concat());
     receipt_cmd[3] = "--verify";
-    assert_eq!(f.json(&receipt_cmd)["component"], "receipt");
+    assert_eq!(
+        f.json(&[&receipt_cmd[..], &pin].concat())["component"],
+        "receipt"
+    );
     fs::remove_file(output.join("hello")).unwrap();
     f.bad(&receipt_cmd);
     for index in [0, 1, 4, 5, 6] {

@@ -293,6 +293,14 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+- **D2/W5 · Partial — pinned extraction source.** Linux debug
+  `c2f430d3596f`, 11 Rust cases, History extraction PTYs, CLI and
+  history Clippy and Dylint passed. `--expect-source` refused a reused
+  Beginning after Reset even with identical files, and rejected the
+  wrong side of a pair before staging. A retained receipt pin allowed
+  extraction and verification after Reset without allowing Undo.
+  Inherited recovery passed on one host only.
+
 - **W4/W5 · Partial — History copy checks.** Linux debug
   `34055accf732`, `rust-palette.py` `history_extract` PTYs, eight CLI
   tests, Clippy and Dylint passed. Verified single and paired copies
