@@ -7844,8 +7844,12 @@ does not recover a lost supervisor, peer identity or running lease.
 The one worker slot requires a reservation for the exact pinned job and epoch. Reserving and starting both check guest `MemAvailable` (minimum 32 MiB for this fixed task). A duplicate reservation cannot extend the two-second start window. An expired reservation cannot start work, and a lost reply does not free a running slot. This checks guest headroom, not a physical RAM allocation guarantee; host admission remains separate.
 
 Before each dispatch the coordinator requests a heartbeat for the exact
-job and epoch. The worker reports an active reservation only while the
-original start window is open. A delayed reply cannot extend either
+job and epoch. The worker independently refuses to start until it has
+handled that heartbeat within the original reservation. Repeating a
+reservation does not count. Retirement or worker loss discards the
+heartbeat; a cached grade is never another start. The worker reports an
+active reservation only while the original start window is open.
+A delayed reply cannot extend either
 side's deadline. Reservation, heartbeat and first assignment reply share
 one coordinator deadline. A timeout ends the exchange, even mid-frame;
 the coordinator does not retry, release the slot or infer a result.

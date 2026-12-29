@@ -50,12 +50,18 @@ impl Drop for SlotLock {
     }
 }
 
+// Neither a deadline nor a live heartbeat survives a worker restart.
+struct Reservation {
+    until: Instant,
+    observed: bool,
+}
+
 struct Slot<'a> {
     root: &'a Path,
     lock: SlotLock,
     job: Job,
     state: State,
-    reserved_until: Option<Instant>,
+    reservation: Option<Reservation>,
 }
 
 impl<'a> Slot<'a> {
@@ -87,7 +93,7 @@ impl<'a> Slot<'a> {
             lock,
             job,
             state,
-            reserved_until: None,
+            reservation: None,
         })
     }
 
@@ -111,7 +117,7 @@ impl<'a> Slot<'a> {
         // The exclusive slot is the entire worker capacity. A lost process
         // loses permission to start, never an already-running epoch.
         if available_kib < 32 * 1024 {
-            self.reserved_until = None;
+            self.reservation = None;
             return Ok(Reply::Denied);
         }
         if reserve {
@@ -119,12 +125,16 @@ impl<'a> Slot<'a> {
                 // Journal consumption before acknowledging. The local clock
                 // deadline deliberately cannot be reconstructed on restart.
                 self.store(State::Reserved(lease))?;
-                self.reserved_until = Some(now + LEASE);
+                self.reservation = Some(Reservation {
+                    until: now + LEASE,
+                    observed: false,
+                });
             }
             return Ok(
                 if self
-                    .reserved_until
-                    .is_some_and(|end| now < end && Instant::now() < end)
+                    .reservation
+                    .as_ref()
+                    .is_some_and(|window| now < window.until && Instant::now() < window.until)
                 {
                     Reply::Reserved(lease)
                 } else {
@@ -132,10 +142,14 @@ impl<'a> Slot<'a> {
                 },
             );
         }
-        if self.reserved_until.is_none_or(|end| now >= end) {
+        if !self
+            .reservation
+            .as_ref()
+            .is_some_and(|window| window.observed && now < window.until)
+        {
             return Ok(Reply::Denied);
         }
-        let until = self.reserved_until.take().ok_or(Error::Protocol)?;
+        let until = self.reservation.take().ok_or(Error::Protocol)?.until;
         self.store(State::Running(lease))?;
         self.assign(lease, until)
     }
@@ -165,7 +179,7 @@ impl<'a> Slot<'a> {
                 if id == lease =>
             {
                 self.store(Revoked(lease))?;
-                self.reserved_until = None;
+                self.reservation = None;
                 Ok(Reply::Revoked)
             }
             (Free(next) | Reserved(Lease { epoch: next, .. }), Reserve(lease) | Assign(lease))
@@ -190,14 +204,19 @@ impl<'a> Slot<'a> {
                 )
             }
             (Free(next), Retire(id)) if id.job == self.job && next == id.epoch && next <= 2 => {
-                self.reserved_until = None;
+                self.reservation = None;
                 self.store(Free(next + 1))?;
                 Ok(Reply::Retired(id))
             }
             (Reserved(lease), Inspect(id)) if lease == id => {
                 // Heartbeats attest only to the existing start window. They
                 // neither replace a lost deadline nor refresh admission.
-                if self.reserved_until.is_some_and(|end| Instant::now() < end) {
+                if let Some(window) = self
+                    .reservation
+                    .as_mut()
+                    .filter(|w| Instant::now() < w.until)
+                {
+                    window.observed = true;
                     Ok(Reply::Reserved(id))
                 } else {
                     Ok(Reply::Interrupted(id))
@@ -210,7 +229,7 @@ impl<'a> Slot<'a> {
             (Reserved(lease) | Running(lease) | Ready(Grade { lease, .. }), Retire(id))
                 if lease == id =>
             {
-                self.reserved_until = None;
+                self.reservation = None;
                 self.store(Free(lease.epoch + 1))?;
                 Ok(Reply::Retired(lease))
             }
@@ -325,9 +344,37 @@ mod tests {
             slot.admit(next, true, now, plenty).unwrap(),
             Reply::Reserved(next)
         );
+        assert_eq!(
+            slot.handle(Request::Inspect(next)).unwrap(),
+            Reply::Reserved(next)
+        );
         assert_eq!(slot.admit(next, false, now, 1).unwrap(), Reply::Denied);
         assert_eq!(slot.admit(next, true, now, plenty).unwrap(), Reply::Denied);
         assert_eq!(slot.admit(next, false, now, plenty).unwrap(), Reply::Denied);
+    }
+
+    #[test]
+    fn heartbeat_does_not_transfer_to_the_next_reservation() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = Lease {
+            job: [9; 32],
+            epoch: 1,
+        };
+        let second = Lease { epoch: 2, ..first };
+        let mut slot = Slot::open(dir.path(), first.job, false).unwrap();
+        let mut ask = |request| slot.handle(request).unwrap();
+        assert_eq!(ask(Request::Reserve(first)), Reply::Reserved(first));
+        assert_eq!(ask(Request::Inspect(first)), Reply::Reserved(first));
+        assert_eq!(ask(Request::Retire(first)), Reply::Retired(first));
+        assert_eq!(ask(Request::Reserve(second)), Reply::Reserved(second));
+        assert_eq!(ask(Request::Inspect(first)), Reply::Denied);
+        assert_eq!(ask(Request::Reserve(second)), Reply::Reserved(second));
+        assert_eq!(ask(Request::Assign(second)), Reply::Denied);
+        assert_eq!(ask(Request::Inspect(second)), Reply::Reserved(second));
+        let Reply::Completed(result) = ask(Request::Assign(second)) else {
+            panic!()
+        };
+        assert_eq!(ask(Request::Assign(second)), Reply::Cached(result));
     }
 
     #[test]
@@ -342,7 +389,10 @@ mod tests {
         assert_eq!(slot.handle(inspect).unwrap(), Reply::Denied);
         slot.store(State::Reserved(lease)).unwrap();
         let end = Instant::now() + LEASE;
-        slot.reserved_until = Some(end);
+        slot.reservation = Some(Reservation {
+            until: end,
+            observed: false,
+        });
         for other in [
             Lease {
                 job: [4; 32],
@@ -352,9 +402,10 @@ mod tests {
         ] {
             assert_eq!(slot.handle(Request::Inspect(other)).unwrap(), Reply::Denied);
         }
+        assert_eq!(slot.handle(Request::Assign(lease)).unwrap(), Reply::Denied);
         assert_eq!(slot.handle(inspect).unwrap(), Reply::Reserved(lease));
-        assert_eq!(slot.reserved_until, Some(end));
-        slot.reserved_until = Some(Instant::now());
+        assert_eq!(slot.reservation.as_ref().unwrap().until, end);
+        slot.reservation.as_mut().unwrap().until = Instant::now();
         assert_eq!(slot.handle(inspect).unwrap(), Reply::Interrupted(lease));
         assert_eq!(slot.handle(Request::Assign(lease)).unwrap(), Reply::Denied);
         drop(slot);
@@ -448,6 +499,12 @@ mod tests {
                 slot.handle(Request::Reserve(lease)).unwrap(),
                 Reply::Reserved(lease)
             );
+            if epoch == 2 {
+                assert_eq!(
+                    slot.handle(Request::Inspect(lease)).unwrap(),
+                    Reply::Reserved(lease)
+                );
+            }
             kill_process(getpid(), Signal::KILL).unwrap();
             panic!("worker survived kill");
         }
@@ -527,6 +584,8 @@ mod tests {
         assert_eq!(ask(Request::Assign(first)), Reply::Denied);
         assert_eq!(ask(Request::Assign(second)), Reply::Denied);
         assert_eq!(ask(Request::Reserve(second)), Reply::Reserved(second));
+        assert_eq!(ask(Request::Assign(second)), Reply::Denied);
+        assert_eq!(ask(Request::Inspect(second)), Reply::Reserved(second));
         let Reply::Completed(grade) = ask(Request::Assign(second)) else {
             panic!()
         };

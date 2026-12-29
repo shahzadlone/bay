@@ -293,6 +293,14 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+**X4 · Partial · Worker heartbeat admission.** Linux placement lab debug
+`d5905fce9750`, twelve worker and coordinator cases passed. The worker
+denied dispatch after reservation alone, a mismatched heartbeat and
+retirement followed by another reservation. SIGKILL before and after
+heartbeat left neither epoch executable on restart. An admitted result
+remained cached on duplicate dispatch. No guest pair or device transfer
+was run for this build.
+
 **D2/W4 · Partial · Interrupted controller indicators.** Linux Process
 debug `cb1b518d6141`, four Draft and two adapter cases, `rust-approvals.py`,
 `rust-resources.py` and `rust-stop-race.py` passed. All four dangling
