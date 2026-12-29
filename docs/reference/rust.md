@@ -7195,6 +7195,15 @@ do not use separate approvals to simulate an atomic rename.
 
 ### Offer a saved file to another Draft
 
+For both `accept-file -n` and `accept-change -n`, check
+`review.automation_warning`. For example, `share/Makefile` can change
+what a build does even when the file isn't executable. The recipient's
+review includes this warning for known names, including on removal.
+Review other files too: the name alone can't tell what your tools read.
+Stop watchers before confirming. An older uncommitted approval without
+a newly required warning needs a fresh preview. If delivery was
+interrupted, check the existing receipt before taking any further action.
+
 Bay rechecks the destination inventory during final peer approval
 in both Live and Draft. If a racing edit leaves conflicting trees,
 preserve the workspace and `history/restore-stage` for recovery.

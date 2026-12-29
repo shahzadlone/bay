@@ -31,8 +31,9 @@ def exercise(bay, base, live, cut, change=None):
     previous = b'original\x00' * 512 if change in ('replace', 'delete') else None
     payload = None if change == 'delete' else b'approved\x00' * 1024
     initial = previous if change else payload
+    path = 'share/Makefile' if cut in ('before-swap', 'before-ack', 'lost-output') else 'share/report'
     if initial is not None:
-        (source / 'share/report').write_bytes(initial)
+        (source / path).write_bytes(initial)
 
     def run(*args):
         result = subprocess.run([bay, *args], env=env, cwd=source, text=True, capture_output=True, timeout=10)
@@ -71,7 +72,7 @@ def exercise(bay, base, live, cut, change=None):
         (project / 'gone').unlink()
     (project / 'share').mkdir()
     (project / 'other').write_bytes(b'keep')
-    incoming = project / 'share/report'
+    incoming = project / path
     if previous is not None:
         incoming.write_bytes(previous)
         incoming.chmod(0o640)
@@ -93,7 +94,7 @@ peer = "{peer}"
 channel = "review"
 direction = "{direction}"
 type = "{'change-set.v1' if change else 'files.v1'}"
-path = "share/report"
+path = "{path}"
 review = "each"
 max_bytes = 65536
 ttl_seconds = 300
@@ -104,7 +105,7 @@ ttl_seconds = 300
         token = run(*refresh, '-n').split('Review ID: ')[1].split()[0]
         run(*refresh, '--confirm', token)
     if change:
-        result = state / 'workspaces' / sender / 'project/share/report'
+        result = state / 'workspaces' / sender / 'project' / path
         if payload is None:
             result.unlink()
         else:
@@ -118,6 +119,10 @@ ttl_seconds = 300
     run('peer', '--id', sender, 'release', receiver, ticket, '--confirm', offer['plan_id'])
     accept = ('peer', '--id', receiver, 'accept-change' if change else 'accept-file', sender, ticket)
     review = read(*accept, '-n')
+    if path == 'share/Makefile':
+        assert 'stop watchers' in review['review']['automation_warning']
+    else:
+        assert 'automation_warning' not in review['review']
     if change:
         assert review['review']['operation'] == change
         assert review.get('old_hex') == (None if previous is None else previous.hex())
@@ -127,8 +132,8 @@ ttl_seconds = 300
     if live:
         host = review['review']['host']
         assert host['root'] == str(original) and host['destination'] == str(incoming)
-        assert host['modified'] == (['share/report'] if change == 'replace' else [])
-        assert host['removed'] == (['share/report'] if change == 'delete' else [])
+        assert host['modified'] == ([path] if change == 'replace' else [])
+        assert host['removed'] == ([path] if change == 'delete' else [])
         assert 'Live Mode' in review['review']['effect']
         if change in ('replace', 'delete'):
             assert change.upper() in review['review']['effect']
@@ -198,7 +203,7 @@ ttl_seconds = 300
         preview = f"bay restore --undo {records[0]['id']} -n --id {receiver}"
         assert preview in lost.stderr and 'Receipt acknowledged' in lost.stderr, lost.stderr
         assert ('Reopen the replaced host folder' in lost.stderr) == live
-        assert 'approved' not in lost.stderr and 'share/report' not in lost.stderr
+        assert 'approved' not in lost.stderr and path not in lost.stderr
         assert all(data.hex()[:16] not in lost.stderr for data in (previous, payload) if data)
         plan = read(*preview.split()[1:])
         run('restore', '--id', receiver, '--undo', records[0]['id'], '--confirm', plan['plan_id'])
@@ -223,7 +228,7 @@ ttl_seconds = 300
     assert stage.exists() == interrupted
     if stage.exists():
         assert (stage / 'other').read_bytes() == b'keep'
-        check_file(stage / 'share/report', not applied)
+        check_file(stage / path, not applied)
         hold = history.parent / 'transfer.hold'
         hold.write_text('test')
         checkpoint = [bay, 'checkpoint', '--id', receiver]
@@ -253,7 +258,7 @@ ttl_seconds = 300
             assert 'No file written this time' in lost.stderr
             assert ('Receipt acknowledged' in lost.stderr) == committed
             assert ('Review only' in lost.stderr) != committed
-            assert 'share/report' not in lost.stderr
+            assert path not in lost.stderr
             assert all(data.hex()[:16] not in lost.stderr for data in (previous, payload) if data)
             check_file(incoming, False)
             assert read(*receipts) == saved

@@ -16,6 +16,64 @@ fn pair() -> Result<Pair> {
     Ok(p)
 }
 
+#[test]
+fn file_automation_requires_new_consent_but_acknowledges_a_legacy_import() -> Result<()> {
+    let p = pair()?;
+    let ws = p.ws(p.b);
+    let project = ws.join("project");
+    let path = "share/Makefile";
+    let endpoint = Endpoint::load(&ws, p.b, OWNER)?;
+    let id = Uuid::new_v4();
+    let offer = files::Offer {
+        root: p.root.path(),
+        target: &endpoint,
+        path,
+        id,
+        receipt: "staged",
+        content: files::Content::File("6162"),
+    };
+    let review = |token: Option<&str>| -> Result<Value> {
+        let mut view = json!({});
+        let policy = Acceptance {
+            generation: 2,
+            save_before_restore: false,
+            before_save: None,
+            retain: Some(3),
+        };
+        let acknowledge = offer.accept(policy, token, &mut view, || Ok(()))?;
+        assert_eq!(acknowledge, token.is_some());
+        Ok(view)
+    };
+    let mut preview = review(None)?;
+    let fields = &mut preview["review"];
+    fields
+        .as_object_mut()
+        .unwrap()
+        .remove("automation_warning")
+        .unwrap();
+    let legacy = serde_json::to_vec(&("accept-file-v1", offer.receipt, fields))?;
+    let token = digest(&legacy);
+    assert!(matches!(review(Some(&token)), Err(Error::Review)));
+    assert!(!project.join(path).exists());
+    assert!(bay_history::receipts(&ws)?.is_empty());
+
+    // A previous version completed the import but lost its acknowledgement.
+    let tree = bay_history::review_seed(&project, None, &mut |_| {})?;
+    let addition = bay_history::Addition {
+        path,
+        bytes: b"ab",
+        before: &tree,
+        source: &format!("peer:{id}:{token}"),
+    };
+    bay_history::add_file::<Error>(&ws, addition, || Ok(()))?;
+    fs::write(project.join(path), b"later edits")?;
+    assert_eq!(review(None)?["plan_id"], token);
+    assert_eq!(review(Some(&token))?["already_committed"], true);
+    assert_eq!(fs::read(project.join(path))?, b"later edits");
+    assert_eq!(bay_history::receipts(&ws)?.len(), 1);
+    Ok(())
+}
+
 fn offer(p: &Pair, from: &str, to: &str) -> Result<Value> {
     p.act(
         p.a,

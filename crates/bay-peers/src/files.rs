@@ -222,6 +222,12 @@ impl Offer<'_> {
             review["effect"] = format!("Live Mode — Original Workspace: replace the host directory now to {effect}. Stop external writers before confirming; reopen the folder afterwards. No Apply, execution or reply.").into();
             review["host"] = json!({"root":root, "destination":root.join(path), "removed":removed.as_slice(), "modified":modified.as_slice(), "tree":tree});
         }
+        // Both endpoints already approved this exact share/NAME. Bind the
+        // additional warning to local consent, not the sender's receipt.
+        if bay_reconcile::automation_name(path.trim_start_matches("share/")) {
+            review["automation_warning"] =
+                "Changing this file may alter builds or run project automation on the next tool invocation. Review its contents and stop watchers before confirming.".into();
+        }
         let plan = digest(&serde_json::to_vec(&(domain, self.receipt, &review))?);
         view["review"] = review;
         let Some(confirm) = confirm else {

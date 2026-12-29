@@ -145,6 +145,15 @@ alone did not establish the outcome in any control.
 
 ### Development checks by feature
 
+**X1 · Receiving build inputs (Partial).** Linux debug `6fa4317de5ef`.
+`rust-peer-crash.py` passed 48 local Draft/Live cases covering ordinary
+and automation names, file delivery, change creation, replacement,
+deletion, interrupted imports, lost output and Undo. The 20 focused
+peer tests include rejecting a pre-warning approval without a write or
+receipt, then acknowledging a legacy committed import without replacing
+later edits. Peer Clippy and Dylint passed. These are local channels,
+not independent device or remote transport evidence.
+
 **D5 · Keep both (Partial).** Linux debug `d9fec15083c2`. The last
 review warns that builds may include the extra file, even when
 bypassing the choice menu. Passed text and JSON staging checks in
