@@ -294,6 +294,9 @@ Under this settings gate, all `bay policy grant-model`, `grant-git` and
 including direct URLs on Balanced. Compare the ID against the exact endpoint,
 operation, scope and TTL in your own preview. The signature does not grant a
 running process access or reveal an account credential.
+A grant review and its signature are valid only on the boot that
+created the review. After restarting the host, discard unused approvals
+and sign a new preview. The host's boot ID is not displayed.
 
 For Git WIP, sign `wip-publish` for a single reviewed bundle or
 `wip-schedule` to authorize **future changed trees**. The latter allows

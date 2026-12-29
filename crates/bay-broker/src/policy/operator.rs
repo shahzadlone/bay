@@ -743,14 +743,20 @@ fn tool_revision(ws: &Path) -> Result<Option<Uuid>> {
     Ok(Some(revision))
 }
 
-fn review_grant(
+struct Proposal {
+    head: Option<Stamp>,
+    revision: Option<Uuid>,
+    review: Value,
+    plan_id: String,
+}
+
+fn proposal(
     ws: &Path,
     config: &Config,
     seconds: u64,
-    options: &Options,
     input: Option<&Reference>,
     account: Option<&super::account::Slot>,
-) -> Result<Option<File>> {
+) -> Result<Proposal> {
     let binding = config.binding.as_ref().ok_or(Error::Denied)?;
     let proposed = config.grants.last().ok_or(Error::Denied)?;
     // A tool exchange publishes its revision before switching the binaries.
@@ -784,11 +790,13 @@ fn review_grant(
         "tool_revision": revision,
         "route": route, "operation":proposed.scope().1, "ttl_seconds": seconds, "scope": proposed.disclosure(),
         "activation": "Changing policy interrupts existing routes. Start a new run for the new policy.",
+        "lifetime": "This review and grant are for this boot only. The timer starts at approval. Reopening does not renew it.",
         "existing_routes": config.grants.len() - 1,
     });
     let reference = input.map(Reference::binding);
     let bytes = serde_json::to_vec(&(
-        "grant-v1",
+        "grant-v2",
+        proposed.budget().ok_or(Error::Denied)?.boot,
         binding,
         &head,
         &config.revision,
@@ -798,6 +806,28 @@ fn review_grant(
     ))
     .map_err(|_| Error::Invalid("cannot review grant"))?;
     let plan_id = format!("{:x}", Sha256::digest(bytes));
+    Ok(Proposal {
+        head,
+        revision,
+        review,
+        plan_id,
+    })
+}
+
+fn review_grant(
+    ws: &Path,
+    config: &Config,
+    seconds: u64,
+    options: &Options,
+    input: Option<&Reference>,
+    account: Option<&super::account::Slot>,
+) -> Result<Option<File>> {
+    let Proposal {
+        head,
+        revision,
+        review,
+        plan_id,
+    } = proposal(ws, config, seconds, input, account)?;
     if options.dry_run {
         let mut out = io::stdout().lock();
         serde_json::to_writer_pretty(&mut out, &json!({"plan_id":plan_id,"review":review}))
@@ -823,6 +853,58 @@ fn review_grant(
         )?;
     }
     Ok(Some(guard))
+}
+
+#[test]
+fn a_review_from_a_different_boot_cannot_create_the_first_approval_head() {
+    let dir = tempfile::tempdir().unwrap();
+    let ws = dir.path();
+    let id = Uuid::new_v4();
+    let mut config = Config {
+        version: 2,
+        revision: None,
+        binding: Some(super::Binding {
+            id,
+            generation: 1,
+            uid: 0,
+            directory: (0, 0),
+            lock: Stamp::from(&ws.metadata().unwrap()),
+            digest: "fixture".into(),
+        }),
+        grants: vec![Grant::Package {
+            name: "archive".into(),
+            url: "https://example.org/archive".into(),
+            sha256: "0".repeat(64),
+            expires: unix_time() + 60,
+            budget: Some(super::Budget::new(60).unwrap()),
+        }],
+    };
+    let first = proposal(ws, &config, 60, None, None).unwrap();
+    let Grant::Package {
+        budget: Some(budget),
+        ..
+    } = &mut config.grants[0]
+    else {
+        unreachable!()
+    };
+    budget.boot = Uuid::new_v4();
+    let other = proposal(ws, &config, 60, None, None).unwrap();
+    assert_eq!(first.review, other.review);
+    let options = Options {
+        name: "archive".into(),
+        url: None,
+        account: None,
+        ttl: "60s".into(),
+        header: None,
+        credential_ref: None,
+        dry_run: false,
+        confirm: Some(first.plan_id),
+    };
+    assert!(matches!(
+        review_grant(ws, &config, 60, &options, None, None),
+        Err(Error::Invalid("grant changed; review again with -n"))
+    ));
+    assert!(!ws.join(LOCK).exists());
 }
 
 fn grant(ws: &Path, command: Command) -> Result<()> {

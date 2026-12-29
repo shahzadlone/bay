@@ -4986,6 +4986,18 @@ fn route_review_binds_session_scope_and_survives_no_intervening_policy_change() 
     );
     assert_eq!(plan["review"]["ttl_seconds"], 300);
     assert!(
+        plan["review"]["lifetime"]
+            .as_str()
+            .unwrap()
+            .contains("this boot only")
+    );
+    assert!(
+        !plan
+            .to_string()
+            .contains(read(Path::new("/proc/sys/kernel/random/boot_id")).trim())
+    );
+    assert_eq!(f.json(&[&grant[..], &["-n"]].concat()), plan);
+    assert!(
         plan["review"]["scope"]
             .as_str()
             .unwrap()

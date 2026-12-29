@@ -293,6 +293,13 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+- **W3 · Partial — unconsumed reviews.** Linux debug `2446e8ad6f0c`,
+  five Rust cases, `scripts/rust-operator.py`, CLI and broker Clippy
+  and Dylint passed. Changing only the simulated boot identity refused
+  the previous plan before creating an approval head. Same-boot grant
+  previews matched without displaying the boot ID. Signed model, Git
+  and package grants worked with disposable keys; no real reboot.
+
 - **W3/D3 · Partial — cold grant lifetime.** Linux debug
   `dbe908774c13`, 12 broker and 31 CLI cases, Service routes PTY
   (`NO_COLOR=1`), Clippy and Dylint passed. Two reopened listeners
