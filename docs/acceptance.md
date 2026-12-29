@@ -293,6 +293,14 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+**I2 · Partial · Git checkout entry budget.** Linux lab debug
+`7b9fe29688e8`, six profile tests passed including the independent
+reader. A zero-byte Repository required seven working entries; the
+Workspace needed five after deletions and adding a link. Both exact
+limits succeeded together; lower entry limits refused publication.
+An all-deleted Workspace restored at zero entries. This excludes Git
+metadata and temporary storage; it is not a filesystem reservation.
+
 **W1/W5 · Partial · Conversation privacy overrides.** Linux debug
 `3a18e70d7da1`, 12 configuration and nine CLI tests passed. A Pi
 proposal with a missing journal distinguished configured capture from

@@ -5,7 +5,7 @@ type Result<T, E = Error> = std::result::Result<T, E>;
 
 #[derive(Debug, thiserror::Error)]
 enum Error {
-    #[error("usage: bay-git-profile capture repository|workspace SOURCE OUT [--ref REF] [--untracked PATH] [--ignored PATH] | inspect INVENTORY PIN NEW_DEST | restore INVENTORY PIN NEW_DEST [--max-checkout-bytes N]")]
+    #[error("usage: bay-git-profile capture repository|workspace SOURCE OUT [--ref REF] [--untracked PATH] [--ignored PATH] | inspect INVENTORY PIN NEW_DEST | restore INVENTORY PIN NEW_DEST [--max-checkout-bytes N] [--max-checkout-entries N]")]
     Usage,
     #[error("inventory pin mismatch")]
     Pin,
@@ -75,7 +75,7 @@ fn destination(out: &Path) -> Result<(PathBuf, PathBuf)> {
 }
 
 fn report(inv: &Inventory, dest: &Path, size: usize, verified: verify::Verified) -> Result<()> {
-    let verify::Verified { history, checkout_bytes } = verified;
+    let verify::Verified { history, checkout_bytes, checkout_entries } = verified;
     let objects: Vec<_> = inv.objects.iter().map(|o| json!({
         "oid": o.oid, "kind": o.kind, "index_only": !history.contains(&o.oid),
         "bytes": o.data.len(), "sha256": digest(&o.data)
@@ -92,12 +92,28 @@ fn report(inv: &Inventory, dest: &Path, size: usize, verified: verify::Verified)
     let excluded = if inv.profile == Profile::Repository { "all pending work" } else { "unselected untracked and ignored paths" };
     let summary = json!({"version":inv.version, "profile":inv.profile, "format":inv.format,
         "destination_hex":hex::encode(dest.as_os_str().as_bytes()), "inventory_bytes":size,
-        "checkout_bytes":checkout_bytes,
+        "checkout_bytes":checkout_bytes, "checkout_entries":checkout_entries,
         "head":inv.head, "revision":inv.refs[&inv.head], "refs": inv.refs, "objects": objects,
         "index":inv.index, "work":work, "missing_git_objects":[],
         "exclusions":[excluded, "unselected refs, reflogs, hooks, local config, ownership, timestamps, ACLs and xattrs", "application dependencies not assessed"]});
     writeln!(io::stdout().lock(), "{summary}")?;
     Ok(())
+}
+
+fn limits(options: &[OsString]) -> Result<verify::Limits> {
+    if options.len() % 2 != 0 { return Err(Error::Usage); }
+    let (mut bytes, mut entries) = (None, None);
+    for pair in options.chunks_exact(2) {
+        let slot = match pair[0].to_str() {
+            Some("--max-checkout-bytes") if bytes.is_none() => &mut bytes,
+            Some("--max-checkout-entries") if entries.is_none() => &mut entries,
+            _ => return Err(Error::Usage),
+        };
+        let n = pair[1].to_str().ok_or(Error::Usage)?;
+        ensure!(!n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()), "expected unsigned checkout limit");
+        *slot = Some(n.parse::<u64>().map_err(|_| Error::Usage)?);
+    }
+    Ok(verify::Limits { bytes: bytes.unwrap_or(u64::MAX), entries: entries.unwrap_or(u64::MAX) })
 }
 
 fn run() -> Result<()> {
@@ -130,12 +146,7 @@ fn run() -> Result<()> {
     } else {
         let limit = match (op.to_str(), options) {
             (Some("inspect"), []) => None,
-            (Some("restore"), []) => Some(u64::MAX),
-            (Some("restore"), [flag, value]) if flag == "--max-checkout-bytes" => {
-                let n = value.to_str().ok_or(Error::Usage)?;
-                ensure!(n.bytes().all(|b| b.is_ascii_digit()), "expected unsigned checkout bytes");
-                Some(n.parse::<u64>().map_err(|_| Error::Usage)?)
-            }
+            (Some("restore"), options) => Some(limits(options)?),
             _ => return Err(Error::Usage),
         };
         let bytes = source::read(Path::new(first), MAX_BYTES)?;
@@ -149,8 +160,9 @@ fn run() -> Result<()> {
         ensure!(hex::encode(canonical.finalize()) == pin, "noncanonical inventory");
         let temp = stage()?;
         let item = temp.path().join("item");
+        let inspect = limit.is_none();
         let verified = inv.verify(&item, limit)?;
-        if limit.is_none() {
+        if inspect {
             report(&inv, &dest, bytes.len(), verified)?;
         } else {
             renameat_with(CWD, &item, CWD, dest, RenameFlags::NOREPLACE)?;

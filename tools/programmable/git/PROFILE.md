@@ -6,7 +6,8 @@ Standalone, experimental `bay.bwf.git.lab.1`, **not** a stable BWF version or a 
 pin=$(bay-git-profile capture repository SOURCE history.json \
   --ref refs/heads/side --ref refs/tags/v1) || exit 1
 bay-git-profile inspect history.json "$pin" NEW_CLEAN
-bay-git-profile restore history.json "$pin" NEW_CLEAN --max-checkout-bytes 16777216
+bay-git-profile restore history.json "$pin" NEW_CLEAN \
+  --max-checkout-bytes 16777216 --max-checkout-entries 4096
 
 pin=$(bay-git-profile capture workspace SOURCE dirty.json \
   --ref refs/heads/side --ref refs/tags/v1 \
@@ -35,7 +36,13 @@ file contents and link targets). A Repository counts the HEAD blob at
 the selected working bytes, not deleted files or index-only content.
 `restore --max-checkout-bytes N` refuses a larger checkout before writing
 working files; equality is allowed. Zero allows empty content. Without the
-option there is no additional checkout limit.
+option there is no additional checkout byte limit.
+
+`checkout_entries` counts files (including empty ones), links and each
+required parent directory once, excluding the destination root and `.git`.
+Deleted paths need no entry or parent. Use `--max-checkout-entries N` alone
+or with the byte limit. Both ceilings are inclusive; zero entries allows
+an empty working tree only. Neither limit changes the inventory or its pin.
 
 This is not a disk-space reservation. Budget separately for Git objects,
 index, directories, allocation overhead and private verification storage:

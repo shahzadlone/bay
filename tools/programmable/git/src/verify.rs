@@ -15,6 +15,25 @@ use crate::inventory::*;
 pub(crate) struct Verified {
     pub history: BTreeSet<String>,
     pub checkout_bytes: u64,
+    pub checkout_entries: u64,
+}
+
+pub(crate) struct Limits {
+    pub bytes: u64,
+    pub entries: u64,
+}
+
+// Validated raw paths sort every directory's descendants together. Only
+// the previous materialized path can share the longest directory prefix.
+fn entries<'a>(paths: impl Iterator<Item = &'a [u8]>) -> u64 {
+    let mut previous = &[][..];
+    let mut count = 0;
+    for path in paths {
+        let shared = previous.iter().zip(path).take_while(|(a, b)| a == b).count();
+        count += 1 + path[shared..].iter().filter(|&&b| b == b'/').count() as u64;
+        previous = path;
+    }
+    count
 }
 
 impl Inventory {
@@ -146,7 +165,7 @@ impl Inventory {
         }
     }
 
-    pub fn verify(&self, root: &Path, restore_limit: Option<u64>) -> Result<Verified> {
+    pub fn verify(&self, root: &Path, restore_limit: Option<Limits>) -> Result<Verified> {
         ensure!(self.version == VERSION && self.refs.len() <= MAX_REFS && self.objects.len() <= MAX_RECORDS && self.work.len() <= MAX_RECORDS && self.index.len() <= MAX_RECORDS, "unsupported or oversized inventory");
         ensure!(self.head.starts_with("refs/heads/") && self.refs.contains_key(&self.head), "missing branch HEAD");
         let mut refs = Vec::new();
@@ -166,8 +185,15 @@ impl Inventory {
         let index = self.restore_index(&git)?;
         git.run(&["fsck", "--full", "--strict", "--no-reflogs"], &[])?;
         let checkout_bytes = self.checkout_size(&index)?;
+        let checkout_entries = match self.profile {
+            Profile::Repository => entries(index.iter().map(|item| item.path.as_slice())),
+            Profile::Workspace => entries(self.work.iter().filter(|w| !matches!(w.state, State::Deleted)).map(|w| w.path.as_slice())),
+        };
         let restore = restore_limit.is_some();
-        ensure!(restore_limit.is_none_or(|limit| checkout_bytes <= limit), "checkout exceeds --max-checkout-bytes");
+        if let Some(limit) = restore_limit {
+            ensure!(checkout_bytes <= limit.bytes, "checkout exceeds --max-checkout-bytes");
+            ensure!(checkout_entries <= limit.entries, "checkout exceeds --max-checkout-entries");
+        }
         if self.profile == Profile::Workspace {
             self.workspace(root, restore)?;
             git.check_ignored(root, &self.work)?;
@@ -180,7 +206,7 @@ impl Inventory {
                 materialize(root, path(&entry.path), self.blob(&entry.oid)?, mode)?;
             }
         }
-        Ok(Verified { history, checkout_bytes })
+        Ok(Verified { history, checkout_bytes, checkout_entries })
     }
 }
 

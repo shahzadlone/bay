@@ -161,6 +161,48 @@ fn checkout_budget_counts_repeated_blobs_links_deletions_and_selected_extras() {
 }
 
 #[test]
+fn checkout_entries_include_shared_parents_once_even_for_empty_files() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let src = root.join("src");
+    fs::create_dir_all(src.join("d/a")).unwrap();
+    fs::create_dir_all(src.join("d/ab")).unwrap();
+    git(&src, &["init", "--template=", "-q", "-b", "main"]);
+    for path in ["d/a/first", "d/a/middle", "d/a/third", "d/ab/file"] {
+        fs::write(src.join(path), []).unwrap();
+    }
+    git(&src, &["add", "-A"]);
+    git(&src, &["commit", "-qm", "root"]);
+    for path in ["d/a/middle", "d/ab/file"] { fs::remove_file(src.join(path)).unwrap(); }
+    symlink("first", src.join("d/a/link")).unwrap();
+    for (profile, count, bytes) in [("repository", 7u64, "0"), ("workspace", 5, "5")] {
+        let mut args = vec!["capture", profile, "src", profile];
+        if profile == "workspace" { args.extend(["--untracked", "d/a/link"]); }
+        let pin = String::from_utf8(ok(tool(root, &args))).unwrap();
+        let preview = ok(tool(root, &["inspect", profile, pin.trim(), "dest"]));
+        assert_eq!(serde_json::from_slice::<Value>(&preview).unwrap()["checkout_entries"], count);
+        let restore = |opts: &[&str]| {
+            let dest = if profile == "workspace" { "dirty" } else { "clean" };
+            let mut args = vec!["restore", profile, pin.trim(), dest];
+            args.extend_from_slice(opts);
+            tool(root, &args)
+        };
+        let flag = "--max-checkout-entries";
+        for value in ["-1", "", "+1", "18446744073709551616", &(count-1).to_string()] {
+            assert!(!restore(&["--max-checkout-bytes", bytes, flag, value]).status.success());
+        }
+        assert!(!restore(&[flag, "8", flag, "9"]).status.success());
+        assert!(!restore(&[flag]).status.success());
+        ok(restore(&[flag, &count.to_string(), "--max-checkout-bytes", bytes]));
+    }
+    fs::remove_file(src.join("d/a/first")).unwrap();
+    fs::remove_file(src.join("d/a/third")).unwrap();
+    let pin = String::from_utf8(ok(tool(root, &["capture", "workspace", "src", "empty"]))).unwrap();
+    ok(tool(root, &["restore", "empty", pin.trim(), "out", "--max-checkout-entries", "0"]));
+    assert!(!root.join("out/d").exists());
+}
+
+#[test]
 fn fixed_inventories_match_independent_reader_and_recover_without_source() {
     for (format, clean, dirty) in [
         ("sha1", "f749cd59b4ce9a99ec345cd4284c99d8c44d602de440d6ffd069ac5fa90db3e6", "431076ba8e7959265a2c69c8b3a6966f8a5c03464f2b6b7751b88e56227dda94"),
