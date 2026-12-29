@@ -55,6 +55,31 @@ def preset_picker(bay, base, env, run):
     log = ws / 'project/log'
     picker = plain = None
 
+    def check_entries(blocked):
+        result = subprocess.run([bay, 'entry', 'list', '--check', '--id', ident],
+                                cwd=base, env=env, capture_output=True, timeout=10)
+        assert (result.returncode != 0) == blocked
+        assert all(s not in result.stdout + result.stderr for s in (
+            b'read hidden', b'/bin/bash', b'private-selection', b'/work/repo'))
+        report = json.loads(result.stdout)
+        assert report['workspace'] == ident and report['generation'] > 0
+        rows = report['presets']
+        assert set(rows) == set(tools) and rows['idle'] == dict(kind='none', blockers=[])
+        return {n: row['blockers'] for n, row in rows.items() if row['blockers']}
+
+    for name in ('control.sock', 'batch.sock'):
+        path = ws / name
+        with socket.socket(socket.AF_UNIX) as leftover:
+            leftover.bind(str(path))
+        inode = path.stat().st_ino
+        for flag in ('--check', '--directories', '--tools', '--receipts'):
+            held = subprocess.run([bay, 'entry', 'list', flag, '--id', ident],
+                                  cwd=base, env=env, capture_output=True, timeout=10)
+            assert held.returncode and not held.stdout and b'Controller endpoints remain' in held.stderr
+            assert path.is_socket() and path.stat().st_ino == inode
+        path.unlink()
+    assert not check_entries(False)
+
     def client(size=(108, 25)):
         nonlocal picker
         # Retire the previous picker before another can contend with its refresh.
@@ -79,6 +104,7 @@ def preset_picker(bay, base, env, run):
     try:
         record = ws / 'entry-pi.json'
         record.write_bytes(b'{"private-selection":')
+        assert check_entries(True) == {n: ['entry_records'] for n in tools if n != 'idle'}
         for keys, title in [(b'', b'Preset: build'), (b'j', b'Preset: custom')]:
             ui = choose()
             if keys:
@@ -151,6 +177,7 @@ def preset_picker(bay, base, env, run):
             name: dict(receipt=dict(state='exited', code=0), eligible=name == 'work28')
             for name in ('build', alias, 'work28')
         }
+        assert check_entries(True) == {'build': ['replay'], alias: ['replay']}
         ui = client((60, 28))
         ui.step(b'P', b'Approved presets')
         ui.step(b'\x1b[F', b'> work28')
@@ -193,6 +220,7 @@ def preset_picker(bay, base, env, run):
                     result = json.loads(partial.stdout)
                     assert partial.returncode == 1 and not result['complete']
                     assert result['commands']['work28'] == dict(receipt=None, eligible=False)
+                    assert check_entries(True) == {n: ['receipt_unavailable'] for n in ('build', alias, 'work28')}
                     plain.step(b'plan\r', b'receipt unavailable', b'| q > ')
                 frame = plain.step(b'presets\r', reason, b'Preset: work28', b'| q > ')
                 assert b'read hidden' not in frame and b'/bin/bash' not in frame
@@ -624,6 +652,11 @@ def exercise(bay, base, runsc):
             report = json.loads(refused.stdout)
             assert report['directories'] == dict.fromkeys(('alias', 'alpha', 'beta', 'inspect'), 'unavailable') | {'idle': 'not_applicable'}
             assert b'first-ready' not in refused.stdout and b'src' not in refused.stdout
+            combined = subprocess.run([bay, 'entry', 'list', '--check', '--id', ident],
+                                      cwd=base, env=env, capture_output=True, timeout=5)
+            assert combined.returncode == 1
+            assert {n: row['blockers'] for n, row in json.loads(combined.stdout)['presets'].items()} == {
+                n: [] if n == 'idle' else ['directory'] for n in ready['directories']}
             ui = Console(bay, base, env, '--id', ident, size=(100, 24))
             try:
                 ui.step(None, b'Workspaces')
@@ -1102,6 +1135,11 @@ def exercise(bay, base, runsc):
                 staged='unavailable', task=task, terminal=terminal, wait='not_applicable')
             for secret in (b'private-argument', b'/opt/', b'gents'):
                 assert secret not in result.stdout + result.stderr
+            checked = subprocess.run([bay, 'entry', 'list', '--check', '--id', ident],
+                                     cwd=base, env=env, capture_output=True, timeout=10)
+            assert checked.returncode == 1
+            for name, row in json.loads(checked.stdout)['presets'].items():
+                assert ('tools' in row['blockers']) == (report['tools'][name] == 'unavailable')
 
         check_presets('available', 'available')
         # The default has Pi, but the selected preset needs a different tool.
@@ -1179,9 +1217,10 @@ def exercise(bay, base, runsc):
         try:
             expect(primary, b'waiting-for-shell')
             history = run('checkpoint', 'list', '--id', ident)
-            active = subprocess.run([bay, 'entry', 'list', '--tools', '--id', ident],
-                                    cwd=base, env=env, capture_output=True, timeout=10)
-            assert active.returncode and not active.stdout
+            for flag in ('--tools', '--check'):
+                active = subprocess.run([bay, 'entry', 'list', flag, '--id', ident],
+                                        cwd=base, env=env, capture_output=True, timeout=10)
+                assert active.returncode and not active.stdout
             obj.rename(saved)
             assert json.loads(run('plan', ident))['entry_tools'] == 'not_checked'
             other = Console(bay, base, env, ident, command='open', size=(120, 32))

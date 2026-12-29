@@ -1234,6 +1234,20 @@ the command. Different names with identical arguments and directory
 share the same receipt. If a reset changes the result during review,
 choose the preset again. The supervisor checks eligibility at launch.
 
+**Compare presets after Stop.** `bay entry list --check --id UUID`
+reports each approved preset’s `kind` and `blockers` under the same
+workspace lock and generation. `directory`, `tools` and `entry_records`
+mean Bay could not verify the folder, staged mounts or native session
+transition. `receipt_unavailable` means an unreadable command claim;
+`replay` means the schedule or previous outcome blocks another run.
+Inspect `--receipts` before considering a reset. One blocked preset
+returns nonzero after printing all results. Start-only presets have no
+terminal checks. An empty blocker list is not a launch guarantee: this
+doesn't check global prerequisites, required routes or arbitrary commands.
+It never starts a session or clears a receipt.
+If controller sockets remain, all four stopped inspections refuse without
+a report. Check `bay status --id UUID` before attempting reconciliation.
+
 To compare **all named commands** after Stop without printing their
 arguments or directories, run `bay entry list --receipts`. **Next open**
 (`p`, or `plan` in the plain library) shows the same replay distinctions.

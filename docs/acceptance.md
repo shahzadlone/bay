@@ -293,6 +293,13 @@ not a frozen kit, a D6 control, independent-host recovery or a release approval.
 
 #### Additional local controls
 
+**W4 · Partial · Combined preset inspection.** Linux debug `bd0ce2aef349`,
+`scripts/rust-entry-exit.py`, Clippy and Dylint. `entry list --check`
+distinguished alias replay policies, unreadable claims, invalid Pi state,
+missing and linked folders, missing tools and broken mounts. Both abandoned
+control and batch sockets blocked all four inspections without deleting
+either socket. No external program availability or model readiness claim.
+
 **X4 · Partial · PINC completion.** Linux placement debug `3b7c9d232ede`,
 22 tests, Clippy and Dylint. Real PINC endpoints on unnamed Unix datagram
 pairs exchanged an epoch-specific revocation and confirmed the clean

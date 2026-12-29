@@ -2315,6 +2315,11 @@ pub(crate) fn inspect_presets(root: &Path, ws: &Path, cfg: &Config) -> Result<ru
     let guard = runtime::inspect_stopped(ws)?;
     runtime::require_custody(ws)?;
     require!(
+        !runtime::endpoints_present(ws)?,
+        "Controller endpoints remain. Review bay status --id {} before checking presets.",
+        cfg.id
+    );
+    require!(
         !cfg.barrier.private_kernel(),
         "Named entries are inactive on VM barriers"
     );
@@ -2325,42 +2330,91 @@ pub(crate) fn inspect_presets(root: &Path, ws: &Path, cfg: &Config) -> Result<ru
     Ok(guard)
 }
 
-pub(crate) fn preset_checks(root: &Path, ws: &Path, cfg: &Config, tools: bool) -> Result<()> {
+pub(crate) enum PresetCheck {
+    Directories,
+    Tools,
+    Combined,
+}
+
+pub(crate) fn preset_checks(
+    root: &Path,
+    ws: &Path,
+    cfg: &Config,
+    check: PresetCheck,
+) -> Result<()> {
+    use PresetCheck::*;
     let guard = inspect_presets(root, ws, cfg)?;
-    let mounts = (tools && cfg.entries.values().any(|e| e.kind != "none"))
+    let mounts = (!matches!(check, Directories) && cfg.entries.values().any(|e| e.kind != "none"))
         .then(|| crate::tools::LaunchTools::inspect(ws).ok())
         .flatten();
-    let ready = |entry: &config::Entry| {
-        if tools {
+    let mut checks = serde_json::Map::new();
+    let mut available = true;
+    let mut records = std::collections::BTreeMap::new();
+    for (name, entry) in &cfg.entries {
+        let terminal = entry.kind != "none";
+        let directory = || runtime::check_entry_directory(ws, cfg, entry).is_ok();
+        let tools = || {
             mounts
                 .as_ref()
                 .is_some_and(|m| m.check(Some(entry)).is_ok())
-        } else {
-            runtime::check_entry_directory(ws, cfg, entry).is_ok()
-        }
-    };
-    let mut checks = serde_json::Map::new();
-    let mut available = true;
-    for (name, entry) in &cfg.entries {
-        let status = if entry.kind == "none" {
-            "not_applicable"
-        } else if ready(entry) {
-            "available"
-        } else {
-            available = false;
-            "unavailable"
         };
-        checks.insert(name.clone(), status.into());
+        let result = match check {
+            Combined => {
+                let mut blocked = Vec::new();
+                if terminal {
+                    if !directory() {
+                        blocked.push("directory");
+                    }
+                    if !tools() {
+                        blocked.push("tools");
+                    }
+                    let writable = records.entry((&entry.kind, &entry.cwd)).or_insert_with(|| {
+                        entry.path().is_ok_and(|path| {
+                            bay_entry::check_launch(ws, &entry.kind, &path).is_ok()
+                        })
+                    });
+                    if !*writable {
+                        blocked.push("entry_records");
+                    }
+                    if entry.kind == "exec" {
+                        let command = CommandReceipt::inspect(ws, entry)?;
+                        if command.receipt.is_none() {
+                            blocked.push("receipt_unavailable");
+                        } else if command.blocked() {
+                            blocked.push("replay");
+                        }
+                    }
+                }
+                available &= blocked.is_empty();
+                serde_json::json!({"kind":entry.kind, "blockers":blocked})
+            }
+            _ if !terminal => "not_applicable".into(),
+            Tools if tools() => "available".into(),
+            Directories if directory() => "available".into(),
+            _ => {
+                available = false;
+                "unavailable".into()
+            }
+        };
+        checks.insert(name.clone(), result);
     }
     drop(guard);
-    let field = if tools { "tools" } else { "directories" };
+    let field = match check {
+        Tools => "tools",
+        Directories => "directories",
+        Combined => "presets",
+    };
     output(&serde_json::json!({
         "workspace": cfg.id, "generation": cfg.generation, (field): checks
     }))?;
-    require!(
-        available,
-        "Check unavailable preset {field} before opening."
-    );
+    if matches!(check, Combined) {
+        require!(available, "Review preset blockers before opening.");
+    } else {
+        require!(
+            available,
+            "Check unavailable preset {field} before opening."
+        );
+    }
     Ok(())
 }
 

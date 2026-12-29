@@ -210,6 +210,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay entry list --receipts              stopped: named command outcomes and cold replay policy
   bay entry list --directories           stopped: check named shell and command directories privately
   bay entry list --tools                 stopped: check staged mounts required by each preset
+  bay entry list --check                 stopped: compare preset blockers in one report
   bay entry status|reset --entry NAME     inspect a stopped preset or clear its exec claim
   bay entry verify [--expect-id UUID]     check the selected OMP/Pi package without saving
   bay entry inspect UUID                  check one journal without selecting it
@@ -883,6 +884,19 @@ fn dispatch(root: &Path, mut args: Vec<String>, bare: bool) -> Result<()> {
     selected_action(root, ws, cfg, args, session)
 }
 
+fn entry_receipts(root: &Path, ws: &Path, cfg: &config::Config) -> Result<()> {
+    let reports = actions::preset_receipts(root, ws, cfg)?;
+    let complete = reports.values().all(|row| row.receipt.is_some());
+    actions::output(&serde_json::json!({
+        "workspace":cfg.id,"generation":cfg.generation,"commands":reports,"complete":complete
+    }))?;
+    require!(
+        complete,
+        "Some command receipts could not be verified. Inspect before opening."
+    );
+    Ok(())
+}
+
 fn selected_action(
     root: &Path,
     ws: std::path::PathBuf,
@@ -892,20 +906,22 @@ fn selected_action(
 ) -> Result<()> {
     let cmd = args[0].as_str();
     let rest = &args[1..];
-    if cmd == "entry" && (rest == ["list", "--directories"] || rest == ["list", "--tools"]) {
-        return actions::preset_checks(root, &ws, &cfg, rest[1] == "--tools");
-    }
-    if cmd == "entry" && rest == ["list", "--receipts"] {
-        let reports = actions::preset_receipts(root, &ws, &cfg)?;
-        let complete = reports.values().all(|row| row.receipt.is_some());
-        actions::output(&serde_json::json!({
-            "workspace":cfg.id,"generation":cfg.generation,"commands":reports,"complete":complete
-        }))?;
-        require!(
-            complete,
-            "Some command receipts could not be verified. Inspect before opening."
-        );
-        return Ok(());
+    if let ("entry", [op, flag]) = (cmd, rest) {
+        use actions::PresetCheck;
+        if op == "list" {
+            let check = match flag.as_str() {
+                "--directories" => PresetCheck::Directories,
+                "--tools" => PresetCheck::Tools,
+                "--check" => PresetCheck::Combined,
+                "--receipts" => return entry_receipts(root, &ws, &cfg),
+                _ => {
+                    return Err(Error::Refused(
+                        "Use bay entry list [--receipts|--directories|--tools|--check]".into(),
+                    ));
+                }
+            };
+            return actions::preset_checks(root, &ws, &cfg, check);
+        }
     }
     if cmd == "entry" && rest == ["list"] {
         let entries = cfg.entries.iter().map(|(name, entry)| serde_json::json!({
