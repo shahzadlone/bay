@@ -491,6 +491,14 @@ custody.
 
 #### Additional local controls
 
+- **R1/W2 · Partial — private repair exclusions.** Linux debug
+  `bf0fb6054b76`: three profile and five CLI checks passed. Full,
+  incremental and group previews counted a preserved private edit.
+  An invalid recovery entry invalidated the group approval; fresh
+  review allowed rescue without changing the damaged entry or edit.
+  Full extraction contained neither private copies nor lookup records.
+  This does not back up or authenticate the excluded edits.
+
 - **X3/W7 · Partial — pending writer changes.** Linux debug
   `839653a1d9da`: four units, four CLI tests and one adapter case passed.
   Pending settings and migration markers on selected, overlapping and

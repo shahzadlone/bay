@@ -758,6 +758,13 @@ pub struct RepairInventory {
     latest: Option<String>,
 }
 
+impl RepairInventory {
+    /// Number and logical bytes of host-only edits, without a copy path.
+    pub fn totals(&self) -> (u64, u64) {
+        (self.count, self.bytes)
+    }
+}
+
 /// Metadata only, under the stopped workspace lock. Refuse ambiguous names
 /// and aliases rather than showing an incomplete inventory as empty.
 pub fn repair_inventory(ws: &Path) -> Result<RepairInventory> {

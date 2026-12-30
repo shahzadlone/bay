@@ -3791,10 +3791,12 @@ fn inspect_or_change(root: &Path, ws: &Path, args: &[String], generation: u64) -
                     bay_history::original_directory(ws, path)?;
                 }
                 let excluded = crate::fork::excluded_history(ws, &cfg);
+                let repairs = crate::portable::excluded_repairs(ws);
                 drop(_guard);
                 return output(&serde_json::json!({
                     "workspace_id": cfg.id, "verified_points": points,
                     "excluded_ancestry":excluded,
+                    "excluded_profile_recovery":repairs,
                     "excluded_host_exchange":bay_transfer::EXCLUDED_HOST_EXCHANGE,
                     "format": if base.is_some() { "delta" } else { "full" },
                     "space": preview

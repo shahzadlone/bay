@@ -5201,6 +5201,16 @@ UUID and `recorded_archive_sha256` identify earlier media from the
 local receipt, not a fresh check of those media. Compare against your
 independent pin and verify that archive separately before retiring it.
 
+**Keep private edits separately.** In full and incremental `bay export -n`
+reports, `excluded_profile_recovery` shows the number and logical bytes
+of plaintext edits preserved by `bay profile repair`. A group backup
+preview reports the same exclusion per affected member. Null or absent
+means no copies were found by this check; `unavailable` means the count
+is unknown. This is metadata only, not a check of their contents.
+Run `bay profile status --recovery --list --id UUID` privately and
+preserve needed edits securely before retiring the source. Neither
+those copies nor their lookup records travel with the archive.
+
 ### Pack a full backup and its direct ancestors
 
 On the stopped source, compare the full archive against the current

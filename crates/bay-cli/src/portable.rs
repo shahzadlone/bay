@@ -6,6 +6,16 @@ use crate::{
 use serde_json::{Value, json};
 use std::{fs, path::Path};
 
+/// These edits stay outside the portable home. Don't let a damaged
+/// exclusion prevent a rescue backup or disclose a private destination.
+pub(crate) fn excluded_repairs(ws: &Path) -> Value {
+    match bay_profiles::repair_inventory(ws).map(|copies| copies.totals()) {
+        Ok((0, _)) => Value::Null,
+        Ok((count, bytes)) => json!({"count":count,"bytes":bytes}),
+        Err(_) => json!({"unavailable":true}),
+    }
+}
+
 pub(crate) fn archive_receipt(json: &str) -> Result<()> {
     deliver(
         json,

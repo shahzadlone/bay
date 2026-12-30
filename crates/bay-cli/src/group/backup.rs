@@ -92,13 +92,16 @@ fn inspect(
         .transpose()?;
     index.record(&cfg, recipe.as_ref())?;
     let manifest = portable::backup_manifest(ws, &cfg, recipe.as_ref())?;
-    Ok(
-        json!({"id":cfg.id,"generation":cfg.generation,"checkpoints":manifest["history"]["points"],
+    let mut row = json!({"id":cfg.id,"generation":cfg.generation,"checkpoints":manifest["history"]["points"],
         "git_wip":manifest["git_wip"],"sealed":manifest["sealed"],
         "excluded_ancestry":crate::fork::excluded_history(ws,&cfg),
         "external_tools":manifest["recipe"]["tools"],
-        "state":config::digest(&(&cfg,&manifest))?,"barrier":cfg.barrier.kind}),
-    )
+        "state":config::digest(&(&cfg,&manifest))?,"barrier":cfg.barrier.kind});
+    let repairs = portable::excluded_repairs(ws);
+    if !repairs.is_null() {
+        row["excluded_profile_recovery"] = repairs;
+    }
+    Ok(row)
 }
 
 fn review_backup(

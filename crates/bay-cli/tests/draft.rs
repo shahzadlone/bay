@@ -8634,6 +8634,73 @@ fn profile_repair_does_not_export_excluded_private_edits() {
     assert_eq!(read(&ws.join(relative)), "private-canary");
     assert!(!ws.join("home").join(relative).exists());
     f.ok(&["keygen", "../key"]);
+    let full = [
+        "export",
+        "--id",
+        &id,
+        "--key",
+        "../key",
+        "--out",
+        "../archive",
+        "-n",
+    ];
+    let excluded = serde_json::json!({"count":1,"bytes":"private-canary".len()});
+    let dry = f.json(&full);
+    assert_eq!(dry["excluded_profile_recovery"], excluded);
+    assert!(!dry.to_string().contains("private-canary"));
+    let create = ["group", "create", "editors", &id];
+    let plan = f.json(&[&create[..], &["-n"]].concat());
+    f.ok(&[
+        &create[..],
+        &["--confirm", plan["plan_id"].as_str().unwrap()],
+    ]
+    .concat());
+    let key = base.join("key");
+    let dest = base.join("group-archive");
+    let backup = [
+        "group",
+        "backup",
+        "editors",
+        "--key",
+        key.to_str().unwrap(),
+        "--out",
+        dest.to_str().unwrap(),
+    ];
+    let review = f.json(&[&backup[..], &["-n"]].concat());
+    assert_eq!(
+        review["review"]["members"][0]["excluded_profile_recovery"],
+        excluded
+    );
+    let damaged = ws.join("profile-recovery/invalid");
+    std::os::unix::fs::symlink("missing", &damaged).unwrap();
+    assert_eq!(
+        f.json(&full)["excluded_profile_recovery"]["unavailable"],
+        true
+    );
+    let partial = f.json(&[&backup[..], &["-n"]].concat());
+    assert_eq!(
+        partial["review"]["members"][0]["excluded_profile_recovery"]["unavailable"],
+        true
+    );
+    f.bad(
+        &[
+            &backup[..],
+            &["--confirm", review["plan_id"].as_str().unwrap()],
+        ]
+        .concat(),
+    );
+    assert!(damaged.is_symlink() && !dest.exists());
+    let rescue = f.json(
+        &[
+            &backup[..],
+            &["--confirm", partial["plan_id"].as_str().unwrap()],
+        ]
+        .concat(),
+    );
+    assert!(dest.is_file() && rescue["backup_sha256"].is_string());
+    assert!(damaged.is_symlink());
+    assert_eq!(read(&ws.join(relative)), "private-canary");
+    fs::remove_file(damaged).unwrap();
     f.ok(&[
         "export",
         "--id",
@@ -8651,6 +8718,20 @@ fn profile_repair_does_not_export_excluded_private_edits() {
         "../unpacked",
         "../archive",
     ]);
+    let delta = f.json(&[
+        "export",
+        "--id",
+        &id,
+        "--key",
+        "../key",
+        "--base",
+        "../archive",
+        "--out",
+        "../delta",
+        "-n",
+    ]);
+    assert_eq!(delta["excluded_profile_recovery"], excluded);
+    assert!(!base.join("delta").exists());
     let unpacked = base.join("unpacked");
     assert!(unpacked.join("bay.lock").is_file());
     assert!(!unpacked.join(relative).exists());
