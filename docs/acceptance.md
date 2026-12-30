@@ -491,6 +491,13 @@ custody.
 
 #### Additional local controls
 
+- **W7 · Partial — execution pipe retirement.** Offline Rust
+  `bay-execution` `client_tests` cut a matching reply at every byte,
+  substitute another request ID and interrupt the request header.
+  Require no second command. A local metadata rejection and a complete
+  denial leave framing intact for the next request. In-memory framing,
+  not a workload or a remote endpoint.
+
 - **W1 · Partial — two Drafts, one binding.** Stopped CLI case
   `same_folder_drafts_never_share_checkpoint_or_default_approvals` uses
   a single synthetic original. Reject ambiguous selection, another

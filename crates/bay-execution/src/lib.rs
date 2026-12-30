@@ -39,6 +39,10 @@ pub enum Error {
     Json(#[from] serde_json::Error),
     #[error("unexpected or excessive frame")]
     Frame,
+    #[error(
+        "execution pipe lost framing; reconnect and check the previous receipt before retrying"
+    )]
+    Disconnected,
     #[error("incompatible execution protocol")]
     Unsupported,
     #[error("group inventory unavailable: {0:?}")]
@@ -494,8 +498,7 @@ pub fn write_json(w: &mut impl Write, value: &impl Serialize) -> Result<()> {
 /// Client of an already-open host pipe. Calls are synchronous. Use a second
 /// host pipe for cancellation or receipt lookup during a running command.
 pub struct Client<R, W> {
-    reader: R,
-    writer: W,
+    pipe: Option<(R, W)>,
     pub welcome: Welcome,
 }
 type ObservationFailure = fn(State) -> Error;
@@ -531,8 +534,7 @@ where
             return Err(Error::Unsupported);
         }
         Ok(Self {
-            reader,
-            writer,
+            pipe: Some((reader, writer)),
             welcome,
         })
     }
@@ -572,19 +574,162 @@ where
         decode_observation(&out)
     }
 
+    /// Local size checks precede I/O. Once transmission starts, only a
+    /// complete matching reply restores the pipe, even on a policy denial.
     pub fn call(&mut self, req: &Request, input: &[u8]) -> Result<(Reply, Vec<u8>, Vec<u8>)> {
+        if self.pipe.is_none() {
+            return Err(Error::Disconnected);
+        }
         Kind::Input.check(input.len())?;
-        write_json(&mut self.writer, req)?;
-        Kind::Input.write(&mut self.writer, input)?;
-        self.writer.flush()?;
-        let reply: Reply = read_json(&mut self.reader)?;
+        let metadata = serde_json::to_vec(req)?;
+        Kind::Json.check(metadata.len())?;
+        let (mut reader, mut writer) = self.pipe.take().ok_or(Error::Disconnected)?;
+        Kind::Json.write(&mut writer, &metadata)?;
+        drop(metadata);
+        Kind::Input.write(&mut writer, input)?;
+        writer.flush()?;
+        let reply: Reply = read_json(&mut reader)?;
         if reply.request != req.request {
             return Err(Error::Frame);
         }
-        Ok((
-            reply,
-            Kind::Output.read(&mut self.reader)?,
-            Kind::Error.read(&mut self.reader)?,
-        ))
+        let out = Kind::Output.read(&mut reader)?;
+        let err = Kind::Error.read(&mut reader)?;
+        self.pipe = Some((reader, writer));
+        Ok((reply, out, err))
+    }
+}
+
+#[cfg(test)]
+mod client_tests {
+    use super::*;
+
+    fn request() -> Request {
+        Request {
+            request: Uuid::new_v4(),
+            action: Action::Inspect {
+                workspace: Uuid::new_v4(),
+            },
+        }
+    }
+
+    fn response(id: Uuid, state: State) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        write_json(&mut bytes, &Reply::new(id, state)).unwrap();
+        Kind::Output.write(&mut bytes, b"output").unwrap();
+        Kind::Error.write(&mut bytes, b"error").unwrap();
+        bytes
+    }
+
+    fn welcome() -> Welcome {
+        Welcome {
+            major: 1,
+            features: vec![],
+            owner: "test".into(),
+            max_data: MAX_DATA,
+            max_ms: MAX_MS,
+        }
+    }
+
+    #[test]
+    fn interrupted_reply_cannot_send_a_second_request() {
+        let first = request();
+        let next = request();
+        let reply = response(first.request, State::Ready);
+        let mut expected = Vec::new();
+        write_json(&mut expected, &first).unwrap();
+        Kind::Input.write(&mut expected, b"input").unwrap();
+        let foreign = response(next.request, State::Ready);
+        let mut wrong_kind = reply.clone();
+        wrong_kind[0] = Kind::Output as u8;
+        let mut malformed = reply.clone();
+        malformed[5] = b'!';
+        for bytes in (0..reply.len()).map(|n| &reply[..n]).chain([
+            foreign.as_slice(),
+            wrong_kind.as_slice(),
+            malformed.as_slice(),
+        ]) {
+            let mut sent = Vec::new();
+            let mut client = Client {
+                pipe: Some((bytes, &mut sent)),
+                welcome: welcome(),
+            };
+            assert!(client.call(&first, b"input").is_err());
+            assert!(matches!(client.call(&next, &[]), Err(Error::Disconnected)));
+            assert_eq!(sent, expected);
+        }
+    }
+
+    #[test]
+    fn failed_flush_never_replays_a_possibly_delivered_request() {
+        struct LostFlush(Vec<u8>);
+        impl Write for LostFlush {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                self.0.extend_from_slice(bytes);
+                Ok(bytes.len())
+            }
+
+            fn flush(&mut self) -> io::Result<()> {
+                Err(io::ErrorKind::BrokenPipe.into())
+            }
+        }
+        let req = request();
+        let mut sent = LostFlush(Vec::new());
+        let mut client = Client {
+            pipe: Some((io::empty(), &mut sent)),
+            welcome: welcome(),
+        };
+        assert!(
+            matches!(client.call(&req, &[]), Err(Error::Io(e)) if e.kind() == io::ErrorKind::BrokenPipe)
+        );
+        assert!(matches!(client.call(&req, &[]), Err(Error::Disconnected)));
+        let mut frames = sent.0.as_slice();
+        assert_eq!(
+            read_json::<Request>(&mut frames).unwrap().request,
+            req.request
+        );
+        assert!(Kind::Input.read(&mut frames).unwrap().is_empty());
+        assert!(frames.is_empty());
+    }
+
+    #[test]
+    fn partial_send_retires_the_pipe_but_local_refusal_and_complete_denial_do_not() {
+        let first = request();
+        let next = request();
+        let mut bytes = response(first.request, State::PolicyDenied);
+        bytes.extend(response(next.request, State::Ready));
+        let mut small = [0; 3];
+        let mut short = Client {
+            pipe: Some((bytes.as_slice(), small.as_mut_slice())),
+            welcome: welcome(),
+        };
+        assert!(matches!(short.call(&first, &[]), Err(Error::Io(_))));
+        assert!(matches!(short.call(&next, &[]), Err(Error::Disconnected)));
+        assert_eq!(small[0], Kind::Json as u8);
+
+        let oversized = Request {
+            request: Uuid::new_v4(),
+            action: Action::Resources {
+                owner: "x".repeat(MAX_META),
+                generation: 1,
+                workspace: Uuid::new_v4(),
+            },
+        };
+        let mut sent = Vec::new();
+        let mut client = Client {
+            pipe: Some((bytes.as_slice(), &mut sent)),
+            welcome: welcome(),
+        };
+        assert!(client.call(&oversized, &[]).is_err());
+        assert_eq!(
+            client.call(&first, &[]).unwrap().0.state,
+            State::PolicyDenied
+        );
+        assert_eq!(client.call(&next, &[]).unwrap().0.state, State::Ready);
+        let mut frames = sent.as_slice();
+        for id in [first.request, next.request] {
+            assert_eq!(read_json::<Request>(&mut frames).unwrap().request, id);
+            assert!(Kind::Input.read(&mut frames).unwrap().is_empty());
+        }
+        assert!(frames.is_empty());
     }
 }
