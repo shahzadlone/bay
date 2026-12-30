@@ -491,6 +491,8 @@ custody.
 
 #### Additional local controls
 
+- **W1 · Partial** — `c58c25066996`: two storage/selection units and three stopped CLI tests passed, plus CLI Clippy and Dylint. `bay registry defaults` distinguished an empty registry, missing workspace storage, a busy registry, two references to one verified copy, no retained copy, damage, unexpected names and unreadable settings. No private text in the report. This samples registered locks, not offline dependencies or deletion eligibility.
+
 - **W2 · Partial** — `2a0c7e45e231`: eight profile units, one settings-intent unit and three stopped CLI tests passed, plus Clippy and Dylint for profiles and CLI. The final seed plan refused newly occupied or vacated destinations and equal-count swaps before recording intent. An approved all-skipped plan preserved private files and did not recreate a later deletion. Not a concurrent writer or power-loss trial.
 
 - **D0/D5/X1 · Partial** — `e4ab6b075f74`: ten offline checks passed, plus Clippy and Dylint for CLI, reconciliation and peers. Enrollment and migration flagged agent directories and instructions without printing private text. Apply and Absorb required exact file selection; peer acceptance rejected old warning-free approvals and preserved previously committed imports. No harness or live service launched. Use fresh v9 enrollment reviews.

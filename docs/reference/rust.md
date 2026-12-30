@@ -3350,6 +3350,18 @@ it. A visible file alone does not prove the write survived a crash.
 No timer prunes it.
 Removing the copy removes this fallback for every matching Bay.
 
+Use `bay registry defaults` to inventory private plaintext copies even
+after removing `defaults.toml`. Each SHA-256 lists the registered Bay UUIDs
+whose approved settings referenced it when sampled. `verified` means the
+stored bytes match, not that the settings can be adopted. `not-retained`
+is normal unless you expected a copy. `unavailable` means the stored
+entry failed verification. Unexpected names and unreadable locks are
+counted without printing them and make the command exit unsuccessfully.
+`unrecorded_workspaces` counts locks without a fingerprint. This is not
+a deletion review: an empty reference list excludes quarantined Bays,
+Trials and offline copies. The command never reads the current global
+file, private workspace proposals or tracked sources.
+
 Scoped profile and tracked-file updates and checkpoint override removal
 can reuse the verified revision if the current global file changed or
 disappeared. They still check the approved baseline. An unsafe link or

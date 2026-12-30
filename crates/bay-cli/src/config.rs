@@ -1111,6 +1111,104 @@ fn retained_defaults(root: &Path, revision: &str) -> Result<Option<String>> {
     Ok(Some(text))
 }
 
+#[derive(Serialize)]
+struct DefaultsCopy {
+    state: &'static str,
+    verified_bytes: Option<usize>,
+    registered: Vec<Uuid>,
+}
+
+#[derive(Serialize, Default)]
+struct DefaultsInventory {
+    revisions: std::collections::BTreeMap<String, DefaultsCopy>,
+    unexpected_entries: usize,
+    unrecorded_workspaces: usize,
+    unavailable_workspaces: usize,
+}
+
+// Never infer that an unreferenced revision is disposable: quarantine,
+// old locks and offline copies are deliberately outside this inventory.
+pub(crate) fn defaults_inventory(root: &Path, owner: &str) -> Result<()> {
+    let registry = store::DirectoryLock::Shared.acquire(root)?;
+    let report = store::select_from(root, true, &|paths| {
+        require!(store::owner(root)? == owner, "registry changed; retry");
+        store::private(&root.join("workspaces"))?;
+        inspect_defaults(root, paths)
+    })?;
+    require!(
+        store::same_directory(root, &registry)?,
+        "registry changed; retry"
+    );
+    drop(registry);
+    crate::actions::output(&report)?;
+    require!(
+        report.unexpected_entries == 0
+            && report.unavailable_workspaces == 0
+            && report
+                .revisions
+                .values()
+                .all(|row| row.state != "unavailable"),
+        "Defaults inventory incomplete; inspect private storage and approved settings"
+    );
+    Ok(())
+}
+
+fn inspect_defaults(root: &Path, paths: &[PathBuf]) -> Result<DefaultsInventory> {
+    let mut report = DefaultsInventory::default();
+    for ws in paths {
+        match load(root, ws) {
+            Ok(cfg) => match cfg.defaults_sha256 {
+                Some(revision) => report
+                    .revisions
+                    .entry(revision)
+                    .or_insert_with(|| DefaultsCopy {
+                        state: "not-retained",
+                        verified_bytes: None,
+                        registered: Vec::new(),
+                    })
+                    .registered
+                    .push(cfg.id),
+                None => report.unrecorded_workspaces += 1,
+            },
+            Err(_) => report.unavailable_workspaces += 1,
+        }
+    }
+    let dir = root.join("defaults-history");
+    if crate::workspace::present(&dir)? {
+        store::private(&dir)?;
+        let held = std::fs::File::open(&dir)?;
+        for item in std::fs::read_dir(&dir)? {
+            let name = item?.file_name();
+            let Some(revision) = name.to_str().filter(|s| bay_core::valid_digest(s)) else {
+                report.unexpected_entries += 1;
+                continue;
+            };
+            let row = report
+                .revisions
+                .entry(revision.to_owned())
+                .or_insert_with(|| DefaultsCopy {
+                    state: "unavailable",
+                    verified_bytes: None,
+                    registered: Vec::new(),
+                });
+            row.verified_bytes = retained_defaults(root, revision)
+                .ok()
+                .flatten()
+                .map(|s| s.len());
+            row.state = if row.verified_bytes.is_some() {
+                "verified"
+            } else {
+                "unavailable"
+            };
+        }
+        require!(
+            store::same_directory(&dir, &held)?,
+            "defaults storage changed; retry"
+        );
+    }
+    Ok(report)
+}
+
 type DefaultsCheck<'review> = &'review dyn Fn() -> Result<()>;
 
 fn publish_defaults(

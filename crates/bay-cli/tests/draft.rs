@@ -7962,6 +7962,77 @@ fn signed_follower_accepts_only_the_current_release_even_by_exact_digest() {
 }
 
 #[test]
+fn registry_defaults_separates_verified_copies_from_approved_references() {
+    let f = Fixture::new();
+    let args = ["registry", "defaults"];
+    let history = f.root.join("defaults-history");
+    let guard = fs::File::open(&f.root).unwrap();
+    rustix::fs::flock(&guard, rustix::fs::FlockOperation::NonBlockingLockExclusive).unwrap();
+    let blocked = f.run(&args);
+    assert!(!blocked.status.success() && blocked.stdout.is_empty());
+    drop(guard);
+    assert_eq!(f.json(&args)["revisions"], serde_json::json!({}));
+    assert!(!history.exists());
+    let workspaces = f.root.join("workspaces");
+    let offline = f.root.join("offline");
+    fs::rename(&workspaces, &offline).unwrap();
+    let missing = f.run(&args);
+    assert!(!missing.status.success() && missing.stdout.is_empty());
+    fs::rename(offline, workspaces).unwrap();
+    let old = f.enroll();
+    let defaults = f.root.join("defaults.toml");
+    fs::write(&defaults, "# private text\n").unwrap();
+    fs::set_permissions(&defaults, fs::Permissions::from_mode(0o600)).unwrap();
+    let a = f.ok(&["enroll", "first", "--empty", "--yes"]);
+    let b = f.ok(&["enroll", "second", "--empty", "--yes"]);
+    let review = f.json(&["config", "retain-defaults", "--id", &a, "-n"]);
+    let hash = review["defaults_sha256"].as_str().unwrap();
+    let before = f.json(&args);
+    assert_eq!(before["unrecorded_workspaces"], 1);
+    assert_eq!(before["revisions"][hash]["state"], "not-retained");
+    f.ok(&[
+        "config",
+        "retain-defaults",
+        "--id",
+        &a,
+        "--confirm",
+        review["plan_id"].as_str().unwrap(),
+    ]);
+    fs::remove_file(defaults).unwrap();
+    let inventory = f.json(&args);
+    let row = &inventory["revisions"][hash];
+    let mut ids = [a, b];
+    ids.sort();
+    assert_eq!(row["registered"], serde_json::json!(ids));
+    assert_eq!(row["verified_bytes"], review["bytes"]);
+    assert_eq!(row["state"], "verified");
+    assert!(!inventory.to_string().contains("private"));
+    let copy = history.join(hash);
+    fs::write(&copy, "private damage").unwrap();
+    fs::write(history.join("private-name"), "private").unwrap();
+    fs::write(old.join("bay.lock"), "private-invalid").unwrap();
+    let result = f.run(&args);
+    assert!(!result.status.success());
+    let partial: Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(partial["unexpected_entries"], 1);
+    assert_eq!(partial["unavailable_workspaces"], 1);
+    assert_eq!(partial["revisions"][hash]["state"], "unavailable");
+    assert!(partial["revisions"][hash]["verified_bytes"].is_null());
+    assert!(!partial.to_string().contains("private"));
+    let diagnostic = String::from_utf8_lossy(&result.stderr);
+    assert!(diagnostic.contains("Defaults inventory incomplete"));
+    for value in [
+        "private-invalid",
+        "private-name",
+        "private damage",
+        "private text",
+    ] {
+        assert!(!diagnostic.contains(value));
+    }
+    assert_eq!(read(&copy), "private damage");
+}
+
+#[test]
 fn retained_defaults_survive_lost_output_without_replaying_approval() {
     let f = Fixture::new();
     let defaults = f.root.join("defaults.toml");

@@ -54,6 +54,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay init | owner                       create or inspect a private registry
   bay init --encrypted                   require unlocked NAME.bay-vault registry
   bay registry storage                   inspect active storage requirement
+  bay registry defaults                  inspect private defaults copies and approved references
   bay registry backfill -n               review missing workspace markers
   bay group create NAME MEMBER... -n     review a named selection of local Bays
   bay group update GROUP MEMBER... -n    review complete replacement membership
@@ -667,6 +668,7 @@ fn run(mut args: Vec<String>) -> Result<()> {
             [flag] if flag == "--boot" => runtime::routes::boot_inventory(&root, &owner),
             rest => runtime::routes::deadlines(&root, &owner, rest),
         },
+        "registry" if args[1..] == ["defaults"] => config::defaults_inventory(&root, &owner),
         "registry" if args[1..] == ["storage"] => actions::output(&serde_json::json!({
             "owner": owner,
             "required_mount": mount.as_ref().map(|_| "fuse.gocryptfs"),
