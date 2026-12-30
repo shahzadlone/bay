@@ -1734,7 +1734,7 @@ fn saved_source(ws: &Path, ancestry: bool) -> Result<std::borrow::Cow<'_, Path>>
     }
 }
 
-fn browse(root: &Path, ws: &Path, args: &[String], generation: Option<u64>) -> Result<()> {
+fn browse(root: &Path, ws: &Path, args: &[String], generation: u64) -> Result<()> {
     use clap::Parser;
     use std::io::Write;
     let request = Browse::try_parse_from(&args[1..]).map_err(|e| Error::Refused(e.to_string()))?;
@@ -1744,7 +1744,7 @@ fn browse(root: &Path, ws: &Path, args: &[String], generation: Option<u64>) -> R
             root,
             ws,
             &request.id,
-            generation,
+            Some(generation),
             None,
             crate::sealed::session::JournalOptions {
                 ancestry,
@@ -1757,7 +1757,7 @@ fn browse(root: &Path, ws: &Path, args: &[String], generation: Option<u64>) -> R
     let guard = runtime::inspect_stopped(ws)?;
     let cfg = config::load(root, ws)?;
     require!(
-        generation.is_none_or(|g| g == cfg.generation),
+        generation == cfg.generation,
         "Workspace changed; review again"
     );
     let source = saved_source(ws, ancestry)?;
@@ -1804,11 +1804,11 @@ fn comparison_output(mut report: bay_history::Comparison, guard: runtime::Locks)
     output(&Display { report, diff })
 }
 
-fn compare_saved(root: &Path, ws: &Path, args: &[String], generation: Option<u64>) -> Result<()> {
+fn compare_saved(root: &Path, ws: &Path, args: &[String], generation: u64) -> Result<()> {
     let guard = runtime::inspect_stopped(ws)?;
     let cfg = config::load(root, ws)?;
     require!(
-        generation.is_none_or(|g| g == cfg.generation),
+        generation == cfg.generation,
         "Workspace changed; review again"
     );
     let source = saved_source(ws, args[0] == "ancestry")?;
@@ -2776,7 +2776,7 @@ fn entry_package(ws: &Path, cfg: &Config, journal: Journal<'_>) -> Result<serde_
     }))
 }
 
-pub(crate) fn stopped(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
+pub(crate) fn stopped_at(root: &Path, ws: &Path, args: &[String], generation: u64) -> Result<()> {
     if matches!(args, [cmd, flag, ..] if cmd == "absorb" && matches!(flag.as_str(), "--profile" | "--file"))
     {
         let [_, flag, name, options @ ..] = args else {
@@ -2801,6 +2801,10 @@ pub(crate) fn stopped(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
         };
         let guard = runtime::settings(ws, false)?;
         let cfg = config::load(root, ws)?;
+        require!(
+            generation == cfg.generation,
+            "Workspace changed; review again"
+        );
         if cfg.workspace.exchange {
             bay_reconcile::ensure_ready(ws)?;
         }
@@ -2810,9 +2814,9 @@ pub(crate) fn stopped(root: &Path, ws: &Path, args: &[String]) -> Result<()> {
         };
     }
     if matches!(args[0].as_str(), "apply" | "absorb" | "resolve" | "undo") {
-        return exchange_at(root, ws, args, None, None).map(drop);
+        return exchange_at(root, ws, args, generation, ExchangeOutput::Cli).map(drop);
     }
-    stopped_at(root, ws, args, None)
+    inspect_or_change(root, ws, args, generation)
 }
 
 // Call under the workspace guard after interactive selection and again before
@@ -2825,18 +2829,27 @@ pub(crate) fn check_protection(ws: &Path, point: &bay_history::Point) -> Result<
     Ok(())
 }
 
+pub(crate) enum ExchangeOutput<'a> {
+    Cli,
+    Console(Option<&'a bay_history::Point>),
+}
+
 pub(crate) fn exchange_at(
     root: &Path,
     ws: &Path,
     args: &[String],
-    generation: Option<u64>,
-    selected: Option<&bay_history::Point>,
+    generation: u64,
+    output: ExchangeOutput<'_>,
 ) -> Result<String> {
     use bay_reconcile::Step;
+    let (console, selected) = match output {
+        ExchangeOutput::Cli => (false, None),
+        ExchangeOutput::Console(point) => (true, point),
+    };
     let mut lock = Some(runtime::exchange(ws)?);
     let cfg = config::load(root, ws)?;
     require!(
-        generation.is_none_or(|g| g == cfg.generation),
+        generation == cfg.generation,
         "Workspace changed; review again"
     );
     if let Some(point) = selected {
@@ -2882,7 +2895,6 @@ pub(crate) fn exchange_at(
         }
         outcome = bay_reconcile::run_guarded(ws, host, &confirm, &policy, &mut lock);
     }
-    let console = generation.is_some();
     let mut omission = policy.omission.get();
     let mut notice = match &outcome {
         Ok(Step::Committed(done)) if done.fresh_apply() => {
@@ -2934,12 +2946,7 @@ pub(crate) fn exchange_at(
     Ok(notice)
 }
 
-pub(crate) fn stopped_at(
-    root: &Path,
-    ws: &Path,
-    args: &[String],
-    generation: Option<u64>,
-) -> Result<()> {
+fn inspect_or_change(root: &Path, ws: &Path, args: &[String], generation: u64) -> Result<()> {
     if matches!(args,[cmd,sub,..] if matches!(cmd.as_str(),"checkpoint" | "ancestry") && sub=="browse")
     {
         return browse(root, ws, args, generation);
@@ -3086,7 +3093,7 @@ pub(crate) fn stopped_at(
     });
     drop(lock);
     require!(
-        generation.is_none_or(|g| g == cfg.generation),
+        generation == cfg.generation,
         "Workspace changed; review again"
     );
     if explaining

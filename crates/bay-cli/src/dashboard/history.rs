@@ -95,16 +95,20 @@ fn change_pin(root: &Path, row: &Value, ws: &Path, point: &Point) -> Result<Stri
         pin::protect(ws, &cfg, &point.id, Some(point), Some(&hash))?;
         return Ok(format!(" Saved: pin {}", point.id));
     }
+    let (generation, review) = {
+        let _guard = crate::runtime::transition(ws)?;
+        let cfg = current(root, row)?;
+        (
+            cfg.generation,
+            crate::actions::pin_review(ws, &cfg, &point.id, !point.pinned, Some(point))?,
+        )
+    };
     let crate::actions::PinReview {
         plan_id: hash,
         expire: expired,
         expiring_details,
         ..
-    } = {
-        let _guard = crate::runtime::transition(ws)?;
-        let cfg = current(root, row)?;
-        crate::actions::pin_review(ws, &cfg, &point.id, !point.pinned, Some(point))?
-    };
+    } = review;
     let (verb, effect) = match (point.pinned, point.protected) {
         (true, true) => ("unpin", "Remove the pin. This point stays protected."),
         (true, false) => ("unpin", "Return this point to rolling retention."),
@@ -126,7 +130,7 @@ fn change_pin(root: &Path, row: &Value, ws: &Path, point: &Point) -> Result<Stri
     if !conversation::confirm_with_key(size, "History", verb, effect, &lines, 'y')? {
         return Ok(" Cancelled".into());
     }
-    match crate::actions::stopped(
+    match crate::actions::stopped_at(
         root,
         ws,
         &[
@@ -136,6 +140,7 @@ fn change_pin(root: &Path, row: &Value, ws: &Path, point: &Point) -> Result<Stri
             "--confirm".into(),
             hash,
         ],
+        generation,
     ) {
         Ok(()) => Ok(format!(" Saved: {verb} {}", point.id)),
         Err(crate::Error::History(bay_history::Error::Cleanup(_))) => {

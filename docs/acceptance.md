@@ -491,6 +491,13 @@ custody.
 
 #### Additional local controls
 
+- **W1/W2 · Partial — stopped command selection.** Linux debug
+  `000d912ad939` (one race unit and 12 stopped CLI tests).
+  `comparisons_reject_reconfiguration_between_selection_and_inspection`
+  selects an earlier generation and checks Config, profile and tracked
+  file Absorb, transfer, rename and history commands against the newer
+  lock. No concurrent PTY or workload involved.
+
 - **W2 · Partial — retained profile comparison.** Stopped Linux debug
   `19516a638731` (two units including stale selection, two CLI tests).
   `absorb_one_profile_preserves_sibling_pins_and_rejects_stale_or_mixed_reviews`

@@ -3367,6 +3367,11 @@ name or an already current revision has nothing to absorb. If `bay.toml`
 or global defaults changed, reconcile those edits first. `bay config refresh
 -n` previews **all** pending settings together; its approval is separate.
 
+If another terminal renames the Bay or adopts settings during selection,
+Bay refuses a stale review with `Workspace changed`. Check the UUID and
+repeat the preview. This applies to scoped profile and tracked-file Absorb
+as well as host file transfers.
+
 **One approval for selected followers.** Individual review is the default. To participate, add `[updates]` with `approval = "followers"` to each host-managed `bay.toml` or its reviewed profile settings and approve that change individually. Override with `approval = "individual"`. Participation never installs future updates automatically.
 
 Removing just the `approval` line from `bay.toml` leaves an empty

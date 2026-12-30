@@ -514,8 +514,8 @@ fn transfer(
         root,
         ws,
         &[op.into(), "--confirm".into(), id.clone()],
-        Some(cfg.generation),
-        selected,
+        cfg.generation,
+        actions::ExchangeOutput::Console(selected),
     )?;
     Ok(format!(" {status}"))
 }

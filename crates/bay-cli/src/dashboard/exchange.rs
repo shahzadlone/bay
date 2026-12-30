@@ -141,8 +141,8 @@ fn undo(root: &Path, row: &Value, ws: &Path, cfg: &Config, record: &Receipt) -> 
         root,
         ws,
         &["undo".into(), "--confirm".into(), plan.id.clone()],
-        Some(cfg.generation),
-        None,
+        cfg.generation,
+        actions::ExchangeOutput::Console(None),
     )
 }
 

@@ -1223,12 +1223,6 @@ fn selected_action(
             );
             runtime::execute(&ws, &cfg, &rest[1..], origin)
         }
-        "restore" | "export" | "profile" => {
-            actions::stopped_at(root, &ws, &args, Some(cfg.generation))
-        }
-        "checkpoint" if matches!(rest, [op, ..] if matches!(op.as_str(), "changes" | "diff")) => {
-            actions::stopped_at(root, &ws, &args, Some(cfg.generation))
-        }
         "checkpoint"
             if !vm
                 && matches!(rest,[cmd,..] if matches!(cmd.as_str(), "list" | "lookup" | "usage" | "receipts"))
@@ -1280,7 +1274,7 @@ fn selected_action(
             );
             actions::manual_save(root, &ws, &cfg, &args, approved, None)
         }
-        _ => actions::stopped(root, &ws, &args),
+        _ => actions::stopped_at(root, &ws, &args, cfg.generation),
     }
 }
 
@@ -1308,6 +1302,16 @@ fn comparisons_reject_reconfiguration_between_selection_and_inspection() -> Resu
         ["profile", "status", "--compare"],
         ["profile", "status", "--files"],
         ["profile", "status", "--recovery"],
+        ["config", "refresh", "-n"],
+        ["config", "explain", "--sources"],
+        ["config", "recover", "-n"],
+        ["absorb", "--profile", "daily"],
+        ["absorb", "--file", "daily"],
+        ["apply", "--path", "note"],
+        ["undo", "latest", "-n"],
+        ["checkpoint", "browse", "origin"],
+        ["checkpoint", "pin", "origin"],
+        ["rename", "replacement", "-n"],
     ] {
         let selection = config::resolve(&root, &input, 1)?;
         let mut args = vec![command.into(), op.into(), value.into()];
