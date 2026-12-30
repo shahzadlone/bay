@@ -3080,7 +3080,15 @@ removed in the preview. For example, removing `on_empty = "keep"` can
 reactivate the empty timer without changing the separate idle timeout.
 Review the complete proposal with `bay config refresh -n` after editing.
 
-**What would start if I removed this whole section?** In a private host terminal, run `bay config explain entry` or `bay config explain barrier`. Compare `active` and `candidate` with `without_override.value`, the lower layers without the workspace section. `without_override` is `null` when there's no local section to remove. Check `sources` inside it for each field. Entry shows configured `argv` and `cwd` plus the base command and directory inside the Bay, before any resume arguments. A local shell can hide a profile command; a Process choice can hide an image. This output may reveal command arguments. It's an inheritance preview only: no tools launch, no images are opened, and compatibility with other settings is not established. Use a reviewed migration for barrier changes.
+**What would start if I removed this whole section?** In a private host terminal, run `bay config explain entry` or `bay config explain barrier`. Compare `active` and `candidate` with `without_override.value`, the lower layers without the workspace section. `without_override` is `null` when there's no local section to remove. Check `sources` inside it for each field. Entry shows configured `argv` and `cwd` plus the base command and directory inside the Bay, before any resume arguments. A local shell can hide a profile command; a Process choice can hide an image. This output may reveal command arguments.
+
+Read `without_override.settings_compatible` before removing the section.
+Bay checks the inherited choice against the rest of the proposed settings.
+An invalid hidden definition can report an error instead of a command.
+`without_override.migration_required` compares the fallback to the approved
+barrier and image. Even a compatible fallback may need migration. No tools
+launch, no images are opened and no directory availability is checked.
+Use a reviewed migration for barrier changes.
 
 `migration_required` compares the **current proposal** to the approved barrier and image, not the hypothetical fallback. If true, the proposal is shown without validating it for launch. A shell at the project root uses `/bin/sh` on either VM and `/bin/bash -i` on Process, Container or gVisor. In a microVM, manual entry (`none`) and a shell configured with a subdirectory use `/bin/sh -i`. Removing only `[entry]` keeps the proposed barrier.
 

@@ -538,6 +538,8 @@ fn entry_and_barrier_previews_follow_the_proposed_provider_without_loading_image
         let to = explain(&active, "barrier")?;
         assert_eq!(to["migration_required"], true);
         assert_eq!(to["candidate"]["kind"], kind);
+        assert_eq!(to["without_override"]["settings_compatible"], true);
+        assert_eq!(to["without_override"]["migration_required"], false);
         let mut provider = preferences(&root, &local, 2)?;
         if !vm {
             provider.barrier.inventory = Some(image.clone());
@@ -551,6 +553,8 @@ fn entry_and_barrier_previews_follow_the_proposed_provider_without_loading_image
         let entry = explain(&provider, "entry")?;
         assert_eq!(entry["candidate"]["command"], shell);
         assert_eq!(entry["without_override"]["value"]["command"], shell);
+        assert_eq!(entry["without_override"]["settings_compatible"], true);
+        assert_eq!(entry["without_override"]["migration_required"], false);
         if kind == "fullvm" {
             let manual = local.replace("kind='shell'", "kind='none'");
             store::put(&ws.join("bay.toml"), manual.as_bytes())?;

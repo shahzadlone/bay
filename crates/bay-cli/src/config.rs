@@ -1461,26 +1461,11 @@ fn explain_section(
             Ok(barrier_view(&cfg.barrier))
         }
     };
-    let inherited = if let Some((raw, origins)) = trace.inherited {
-        let value = if section == "entry" {
-            entry_view(&raw.try_into()?, &candidate)?
-        } else {
-            let barrier: Barrier = raw.try_into()?;
-            require!(
-                barrier.inventory.is_none(),
-                "image inventory is a resolved lock field"
-            );
-            barrier_view(&barrier)
-        };
-        serde_json::json!({"value":value,"sources":origins})
-    } else {
-        serde_json::Value::Null
-    };
     let mut report = serde_json::json!({
         "id":active.id,"generation":active.generation,"pending":pending,"section":section,"migration_required":migration_required,
         "active":view(active)?,"active_sources":active.origins.as_ref().map(|s|section_sources(section,s)),
         "candidate":view(&candidate)?,"candidate_sources":section_sources(section,candidate.origins.as_ref().unwrap()),
-        "without_override":inherited,
+        "without_override":null,
     });
     if section == "barrier" {
         report["comparison"] =
@@ -1488,6 +1473,34 @@ fn explain_section(
         if migration_required {
             report["migration"] = crate::migration::guidance(active, &candidate)?;
         }
+    }
+    if let Some((raw, origins)) = trace.inherited {
+        // Reuse the resolved proposal only after rendering it. No second
+        // catalog read, cross-image inventory reuse or launcher probe.
+        let fallback = || -> Result<serde_json::Value> {
+            if section == "entry" {
+                candidate.entry = raw.try_into()?;
+            } else {
+                candidate.barrier = raw.try_into()?;
+                require!(
+                    candidate.barrier.inventory.is_none(),
+                    "image inventory is a resolved lock field"
+                );
+            }
+            Ok(serde_json::json!({
+                "value":view(&candidate)?,
+                "settings_compatible":candidate.validate_fields(true).is_ok(),
+                "migration_required":needs_migration(active, &candidate),
+            }))
+        };
+        let mut inherited = fallback().unwrap_or_else(|_| {
+            serde_json::json!({
+                "settings_compatible":false,
+                "error":"invalid inherited section; repair it before removing the override",
+            })
+        });
+        inherited["sources"] = origins;
+        report["without_override"] = inherited;
     }
     Ok(report)
 }

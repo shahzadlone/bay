@@ -9700,6 +9700,64 @@ fn migration_check_reports_simultaneous_blockers_without_exposing_or_changing_po
 }
 
 #[test]
+fn hidden_section_conflicts_do_not_obscure_the_current_entry_or_barrier() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let prefs = ws.join("bay.toml");
+    let lock = read(&ws.join("bay.lock"));
+    let mut local = read(&prefs).parse::<toml::Table>().unwrap();
+    for (section, kind) in [("entry", "shell"), ("barrier", "process")] {
+        local.insert(
+            section.into(),
+            toml::Value::Table(toml::Table::from_iter([(
+                "kind".into(),
+                toml::Value::String(kind.into()),
+            )])),
+        );
+    }
+    let text = toml::to_string(&local).unwrap();
+    fs::write(&prefs, &text).unwrap();
+    let defaults = f.root.join("defaults.toml");
+    fs::write(
+        &defaults,
+        format!(
+            "[entry]\nkind='exec'\nargv='private-invalid'\n[barrier]\nkind='fullvm'\nimage='{}'\n",
+            "a".repeat(64)
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&defaults, fs::Permissions::from_mode(0o600)).unwrap();
+    let explain = |section| f.json(&["config", "explain", section]);
+    let entry = explain("entry");
+    assert_eq!(entry["candidate"]["kind"], "shell");
+    assert_eq!(entry["without_override"]["settings_compatible"], false);
+    assert!(entry["without_override"]["error"].is_string());
+    assert_eq!(
+        entry["without_override"]["sources"]["argv"],
+        "defaults.toml"
+    );
+    assert!(!entry.to_string().contains("private-invalid"));
+    let barrier = explain("barrier");
+    assert_eq!(barrier["migration_required"], false);
+    assert_eq!(barrier["candidate"]["kind"], "process");
+    let hidden = &barrier["without_override"];
+    assert_eq!(hidden["migration_required"], true);
+    assert_eq!(hidden["settings_compatible"], false);
+    assert_eq!(hidden["value"]["kind"], "fullvm");
+    fs::write(
+        &defaults,
+        "[entry]\nkind='shell'\ncwd='project:/../outside'\n",
+    )
+    .unwrap();
+    assert_eq!(
+        explain("entry")["without_override"]["settings_compatible"],
+        false
+    );
+    assert_eq!(read(&prefs), text);
+    assert_eq!(read(&ws.join("bay.lock")), lock);
+}
+
+#[test]
 fn settings_explanations_leave_interrupted_work_and_stale_socket_intact() {
     let f = Fixture::new();
     let ws = f.enroll();

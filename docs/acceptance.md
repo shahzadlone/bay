@@ -491,6 +491,13 @@ custody.
 
 #### Additional local controls
 
+- **W1/R3 · Partial — whole-section removal.** Stopped Draft
+  `hidden_section_conflicts_do_not_obscure_the_current_entry_or_barrier`
+  covers malformed inherited argv, an invalid working directory and an
+  incompatible hidden Full VM. The four non-Process proposals also check
+  the reverse case: removing the override avoids migration. Static settings
+  validation, not an image or provider qualification.
+
 - **W1/W2 · Partial — profile publication contention.**
   `paused_publication_never_holds_home_or_follower_review` holds the
   catalog writer while resolving a channel, reviewing follower mappings
