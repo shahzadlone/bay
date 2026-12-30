@@ -19367,6 +19367,44 @@ fn extraction_publishes_only_new_review_trees_outside_the_source() {
 }
 
 #[test]
+fn remapped_shortcut_cannot_receive_or_verify_a_private_extraction() {
+    let f = Fixture::new();
+    fs::set_permissions(f._dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    let ws = f.enroll();
+    let target = f._dir.path().join("shortcut");
+    fs::create_dir(&target).unwrap();
+    fs::set_permissions(&target, fs::Permissions::from_mode(0o700)).unwrap();
+    let existing = target.join("existing");
+    let path = existing.to_str().unwrap();
+    f.ok(&["checkpoint", "extract", "origin", "--out", path]);
+    f.ok(&["checkpoint", "extract", "origin", "--verify", path]);
+    let remap = ["remap", target.to_str().unwrap()];
+    let plan = f.json(&[&remap[..], &["-n"]].concat());
+    f.ok(&[
+        &remap[..],
+        &["--confirm", plan["plan_id"].as_str().unwrap()],
+    ]
+    .concat());
+    let cmd = ["checkpoint", "extract", "origin", "--id", "demo"];
+    let output = target.join("new");
+    for args in [
+        vec!["--out", output.to_str().unwrap(), "-n"],
+        vec!["--out", output.to_str().unwrap()],
+        vec!["--verify", path],
+    ] {
+        let rejected = f.run(&[&cmd[..], &args].concat());
+        assert!(!rejected.status.success() && rejected.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&rejected.stderr).contains("folder shortcut"));
+    }
+    assert!(!output.exists());
+    assert_eq!(read(&existing.join("hello")), "original");
+    assert_eq!(read(&ws.join("project/hello")), "original");
+    let external = f._dir.path().join("external");
+    f.ok(&[&cmd[..], &["--out", external.to_str().unwrap()]].concat());
+    assert_eq!(read(&external.join("hello")), "original");
+}
+
+#[test]
 fn extraction_confirmation_pins_the_private_parent_leaf_and_exact_side() {
     let f = Fixture::new();
     f.enroll();

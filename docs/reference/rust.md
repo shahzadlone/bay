@@ -1994,7 +1994,15 @@ original workload scope. Run `bay emergency-stop --id UUID` and verify
 shutdown and History before reopening. Emergency shutdown creates no
 additional checkpoint.
 
-For a stopped workspace, `bay checkpoint extract POINT --out NEW_DIRECTORY` writes a separate verified project tree without changing your current work. Append `--host` for a point that captured a host component. Use an absolute new path under a private directory outside the registry and original workspace. Never execute extracted code without review. This is not an export of the private home or conversation history.
+For a stopped workspace, `bay checkpoint extract POINT --out NEW_DIRECTORY`
+writes a separate verified project tree without changing your current work.
+Append `--host` for a point that captured a host component. Use an absolute
+new path under a private directory outside the registry, original workspace
+and current folder shortcut. A remap can make a previously valid destination
+ineligible for `--verify`. Both operations check visible ancestor identities
+as well as path prefixes; don't rely on detection of hidden mount aliases.
+Never execute extracted code without review. This is not an export of the
+private home or conversation history.
 
 If publication succeeds but Bay cannot confirm the final location or
 directory sync, it reports uncertainty and does not remove the copy.

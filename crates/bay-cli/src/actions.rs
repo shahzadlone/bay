@@ -791,17 +791,16 @@ fn review_parent(ws: &Path, cfg: &Config, dest: &Path) -> Result<std::fs::File> 
         .ok_or_else(|| Error::Refused("expected an absolute output path".into()))?;
     store::private(parent)?;
     let registry = ws.parent().unwrap().parent().unwrap();
+    let output = crate::group::WriterRoot::new(dest);
+    let separate = |root: &Path| !output.overlaps(&crate::group::WriterRoot::new(root));
     require!(
-        !dest.starts_with(registry)
-            && !cfg
-                .workspace
-                .source
-                .as_ref()
-                .is_some_and(|src| dest.starts_with(src))
+        separate(registry)
+            && cfg.workspace.source.as_deref().is_none_or(separate)
+            && cfg.workspace.binding.as_deref().is_none_or(separate)
             && dest
                 .file_name()
                 .is_some_and(|leaf| parent.join(leaf).as_os_str() == dest.as_os_str()),
-        "use a directory outside the registry and original workspace"
+        "use a directory outside the registry, original workspace and folder shortcut"
     );
     if let Some(live) = cfg.workspace.original() {
         bay_history::check_live_extraction(ws, live, parent)?;
