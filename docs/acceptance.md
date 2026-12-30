@@ -491,6 +491,12 @@ custody.
 
 #### Additional local controls
 
+- **W2 · Partial · Linux debug `f138e4af964e`.** Three stopped CLI
+  tests passed. Each dangling controller, broker, batch or batch metrics
+  endpoint blocked managed-file status, preview and previously approved
+  repair. The endpoint and private edits remained untouched. The shared
+  gate was not re-exercised in an interactive terminal.
+
 - **W1/W2 · Partial · Linux debug `24638400ea38`.** Two profile tests
   and three stopped CLI tests passed. `list --managed-review` ignored
   a newer channel and seed edits, identified four private conflicts and

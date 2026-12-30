@@ -224,7 +224,7 @@ impl Managed {
         };
         if !config::load(root, ws)
             .is_ok_and(|now| now.generation == cfg.generation && now.owner == cfg.owner)
-            || runtime::require_custody(ws).is_err()
+            || runtime::require_home_custody(ws).is_err()
             || runtime::require_stopped(ws).is_err()
         {
             return Self::Unavailable;

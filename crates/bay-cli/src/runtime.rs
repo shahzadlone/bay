@@ -444,6 +444,17 @@ pub(crate) fn require_custody(ws: &Path) -> Result<()> {
     Ok(())
 }
 
+/// A missing controller scope alone does not establish that its private
+/// home was returned. Require the stopped workspace lease at the caller.
+pub(crate) fn require_home_custody(ws: &Path) -> Result<()> {
+    require_custody(ws)?;
+    require!(
+        !endpoints_present(ws)?,
+        "Controller endpoints remain. Check bay status before inspecting or repairing managed files."
+    );
+    Ok(())
+}
+
 const PROCESS_ENDPOINTS: [&str; 4] = [
     "control.sock",
     "broker.sock",

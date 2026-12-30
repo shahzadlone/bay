@@ -20,11 +20,7 @@ fn sample(
 ) -> Result<(u64, usize, usize)> {
     crate::store::private(ws)?;
     let _guard = runtime::inspect_stopped(ws)?;
-    runtime::require_custody(ws)?;
-    require!(
-        !runtime::endpoints_present(ws)?,
-        "controller recovery pending"
-    );
+    runtime::require_home_custody(ws)?;
     let cfg = crate::config::load(root, ws)?;
     require!(cfg.owner == inventory.owner, "registry changed");
     if cfg.workspace.exchange {
@@ -116,7 +112,7 @@ pub(super) fn review(root: &Path, row: &Value) -> Result<String> {
     let (path, plan, lines) = {
         let _guard = runtime::inspect_stopped(&ws)?;
         require!(current(root, row)? == cfg, "Workspace changed");
-        runtime::require_custody(&ws)?;
+        runtime::require_home_custody(&ws)?;
         if cfg.workspace.exchange {
             bay_reconcile::ensure_ready(&ws)?;
         }

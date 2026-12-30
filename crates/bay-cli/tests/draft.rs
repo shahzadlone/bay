@@ -8467,6 +8467,41 @@ fn managed_file_status_distinguishes_every_conflict_without_private_bytes() {
         f.ok(&["list", "--managed-review"]),
         format!("{id}  managed conflicts: 3  unavailable: 0")
     );
+    let repair = ["profile", "repair", "content", "--id", &id, "-n"];
+    let approval = f.json(&repair);
+    for endpoint in [
+        "control.sock",
+        "broker.sock",
+        "batch.sock",
+        "batch-metrics.sock",
+    ] {
+        let path = ws.join(endpoint);
+        std::os::unix::fs::symlink("unresolved", &path).unwrap();
+        for request in [
+            &cmd[..],
+            &repair,
+            &[
+                "profile",
+                "repair",
+                "content",
+                "--id",
+                &id,
+                "--confirm",
+                approval["plan_id"].as_str().unwrap(),
+            ],
+        ] {
+            let result = f.run(request);
+            assert!(!result.status.success() && result.stdout.is_empty());
+            assert!(
+                String::from_utf8_lossy(&result.stderr).contains("Controller endpoints remain")
+            );
+        }
+        assert!(path.is_symlink());
+        assert_eq!(read(&home.join("content")), "private-canary");
+        assert!(!ws.join("profile-recovery").exists());
+        fs::remove_file(path).unwrap();
+    }
+    assert_eq!(f.json(&repair)["plan_id"], approval["plan_id"]);
     for name in ["missing", "link", "seed"] {
         fs::remove_file(home.join(name)).unwrap();
     }

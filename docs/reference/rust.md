@@ -3348,8 +3348,10 @@ Use the **destination relative to the private home**, not a host source path.
 For a microVM or Full VM Draft, finish Stop first. Inspect and repair the
 returned private home, never the active disk or a stale host copy. The next
 cold launch imports the repaired file. Bay refuses inspection and repair
-during a transfer hold or unfinished guest return. This is newer than the
-frozen D6 kit.
+during a transfer hold, unfinished guest return or while controller
+endpoints remain after interruption. Check `bay status --id UUID` and
+finish controller recovery before reviewing the repair again. The file
+check does not remove stale endpoints. This is newer than the frozen D6 kit.
 
 To see **all** managed destinations in one pass, run `bay profile status --files --id "$id"` in a private host terminal. Read `managed` in the JSON result: `verified`, `missing`, `content`, `permissions` or `content_and_permissions` compare each private copy with the installed revision. `unavailable` means Bay could not safely check that path (for example a link); investigate before repairing. A successful report does not mean every row verified. No seed files, file contents or private hashes are reported. This check neither follows channel updates nor repairs anything.
 
