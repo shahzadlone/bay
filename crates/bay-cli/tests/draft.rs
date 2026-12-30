@@ -7085,10 +7085,10 @@ fn absorb_one_profile_preserves_sibling_pins_and_rejects_stale_or_mixed_reviews(
         ]);
     };
     interval("30");
-    publish("editor", "second");
+    let second = publish("editor", "second");
     publish("style", "pending");
     let stale = review("editor");
-    publish("editor", "third");
+    let third = publish("editor", "third");
     f.bad(&[
         "absorb",
         "--profile",
@@ -7177,6 +7177,26 @@ fn absorb_one_profile_preserves_sibling_pins_and_rejects_stale_or_mixed_reviews(
     assert_eq!(read(&ws.join("home/editor")), "third");
     assert_eq!(read(&ws.join("home/style")), "original");
     assert_eq!(read(&local), original);
+    let retained = format!("editor@{second}");
+    let compare = |name: &str| f.json(&["profile", "status", "--compare", &retained, "--id", name]);
+    let report = compare("multi");
+    assert_eq!(report["workspace"], id);
+    assert_eq!(report["comparison"]["approved"], third);
+    assert_eq!(report["comparison"]["compared"], second);
+    assert_eq!(report["comparison"]["files"][0]["content_changed"], true);
+    assert_eq!(compare("fixed")["comparison"]["approved"], first);
+    for hidden in ["third", "second", "pending", "style", "plan_id"] {
+        assert!(!report.to_string().contains(hidden));
+    }
+    for invalid in ["@editor", &second, &format!("style@{second}")] {
+        f.bad(&["profile", "status", "--compare", invalid, "--id", "multi"]);
+    }
+    fs::write(ws.join("updating"), "interrupted").unwrap();
+    f.bad(&["profile", "status", "--compare", &retained, "--id", "multi"]);
+    assert_eq!(read(&ws.join("updating")), "interrupted");
+    fs::remove_file(ws.join("updating")).unwrap();
+    assert_eq!(read(&ws.join("home/editor")), "third");
+    assert_eq!(f.ok(&["profile", "resolve", "@editor"]), third);
     f.bad(&approve);
     let style = review("style");
     f.bad(&["config", "refresh", "--id", "multi", "--confirm", &style]);

@@ -167,6 +167,10 @@ fn profile_kit_rebuilds_offline_without_heads_or_private_history() -> Result<()>
     assert!(page["current"].is_null());
     let saved = page["revisions"][0]["digest"].as_str().unwrap();
     assert_eq!(format!("daily@{saved}"), pins[0]);
+    let identical = compare_revision(r, fresh.path(), &pins, &pins[0])?;
+    assert_eq!(identical["files"], serde_json::json!([]));
+    assert_eq!(identical["settings_changed"], false);
+    assert!(!r.join("profiles/daily/channel.json").exists());
     assert_eq!(review(r, "daily", Path::new(saved))?, saved);
     assert!(pin(r, "@daily").is_err());
     assert_eq!(
@@ -178,8 +182,38 @@ fn profile_kit_rebuilds_offline_without_heads_or_private_history() -> Result<()>
     publish(r, "daily", &path)?;
     let newer = pin(r, "daily")?;
     assert_ne!(newer, pins[0]);
+    let delta = compare_revision(r, ws.path(), &pins, &newer)?;
+    assert_eq!(
+        delta["files"],
+        serde_json::json!([{
+            "destination":".vimrc","before":"managed","after":"managed",
+            "content_changed":true,"source_changed":false
+        }])
+    );
+    assert!(!delta.to_string().contains("private edit"));
     kit.install(r, workspace().path(), &pins)?;
     assert_eq!(pin(r, "daily")?, newer);
+    put(src.path(), "alternate", "set number\n");
+    let changed = DAILY
+        .replace("source = \"rc\"", "source = \"alternate\"")
+        .replace("home:/.omp/agent/config.yml", "home:/.omp/agent/other.yml")
+        .replace("mode = \"managed\"", "mode = \"seed\"")
+        .replace("retain = \"all\"", "retain = 9");
+    put(src.path(), "profile.toml", &changed);
+    publish(r, "daily", &path)?;
+    let delta = compare_revision(r, fresh.path(), &pins, &pin(r, "daily")?)?;
+    assert_eq!(delta["settings_changed"], true);
+    let rows = &delta["files"];
+    assert_eq!(rows[1]["before"], "seed");
+    assert!(rows[1]["after"].is_null());
+    assert!(rows[2]["before"].is_null());
+    assert_eq!(rows[2]["after"], "seed");
+    assert_eq!(rows[3]["destination"], ".vimrc");
+    assert_eq!(rows[3]["source_changed"], true);
+    assert_eq!(rows[3]["content_changed"], false);
+    assert_eq!(rows[3]["before"], "managed");
+    assert_eq!(rows[3]["after"], "seed");
+    assert!(!delta.to_string().contains("alternate"));
     Ok(())
 }
 

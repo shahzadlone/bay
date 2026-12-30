@@ -3034,6 +3034,8 @@ pub(crate) fn stopped_at(
         || observe_policy
         || staged_exchange.is_some()
         || observe_identity;
+    let compare_profile =
+        matches!(args, [cmd, op, flag, ..] if cmd=="profile" && op=="status" && flag=="--compare");
     let managed = inventory
         || args == ["profile", "status", "--files"]
         || matches!(args, [cmd, op, ..] if cmd == "profile" && op == "repair");
@@ -3053,6 +3055,7 @@ pub(crate) fn stopped_at(
         || preview_extract
         || bounded_history
         || managed
+        || compare_profile
         || explaining
         || migration_review
         || sampling
@@ -3098,6 +3101,20 @@ pub(crate) fn stopped_at(
     }
     if migration_review {
         return crate::migration::command(root, ws, &cfg, args, _guard);
+    }
+    if compare_profile {
+        runtime::require_custody(ws)?;
+        let [_, _, _, reference] = args else {
+            return Err(Error::Refused(
+                "usage: bay profile status --compare NAME@DIGEST".into(),
+            ));
+        };
+        let comparison = bay_profiles::compare_revision(root, ws, &cfg.pins, reference)?;
+        drop(_guard);
+        return output(&serde_json::json!({
+            "workspace":cfg.id, "generation":cfg.generation, "comparison":comparison,
+            "scope":"Profile declarations only. Not installed files, effective settings or a rollback approval."
+        }));
     }
     if inventory {
         if let [_, _, _, flag, tail @ ..] = args {

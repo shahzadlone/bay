@@ -491,6 +491,14 @@ custody.
 
 #### Additional local controls
 
+- **W2 · Partial — retained profile comparison.** Stopped Linux debug
+  `19516a638731` (two units including stale selection, two CLI tests).
+  `absorb_one_profile_preserves_sibling_pins_and_rejects_stale_or_mixed_reviews`
+  compares one retained editor revision against two different approved
+  versions while another profile is pending. Checks wrong channel,
+  interrupted adoption and metadata-only output. The offline kit unit
+  covers a restored pin without a channel head. No activation by Compare.
+
 - **R1 · Partial — blocked kit receipts.** Stopped Linux debug
   `142358834a73` (3 CLI tests).
   `kit_entries_stay_private_and_inert_across_registry_loss` holds stdout

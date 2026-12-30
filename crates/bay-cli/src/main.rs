@@ -317,6 +317,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay profile watch --channel NAME [--channel NAME]... [--once [--files] | --desktop]
   bay profile refresh --followers NAME [UUID...] {-n | --confirm REVIEW_ID}
   bay profile status --files              inspect all approved managed destinations while stopped
+  bay profile status --compare NAME@DIGEST  compare one retained revision with this Bay's approved profile
   bay profile status --recovery [NUMBER]  count host-only repair copies or check one target
   bay profile status --recovery --list [--after NUMBER]   inspect a page of preserved edits
   bay profile repair PATH [-n | --confirm PLAN]  restore one approved managed file
@@ -1222,7 +1223,9 @@ fn selected_action(
             );
             runtime::execute(&ws, &cfg, &rest[1..], origin)
         }
-        "restore" | "export" => actions::stopped_at(root, &ws, &args, Some(cfg.generation)),
+        "restore" | "export" | "profile" => {
+            actions::stopped_at(root, &ws, &args, Some(cfg.generation))
+        }
         "checkpoint" if matches!(rest, [op, ..] if matches!(op.as_str(), "changes" | "diff")) => {
             actions::stopped_at(root, &ws, &args, Some(cfg.generation))
         }
@@ -1302,9 +1305,15 @@ fn comparisons_reject_reconfiguration_between_selection_and_inspection() -> Resu
         ["export", "--out=backup", "--key=key"],
         ["export", "--compare=backup", "--key=key"],
         ["policy", "required", "--check"],
+        ["profile", "status", "--compare"],
+        ["profile", "status", "--files"],
+        ["profile", "status", "--recovery"],
     ] {
         let selection = config::resolve(&root, &input, 1)?;
-        let args = vec![command.into(), op.into(), value.into()];
+        let mut args = vec![command.into(), op.into(), value.into()];
+        if command == "profile" && value == "--compare" {
+            args.push(format!("daily@{}", "a".repeat(64)));
+        }
         let err = selected_action(
             &root,
             ws.clone(),

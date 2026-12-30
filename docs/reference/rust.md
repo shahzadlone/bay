@@ -3458,6 +3458,24 @@ After offline kit recovery, `current: null` can coexist with retained
 pins. Use the listed digest to review that channel's restored bytes.
 The review alone does not create a head or restore signer trust.
 
+**Would an older version change this Bay?** Before `profile diff`, compare
+a retained revision with a stopped Bay's approved copy, even if the Bay
+is pinned or another channel also changed:
+
+```sh
+bay profile status --id demo --compare "daily@$digest"
+```
+
+`before` and `after` are `managed`, `seed` or `null` (destination absent).
+For a destination present in both versions, check `content_changed` and
+`source_changed` separately. `settings_changed` compares this profile's
+declarations, not the effective settings after overrides. No file text,
+source paths or setting values are shown. This does not inspect private
+edits (`--files` checks managed copies), create a candidate, publish,
+or change a pin. A digest alone or a moving channel name is refused.
+If the workspace is renamed or reconfigured between selection and
+inspection, run the comparison again against the intended UUID.
+
 **Lost a confirmation reply?** If Bay says **Profile change committed
 but output failed**, don't repeat the operation. After Publish, Sign,
 Import or a tracked Update, compare the reported digest with

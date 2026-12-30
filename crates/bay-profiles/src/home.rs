@@ -419,6 +419,52 @@ pub fn profile_kit(ws: &Path, pins: &[String]) -> Result<ProfileKit> {
     approved(&Dir::open(ws)?, pins)
 }
 
+/// Compare approved declarations, not private files or a mutable channel head.
+pub fn compare_revision(
+    root: &Path,
+    ws: &Path,
+    pins: &[String],
+    reference: &str,
+) -> Result<serde_json::Value> {
+    let (name, hash) = reference
+        .split_once('@')
+        .filter(|(name, hash)| is_name(name) && crate::model::is_digest(hash))
+        .ok_or(Error::Invalid("expected NAME@DIGEST"))?;
+    let approved = profile_kit(ws, pins)?;
+    let before = approved
+        .profiles
+        .iter()
+        .find(|s| s.name == name)
+        .ok_or(Error::Invalid("profile not approved for this workspace"))?;
+    let after = Catalog::open(root, false)?.snapshot(reference)?;
+    let mut pairs = BTreeMap::new();
+    for entry in &before.bundle.files {
+        pairs.insert(&entry.to, (Some(entry), None));
+    }
+    for entry in &after.bundle.files {
+        pairs.entry(&entry.to).or_default().1 = Some(entry);
+    }
+    let mut changes = Vec::new();
+    for (to, (old, new)) in pairs {
+        if old == new {
+            continue;
+        }
+        let both = old.zip(new);
+        changes.push(serde_json::json!({
+            "destination":to,
+            "before":old.map(|e| e.mode.label()),
+            "after":new.map(|e| e.mode.label()),
+            "source_changed":both.map(|(a,b)| a.from != b.from),
+            "content_changed":both.map(|(a,b)| a.text != b.text),
+        }));
+    }
+    Ok(serde_json::json!({
+        "channel":name, "approved":before.digest, "compared":hash,
+        "settings_changed":before.bundle.settings != after.bundle.settings,
+        "files":changes,
+    }))
+}
+
 fn approved(dir: &Dir, pins: &[String]) -> Result<ProfileKit> {
     require(
         dir.inspect(INTENT)?.is_none() && dir.inspect("updating")?.is_none(),
