@@ -6071,6 +6071,87 @@ fn malformed_configuration_does_not_echo_private_lines_or_rejected_values() {
 }
 
 #[test]
+fn empty_local_updates_table_inherits_only_reviewed_approval_sources() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let prefs = ws.join("bay.toml");
+    let original = read(&prefs);
+    let explain = ["config", "explain", "updates.approval"];
+    let refresh = || {
+        let preview = f.ok(&["config", "refresh", "-n"]);
+        let id = preview
+            .split_once("Review ID: ")
+            .unwrap()
+            .1
+            .split_whitespace()
+            .next()
+            .unwrap();
+        f.ok(&["config", "refresh", "--confirm", id]);
+    };
+    fs::write(
+        &prefs,
+        format!("{original}\n[updates]\napproval='followers'\n"),
+    )
+    .unwrap();
+    refresh();
+    let expected = f.json(&explain)["without_override"].take();
+    let empty = format!("{original}\n[updates]\n# opt out of this override\n");
+    fs::write(&prefs, &empty).unwrap();
+    let report = f.json(&explain);
+    assert_eq!(report["active"], "followers");
+    assert_eq!(report["candidate"], "individual");
+    assert_eq!(report["candidate"], expected["value"]);
+    assert_eq!(report["source"], expected["source"]);
+    refresh();
+    assert_eq!(f.json(&explain)["active"], "individual");
+
+    let profile = f._dir.path().join("team.toml");
+    fs::write(
+        &profile,
+        "schema=1\n[settings.updates]\napproval='followers'\n",
+    )
+    .unwrap();
+    let diff = f.ok(&[
+        "profile",
+        "diff",
+        "--channel",
+        "team",
+        profile.to_str().unwrap(),
+    ]);
+    f.ok(&[
+        "profile",
+        "publish",
+        "--channel",
+        "team",
+        "--approve-scope",
+        diff.split_whitespace().last().unwrap(),
+    ]);
+    let mut local = empty.parse::<toml::Table>().unwrap();
+    local.insert("profiles".into(), toml::Value::Array(vec!["team".into()]));
+    fs::write(&prefs, toml::to_string(&local).unwrap()).unwrap();
+    let proposed = f.json(&explain);
+    assert_eq!(proposed["active"], "individual");
+    assert_eq!(proposed["candidate"], "followers");
+    assert_eq!(proposed["pending"], true);
+    assert_ne!(proposed["source"], "bay.toml");
+    local["updates"]
+        .as_table_mut()
+        .unwrap()
+        .insert("approval".into(), "individual".into());
+    fs::write(&prefs, toml::to_string(&local).unwrap()).unwrap();
+    let opt_out = f.json(&explain);
+    assert_eq!(opt_out["candidate"], "individual");
+    assert_eq!(opt_out["without_override"]["value"], proposed["candidate"]);
+    assert_eq!(opt_out["without_override"]["source"], proposed["source"]);
+    let approved = read(&ws.join("bay.lock"));
+    for bad in ["approva='followers'", "approval=true", "approval='auto'"] {
+        fs::write(&prefs, format!("{empty}{bad}\n")).unwrap();
+        f.bad(&["config", "refresh", "-n"]);
+    }
+    assert_eq!(read(&ws.join("bay.lock")), approved);
+}
+
+#[test]
 fn explain_attributes_current_inputs_without_rewriting_the_approved_lock() {
     let f = Fixture::new();
     let defaults = f.root.join("defaults.toml");

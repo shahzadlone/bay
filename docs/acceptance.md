@@ -491,6 +491,12 @@ custody.
 
 #### Additional local controls
 
+- **W1 · Partial — removing approval overrides.** The stopped Draft
+  `empty_local_updates_table_inherits_only_reviewed_approval_sources`
+  checks a commented empty workspace section, individual fallback,
+  pending profile opt-in and explicit local opt-out. Unknown keys, wrong
+  types and unsupported approvals still refuse review without adoption.
+
 - **W1/W4 · Partial — shell inheritance.** Stopped Draft settings
   checks distinguish implicit shells, explicit commands, successor
   shells, headless presets, invalid lower layers and both guest barrier

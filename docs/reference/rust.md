@@ -3353,6 +3353,12 @@ or global defaults changed, reconcile those edits first. `bay config refresh
 
 **One approval for selected followers.** Individual review is the default. To participate, add `[updates]` with `approval = "followers"` to each host-managed `bay.toml` or its reviewed profile settings and approve that change individually. Override with `approval = "individual"`. Participation never installs future updates automatically.
 
+Removing just the `approval` line from `bay.toml` leaves an empty
+`[updates]` section. Bay inherits the profile rule, or `individual` if
+there is none. **To opt out even when a profile opts in, explicitly set
+`approval = "individual"`.** Review the change with `bay config refresh -n`;
+editing the file alone does not change the approved rule.
+
 Use `bay config explain updates.approval` to check the approved rule, proposed rule and what removing a local override would restore. If Bay cannot read the proposal, **i** in the library or `settings` in plain mode still shows verified approved values. **Approved only** means comparison failed, not that the files agree. Run the displayed `bay config explain --id UUID --sources` in a private host shell for diagnostics, repair the inputs, then review again.
 
 ```sh

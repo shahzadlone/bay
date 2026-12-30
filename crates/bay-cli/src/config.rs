@@ -1180,6 +1180,15 @@ fn read_preferences(
     }
     note_sources(trace, "bay.toml", &local);
     merge(&mut table, local);
+    // Removing the only local key may leave an empty [updates] header.
+    // Normalize after merging so a reviewed profile's approval still wins.
+    if table
+        .get("updates")
+        .and_then(toml::Value::as_table)
+        .is_some_and(toml::Table::is_empty)
+    {
+        table.remove("updates");
+    }
     table.insert("profiles".into(), toml::Value::try_from(names)?);
     table.insert("pins".into(), toml::Value::try_from(pins)?);
     table.insert("generation".into(), toml::Value::try_from(generation)?);
