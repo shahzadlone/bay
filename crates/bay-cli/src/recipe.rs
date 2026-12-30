@@ -100,6 +100,12 @@ pub(super) fn artifact(path: &Path, name: &str, pin: &str) -> Result<File> {
     Ok(input)
 }
 
+pub(super) fn verify_stored(objects: &Path, name: &str, pin: &str) -> Result<()> {
+    bay_sandbox::tools::verify_object(objects, pin)
+        .map(drop)
+        .map_err(|e| artifact_error(name, pin, e.into()))
+}
+
 fn artifact_error(name: &str, pin: &str, error: crate::Error) -> crate::Error {
     let reason = match error {
         crate::Error::Io(err) if err.kind() == io::ErrorKind::NotFound => "missing artifact",
@@ -335,8 +341,7 @@ fn prepare(ws: &Path, cfg: &Config, args: &[String]) -> Result<Report> {
             continue;
         }
         let input = if opt.from_store {
-            bay_sandbox::tools::verify_object(&objects, pin)
-                .map_err(|e| artifact_error(name, pin, e.into()))?;
+            verify_stored(&objects, name, pin)?;
             None
         } else if let Some(dir) = &opt.artifacts {
             Some(artifact(&dir.join(pin), name, pin)?)

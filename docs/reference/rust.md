@@ -7488,6 +7488,15 @@ workload tools or prove the provider can run here.
 
 For staged tools, add `--artifacts "$disk/toolkit"` to both restore commands. Restore refuses missing or changed dependencies. Review the new name, proposed UUID, storage warning and changes. Do not reuse the export approval.
 
+**Restoring another Bay on the same host?** If all approved tool digests
+are already in the destination registry, use `--from-store` instead of
+`--artifacts` on both restore commands. Check `review.from_store` before
+approving. Bay verifies the objects at preview and again at installation,
+then creates private pins without copying executable bytes. Missing or
+changed objects stop the restore. Bay never searches your PATH or falls
+back to the bundle. To switch sources, preview again. Omit both options
+when the kit requests no host tools.
+
 **What changes:** a new UUID, Draft, empty Beginning, shell in the project root, network off, per-Bay settings approval, no binding, no exchange, no automatic agent, no inherited grants or peers. The old entry kind and network mode are inventory, not launch instructions. Imported immutable profile revisions never advance local channels. Review profile updates and change entry settings separately. Startup files may execute on first open.
 
 **After an interruption:** check `bay status --id UUID` for the reviewed UUID before retrying. A published workspace missing its registration needs `bay registry backfill -n` and separate approval. A pre-publication failure can leave unused immutable objects and private staging data, not a second running Bay. Recovered `kit-records/` under the host workspace record holds the inventory, `policy.json` and any `<revision>.age` files. These are inert, not agent files, reissued grants or newly exportable sealed revisions. Keep the original kit; later workspace exports do not carry this directory.

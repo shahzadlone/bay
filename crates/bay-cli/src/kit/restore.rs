@@ -105,16 +105,24 @@ impl Manifest {
         Ok(())
     }
 
-    fn artifacts(&self, dir: Option<&Path>) -> Result<Vec<File>> {
+    fn artifacts(&self, objects: &Path, dir: Option<&Path>, from_store: bool) -> Result<Vec<File>> {
         let tools = &self.recipe.tools;
-        let Some(dir) = dir else {
+        if tools.is_empty() {
             require!(
-                tools.is_empty(),
-                "provide --artifacts DIR containing each approved executable by SHA-256"
+                dir.is_none() && !from_store,
+                "kit does not request host executables"
             );
             return Ok(Vec::new());
-        };
-        require!(!tools.is_empty(), "kit does not request host executables");
+        }
+        if from_store {
+            for (name, pin) in tools {
+                recipe::verify_stored(objects, name, pin)?;
+            }
+            return Ok(Vec::new());
+        }
+        let dir = dir.ok_or_else(|| crate::Error::Refused(
+            "provide --artifacts DIR with each approved executable by SHA-256 or use --from-store".into()
+        ))?;
         store::private(dir)?;
         tools
             .iter()
@@ -128,6 +136,7 @@ pub(super) fn install(
     name: &str,
     opened: Opened<'_>,
     artifacts: Option<&Path>,
+    from_store: bool,
     approval: Option<&str>,
 ) -> Result<Reply> {
     let manifest = &opened.kit.inventory;
@@ -148,9 +157,12 @@ pub(super) fn install(
         !marker.try_exists()? && !base.join(id.to_string()).try_exists()? && id != manifest.source,
         "kit restore identity already used"
     );
-    let inputs = manifest.artifacts(artifacts)?;
+    let objects = root.join("tool-store");
+    let inputs = manifest.artifacts(&objects, artifacts, from_store)?;
     let text = manifest.preferences(prefs)?;
-    let review = json!({"kit":opened.review,"new_id":id,"name":name,"storage_low":capacity.low(),"artifacts":artifacts,"changes":"Install exact approved profile revisions and tool pins. No channel changes. Startup files can execute on first open."});
+    let review = json!({"kit":opened.review,"new_id":id,"name":name,"storage_low":capacity.low(),
+        "artifacts":artifacts,"from_store":from_store,
+        "changes":"Install exact approved profile revisions and tool pins. No channel changes. Startup files can execute on first open."});
     let plan = format!(
         "{id}:{}",
         config::digest(&(
@@ -192,13 +204,18 @@ pub(super) fn install(
         toml::to_string_pretty(&cfg)?.as_bytes(),
     )?;
     bay_profiles::verify_pins(&ws, &cfg.pins)?;
-    if !inputs.is_empty() {
-        let objects = root.join("tool-store");
+    if !manifest.recipe.tools.is_empty() {
         let tools = ws.join("tools");
-        store::dir(&objects)?;
         store::dir(&tools)?;
-        for ((name, pin), input) in manifest.recipe.tools.iter().zip(inputs) {
-            bay_sandbox::tools::stage(&objects, &tools, name, input, pin)?;
+        if from_store {
+            for (name, pin) in &manifest.recipe.tools {
+                bay_sandbox::tools::pin_existing(&objects, &tools, name, pin)?;
+            }
+        } else {
+            store::dir(&objects)?;
+            for ((name, pin), input) in manifest.recipe.tools.iter().zip(inputs) {
+                bay_sandbox::tools::stage(&objects, &tools, name, input, pin)?;
+            }
         }
         File::open(tools)?.sync_all()?;
     }

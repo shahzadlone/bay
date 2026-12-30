@@ -491,6 +491,12 @@ custody.
 
 #### Additional local controls
 
+- **W2/R1 · Partial — local kit tool reuse.** Linux debug `1065aa5e5e49`
+  (four stopped CLI cases). A second stopped restore
+  reused one shared executable. Missing and changed objects, switched
+  sources, mixed selectors and a tool-free kit with a store request were
+  refused. No provider launch or independent recovery claim.
+
 - **W3 · Partial — inconsistent boot labels.** Linux debug `75ac80d06053`
   (three broker units and two stopped CLI cases). An offline mixed policy
   with an all-zero boot ID blocked boot inventory, filtered deadlines

@@ -110,8 +110,11 @@ enum Operation {
         name: String,
         #[command(flatten)]
         input: Input,
-        #[arg(long)]
+        #[arg(long, conflicts_with = "from_store")]
         artifacts: Option<PathBuf>,
+        /// Reuse only verified host executables already in this registry.
+        #[arg(long)]
+        from_store: bool,
         #[command(flatten)]
         approval: Approval,
     },
@@ -690,6 +693,7 @@ fn prepare(root: &Path, opts: Options) -> Result<Reply> {
         Operation::Restore {
             name,
             artifacts,
+            from_store,
             approval,
             ..
         } => restore::install(
@@ -697,6 +701,7 @@ fn prepare(root: &Path, opts: Options) -> Result<Reply> {
             &name,
             opened,
             artifacts.as_deref(),
+            from_store,
             approval.confirm.as_deref(),
         ),
     }

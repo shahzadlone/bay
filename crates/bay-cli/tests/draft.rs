@@ -11228,6 +11228,7 @@ fn kit_entries_stay_private_and_inert_across_registry_loss() {
     }
     private(&inventory.to_string());
     let restore = [&["kit", "restore", "replacement"][..], &input].concat();
+    fresh.bad(&[&restore[..], &["--from-store", "-n"]].concat());
     let review = fresh.json(&[&restore[..], &["-n"]].concat());
     private(&review.to_string());
     let mut stale = restore.clone();
@@ -11580,6 +11581,9 @@ fn configuration_kit_rebuilds_only_approved_settings_on_a_clean_host() {
         &signer,
     ];
     fresh.bad(&[&restore[..], &["-n"]].concat());
+    let reuse = [&restore[..], &["--from-store"]].concat();
+    fresh.bad(&[&reuse[..], &["-n"]].concat());
+    fresh.bad(&[&reuse[..], &["--artifacts", tools, "-n"]].concat());
     let restore = [&restore[..], &["--artifacts", tools]].concat();
     let plan = fresh.json(&[&restore[..], &["-n"]].concat());
     assert!(!fresh.root.join("profiles").exists());
@@ -11694,6 +11698,32 @@ fn configuration_kit_rebuilds_only_approved_settings_on_a_clean_host() {
     fresh.bad(&confirm);
     assert_eq!(
         fs::read_dir(fresh.root.join("workspaces")).unwrap().count(),
+        1
+    );
+
+    let plan = fresh.json(&[&reuse[..], &["-n"]].concat());
+    assert_eq!(plan["review"]["from_store"], true);
+    let confirm = ["--confirm", plan["plan_id"].as_str().unwrap()];
+    fresh.bad(&[&restore[..], &confirm].concat());
+    let object = fresh
+        .root
+        .join("tool-store")
+        .join(artifact.file_name().unwrap());
+    let held = fresh._dir.path().join("withheld-tool");
+    fs::rename(&object, &held).unwrap();
+    let from_store = [&reuse[..], &confirm].concat();
+    fresh.bad(&from_store);
+    assert!(!object.exists());
+    fs::copy("/usr/bin/false", &object).unwrap();
+    fs::set_permissions(&object, fs::Permissions::from_mode(0o500)).unwrap();
+    fresh.bad(&from_store);
+    fs::rename(&held, &object).unwrap();
+    let second = fresh.ok(&from_store);
+    assert_eq!(second, plan["review"]["new_id"].as_str().unwrap());
+    assert_eq!(fresh.ok(&["recipe", "--id", &second]), recipe);
+    fresh.ok(&[&verify[..], &["--records", &second, "--check-installed"]].concat());
+    assert_eq!(
+        fs::read_dir(fresh.root.join("tool-store")).unwrap().count(),
         1
     );
 }
