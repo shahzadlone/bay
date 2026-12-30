@@ -3311,6 +3311,18 @@ still reports `settings_review: unavailable` and needs attention.
 
 **Which global file did I approve?** Enrollment and `bay -i` → Settings show its SHA-256. Compare `active.defaults_sha256` with `candidate.defaults_sha256` in `bay config explain --sources`. The lock keeps the resolved settings and a fingerprint of the exact global file, not its comments or overridden commands. A comment-only edit changes that fingerprint and expires a pending refresh approval. Use `bay config refresh -n` to compare, then confirm separately in each Bay that should adopt the revision. A null active fingerprint means no recorded file (including older locks); a null candidate means the file is absent. Keep the file separately to reuse the original defaults on another machine.
 
+**Which Bays need review after I edit defaults?** `bay list --defaults-review`
+shows UUIDs whose recorded revision differs from today's `defaults.toml`.
+`changed` includes comments and overridden values. `unrecorded` means a file
+exists now but the lock has no fingerprint (including older locks); `removed`
+means a recorded file is now absent. Two absent fingerprints produce no row.
+`--json` adds the approved generation. An unreadable lock gives `unavailable`
+with a null generation and a nonzero exit. An unreadable global file or
+a different revision at the end of the scan suppresses the report.
+This compares bytes only. It does not validate proposed TOML, inspect running
+agents, read workspace proposals, or apply changes. Preview each affected
+Bay separately with `bay config refresh -n --id UUID`.
+
 An absent `$BAY_HOME/defaults.toml` means no global overrides. A symbolic link, even one whose target is missing, is **not** an absent file. Enrollment and refresh refuse it. Restore a private regular file or remove the link deliberately, then review again. Existing Bays retain their approved settings.
 
 **Keep a global revision for independent updates.** Before editing or

@@ -101,6 +101,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay -i [--id ID] --zellij-socket PATH [--mux-bin PATH]
   bay list [--json] [--runtime] [--git]  JSON skips runtime checks unless --runtime or --git
   bay list --git-review [--json]        Check locally; list changes, tracking gaps and uncertain observations
+  bay list --defaults-review [--json]   compare recorded defaults revisions without applying settings
   bay list --profile-review [--json]    show UUIDs with changed or unavailable approved profiles
   bay list --managed-review [--json]    check private managed copies in stopped Bays, not channel updates
   bay desktop snapshot [--git]           frozen read-only display for registered Rust Bays

@@ -463,6 +463,62 @@ fn profile_review_is_not_limited_by_desktop_snapshot_size() {
 }
 
 #[test]
+fn defaults_review_compares_exact_revisions_without_loading_local_proposals() {
+    let f = Fixture::new();
+    let first = f.enroll();
+    let a = first.file_name().unwrap().to_str().unwrap();
+    let args = ["list", "--json", "--defaults-review"];
+    let empty = serde_json::json!([]);
+    assert_eq!(f.json(&args), empty);
+    let defaults = f.root.join("defaults.toml");
+    let text = "[network]\nmode='off'\n# private-global\n";
+    fs::write(&defaults, text).unwrap();
+    fs::set_permissions(&defaults, fs::Permissions::from_mode(0o600)).unwrap();
+    let b = f.ok(&["enroll", "private-second", "--empty", "--yes"]);
+    let second = f.root.join("workspaces").join(&b);
+    fs::write(second.join("bay.toml"), "private-malformed").unwrap();
+    let row = |id: &str, state: &str| serde_json::json!({"id":id,"generation":1,"state":state});
+    assert_eq!(f.json(&args), serde_json::json!([row(a, "unrecorded")]));
+    fs::write(&defaults, format!("{text}# edited\n")).unwrap();
+    let changes = f.json(&args);
+    let rows = changes.as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    assert!(rows.contains(&row(&b, "changed")) && rows.contains(&row(a, "unrecorded")));
+    fs::write(&defaults, "[private-malformed-global").unwrap();
+    assert_eq!(f.json(&args), changes);
+    fs::remove_file(&defaults).unwrap();
+    assert_eq!(f.json(&args), serde_json::json!([row(&b, "removed")]));
+    assert_eq!(
+        f.ok(&["list", "--defaults-review"]),
+        format!("{b}  defaults: removed")
+    );
+    for flag in [
+        "--git",
+        "--runtime",
+        "--managed-review",
+        "--profile-review",
+        "--defaults-review",
+    ] {
+        f.bad(&["list", "--defaults-review", flag]);
+    }
+    std::os::unix::fs::symlink("missing", &defaults).unwrap();
+    let unreadable = f.run(&args);
+    assert!(!unreadable.status.success() && unreadable.stdout.is_empty());
+    fs::remove_file(defaults).unwrap();
+    fs::write(first.join("bay.lock"), "private-invalid").unwrap();
+    let result = f.run(&args);
+    assert!(!result.status.success());
+    let partial: Vec<Value> = serde_json::from_slice(&result.stdout).unwrap();
+    assert!(partial.contains(&serde_json::json!({"id":a,"generation":null,"state":"unavailable"})));
+    assert!(partial.contains(&row(&b, "removed")));
+    assert!(!String::from_utf8_lossy(&result.stderr).contains("private-"));
+    assert_eq!(
+        fs::read_to_string(second.join("bay.toml")).unwrap(),
+        "private-malformed"
+    );
+}
+
+#[test]
 fn profile_review_distinguishes_unreadable_approvals_from_an_empty_selection() {
     let f = Fixture::new();
     let ws = f.enroll();

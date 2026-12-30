@@ -491,6 +491,8 @@ custody.
 
 #### Additional local controls
 
+- **W1 · Partial** — `25bb90661f28`: four stopped list cases, CLI Clippy and Dylint passed. Defaults review distinguished absent, unrecorded, changed and removed revisions, including comments and readable invalid TOML. A dangling global link suppressed output; a damaged lock preserved other rows with a nonzero exit. No preferences were adopted.
+
 - **R1 · Partial** — `67ac62aa0530`: two offline packing-list tests passed for standalone and group full archives, plus CLI Clippy and Dylint. With the registry hidden, `--membership-only` checked the current archive without parent media and rejected mixed scopes, wrong keys and independently repinned changes to group identity, revision, count or same-size UUID membership. No lineage or independent-machine claim.
 
 - **W3/W7 · Partial** — `a7ed7cf2f0d1`: one stopped-guard unit and six offline CLI/adapter cases passed, plus CLI Clippy and Dylint. The guard rejected late directory, endpoint and custody changes. A displaced requirements reader stayed stale after the original returned; a separate reader continued. Displacement was injected between pipe requests, not during a failed sample. No active service probe.

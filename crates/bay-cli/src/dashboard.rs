@@ -887,19 +887,21 @@ fn line(row: &Value) -> String {
 }
 
 pub(crate) fn list(root: &Path, args: &[String]) -> Result<()> {
-    if let Some(review) = args
-        .iter()
-        .find(|arg| matches!(arg.as_str(), "--profile-review" | "--managed-review"))
-    {
+    if let Some(review) = args.iter().find(|arg| {
+        matches!(
+            arg.as_str(),
+            "--profile-review" | "--managed-review" | "--defaults-review"
+        )
+    }) {
         let json = args.iter().any(|arg| arg == "--json");
         require!(
             args.len() == 1 + usize::from(json),
-            "list (--profile-review | --managed-review) [--json]"
+            "list (--profile-review | --managed-review | --defaults-review) [--json]"
         );
-        return if review == "--managed-review" {
-            managed::inventory(root, json)
-        } else {
-            desktop::profile_review(root, json)
+        return match review.as_str() {
+            "--managed-review" => managed::inventory(root, json),
+            "--defaults-review" => desktop::defaults_review(root, json),
+            _ => desktop::profile_review(root, json),
         };
     }
     require!(
@@ -907,7 +909,7 @@ pub(crate) fn list(root: &Path, args: &[String]) -> Result<()> {
             v.as_str(),
             "--json" | "--git" | "--runtime" | "--git-review"
         )),
-        "list [--json] [--runtime] [--git | --git-review] or list (--profile-review | --managed-review) [--json]"
+        "list [--json] [--runtime] [--git | --git-review] or list (--profile-review | --managed-review | --defaults-review) [--json]"
     );
     let json = args.iter().any(|s| s == "--json");
     let git = if args.iter().any(|s| s == "--git-review") {

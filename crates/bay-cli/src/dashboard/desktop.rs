@@ -213,6 +213,69 @@ impl Inventory {
 }
 
 #[derive(serde::Serialize)]
+struct DefaultsReview<'a> {
+    id: &'a str,
+    generation: Option<u64>,
+    state: &'static str,
+}
+
+// Compare recorded bytes only. Resolving candidates would read unrelated
+// preferences, profiles and images and hide masked or comment-only edits.
+pub(super) fn defaults_review(root: &Path, json: bool) -> Result<()> {
+    let inventory = Inventory::registry(root)?;
+    let revision = || -> Result<_> {
+        Ok(config::read_defaults(root)?
+            .as_deref()
+            .map(config::digest_source))
+    };
+    let current = revision()?;
+    let mut reviews = Vec::new();
+    let mut incomplete = false;
+    for ws in &inventory.paths {
+        let id = ws.file_name().unwrap().to_str().unwrap();
+        let (generation, state) = match store::private(ws).and_then(|()| config::load(root, ws)) {
+            Ok(cfg) if cfg.owner == inventory.owner => {
+                let state = match (&cfg.defaults_sha256, &current) {
+                    (a, b) if a == b => continue,
+                    (None, Some(_)) => "unrecorded",
+                    (Some(_), None) => "removed",
+                    _ => "changed",
+                };
+                (Some(cfg.generation), state)
+            }
+            _ => {
+                incomplete = true;
+                (None, "unavailable")
+            }
+        };
+        reviews.push(DefaultsReview {
+            id,
+            generation,
+            state,
+        });
+    }
+    inventory.recheck(root)?;
+    require!(
+        current == revision()?,
+        "registry defaults changed during inspection; retry"
+    );
+    if json {
+        crate::actions::output(&reviews)?;
+    } else {
+        let mut out = io::stdout().lock();
+        for review in reviews {
+            writeln!(out, "{}  defaults: {}", review.id, review.state)?;
+        }
+        out.flush()?;
+    }
+    require!(
+        !incomplete,
+        "Defaults review incomplete; check unavailable Bays"
+    );
+    Ok(())
+}
+
+#[derive(serde::Serialize)]
 struct ProfileReview<'a> {
     id: &'a str,
     generation: Option<u64>,
