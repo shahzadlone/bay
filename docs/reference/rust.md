@@ -7507,6 +7507,11 @@ Review `previous`, `proposed` and `plan_id` before confirming. `show` reports a 
 
 Use `bay group check backend` after recovery or before a backup. It reads each stopped Draft separately, without starting a provider or repairing files. **Read the JSON `ok` field**; command success means the report was produced, not that every member passed. A blocked member reports a reason without hiding the other results. `verified_points` and `verified_ancestry` count checked saves; null means verification failed. `image_verified` is null for Process and false for a missing or mismatched image. Check again after installing images. Current tree readability is not equality with a checkpoint. This is not a consistent group snapshot, an application health check or permission to start a writer.
 
+If the selected directory no longer matches its lock at the end of
+a member scan, both `group check` and `group exports` report that
+member as `unavailable` instead of attributing results to a replacement.
+Other members still get their own results.
+
 `stop_or_recover` includes a controller, broker, batch or metrics socket
 left behind after interruption, even if no scope is visible. Group
 readiness and export reports mark that member blocked. A whole-group

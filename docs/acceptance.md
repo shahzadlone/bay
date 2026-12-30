@@ -491,6 +491,13 @@ custody.
 
 #### Additional local controls
 
+- **W7/R1 · Partial — group member identity.** Linux debug
+  `b3bed064c8f3`: three unit checks, eight stopped group cases and
+  four adapter cases passed. Replacing the selected directory during
+  observation withheld both readiness and export evidence. This checks
+  the locked directory at both ends of one read, not simultaneous group
+  consistency or a transient replacement reversed before return.
+
 - **R2/D2 · Partial — promoted destination custody.** Linux debug
   `e8e8fb5d5ce9`: three unit and three stopped CLI checks passed.
   An exclusive workspace lock, busy history, dangling controller

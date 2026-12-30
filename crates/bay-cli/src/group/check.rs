@@ -40,51 +40,100 @@ enum Inspect {
     Exports { now: u64, limit: u64 },
 }
 
+trait MemberRead: FnOnce() -> Value {}
+impl<F> MemberRead for F where F: FnOnce() -> Value {}
+
+impl Inspect {
+    fn blocked(self, id: Uuid, reason: &str) -> Value {
+        match self {
+            Self::Files { .. } => json!({"id":id,"ok":false,"blocked":reason}),
+            Self::Exports { .. } => json!({"id":id,"blocked":reason}),
+        }
+    }
+
+    fn observe(self, ws: &Path, id: Uuid, read: impl MemberRead) -> Value {
+        if store::private(ws).is_err() {
+            return self.blocked(id, "unavailable");
+        }
+        let Ok(guard) = store::lock_directory(ws) else {
+            return self.blocked(id, "busy_or_unavailable");
+        };
+        if super::inventory::check_member(ws, &guard).is_err() {
+            return self.blocked(id, "unavailable");
+        }
+        let row = read();
+        if super::inventory::check_member(ws, &guard).is_err() {
+            return self.blocked(id, "unavailable");
+        }
+        row
+    }
+}
+
+#[test]
+fn displaced_member_cannot_report_verified_points_or_matching_exports() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let id = Uuid::new_v4();
+    let ws = temp.path().join(id.to_string());
+    store::dir(&ws)?;
+    for inspect in [
+        Inspect::Files {
+            minimum: 0,
+            model: false,
+        },
+        Inspect::Exports { now: 1, limit: 1 },
+    ] {
+        let held = temp.path().join("held");
+        let row = inspect.observe(&ws, id, || {
+            std::fs::rename(&ws, &held).unwrap();
+            store::dir(&ws).unwrap();
+            json!({"id":id,"ok":true,"verified_points":1,"recent":true})
+        });
+        assert_eq!(row["blocked"], "unavailable");
+        assert!(row.get("verified_points").is_none() && row.get("recent").is_none());
+        assert_eq!(
+            row.get("ok"),
+            matches!(inspect, Inspect::Files { .. }).then_some(&Value::Bool(false))
+        );
+        std::fs::remove_dir(held)?;
+    }
+    Ok(())
+}
+
 fn member(
     root: &Path,
-    base: &Path,
+    ws: &Path,
     id: Uuid,
     inspect: Inspect,
     expiry: &mut Option<SavedWindow>,
 ) -> Value {
-    let blocked = |reason: &str| match inspect {
-        Inspect::Files { .. } => json!({"id":id,"ok":false,"blocked":reason}),
-        Inspect::Exports { .. } => json!({"id":id,"blocked":reason}),
-    };
-    let ws = base.join(id.to_string());
-    if store::private(&ws).is_err() {
-        return blocked("unavailable");
-    }
-    let Ok(_guard) = store::lock_directory(&ws) else {
-        return blocked("busy_or_unavailable");
-    };
-    if backup::stopped(&ws).is_err() {
+    let blocked = |reason: &str| inspect.blocked(id, reason);
+    if backup::stopped(ws).is_err() {
         return blocked("stop_or_recover");
     }
-    let Ok(cfg) = config::load(root, &ws) else {
+    let Ok(cfg) = config::load(root, ws) else {
         return blocked("invalid_lock");
     };
     if cfg.workspace.original().is_some() {
         return blocked("live_original");
     }
-    if backup::draft_ready(&ws, &cfg).is_err() {
+    if backup::draft_ready(ws, &cfg).is_err() {
         return blocked("stop_or_recover");
     }
     let (minimum, model) = match inspect {
         Inspect::Exports { now, limit } => {
-            return crate::resource_view::recovery::export_summary(&ws, &cfg, now, limit);
+            return crate::resource_view::recovery::export_summary(ws, &cfg, now, limit);
         }
         Inspect::Files { minimum, model } => (minimum, model),
     };
-    let Ok(window) = crate::runtime::routes::required_expiry(&ws, &cfg, minimum, model) else {
+    let Ok(window) = crate::runtime::routes::required_expiry(ws, &cfg, minimum, model) else {
         return blocked("required_route_unavailable");
     };
     *expiry = window;
-    if !cfg.barrier.private_kernel() && crate::tools::check_launch(&ws, Some(&cfg.entry)).is_err() {
+    if !cfg.barrier.private_kernel() && crate::tools::check_launch(ws, Some(&cfg.entry)).is_err() {
         return blocked("tool_unavailable");
     }
     if crate::machine::uses_guest_directory(&cfg)
-        && crate::machine::check_cold_directory(&ws, &cfg).is_err()
+        && crate::machine::check_cold_directory(ws, &cfg).is_err()
     {
         return blocked("cwd_unavailable");
     }
@@ -92,17 +141,17 @@ fn member(
         let Ok(cwd) = cfg.entry.path() else {
             return blocked("cwd_unavailable");
         };
-        if bay_sandbox::check_entry_cwd(&ws, None, &cwd).is_err() {
+        if bay_sandbox::check_entry_cwd(ws, None, &cwd).is_err() {
             return blocked("cwd_unavailable");
         }
         if cfg.entry.kind == "exec"
-            && bay_entry::one_shot(&ws, &cfg.entry.argv, &cwd)
+            && bay_entry::one_shot(ws, &cfg.entry.argv, &cwd)
                 .and_then(|claim| claim.require_available(cfg.entry.cold_exec()))
                 .is_err()
         {
             return blocked("command_unavailable");
         }
-        if bay_entry::check_launch(&ws, &cfg.entry.kind, &cwd).is_err() {
+        if bay_entry::check_launch(ws, &cfg.entry.kind, &cwd).is_err() {
             return blocked(if cfg.entry.kind == "exec" {
                 "command_unavailable"
             } else {
@@ -110,13 +159,13 @@ fn member(
             });
         }
     }
-    let settings = matches!(config::pending(root, &ws, &cfg), Ok(false));
-    let profiles = bay_profiles::verify_pins(&ws, &cfg.pins).is_ok();
+    let settings = matches!(config::pending(root, ws, &cfg), Ok(false));
+    let profiles = bay_profiles::verify_pins(ws, &cfg.pins).is_ok();
     let project = bay_history::fingerprint(&ws.join("project")).is_ok();
     let home = bay_history::fingerprint(&ws.join("home")).is_ok();
-    let points = bay_history::verify_settled(&ws).ok();
-    let ancestry = ancestor_points(&ws).ok();
-    let image = image_available(root, &ws, &cfg);
+    let points = bay_history::verify_settled(ws).ok();
+    let ancestry = ancestor_points(ws).ok();
+    let image = image_available(root, ws, &cfg);
     let ok =
         settings && profiles && project && home && points.is_some() && ancestry.is_some() && image;
     json!({"id":id,"ok":ok,"generation":cfg.generation,"barrier":cfg.barrier.kind,
@@ -132,7 +181,8 @@ fn sample(root: &Path, group: &Group, inspect: Inspect) -> Result<Vec<Value>> {
     let mut deadlines = Vec::new();
     for &id in &group.members {
         let mut expiry = None;
-        let row = member(root, &base, id, inspect, &mut expiry);
+        let ws = base.join(id.to_string());
+        let row = inspect.observe(&ws, id, || member(root, &ws, id, inspect, &mut expiry));
         if let Some(time) = expiry {
             deadlines.push((members.len(), time));
         }
