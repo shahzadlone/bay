@@ -1,4 +1,4 @@
-use super::{Group, inventory};
+use super::{Group, WriterRoot, inventory};
 use crate::{Error, Result, actions, config, portable, store};
 use serde_json::{Value, json};
 use std::{
@@ -62,10 +62,45 @@ pub(super) fn draft_ready(ws: &Path, cfg: &config::Config) -> Result<()> {
     Ok(())
 }
 
+// Check the file paths, not their parents: a private media directory may
+// legitimately be an ancestor of the registry or a bound project.
+struct Media<'a> {
+    key: WriterRoot<&'a Path>,
+    archive: WriterRoot<&'a Path>,
+}
+
+impl<'a> Media<'a> {
+    fn new(root: &Path, key: &'a Path, archive: &'a Path) -> Result<Self> {
+        let media = Self {
+            key: WriterRoot::new(key),
+            archive: WriterRoot::new(archive),
+        };
+        media.outside(root)?;
+        Ok(media)
+    }
+
+    fn outside(&self, path: &Path) -> Result<()> {
+        let folder = WriterRoot::new(path);
+        require!(
+            !folder.overlaps(&self.key) && !folder.overlaps(&self.archive),
+            "keep the key and group archive outside the registry, host sources and shortcut folders"
+        );
+        Ok(())
+    }
+
+    fn check(&self, workspace: &config::Workspace) -> Result<()> {
+        for path in workspace.source.iter().chain(&workspace.binding) {
+            self.outside(path)?;
+        }
+        Ok(())
+    }
+}
+
 fn inspect(
     root: &Path,
     ws: &Path,
-    options: &Backup,
+    media: &Media<'_>,
+    skip_tool_check: bool,
     index: &mut super::bundle::Index,
     tools: &mut bay_sandbox::tools::GroupReview,
 ) -> Result<Value> {
@@ -76,18 +111,13 @@ fn inspect(
         "group backup requires private Drafts; use a separate Live export"
     );
     draft_ready(ws, &cfg)?;
-    for path in cfg.workspace.source.iter().chain(&cfg.workspace.binding) {
-        require!(
-            !options.key.starts_with(path) && !options.out.starts_with(path),
-            "keep the key and group kit outside host sources and shortcut folders"
-        );
-    }
+    media.check(&cfg.workspace)?;
     require!(
         !config::pending(root, ws, &cfg)?,
         "review pending defaults, profiles or workspace settings before group backup"
     );
     bay_profiles::verify_pins(ws, &cfg.pins)?;
-    let recipe = (!options.skip_tool_check)
+    let recipe = (!skip_tool_check)
         .then(|| crate::recipe::measured(ws, &cfg, Some(tools)))
         .transpose()?;
     index.record(&cfg, recipe.as_ref())?;
@@ -142,10 +172,18 @@ fn review_backup(
     let mut members = Vec::with_capacity(group.members.len());
     let mut index = super::bundle::Index::new(group);
     let mut tools = bay_sandbox::tools::GroupReview::default();
+    let media = Media::new(root, &options.key, &options.out)?;
     for (id, lock) in group.members.iter().zip(locks) {
         let ws = root.join("workspaces").join(id.to_string());
         inventory::check_member(&ws, lock)?;
-        members.push(inspect(root, &ws, options, &mut index, &mut tools)?);
+        members.push(inspect(
+            root,
+            &ws,
+            &media,
+            options.skip_tool_check,
+            &mut index,
+            &mut tools,
+        )?);
     }
     inventory::verify_locks(root, &group.members, locks)?;
     let review = json!({"action":"group_backup","group":group,"members":members,"output":options.out,
@@ -193,6 +231,7 @@ pub(super) fn compare(
         key.canonicalize()? == key && archive.canonicalize()? == archive,
         "use canonical absolute paths for the key and group archive"
     );
+    let media = Media::new(root, key, archive)?;
     for (id, lock) in group.members.iter().zip(&locks) {
         let ws = base.join(id.to_string());
         inventory::check_member(&ws, lock)?;
@@ -203,12 +242,7 @@ pub(super) fn compare(
             "group comparison requires stopped Drafts"
         );
         draft_ready(&ws, &cfg)?;
-        for path in cfg.workspace.source.iter().chain(&cfg.workspace.binding) {
-            require!(
-                !key.starts_with(path) && !archive.starts_with(path),
-                "keep key and archive outside source and shortcut directories"
-            );
-        }
+        media.check(&cfg.workspace)?;
         bay_history::verify_settled(&ws)?;
         bay_profiles::verify_pins(&ws, &cfg.pins)?;
         if backup_set {

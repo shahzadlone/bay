@@ -286,6 +286,9 @@ fn physical_ancestor_matches_in_both_directions_but_not_siblings() {
     // Use identities from real directories with a different logical
     // spelling; no mount or special permissions are needed.
     alias.path = PathBuf::from("/z-alias");
+    let mut media = WriterRoot::new(nested.join("new-archive"));
+    media.path = PathBuf::from("/other/new-archive");
+    assert!(alias.overlaps(&media));
     let child = WriterRoot::new(nested);
     let adjacent = WriterRoot::new(sibling);
     assert!(child.overlaps(&alias) && alias.overlaps(&child));

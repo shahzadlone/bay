@@ -7961,7 +7961,15 @@ Membership, custody, history, approved profile and file checks still
 apply. Use `bay import` for inert inspection; recover trusted tools
 separately. This option does not relax launch, recipe or migration checks.
 
-Keep both key and output outside every member's original and shortcut folders. Before publishing, Bay checks the reviewed members, key revision and output directory again. A changed review cancels publication. Store `backup_sha256` separately to distinguish this exact kit from a different valid backup of the same group. Use `--sha256` with `bay fork` as well when recovering a single member.
+Keep both key and output outside the registry and every member's original
+and shortcut folders. Group Backup and Compare check path prefixes and
+visible ancestor directory identities. This can catch a second mount of
+a protected folder, not ancestors hidden above a mounted subtree. Keep
+media on separately controlled storage. Before publishing, Bay checks the
+reviewed members, key revision and output directory again. A changed review
+cancels publication. Store `backup_sha256` separately to distinguish this
+exact kit from a different valid backup of the same group. Use `--sha256`
+with `bay fork` as well when recovering a single member.
 
 **Is every current Draft still covered?** `group compare` uses absolute
 paths and the independent kit digest. Stop the whole selection and pause

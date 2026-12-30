@@ -2481,6 +2481,30 @@ fn group_backup_refuses_bound_shortcuts_and_changed_key_revision() {
         "--out",
         archive.to_str().unwrap(),
     ];
+    host.backup("key", "offline-kit");
+    let offline = base.join("offline-kit");
+    let copied = shortcut.join("offline-kit");
+    fs::copy(&offline, &copied).unwrap();
+    let digest = format!(
+        "{:x}",
+        <sha2::Sha256 as sha2::Digest>::digest(fs::read(&offline).unwrap())
+    );
+    let compare = |file: &std::path::Path| {
+        host.run(&[
+            "group",
+            "compare",
+            "space",
+            "--key",
+            key.to_str().unwrap(),
+            "--sha256",
+            &digest,
+            file.to_str().unwrap(),
+        ])
+    };
+    assert!(compare(&offline).status.success());
+    let refused = compare(&copied);
+    assert!(!refused.status.success() && refused.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("shortcut folders"));
     let plan = host.group(&[&args[..], &["-n"]].concat());
     fs::rename(shortcut.join("key"), &key).unwrap();
     host.reject(

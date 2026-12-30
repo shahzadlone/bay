@@ -491,6 +491,8 @@ custody.
 
 #### Additional local controls
 
+- **R1/X3 · Partial** — `c8b04b5e5feb`: one physical ancestry unit and four stopped group CLI cases passed, plus CLI Clippy and Dylint. Comparison refused a valid archive copied under the shortcut and accepted its external original. Backup refused unsafe paths and a changed key. Alternate ancestor spellings were synthetic, not real mount or independent-host evidence.
+
 - **R3/W4 · Partial** — `609b79c8a2c3`: five entry units and five stopped CLI checks passed, plus entry and CLI Clippy and Dylint. Synthetic OMP and Pi records distinguished idle first turns, lost or duplicate journals, symlink aliases, unfinished appends, unsupported versions and retirement. Group readiness withheld the guest ID and distinguished a missing journal from an unavailable image. No guest boot, live conversation or Stop cut exercised.
 
 - **W1 · Partial** — `467d8c420d69`: two units and three stopped CLI tests, Clippy and Dylint passed on a host with anonymous staging available on tmpfs. No visible plaintext stage at the displacement cut; an occupied revision survived. Inventory and lost-reply checks passed. No unsupported-mount or power-loss qualification.
