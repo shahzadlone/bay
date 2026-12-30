@@ -8307,6 +8307,71 @@ fn observation_of_one_verified_checkpoint_tracks_pin_changes_without_labels() {
 }
 
 #[test]
+fn storage_override_review_changes_only_the_selected_fallback() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let prefs = ws.join("bay.toml");
+    let lock = read(&ws.join("bay.lock"));
+    let history = f.json(&["checkpoint", "list"]);
+    let explain = |name: &str| {
+        f.json(&["config", "explain", &format!("checkpoints.{name}")])["storage_effects"].take()
+    };
+    assert!(explain("compression")["without_override"].is_null());
+    let local = format!(
+        "{}\n[checkpoints]\ncompression='off'\ndeduplication='file'\nallow_pinning=false\n",
+        read(&prefs)
+    );
+    fs::write(&prefs, &local).unwrap();
+    let report = explain("compression");
+    assert_eq!(report["active"]["new_objects"]["compression"], "auto");
+    assert_eq!(report["candidate"]["new_objects"]["compression"], "off");
+    let fallback = &report["without_override"];
+    assert_eq!(fallback["new_objects"]["compression"], "auto");
+    assert_eq!(fallback["new_objects"]["deduplication"], "file");
+    assert_eq!(fallback["new_pins_allowed"], false);
+
+    let defaults = f.root.join("defaults.toml");
+    fs::write(
+        &defaults,
+        "[checkpoints]\ncompression='off'\ndeduplication='chunked'\nallow_pinning=true\n",
+    )
+    .unwrap();
+    fs::set_permissions(&defaults, fs::Permissions::from_mode(0o600)).unwrap();
+    let fallback = &explain("deduplication")["without_override"];
+    assert_eq!(fallback["new_objects"]["deduplication"], "chunked");
+    assert_eq!(fallback["new_objects"]["compression"], "off");
+    assert_eq!(fallback["new_pins_allowed"], false);
+    let fallback = &explain("allow_pinning")["without_override"];
+    assert_eq!(fallback["new_pins_allowed"], true);
+    assert_eq!(fallback["new_objects"]["deduplication"], "file");
+
+    fs::write(&defaults, "[checkpoints]\nallow_pinning=false\n").unwrap();
+    let enabled = local.replace("allow_pinning=false", "allow_pinning=true");
+    fs::write(&prefs, &enabled).unwrap();
+    let review = explain("allow_pinning");
+    assert_eq!(review["candidate"]["new_pins_allowed"], true);
+    assert_eq!(review["without_override"]["new_pins_allowed"], false);
+    assert_eq!(
+        review["without_override"]["new_objects"],
+        serde_json::json!({"compression":"off", "deduplication":"file"})
+    );
+    assert_eq!(read(&prefs), enabled);
+    fs::write(&prefs, &local).unwrap();
+
+    fs::write(
+        &defaults,
+        "[checkpoints]\ncompression='fast'\ndeduplication=false\nallow_pinning='true'\n",
+    )
+    .unwrap();
+    for field in ["compression", "deduplication", "allow_pinning"] {
+        assert!(explain(field)["without_override"]["error"].is_string());
+    }
+    assert_eq!(read(&prefs), local);
+    assert_eq!(read(&ws.join("bay.lock")), lock);
+    assert_eq!(f.json(&["checkpoint", "list"]), history);
+}
+
+#[test]
 fn pin_policy_preserves_existing_pins_and_allows_release() {
     let f = Fixture::new();
     let ws = f.enroll();

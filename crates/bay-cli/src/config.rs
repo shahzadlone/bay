@@ -158,6 +158,11 @@ impl Checkpoints {
         "checkpoints.before_write",
         "checkpoints.interval_minutes",
     ];
+    const STORAGE_FIELDS: [&'static str; 3] = [
+        "checkpoints.allow_pinning",
+        "checkpoints.compression",
+        "checkpoints.deduplication",
+    ];
     const SESSION_FIELDS: [&'static str; 4] = [
         "checkpoints.include_session",
         "checkpoints.include_attachments",
@@ -1514,6 +1519,13 @@ fn override_effects(
                 config.barrier.private_kernel(),
             )
         }),
+        key if Checkpoints::STORAGE_FIELDS.contains(&key) => serde_json::json!({
+            "new_pins_allowed":config.checkpoints.allow_pinning,
+            "new_objects":{
+                "compression":config.checkpoints.compression,
+                "deduplication":config.checkpoints.deduplication,
+            },
+        }),
         key if Checkpoints::SESSION_FIELDS.contains(&key) => config.session_effects(),
         key if key.starts_with("lifecycle.") => config.shutdown_summary(),
         _ => network_effects(active, config),
@@ -1574,6 +1586,24 @@ fn override_effects(
                     return invalid();
                 };
                 candidate.lifecycle.idle_shutdown_minutes = minutes;
+            }
+            ("checkpoints.allow_pinning", _) => {
+                let Some(allowed) = value.as_bool() else {
+                    return invalid();
+                };
+                candidate.checkpoints.allow_pinning = allowed;
+            }
+            ("checkpoints.compression", Some(_)) => {
+                let Ok(mode) = bay_history::Compression::deserialize(value) else {
+                    return invalid();
+                };
+                candidate.checkpoints.compression = mode;
+            }
+            ("checkpoints.deduplication", Some(_)) => {
+                let Ok(mode) = bay_history::Deduplication::deserialize(value) else {
+                    return invalid();
+                };
+                candidate.checkpoints.deduplication = mode;
             }
             (key, _) if Checkpoints::SESSION_FIELDS.contains(&key) => {
                 let Some(enabled) = value.as_bool() else {
@@ -1704,6 +1734,8 @@ pub(crate) fn explain_sources(
         ) {
             report["shutdown_effects"] =
                 override_effects(active, candidate, key, &without_override);
+        } else if Checkpoints::STORAGE_FIELDS.contains(&key) {
+            report["storage_effects"] = override_effects(active, candidate, key, &without_override);
         } else if Checkpoints::SESSION_FIELDS.contains(&key) {
             report["session_effects"] = override_effects(active, candidate, key, &without_override);
         } else if matches!(key, "network.mode" | "network.required") {

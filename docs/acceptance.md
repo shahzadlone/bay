@@ -491,6 +491,12 @@ custody.
 
 #### Additional local controls
 
+- **W1/W5 · Partial — storage policy inheritance.** Stopped Draft
+  `storage_override_review_changes_only_the_selected_fallback` checks
+  built-in and host values, preserved sibling settings and invalid
+  inherited encoding or pin permission. Preferences, approved lock and
+  retained history remain unchanged.
+
 - **W5 · Partial — delayed Apply receipt.** On private synthetic
   trees `late_apply_receipt_cannot_reprotect_a_pinned_or_expired_pair`
   promotes two distinct pairs, replays the older operation and extracts

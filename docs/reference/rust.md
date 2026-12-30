@@ -3050,6 +3050,14 @@ An older lock without provenance reports `active_sources: null`. Bay does not gu
 
 For one field, run `bay config explain checkpoints.retain`. Compare `active` with `candidate`; `layers` lists explicit values from lowest to highest precedence, discarding replaced sections. If a workspace override hides an earlier value, `without_override` shows that source and value. For a checkpoint trigger without an earlier override, it shows the selected frequency’s behavior. `null` means no individual fallback is shown, not permission to remove a required field. Entry and barrier selections must be reviewed as a unit. Use `bay config refresh -n` after editing to see the full adoption impact.
 
+`bay config explain checkpoints.compression` shows `storage_effects`:
+how Bay would store new file objects and whether you could add pins.
+Use `checkpoints.deduplication` or `checkpoints.allow_pinning` to
+preview removing that override instead. `without_override` keeps the
+other proposed settings. An error there means the hidden setting needs
+repair before removal. Changing these options does not rewrite existing
+objects or release pins.
+
 **Will removing an override stop my Bay sooner?** Run `bay config explain
 lifecycle.empty_grace_seconds`. Compare `shutdown_effects.active`,
 `candidate` and `without_override`. Removing a local zero exposes a
