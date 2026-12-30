@@ -464,6 +464,31 @@ fn publication_requires_an_exact_leaf_and_preserves_the_inventory_on_lost_output
 }
 
 #[test]
+fn working_attributes_must_not_disappear_in_a_transfer() {
+    use rustix::fs::{setxattr, XattrFlags};
+    let temp = tempfile::tempdir().unwrap();
+    let d = temp.path();
+    let src = d.join("src");
+    fixture(&src, "--object-format=sha1");
+    let attr = |p: &Path| setxattr(p, "user.bay", b"private-metadata", XattrFlags::empty()).unwrap();
+    attr(&src.join("sub"));
+    let rejected = tool(d, &["capture", "workspace", "src", "extra", "--untracked", "sub/u"]);
+    assert!(!rejected.status.success() && !d.join("extra").exists());
+    assert!(String::from_utf8_lossy(&rejected.stderr).contains("extended attributes"));
+    let pin = String::from_utf8(ok(tool(d, &["capture", "workspace", "src", "work"]))).unwrap();
+    attr(&src.join("note"));
+    let rejected = tool(d, &["capture", "workspace", "src", "dirty"]);
+    assert!(!rejected.status.success() && !d.join("dirty").exists());
+    assert!(!String::from_utf8_lossy(&rejected.stderr).contains("private-metadata"));
+    assert!(!tool(d, &["compare", "work", pin.trim(), "src"]).status.success());
+    let repo = String::from_utf8(ok(tool(d, &["capture", "repository", "src", "history"]))).unwrap();
+    ok(tool(d, &["restore", "history", repo.trim(), "checkout"]));
+    attr(&d.join("checkout/note"));
+    ok(tool(d, &["compare", "history", repo.trim(), "checkout"]));
+    assert!(!tool(d, &["compare", "history", repo.trim(), "checkout", "--restored"]).status.success());
+}
+
+#[test]
 fn fail_closed_before_publication() {
     let temp = tempfile::tempdir().unwrap();
     let d = temp.path();

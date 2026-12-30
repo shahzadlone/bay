@@ -109,6 +109,11 @@ fn inspect_objects(root: &Path, depth: usize, watch: &mut Watch) -> Result<()> {
     Ok(())
 }
 
+pub(super) fn plain_metadata(path: &Path) -> Result<()> {
+    ensure!(rustix::fs::llistxattr_query(path)? == 0, "checkout ACLs and extended attributes are unsupported");
+    Ok(())
+}
+
 fn file_state(root: &Path, name: &[u8], limit: usize) -> Result<State> {
     let mut file = root.to_owned();
     let mut parts = path(name).components().peekable();
@@ -117,6 +122,7 @@ fn file_state(root: &Path, name: &[u8], limit: usize) -> Result<State> {
         if absent(&file)? {
             return Ok(State::Deleted);
         }
+        plain_metadata(&file)?;
         if parts.peek().is_some() {
             ensure!(file.symlink_metadata()?.is_dir() && absent(&file.join(".git"))?, "unsafe parent or nested repository");
         }
@@ -196,6 +202,7 @@ pub fn capture(profile: Profile, source: &Path, scratch: &Path, args: &[OsString
     let mut index = Vec::new();
     let mut work = Vec::new();
     if profile == Profile::Workspace {
+        plain_metadata(source)?;
         index = read_index(&dot, &git)?;
         for entry in &index {
             format.check(&entry.oid)?;
@@ -310,6 +317,7 @@ pub(super) fn restored_files(root: &Path, inv: &Inventory, verified: &Path, read
     if inv.profile == Profile::Workspace {
         return Ok(inv.work.iter().filter(|w| !matches!(w.state, State::Deleted)).count());
     }
+    plain_metadata(root)?;
     let expected = Git { root: verified, objects: None }.index()?;
     let actual = read_index(&root.join(".git"), &Git { root: reader, objects: None })?;
     ensure!(actual == expected, "restored index differs from HEAD");

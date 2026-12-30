@@ -119,6 +119,17 @@ This is not a disk-space reservation. Budget separately for Git objects,
 index, directories, allocation overhead and private verification storage:
 Git reconstruction and integrity checks still run before the size decision.
 
+### Filesystem metadata
+
+Workspace capture and comparison refuse visible extended attributes
+(including POSIX ACLs) on the checkout root, selected working paths and
+their existing parents. Unselected extras are not inspected. Repository
+capture ignores working files; `compare --restored` checks them. Restore
+also checks the new working tree before publication, so inherited
+attributes can block restoration on the destination filesystem. Bay
+does not strip attributes, transport their values or verify metadata
+under `.git`. Use a filesystem that supports listing extended attributes.
+
 ## Fixed interoperability vectors
 
 Run `cargo test --locked --test profile` here with Python 3 and Git on Linux.

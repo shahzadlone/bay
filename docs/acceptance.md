@@ -491,6 +491,11 @@ custody.
 
 #### Additional local controls
 
+- **I2/R1 · Partial — Git working metadata.** Standalone Linux Git lab
+  `613b1dde37fd` (one unit and ten profile tests). Selected file and parent-directory user attributes
+  blocked Workspace capture. Repository comparison ignored working
+  metadata unless verifying the restored checkout. No ACL transport.
+
 - **W2/R1 · Partial — destination tool check.** Linux debug `66f963ef61f6`
   (four stopped CLI cases). Two slots shared one verified object.
   Offline kit inspection compared the local store with the signed selection and bundle, ignored

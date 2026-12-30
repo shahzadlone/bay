@@ -124,21 +124,25 @@ fn limits(options: &[OsString]) -> Result<verify::Limits> {
 // working tree. Flush them all before revealing the repository. Link
 // entries are persisted by their parent; never open a link target.
 fn sync_tree(root: &Path) -> Result<()> {
-    let mut pending = vec![(root.to_owned(), false)];
-    while let Some((path, visited)) = pending.pop() {
+    source::plain_metadata(root)?;
+    let mut pending = vec![(root.to_owned(), false, true)];
+    while let Some((path, visited, worktree)) = pending.pop() {
         if visited {
             File::open(path)?.sync_all()?;
             continue;
         }
         let entries = fs::read_dir(&path)?;
-        pending.push((path, true));
+        pending.push((path, true, worktree));
         for entry in entries {
             let entry = entry?;
             let kind = entry.file_type()?;
+            let child = entry.path();
+            let selected = worktree && !child.ends_with(".git");
+            if selected { source::plain_metadata(&child)?; }
             if kind.is_dir() {
-                pending.push((entry.path(), false));
+                pending.push((child, false, selected));
             } else if kind.is_file() {
-                File::open(entry.path())?.sync_all()?;
+                File::open(child)?.sync_all()?;
             } else {
                 ensure!(kind.is_symlink(), "unexpected checkout entry");
             }
@@ -322,6 +326,21 @@ mod tests {
         let second = File::open(stage.path().join("item"))?;
         assert!(matches!(publish(&source, &target, &second, &dest), Err(Error::System(rustix::io::Errno::EXIST))));
         assert_eq!(fs::read(dest)?, b"first");
+        Ok(())
+    }
+
+    #[test]
+    fn publication_sync_distinguishes_git_storage_from_working_metadata() -> Result<()> {
+        use rustix::fs::{setxattr, XattrFlags};
+        let tree = tempfile::tempdir()?;
+        let admin = tree.path().join(".git");
+        fs::create_dir(&admin)?;
+        setxattr(&admin, "user.bay", b"admin", XattrFlags::empty())?;
+        sync_tree(tree.path())?;
+        let sub = tree.path().join("src");
+        fs::create_dir(&sub)?;
+        setxattr(&sub, "user.bay", b"working", XattrFlags::empty())?;
+        assert!(matches!(sync_tree(tree.path()), Err(Error::Invalid(_))));
         Ok(())
     }
 
