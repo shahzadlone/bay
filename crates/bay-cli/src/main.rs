@@ -324,6 +324,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay profile update|untrack --channel NAME {-n | --confirm REVIEW_ID}
   bay profile watch --channel NAME [--channel NAME]... [--once [--files] | --desktop]
   bay profile refresh --followers NAME [UUID...] {-n | --confirm REVIEW_ID}
+  bay profile status --updates            compare approved pins with published heads without adoption
   bay profile status --files              inspect all approved managed destinations while stopped
   bay profile status --compare NAME@DIGEST  compare one retained revision with this Bay's approved profile
   bay profile status --recovery [NUMBER]  count host-only repair copies or check one target
@@ -1326,6 +1327,7 @@ fn comparisons_reject_reconfiguration_between_selection_and_inspection() -> Resu
         ["policy", "required", "--check"],
         ["profile", "status", "--compare"],
         ["profile", "status", "--files"],
+        ["profile", "status", "--updates"],
         ["profile", "status", "--recovery"],
         ["config", "refresh", "-n"],
         ["config", "explain", "--sources"],

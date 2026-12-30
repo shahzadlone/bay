@@ -7071,6 +7071,11 @@ fn observation_requires_a_unique_approved_profile_digest() {
     let pins = &settings["active"]["pins"];
     let digest = |i: usize| pins[i].as_str().unwrap().split_once('@').unwrap().1;
     assert_eq!(digest(0), digest(1));
+    let heads = f.json(&["profile", "status", "--updates"]);
+    assert_eq!(heads["counts"]["current"], 2);
+    assert_eq!(heads["profiles"][0]["channel"], "first");
+    assert_eq!(heads["profiles"][1]["channel"], "second");
+    assert_eq!(heads["profiles"][1]["published"], digest(1));
     let refusal = f.run(&["observe", "--profile-revision", digest(0)]);
     assert!(!refusal.status.success());
     assert!(String::from_utf8_lossy(&refusal.stderr).contains("multiple approved references"));
@@ -7088,6 +7093,12 @@ fn observation_requires_a_unique_approved_profile_digest() {
     std::thread::scope(|scope| {
         let (tx, rx) = std::sync::mpsc::channel();
         scope.spawn(move || {
+            let busy = f.json(&["profile", "status", "--updates"]);
+            assert_eq!(busy["counts"]["unavailable"], 2);
+            for row in busy["profiles"].as_array().unwrap() {
+                assert_eq!(row["state"], "unavailable");
+                assert!(row["published"].is_null());
+            }
             let review = f.run(&["profile", "refresh", "--followers", "first", "-n"]);
             assert!(!review.status.success() && review.stdout.is_empty());
             assert!(String::from_utf8_lossy(&review.stderr).contains("[profiles_busy]"));
@@ -7210,6 +7221,31 @@ fn absorb_one_profile_preserves_sibling_pins_and_rejects_stale_or_mixed_reviews(
     };
     interval("30");
     let second = publish("editor", "second");
+    let updates = |name: &str| f.json(&["profile", "status", "--updates", "--id", name]);
+    let fixed = updates("fixed");
+    assert_eq!(fixed["counts"]["pinned"], 1);
+    assert!(fixed["profiles"][0]["published"].is_null());
+    let changed = updates("multi");
+    assert_eq!(changed["workspace"], id);
+    assert_eq!(
+        changed["profiles"][0],
+        serde_json::json!({
+            "channel":"editor", "approved":first, "published":second, "state":"changed"
+        })
+    );
+    assert_eq!(changed["profiles"][1]["state"], "current");
+    assert!(
+        !changed
+            .to_string()
+            .contains(f._dir.path().to_str().unwrap())
+    );
+    assert!(!changed.to_string().contains("original"));
+    fs::write(&local, "invalid=[private").unwrap();
+    assert_eq!(updates("multi"), changed);
+    fs::write(&local, &original).unwrap();
+    assert_eq!(read(&ws.join("bay.lock")), lock);
+    assert_eq!(read(&ws.join("home/editor")), "original");
+    f.bad(&["profile", "status", "--updates", "--files", "--id", &id]);
     publish("style", "pending");
     let stale = review("editor");
     let third = publish("editor", "third");
@@ -18388,7 +18424,10 @@ fn older_live_git_root_keeps_saved_history_and_export_access() {
     let compact = f.json(&["status", "--compact", "--json", "--id", &id]);
     assert_eq!(compact["exchange_blocked"], false);
     assert_eq!(compact["phase"], "stopped");
-    assert_eq!(compact["attention"], compact["settings_review"] != "current");
+    assert_eq!(
+        compact["attention"],
+        compact["settings_review"] != "current"
+    );
     let status = f.ok(&["status", "--id", &id]);
     assert!(
         status.contains("Live root is inside Git administration")

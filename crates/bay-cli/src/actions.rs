@@ -188,6 +188,7 @@ fn profile_observation(
     root: &Path,
     cfg: &Config,
     selected: Option<&str>,
+    mut private: Option<&mut Vec<serde_json::Value>>,
 ) -> Result<bay_catalog::Profiles> {
     use bay_catalog::{ProfileHead, ProfileRevision};
     require!(
@@ -199,7 +200,7 @@ fn profile_observation(
     // Fixed pins need no catalog access.
     let catalog = std::cell::OnceCell::new();
     for (reference, pin) in cfg.profiles.iter().zip(&cfg.pins) {
-        let (_, digest, follows) = bay_profiles::revision(reference, pin)
+        let (name, digest, follows) = bay_profiles::revision(reference, pin)
             .ok_or_else(|| Error::Refused("invalid approved profile revision".into()))?;
         let head = if follows {
             catalog
@@ -210,29 +211,37 @@ fn profile_observation(
         } else {
             None
         };
-        match &head {
-            None if !follows => counts.pinned += 1,
-            Some(value) if value == pin => counts.current += 1,
-            Some(_) => counts.changed += 1,
-            None => counts.unavailable += 1,
+        let published = head
+            .as_deref()
+            .map(|value| {
+                bay_profiles::revision(reference, value)
+                    .map(|(_, hash, _)| hash)
+                    .ok_or_else(|| Error::Refused("invalid published profile revision".into()))
+            })
+            .transpose()?;
+        let (state, count) = match published {
+            None if !follows => ("pinned", &mut counts.pinned),
+            Some(hash) if hash == digest => ("current", &mut counts.current),
+            Some(_) => ("changed", &mut counts.changed),
+            None => ("unavailable", &mut counts.unavailable),
+        };
+        *count += 1;
+        if let Some(rows) = private.as_mut() {
+            rows.push(serde_json::json!({
+                "channel":name, "approved":digest, "published":published, "state":state
+            }));
         }
         if selected == Some(digest) {
             require!(
                 counts.revision.is_none(),
                 "profile digest matches multiple approved references"
             );
-            let head = match head {
+            let head = match published {
                 None if !follows => ProfileHead::Pinned {},
                 None => ProfileHead::Unavailable {},
-                Some(value) => {
-                    let (_, hash, _) =
-                        bay_profiles::revision(reference, &value).ok_or_else(|| {
-                            Error::Refused("invalid published profile revision".into())
-                        })?;
-                    ProfileHead::Published {
-                        sha256: hash.to_owned(),
-                    }
-                }
+                Some(hash) => ProfileHead::Published {
+                    sha256: hash.to_owned(),
+                },
             };
             counts.revision = Some(ProfileRevision {
                 approved: digest.to_owned(),
@@ -3142,7 +3151,13 @@ fn inspect_or_change(root: &Path, ws: &Path, args: &[String], generation: u64) -
         || observe_identity;
     let compare_profile =
         matches!(args, [cmd, op, flag, ..] if cmd=="profile" && op=="status" && flag=="--compare");
+    let updates = args == ["profile", "status", "--updates"];
+    if matches!(args,[cmd, op, flags @ ..] if cmd=="profile" && op=="status" && flags.iter().any(|s|s=="--updates"))
+    {
+        require!(updates, "usage: bay profile status --updates [--id UUID]");
+    }
     let managed = inventory
+        || updates
         || args == ["profile", "status", "--files"]
         || matches!(args, [cmd, op, ..] if cmd == "profile" && op == "repair");
     let recovering_settings = matches!(args, [cmd, op, ..] if cmd == "config" && op == "recover");
@@ -3209,6 +3224,16 @@ fn inspect_or_change(root: &Path, ws: &Path, args: &[String], generation: u64) -
     }
     if migration_review {
         return crate::migration::command(root, ws, &cfg, args, _guard);
+    }
+    if updates {
+        runtime::require_custody(ws)?;
+        let mut profiles = Vec::with_capacity(cfg.profiles.len());
+        let counts = profile_observation(root, &cfg, None, Some(&mut profiles))?;
+        drop(_guard);
+        return output(&serde_json::json!({
+            "workspace":cfg.id, "generation":cfg.generation, "profiles":profiles, "counts":counts,
+            "scope":"Approved profile pins versus published heads only. Not source drift, installed files or adoption approval."
+        }));
     }
     if compare_profile {
         runtime::require_custody(ws)?;
@@ -3652,7 +3677,7 @@ fn inspect_or_change(root: &Path, ws: &Path, args: &[String], generation: u64) -
                             })
                             .transpose()?,
                         profiles: observe_profiles
-                            .then(|| profile_observation(root, &cfg, profile_revision))
+                            .then(|| profile_observation(root, &cfg, profile_revision, None))
                             .transpose()?,
                         git,
                         barrier,

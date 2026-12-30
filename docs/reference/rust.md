@@ -3282,6 +3282,21 @@ the interruption remains. Check any pending exchange separately.
 
 Missed a change while Bay was stopped? The next check compares current revisions, without replaying intermediate ones. If the profile catalog is unavailable, a cold Process launch can still use intact approved local copies. A missing or edited managed file **inside** the Bay is different: preserve the private changes separately and repair the approved copy before opening. A conflicting preview gives no review ID. A conflict discovered at confirmation leaves the prior lock and private edits intact without starting an update.
 
+**Which approved profiles have updates?** After Stop, run
+`bay profile status --updates --id "$id"` in a private host terminal.
+The JSON lists channels in approved order, each `approved` digest and
+the `published` digest for a readable followed channel. `current` means
+those digests match; `changed` means they differ. `pinned` never consults
+the head. `unavailable` means Bay could not verify a followed head, not
+that the channel was removed. Check `counts.unavailable` before relying
+on a zero change count. No new journal observation or approval is created.
+
+This works with broken pending preferences. It does not check tracked
+host files or installed copies. For a changed channel, compare with
+`bay profile status --compare NAME@DIGEST` and review adoption separately
+with `bay absorb --profile NAME -n`. Neither the report nor a comparison
+authorizes the new version.
+
 ### Repair a managed file without adopting a newer profile
 
 Entry, settings, manifest and managed-file reports describe the moment

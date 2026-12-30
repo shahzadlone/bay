@@ -491,6 +491,12 @@ custody.
 
 #### Additional local controls
 
+- **W1/W2 · Partial · Linux debug `a53f16e78d0b`.** One stale-selection
+  and four stopped profile checks passed. `profile status --updates`
+  distinguished fixed, current, changed and busy heads even with identical
+  digests or broken local preferences. No signed observation was created
+  by the private report. This did not exercise live profile adoption.
+
 - **W1/W4 · Partial · Linux debug `9b5911ba585d`.** Three unit
   and six stopped CLI tests passed. Replacing the approved policy while
   retaining name and generation withheld stale text and JSON. Pending
