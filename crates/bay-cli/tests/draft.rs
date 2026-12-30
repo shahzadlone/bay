@@ -1499,6 +1499,37 @@ fn pinned_indicators_do_not_follow_replaced_labels_or_generations() {
 }
 
 #[test]
+fn failed_workspace_reports_return_errors_without_echoing_private_labels() {
+    let f = Fixture::new();
+    let empty = f.lost_output(&["list", "--json"]);
+    assert!(!empty.is_empty() && !empty.contains("panicked"), "{empty}");
+    assert_eq!(f.ok(&["list", "--json"]), "[]");
+    let ws = f.enroll();
+    let id = ws.file_name().unwrap().to_str().unwrap();
+    f.ok(&["rename", "private-report-label"]);
+    for request in [
+        &["status"][..],
+        &["status", "--compact"],
+        &["status", "--json"],
+        &["plan"],
+        &["list"],
+        &["list", "--json"],
+        &["list", "--runtime", "--json"],
+    ] {
+        let diagnostic = f.lost_output(request);
+        assert!(
+            !diagnostic.is_empty()
+                && !diagnostic.contains("panicked")
+                && !diagnostic.contains("private-report-label")
+                && !diagnostic.contains(id),
+            "{request:?}: {diagnostic}"
+        );
+    }
+    assert_eq!(f.ok(&["list", "--json"]).lines().count(), 1);
+    assert_eq!(f.json(&["status", "--json"])["id"], id);
+}
+
+#[test]
 fn compact_text_flags_settings_without_disclosing_the_proposal() {
     let f = Fixture::new();
     let ws = f.enroll();

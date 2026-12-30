@@ -491,6 +491,11 @@ custody.
 
 #### Additional local controls
 
+- **W4/W7 · Partial · Linux debug `824d7dfead42`.** Five local status
+  and policy tests passed. List, Plan, Status and compact status failed
+  cleanly on `/dev/full` without a panic, UUID or private name in errors.
+  Subsequent JSON reads succeeded. No live presenter was exercised.
+
 - **W2 · Partial · Linux debug `f138e4af964e`.** Three stopped CLI
   tests passed. Each dangling controller, broker, batch or batch metrics
   endpoint blocked managed-file status, preview and previously approved

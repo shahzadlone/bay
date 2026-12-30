@@ -74,8 +74,10 @@ pub(crate) fn indicator(
         };
         write!(label, " | Git: {git}").unwrap();
     }
-    println!("{label}");
-    Ok(())
+    use std::io::Write as _;
+    let mut out = io::stdout().lock();
+    writeln!(out, "{label}")?;
+    Ok(out.flush()?)
 }
 
 struct CompactStatus {
@@ -355,7 +357,10 @@ pub(crate) fn describe(
         value["source_notices"] = notices.into();
         return actions::output(&value);
     }
-    println!(
+    use std::io::Write;
+    let mut out = io::stdout().lock();
+    writeln!(
+        out,
         "{} · {} · {}\n{} · {} · {}\nEntry: {} · Preferences: {}",
         cfg.name,
         cfg.id,
@@ -365,87 +370,97 @@ pub(crate) fn describe(
         cfg.network.mode,
         cfg.entry.kind,
         text(&value, "settings_review")
-    );
+    )?;
     if migration == Some(true) {
-        println!("{}", crate::Error::MigrationRequired(cfg.id));
+        writeln!(out, "{}", crate::Error::MigrationRequired(cfg.id))?;
     }
     if let Some(code) = recovery {
-        println!("{}", guest_guidance(cfg, code));
+        writeln!(out, "{}", guest_guidance(cfg, code))?;
     }
     if let Some(message) = controller {
-        println!("{message}");
+        writeln!(out, "{message}")?;
     }
     if let Some(message) = directory_guidance(entry.directory) {
-        println!("{message}");
+        writeln!(out, "{message}")?;
     }
     if let Some(message) = entry.history_warning() {
-        println!("{message}");
+        writeln!(out, "{message}")?;
     }
     if entry.tools == "unavailable" {
-        println!("{}", tool_guidance(cfg));
+        writeln!(out, "{}", tool_guidance(cfg))?;
     }
     if conversation {
         if let Some(selection) = &entry.returned {
-            println!("Conversation: {}", selection.label());
+            writeln!(out, "Conversation: {}", selection.label())?;
         } else if let Some(journal) = &entry.journal {
-            println!("Conversation: {}", journal.label());
+            writeln!(out, "Conversation: {}", journal.label())?;
         } else if let Some(id) = &entry.warm {
-            println!("Conversation: {}", warm_label(id));
+            writeln!(out, "Conversation: {}", warm_label(id))?;
         } else {
-            println!("Conversation not checked. Confirm Stop and recovery before inspecting.");
+            writeln!(
+                out,
+                "Conversation not checked. Confirm Stop and recovery before inspecting."
+            )?;
         }
     }
     if let Some(command) = entry.command {
-        println!("Command: {}", command.label());
+        writeln!(out, "Command: {}", command.label())?;
         if command.blocked() {
-            println!(
+            writeln!(
+                out,
                 "Review bay entry status --id {} before repeating any work.",
                 cfg.id
-            );
+            )?;
         }
     }
-    println!("{operator}");
-    println!("{}", cfg.checkpoint_summary());
+    writeln!(out, "{operator}")?;
+    writeln!(out, "{}", cfg.checkpoint_summary())?;
     if let Some((name, readiness)) = agent {
-        println!("{name} {readiness}");
+        writeln!(out, "{name} {readiness}")?;
     }
     if let Some(model) = run_model {
-        println!("{model}");
+        writeln!(out, "{model}")?;
     }
     if let Some(expiry) = first_expiry {
         let mut line = String::from("First required grant expires:");
         history::write_time(&mut line, expiry);
-        println!("{line}");
+        writeln!(out, "{line}")?;
     }
     if let Some(message) = routes.message() {
-        println!("{message}");
+        writeln!(out, "{message}")?;
         if routes.blocked() {
-            println!("Cold open blocked. Check bay policy list --id {}", cfg.id);
+            writeln!(
+                out,
+                "Cold open blocked. Check bay policy list --id {}",
+                cfg.id
+            )?;
         }
     }
     match managed {
-        Managed::Conflict(path) if block.is_none() => println!(
+        Managed::Conflict(path) if block.is_none() => writeln!(
+            out,
             "Managed file conflict. Keep stopped. Preview if safe:\nbay profile repair ./{path} --id {} -n",
             cfg.id
-        ),
-        Managed::Unavailable => println!(
+        )?,
+        Managed::Unavailable => writeln!(
+            out,
             "Cannot verify approved home files. Keep stopped and check the profile lock and workspace state."
-        ),
+        )?,
         _ => (),
     }
     if let Some(message) = block {
-        println!("{message}");
+        writeln!(out, "{message}")?;
     }
     for notice in notices {
-        println!("{notice}");
+        writeln!(out, "{notice}")?;
     }
     if git {
-        println!("Git: {}", text(&value, "git"));
+        writeln!(out, "Git: {}", text(&value, "git"))?;
         if let Some(at) = value["git_observed_at"].as_str() {
-            println!("Git observed: {at} · local only");
+            writeln!(out, "Git observed: {at} · local only")?;
         }
     }
-    Ok(())
+    Ok(out.flush()?)
 }
 
 // Explicit inspections only. Do not decode every workspace's reconciliation
@@ -901,19 +916,28 @@ pub(crate) fn list(root: &Path, args: &[String]) -> Result<()> {
         GitProbe::Skip
     };
     if json && git == GitProbe::Skip && store::workspaces(root)?.is_empty() {
-        println!("{}", serde_json::to_string(&bay_core::list(root)?)?);
-        return Ok(());
+        return list_json(&bay_core::list(root)?);
     }
     let live = !json || git != GitProbe::Skip || args.iter().any(|s| s == "--runtime");
     let items = rows(root, live, git, false, json)?;
     if json {
-        println!("{}", serde_json::to_string(&items)?);
-    } else {
-        for row in &items {
-            println!("{}", line(row))
-        }
+        return list_json(&items);
     }
-    Ok(())
+    use std::io::Write;
+    let mut out = io::stdout().lock();
+    for row in &items {
+        writeln!(out, "{}", line(row))?;
+    }
+    Ok(out.flush()?)
+}
+
+// List consumers expect one JSON line, unlike pretty-printed status.
+fn list_json(items: &impl serde::Serialize) -> Result<()> {
+    use std::io::Write;
+    let mut out = io::stdout().lock();
+    serde_json::to_writer(&mut out, items)?;
+    writeln!(out)?;
+    Ok(out.flush()?)
 }
 
 // Modal views read directly, outside Monitor. Do not pass background input
