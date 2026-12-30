@@ -537,6 +537,11 @@ pub(crate) fn ancestry(ws: &Path, args: &[String], guard: crate::runtime::Locks)
             }
             actions::output(&json!({"source":source,"points":points}))
         }
+        [cmd] if cmd=="usage"=>{
+            let usage=bay_history::inherited_usage(&old)?;
+            drop(guard);
+            actions::output(&json!({"source":source,"charged_to_local_budget":false,"usage":usage}))
+        }
         [flag] if flag == "--verify" => {
             let count = bay_history::verify_settled(&old)?;
             drop(guard);
@@ -573,7 +578,7 @@ pub(crate) fn ancestry(ws: &Path, args: &[String], guard: crate::runtime::Locks)
             Ok(())
         }
         _ => Err(Error::Refused(
-            "ancestry [--verify | --receipts | lookup HISTORY_UUID POINT | ID --out EMPTY_PRIVATE_DIR [--host | --receipt]]"
+            "ancestry [usage | --verify | --receipts | lookup HISTORY_UUID POINT | ID --out EMPTY_PRIVATE_DIR [--host | --receipt]]"
                 .into(),
         )),
     }

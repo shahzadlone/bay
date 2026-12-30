@@ -14536,6 +14536,16 @@ fn reexport_preserves_local_points_but_requires_separate_ancestral_media() {
         "--confirm",
         pin["plan_id"].as_str().unwrap(),
     ]);
+    fs::write(ws.join("project/hello"), "undo-only contents").unwrap();
+    let restore = f.json(&["restore", "origin", "-n"]);
+    f.ok(&[
+        "restore",
+        "origin",
+        "--confirm",
+        restore["plan_id"].as_str().unwrap(),
+    ]);
+    let original_usage = f.json(&["checkpoint", "usage"]);
+    assert!(original_usage["undo_only_bytes"].as_u64().unwrap() > 0);
     let initial = f.json(&[
         "export",
         "--key",
@@ -14550,6 +14560,34 @@ fn reexport_preserves_local_points_but_requires_separate_ancestral_media() {
         f.ok(&[&args[..], &["--confirm", plan["plan_id"].as_str().unwrap()]].concat())
     };
     let child = fork("child", "../original");
+    let local_cost = || f.json(&["checkpoint", "usage", "--id", &child]);
+    let before = local_cost();
+    let usage = ["ancestry", "usage", "--id", &child];
+    let report = f.json(&usage);
+    assert_eq!(report["charged_to_local_budget"], false);
+    assert_eq!(report["source"], ws.file_name().unwrap().to_str().unwrap());
+    for field in [
+        "charged_bytes",
+        "undo_only_bytes",
+        "protected_and_pinned_bytes",
+        "receipts",
+        "logical_bytes",
+    ] {
+        assert_eq!(report["usage"][field], original_usage[field]);
+    }
+    assert_eq!(before["undo_only_bytes"], 0);
+    let after = local_cost();
+    for field in [
+        "max_storage",
+        "charged_bytes",
+        "allocated_bytes",
+        "apparent_bytes",
+    ] {
+        assert_eq!(before[field], after[field]);
+    }
+    for field in ["allocated_bytes", "apparent_bytes"] {
+        assert!(report["usage"][field].as_u64().unwrap() > 0);
+    }
     let export = [
         "export", "--id", &child, "--key", "../key", "--out", "../child",
     ];
@@ -14610,6 +14648,7 @@ fn reexport_preserves_local_points_but_requires_separate_ancestral_media() {
     assert!(!out.exists());
     fs::write(&receipt, bytes).unwrap();
     fs::rename(receipt.with_file_name("ancestry"), base.join("removed")).unwrap();
+    f.bad(&usage);
     let missing = f.json(&delta);
     let omitted = &missing["excluded_ancestry"];
     assert_eq!(omitted["unavailable"], true);
@@ -14978,7 +15017,13 @@ fn fork_recovers_both_paired_components_without_a_host_binding() {
     };
     let unsettled = || {
         unavailable();
-        for args in [&points[..], &receipts, &extract, &lookup] {
+        for args in [
+            &points[..],
+            &receipts,
+            &extract,
+            &lookup,
+            &["ancestry", "usage", "--id", "recovered"],
+        ] {
             let result = f.run(args);
             assert!(!result.status.success() && result.stdout.is_empty());
         }

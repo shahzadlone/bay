@@ -4834,6 +4834,7 @@ mkdir -m 700 "$lab/earlier-host"
 bay ancestry --id recovered POINT --out "$lab/earlier-host" --host
 # Recover the files that existed just before a restore on the source.
 bay ancestry --id recovered --receipts
+bay ancestry usage --id recovered
 bay ancestry extract RECEIPT_ID --out "$lab/before-restore" --receipt --id recovered
 ```
 
@@ -4885,6 +4886,16 @@ oversized files. `ancestry diff` compares only inherited snapshots:
 `--paired` compares Host to Draft, `--parent` uses the immediate saved
 parent, and two IDs with `--host` compare host components. Neither
 command uses the current checkout, extracts files or imports conversations.
+
+**Two histories use disk space.** `bay checkpoint usage` measures local
+saves. On a stopped fork, `bay ancestry usage` measures the inherited
+history separately. `apparent_bytes` sums file and directory lengths;
+`allocated_bytes` counts blocks, not unique physical extents. Neither is
+a promise about free space. `protected_and_pinned_bytes`, `undo_only_bytes`
+and `max_storage` in the inherited report refer to the original timeline.
+They do not consume the fork's rolling budget. Resetting local history
+does not reclaim those bytes. Busy or unfinished inherited history fails
+inspection rather than returning zero or performing cleanup.
 
 **Keep the original backup and key.** Exporting a fork saves its own
 timeline, not the inherited one. Even an inherited pinned checkpoint is

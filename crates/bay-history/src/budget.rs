@@ -34,6 +34,8 @@ pub struct Usage {
 
 #[derive(Debug, Serialize)]
 pub struct Storage {
+    /// Lengths of the same files and directories counted in allocated_bytes.
+    pub apparent_bytes: u64,
     /// st_blocks for the history root and its index, object and manifest stores.
     pub allocated_bytes: u64,
     /// Retained file and ciphertext objects, excluding manifests and Undo.
@@ -329,8 +331,10 @@ impl Store {
                 }
             }
         }
+        let (apparent_bytes, allocated_bytes) = self.allocation()?;
         Ok(Storage {
-            allocated_bytes: self.allocated_bytes()?,
+            apparent_bytes,
+            allocated_bytes,
             savings,
             undo_only_bytes,
             protected_and_pinned_bytes,
@@ -342,18 +346,26 @@ impl Store {
     }
 
     pub(crate) fn allocated_bytes(&self) -> Result<u64> {
-        let mut blocks = self.dir.symlink_metadata()?.blocks();
+        Ok(self.allocation()?.1)
+    }
+
+    fn allocation(&self) -> Result<(u64, u64)> {
+        let root = self.dir.symlink_metadata()?;
+        let mut blocks = root.blocks();
+        let mut apparent = root.len();
         for dir in [&self.dir, &self.objects, &self.manifests] {
             for entry in std::fs::read_dir(dir)? {
                 let meta = entry?.path().symlink_metadata()?;
                 if meta.is_file() || meta.is_dir() {
                     blocks = plus(blocks, meta.blocks())?;
+                    apparent = plus(apparent, meta.len())?;
                 }
             }
         }
-        blocks
+        let allocated = blocks
             .checked_mul(512)
-            .ok_or(Error::Invalid("allocated size overflow"))
+            .ok_or(Error::Invalid("allocated size overflow"))?;
+        Ok((apparent, allocated))
     }
 }
 
@@ -416,6 +428,11 @@ pub fn reset_impact(ws: &Path, host: Option<&Path>) -> Result<ResetImpact> {
 
 pub fn usage(ws: &Path) -> Result<Usage> {
     Store::read(ws)?.measure(None, true, None)
+}
+
+/// Inspect an inherited history without waiting for or settling a writer.
+pub fn inherited_usage(ws: &Path) -> Result<Usage> {
+    crate::cold_history(ws)?.measure(None, true, None)
 }
 
 /// Inspect allocation and cleanup status without waiting for a writer.

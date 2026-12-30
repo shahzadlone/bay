@@ -491,6 +491,12 @@ custody.
 
 #### Additional local controls
 
+- **W5 · Partial — inherited history cost.** Linux debug `ff3537454f3c`,
+  five history cases and three stopped CLI cases. Compared the source and
+  recovered pinned floor, Undo-only bytes and receipts separately from
+  local allocation. A missing parent, writer, pending capture or Restore
+  stage prevented inherited accounting without mutating the history.
+
 - **R1 · Partial — direct archive links.** Linux debug `5fff5fece1c8`,
   two transfer units and five stopped commands/tests, including
   single-workspace recovery with both source registries offline.

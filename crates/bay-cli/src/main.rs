@@ -391,6 +391,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay combine --key KEY --base ARCHIVE --delta DELTA --sha256 DELTA_PIN --compare EXISTING_ARCHIVE
   bay fork NAME --key KEY ARCHIVE [--sha256 DIGEST] [--member UUID] [--defer-images] [--budget SIZE|unlimited] [-n | --confirm PLAN]
   bay ancestry [--verify | --receipts | ID --out EMPTY_PRIVATE_DIR [--host | --receipt]] --id NAME
+  bay ancestry usage --id NAME            measure inherited saves and Undo outside the local budget
   bay ancestry --scope workspace|host|paired --id NAME   match inherited file coverage
   bay ancestry lookup HISTORY_UUID POINT --id NAME   check retention in the fork's inherited index
   bay ancestry compare ARCHIVE --key KEY --sha256 DIGEST --id NAME
