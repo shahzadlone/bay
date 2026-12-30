@@ -5219,6 +5219,11 @@ command exit nonzero. Inspect affected UUIDs privately with
 `bay policy list --id UUID` before withdrawing or replacing any service.
 No credential lookup, provider contact, automatic renewal or WIP check.
 
+A saved all-zero boot ID is malformed, not a legacy grant. Bay refuses
+boot-based selection for that workspace rather than hiding the affected
+row. A separately reviewed withdrawal by exact route name does not need
+the boot ID.
+
 Group checks repeat the time test after scanning the last workspace.
 If several models are eligible, at least one must cover the entire
 requested window on its own. This checks time, not changes to other

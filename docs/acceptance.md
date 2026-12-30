@@ -491,6 +491,12 @@ custody.
 
 #### Additional local controls
 
+- **W3 · Partial — inconsistent boot labels.** Linux debug `75ac80d06053`
+  (three broker units and two stopped CLI cases). An offline mixed policy
+  with an all-zero boot ID blocked boot inventory, filtered deadlines
+  and withdrawal even when that row was outside the requested expiry
+  window. Separate named removal restored reporting. No real reboot.
+
 - **I2/R1 · Partial — restored Git ref set.** Standalone Linux Git
   profile lab `0a1b7d073edc` (nine profile cases), both Repository
   and Workspace. Strict comparison refused

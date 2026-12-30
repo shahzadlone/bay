@@ -481,6 +481,9 @@ pub fn expiring(
     let Some(record) = inventory(ws)? else {
         return Ok(Vec::new());
     };
+    if let Some(selection) = filter {
+        selection.check_scope(&record.config)?;
+    }
     Ok(record
         .config
         .grants
@@ -535,7 +538,23 @@ impl<'a> GrantFilter<'a> {
 
     /// Report saved scope only. No account file or credential is consulted.
     pub fn inventory(&self, ws: &Path) -> Result<Vec<Value>> {
-        Ok(inventory(ws)?.map_or_else(Vec::new, |record| self.saved(&record.config)))
+        let Some(record) = inventory(ws)? else {
+            return Ok(Vec::new());
+        };
+        self.check_scope(&record.config)?;
+        Ok(self.saved(&record.config))
+    }
+
+    // A malformed row must not silently disappear from a boot-filtered report,
+    // even when a second cutoff would exclude it. Other selectors do not rely
+    // on boot identity and must remain usable for cleanup.
+    fn check_scope(&self, config: &Config) -> Result<()> {
+        if matches!(self.0, Withdrawal::OtherBoot(..)) {
+            for grant in &config.grants {
+                grant.boot_scope()?;
+            }
+        }
+        Ok(())
     }
 
     fn saved(&self, config: &Config) -> Vec<Value> {
@@ -560,11 +579,7 @@ impl<'a> GrantFilter<'a> {
             Stamp::from(&head.metadata) == Stamp::from(&guard.metadata()?),
             "unexpected policy identity",
         )?;
-        if matches!(self.0, Withdrawal::OtherBoot(..)) {
-            for grant in &record.config.grants {
-                grant.boot_scope()?;
-            }
-        }
+        self.check_scope(&record.config)?;
         let saved = self.saved(&record.config);
         verify(!saved.is_empty(), "no matching saved grants")?;
         let pin = serde_json::to_vec(&(
@@ -1003,6 +1018,30 @@ fn other_boot_withdrawal_keeps_current_and_unbound_grants() -> Result<()> {
         GrantFilter::other_boot()?.expired_only().inventory(&ws)?,
         [json!({"operation":"package.download","expires":1})]
     );
+    let invalid_id = Uuid::new_v4();
+    let invalid = root.path().join(invalid_id.to_string());
+    fs::DirBuilder::new().mode(0o700).create(&invalid)?;
+    config.binding.as_mut().unwrap().id = invalid_id;
+    let Grant::Package {
+        budget: Some(budget),
+        ..
+    } = &mut config.grants[2]
+    else {
+        unreachable!()
+    };
+    budget.boot = Uuid::nil();
+    config.revision = Some(config.digest()?);
+    publish(&invalid, &config, None, &lock(&invalid)?)?;
+    let scoped = GrantFilter::other_boot()?.expired_only();
+    assert!(boot_inventory(&invalid).is_err());
+    assert!(scoped.inventory(&invalid).is_err());
+    assert!(expiring(&invalid, 1, Some(&scoped)).is_err());
+    assert!(scoped.withdrawal(&invalid).is_err());
+    assert_eq!(expiring(&invalid, 1, None)?, [("package.download", 1)]);
+    GrantFilter::route("current")?
+        .withdrawal(&invalid)?
+        .withdraw()?;
+    assert_eq!(scoped.inventory(&invalid)?.len(), 1);
     let selection = GrantFilter::other_boot()?;
     let prior = selection.withdrawal(&ws)?;
     assert_eq!(prior.saved.len(), 2);
