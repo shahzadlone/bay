@@ -491,6 +491,17 @@ custody.
 
 #### Additional local controls
 
+- **D5/W5 · Partial — Live Git recovery restriction.** Linux debug
+  `1f5b5de8e216`, 20 history and nine stopped CLI tests. Whole Restore,
+  combined conversation recovery and Undo refused Git administration
+  changes. Covered stale review, older Undo preimages, altered staging,
+  nested and case-varied roots, `.git` indirection, hard links and adding
+  or removing a repository. Private extraction, ordinary selected files
+  and unchanged-metadata Restore and Undo succeeded. **Operator handoff:**
+  a changed Git index alone can block full Live recovery. Use
+  [private extraction or an ordinary path](reference/rust.md#live-mode--original-workspace);
+  no host Git trust override. No interactive or frozen-kit credit.
+
 - **X1/W7 · Partial — local pause evidence.** Linux debug `d81c03aa4b5f`,
   one stopped adapter, one client and seven local peer tests. The reader
   distinguished no pause, absent journal and verified retirement. Busy,

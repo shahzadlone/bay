@@ -196,7 +196,7 @@ fn validate(entries: &Entries) -> Result<()> {
             {
                 return Err(Error::Unsupported(
                     path.into(),
-                    "external or linked Git metadata",
+                    "external or linked Git metadata; use bay checkpoint extract for private review of a safe saved tree",
                 ));
             }
         }
@@ -1003,7 +1003,7 @@ impl Tree {
         for (name, entry) in self.entries.iter().chain(&saved.entries) {
             check(
                 !inside(name) || !git_admin(name),
-                "Git administration requires whole-project restore",
+                "selection includes Git administration; use bay checkpoint extract for private review",
             )?;
             if let Kind::Hardlink(target) = &entry.kind {
                 check(
@@ -1021,6 +1021,28 @@ impl Tree {
             .extend(saved.entries.into_iter().filter(|(name, _)| inside(name)));
         validate(&self.entries)?;
         Ok(changes)
+    }
+
+    /// A Git file can be a secondary name for an inode whose first name
+    /// sorts outside .git. Compare its contents and every alias as well.
+    pub(crate) fn check_live_git(&self, target: &Self) -> Result<()> {
+        fn protected(tree: &Tree) -> impl Iterator<Item = (&String, &Entry)> {
+            let external: std::collections::BTreeSet<_> = tree
+                .entries
+                .iter()
+                .filter_map(|(name, entry)| match &entry.kind {
+                    Kind::Hardlink(first) if git_admin(name) && !git_admin(first) => Some(first),
+                    _ => None,
+                })
+                .collect();
+            tree.entries.iter().filter(move |(name,entry)|{
+                git_admin(name)||external.contains(*name)||matches!(&entry.kind,Kind::Hardlink(first) if git_admin(first)||external.contains(first))
+            })
+        }
+        check(
+            protected(self).eq(protected(target)),
+            "Live recovery would change Git administration; use bay checkpoint extract for private review or restore an ordinary file with --path",
+        )
     }
 
     pub(crate) fn same_files(&self, other: &Self) -> bool {

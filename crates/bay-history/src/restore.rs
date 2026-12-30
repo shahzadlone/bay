@@ -130,10 +130,26 @@ pub fn reconcile(ws: &Path) -> Result<()> {
     Ok(())
 }
 
+fn recovery_project(ws: &Path) -> Result<std::path::PathBuf> {
+    let project = original::project(ws)?;
+    check(
+        project == ws.join("project")
+            || !project
+                .iter()
+                .any(|part| part.as_encoded_bytes().eq_ignore_ascii_case(b".git")),
+        "Live target is inside Git administration; use bay checkpoint extract for private review",
+    )?;
+    Ok(project)
+}
+
 pub fn preview(ws: &Path, id: &str) -> Result<Preview> {
     let store = Store::read(ws)?;
     let source = store.verified(id)?.into_workspace()?;
-    let current = Tree::scan(&original::project(ws)?, None)?;
+    let project = recovery_project(ws)?;
+    let current = Tree::scan(&project, None)?;
+    if project != ws.join("project") {
+        current.check_live_git(&source)?;
+    }
     let mut changes = current.changes(&source);
     changes.before_sha256 = current.digest()?;
     changes.after_sha256 = source.digest()?;
@@ -418,7 +434,7 @@ pub fn selected_restore(
         Store::read(ws)?
     };
     let saved = store.verified(id)?.into_workspace()?;
-    let mut current = Tree::scan(&original::project(ws)?, None)?;
+    let mut current = Tree::scan(&recovery_project(ws)?, None)?;
     if approved.is_some() {
         // Unselected entries come from the fresh Undo capture in prepare.
         current.deduplication = store.deployment()?.1.deduplication;
@@ -627,7 +643,11 @@ fn undo_source<'a>(store: &'a Store, receipt: &str) -> Result<(&'a Receipt, Tree
 pub fn preview_undo(ws: &Path, receipt: &str) -> Result<Preview> {
     let store = Store::read(ws)?;
     let (prior, target) = undo_source(&store, receipt)?;
-    let current = Tree::scan(&original::project(ws)?, None)?;
+    let project = recovery_project(ws)?;
+    let current = Tree::scan(&project, None)?;
+    if project != ws.join("project") {
+        current.check_live_git(&target)?;
+    }
     check(
         current.digest()? == prior.after_sha256,
         "workspace changed since restore; refusing undo",
@@ -723,12 +743,15 @@ impl Store {
         expected: Option<&str>,
         policy: BeforeRestore<'_>,
     ) -> Result<bool> {
-        let project = original::project(&self.ws)?;
+        let project = recovery_project(&self.ws)?;
         check(
             disk::mount(&project)? == disk::mount(&self.dir)?,
             "restore requires same-mount atomic exchange",
         )?;
         let current = Tree::scan(&project, Some(self.destination(encoding)))?;
+        if project != self.ws.join("project") {
+            current.check_live_git(target)?;
+        }
         let before_sha256 = current.digest()?;
         check(
             expected.is_none_or(|digest| digest == before_sha256),
@@ -811,10 +834,22 @@ impl Store {
                 .pending
                 .as_ref()
                 .ok_or(Error::Invalid("missing restore decision"))?;
+            let stage = self.dir.join("restore-stage");
+            let mut watch = crate::tree::ChangeWatch::new();
+            let (staged, stamps) = Tree::watched(&stage, None, &mut watch)?;
             check(
-                Tree::scan(&project, None)?.digest()? == pending.receipt.before_sha256,
+                staged.root == pending.after && staged.digest()? == pending.receipt.after_sha256,
+                "Live replacement changed during restore",
+            )?;
+            let (current, original_stamps) = Tree::watched(&project, None, &mut watch)?;
+            check(
+                current.root == pending.before
+                    && current.digest()? == pending.receipt.before_sha256,
                 "original changed during restore",
             )?;
+            stamps.recheck(&stage, &staged)?;
+            original_stamps.recheck(&project, &current)?;
+            watch.check()?;
         }
         Ok((project, replacement))
     }
@@ -843,7 +878,7 @@ impl Store {
                     .is_none_or(|stamp| meta.created().ok() == Some(stamp)),
             "replacement directory changed",
         )?;
-        let project = original::project(&self.ws)?;
+        let project = recovery_project(&self.ws)?;
         if project != self.ws.join("project") {
             check(
                 pending.before_created.is_none_or(|stamp| {
@@ -883,13 +918,21 @@ impl Store {
         // A reviewed no-op (including a partial selection) needs no Undo.
         // Legacy unreviewed callers may also be crossing layouts. Compare
         // before even reserving a capture marker in those cases.
-        let needs_comparison = match expected {
-            Some(before) => before == target.digest()?,
-            None => target.deduplication != deployment.1.deduplication,
-        };
+        let project = recovery_project(&self.ws)?;
+        let live = project != self.ws.join("project");
+        // Refuse Live administrative changes before leaving a capture
+        // marker, including direct library calls and legacy Undo receipts.
+        let needs_comparison = live
+            || match expected {
+                Some(before) => before == target.digest()?,
+                None => target.deduplication != deployment.1.deduplication,
+            };
         if needs_comparison {
-            let project = original::project(&self.ws)?;
-            let digest = Tree::scan(&project, None)?.digest()?;
+            let current = Tree::scan(&project, None)?;
+            if live {
+                current.check_live_git(target)?;
+            }
+            let digest = current.digest()?;
             check(
                 expected.is_none_or(|before| before == digest),
                 "workspace changed since review or restore",
@@ -1049,6 +1092,96 @@ mod tests {
         crate::verify(&ws, &points[0].id)?;
         undo_restore(&ws, &receipts[0].id, BeforeRestore::Skip)?;
         assert_eq!(fs::read(ws.join("project/item"))?, b"later");
+        Ok(())
+    }
+
+    #[test]
+    fn live_recovery_rejects_a_root_inside_git_administration() -> Result<()> {
+        let tmp = tempfile::Builder::new()
+            .permissions(fs::Permissions::from_mode(0o700))
+            .tempdir()?;
+        let base = tmp.path().join("state/workspaces");
+        fs::create_dir_all(&base)?;
+        let ws = base.join(Uuid::new_v4().to_string());
+        let host = tmp.path().join(".Git/hooks");
+        disk::mkdir(&ws)?;
+        disk::mkdir(host.parent().unwrap())?;
+        disk::mkdir(&host)?;
+        crate::bind_original(&ws, &host)?;
+        let path = host.join("pre-commit");
+        fs::write(&path, "saved")?;
+        crate::save(&ws, "origin", None, None)?;
+        fs::write(&path, "current")?;
+        for err in [
+            preview(&ws, "origin").unwrap_err(),
+            selected_restore(&ws, "origin", "pre-commit", None).unwrap_err(),
+            restore(&ws, "origin", false, None).unwrap_err(),
+        ] {
+            assert!(err.to_string().contains("Git administration"), "{err}");
+        }
+        assert_eq!(fs::read(path)?, b"current");
+        Ok(())
+    }
+
+    #[test]
+    fn live_undo_refuses_legacy_git_preimages_and_rechecks_staging() -> Result<()> {
+        let tmp = tempfile::Builder::new()
+            .permissions(fs::Permissions::from_mode(0o700))
+            .tempdir()?;
+        let base = tmp.path().join("state/workspaces");
+        fs::create_dir_all(&base)?;
+        let ws = base.join(Uuid::new_v4().to_string());
+        let host = tmp.path().join("original");
+        disk::mkdir(&ws)?;
+        disk::mkdir(&host)?;
+        crate::bind_original(&ws, &host)?;
+        let config = host.join("repo/.git/config");
+        fs::create_dir_all(config.parent().unwrap())?;
+        fs::write(&config, "previous")?;
+        crate::save(&ws, "origin", None, None)?;
+        fs::write(&config, "current")?;
+        let receipt = Uuid::new_v4().to_string();
+        {
+            let mut store = Store::write(&ws)?;
+            let prior = store.verified("origin")?.into_workspace()?;
+            store.state.receipts.push(Receipt {
+                id: receipt.clone(),
+                source: "origin".into(),
+                history_id: store.state.history_id.clone(),
+                created_at: timestamp()?,
+                before_sha256: prior.digest()?,
+                after_sha256: Tree::scan(&host, None)?.digest()?,
+                undo: disk::seal(&store.manifests, &prior)?,
+            });
+            disk::commit(&store.dir, &store.state)?;
+        }
+        for err in [
+            preview_undo(&ws, &receipt).unwrap_err(),
+            undo_restore(&ws, &receipt, BeforeRestore::Skip).unwrap_err(),
+            restore(&ws, "origin", false, None).unwrap_err(),
+        ] {
+            assert!(err.to_string().contains("Git administration"), "{err}");
+        }
+        assert_eq!(fs::read(&config)?, b"current");
+        assert_eq!(receipts(&ws)?.len(), 1);
+        let saved = crate::save(&ws, "manual", None, None)?;
+        fs::write(host.join("new"), "work")?;
+        let mut store = Store::write(&ws)?;
+        let tree = store.verified(&saved)?.into_workspace()?;
+        assert!(store.prepare(
+            store.deployment()?,
+            &saved,
+            &tree,
+            None,
+            BeforeRestore::Skip
+        )?);
+        fs::write(
+            store.dir.join("restore-stage/repo/.git/config"),
+            "substituted",
+        )?;
+        assert!(store.exchange_target(&tree).is_err());
+        assert_eq!(fs::read(&config)?, b"current");
+        assert_eq!(fs::read(host.join("new"))?, b"work");
         Ok(())
     }
 

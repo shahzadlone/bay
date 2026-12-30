@@ -2488,6 +2488,22 @@ Press **r** to preview restoring the selected point, or **u** to review reversin
 
 In `bay -i` open History with **h**, highlight a checkpoint, press **t**, and type a project-relative path. Empty input or Escape cancels. Enter previews the same plan as `restore --path`; check the destination and removals before confirming with uppercase **Y** on the final page. If the path or review does not fit, use the CLI. **r** still restores the entire project.
 
+**Live Git safety.** Whole-project Restore, Undo and Everything
+(`--include-session`) refuse changes inside any `.git` directory,
+including nested repositories, indexes, hooks, configuration, modes,
+timestamps and linked file contents. Adding or removing the directory
+also counts. Bay refuses `.git` files pointing elsewhere and in-place
+recovery of a Live root inside Git administration. Stopping writers
+and confirming a plan are not approval to change host Git settings.
+
+For an ordinary file use `bay restore POINT --path src/parser.rs -n`.
+For a private review use `bay checkpoint extract POINT --out NEW_DIRECTORY`
+or `bay checkpoint extract RECEIPT_ID --out NEW_DIRECTORY --receipt`
+for an Undo preimage. Use an absolute path under a private directory
+outside the project. Inspect as untrusted data, not with Git, project
+scripts or an editor that loads project settings. Conversation-only
+recovery does not restore files. A private Draft is not a Live target.
+
 **Inspect before replacing.** During **r**, **t** or **u**, press **x**
 and enter one listed project-relative file. `-` is current text, `+` is
 the proposed replacement. Use a private terminal: this can show sensitive
@@ -4293,6 +4309,12 @@ bay open direct
 Linux Process only, offline. Use an ordinary operator-owned `0700` directory on the registry mount with a trusted parent. The original cannot overlap another enrolled source. Keep external writers stopped; Bay's advisory lock cannot stop an editor. The private home, controller and history stay separate. Beginning must be durable before entry. There is no Apply or Absorb: writes are already on the host.
 
 Stop from another host terminal with `bay stop direct`. Preview `bay restore --id direct origin -n` before confirming. Restore exchanges the entire original directory, not just tracked files. Reopen your editor and `cd` into the path again. A manually substituted folder is not an approved target even if the contents match.
+
+**Keep Git administration unchanged.** A commit, staging or even a Git
+index refresh can make full Live Restore and Undo unavailable. Stop all
+writers. Use `bay restore POINT --path FILE -n` for ordinary files or
+`bay checkpoint extract POINT --out NEW_DIRECTORY` for private inspection.
+There is no override to replace host Git administration.
 
 ### Switch where edits land
 

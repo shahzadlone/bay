@@ -14077,6 +14077,151 @@ fn live_and_draft_cannot_claim_overlapping_host_sources() {
 }
 
 #[test]
+fn live_recovery_never_reinstalls_git_administration_or_imports_a_session_on_refusal() {
+    let f = Fixture::in_dir(tempfile::tempdir_in("/tmp").unwrap());
+    fs::set_permissions(&f.src, fs::Permissions::from_mode(0o700)).unwrap();
+    let git = f.src.join(".git");
+    fs::create_dir_all(git.join("hooks")).unwrap();
+    let hook = git.join("hooks/pre-commit");
+    fs::write(&hook, "inert hook fixture").unwrap();
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::write(git.join("config"), "old").unwrap();
+    let (_, _, journal, data) = pi_workspace(&f, "--live");
+    let point = f.ok(&["checkpoint"]);
+    let file = f.src.join("hello");
+    fs::write(&file, "keep").unwrap();
+    let restore = ["restore", &point];
+    let combined = ["restore", &point, "--include-session"];
+    let preview = |args: &[&str]| f.json(&[args, &["-n"]].concat());
+    let old = preview(&restore);
+    let both = preview(&combined);
+    let refuse = |args: &[&str]| {
+        let result = f.run(args);
+        let message = String::from_utf8_lossy(&result.stderr);
+        assert!(
+            !result.status.success() && message.contains("checkpoint extract"),
+            "{args:?}: {message}"
+        );
+    };
+    fs::remove_file(&hook).unwrap();
+    fs::write(git.join("config"), "current").unwrap();
+    for (args, review) in [(&restore[..], old), (&combined[..], both.clone())] {
+        refuse(&[args, &["-n"]].concat());
+        refuse(&[args, &["--confirm", review["plan_id"].as_str().unwrap()]].concat());
+    }
+    f.bad(&["entry", "inspect", both["new_id"].as_str().unwrap()]);
+    assert_eq!(read(&journal), data);
+    assert_eq!(read(&file), "keep");
+    assert_eq!(f.json(&["checkpoint", "receipts"]), serde_json::json!([]));
+    f.ok(&[
+        "checkpoint",
+        "extract",
+        &point,
+        "--out",
+        f._dir.path().join("private-review").to_str().unwrap(),
+    ]);
+    assert_eq!(
+        read(&f._dir.path().join("private-review/.git/config")),
+        "old"
+    );
+    assert!(preview(&["restore", &point, "--session-only"])["files"].is_null());
+    let selected = ["restore", &point, "--path", "hello"];
+    let plan = preview(&selected);
+    f.ok(&[
+        &selected[..],
+        &["--confirm", plan["plan_id"].as_str().unwrap()],
+    ]
+    .concat());
+    assert_eq!(read(&file), "original");
+    assert!(!hook.exists());
+    assert_eq!(read(&git.join("config")), "current");
+    let receipts = f.json(&["checkpoint", "receipts"]);
+    let undo = ["restore", "--undo", receipts[0]["id"].as_str().unwrap()];
+    let reverse = preview(&undo);
+    fs::write(git.join("index"), "later").unwrap();
+    refuse(
+        &[
+            &undo[..],
+            &["--confirm", reverse["plan_id"].as_str().unwrap()],
+        ]
+        .concat(),
+    );
+    assert_eq!(read(&file), "original");
+    assert_eq!(read(&git.join("index")), "later");
+    let safe = f.ok(&["checkpoint"]);
+    fs::write(&file, "local edit").unwrap();
+    let approved = preview(&["restore", &safe]);
+    f.ok(&[
+        "restore",
+        &safe,
+        "--confirm",
+        approved["plan_id"].as_str().unwrap(),
+    ]);
+    assert_eq!(read(&file), "original");
+    let history = f.json(&["checkpoint", "receipts"]);
+    let newest = history
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["source"] == safe)
+        .unwrap();
+    let reverse = ["restore", "--undo", newest["id"].as_str().unwrap()];
+    let approval = preview(&reverse);
+    f.ok(&[
+        &reverse[..],
+        &["--confirm", approval["plan_id"].as_str().unwrap()],
+    ]
+    .concat());
+    assert_eq!(read(&file), "local edit");
+    assert_eq!(read(&git.join("index")), "later");
+    assert!(!hook.exists());
+}
+
+#[test]
+fn live_restore_blocks_git_additions_deletions_indirection_and_cross_tree_aliases() {
+    for name in [".git", "vendor/nested/.GiT"] {
+        let f = Fixture::new();
+        for dir in [f._dir.path(), &f.src] {
+            fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        f.ok(&[
+            "enroll",
+            "live",
+            "--from",
+            ".",
+            "--quiesced",
+            "--live",
+            "--yes",
+        ]);
+        let admin = f.src.join(name);
+        fs::create_dir_all(&admin).unwrap();
+        let alias = f.src.join("!alias");
+        fs::write(&alias, "start").unwrap();
+        fs::hard_link(&alias, admin.join("config")).unwrap();
+        let saved = f.ok(&["checkpoint"]);
+        let refuse = |id: &str| {
+            let result = f.run(&["restore", id, "-n"]);
+            assert!(
+                !result.status.success()
+                    && String::from_utf8_lossy(&result.stderr).contains("checkpoint extract"),
+                "{result:?}"
+            );
+        };
+        refuse("origin");
+        let stamp = fs::metadata(&alias).unwrap().modified().unwrap();
+        fs::write(&alias, "other").unwrap();
+        fs::File::open(&alias).unwrap().set_modified(stamp).unwrap();
+        refuse(&saved);
+        fs::rename(&admin, f._dir.path().join("removed")).unwrap();
+        fs::remove_file(&alias).unwrap();
+        refuse(&saved);
+        fs::write(&admin, "gitdir: ../external").unwrap();
+        refuse(&saved);
+        assert_eq!(read(&admin), "gitdir: ../external");
+    }
+}
+
+#[test]
 fn live_restore_requires_the_approved_original_and_current_contents() {
     let f = Fixture::new();
     fs::set_permissions(f._dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
