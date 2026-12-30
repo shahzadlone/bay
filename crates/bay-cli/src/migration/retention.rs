@@ -300,7 +300,7 @@ pub(crate) fn commit(
             "Global defaults changed during checkpoint settings review; preview again"
         );
     }
-    publish(ws, &change.lock, &bytes)?;
+    publish(ws, &change.lock, &bytes, None)?;
     Ok(change.intent.receipt)
 }
 

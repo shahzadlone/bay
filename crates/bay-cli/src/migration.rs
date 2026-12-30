@@ -855,7 +855,7 @@ fn run(
         binding == backup_binding(root, cfg, &opt.key, &opt.out)?,
         "backup review expired"
     );
-    publish(ws, &lock, &bytes)?;
+    publish(ws, &lock, &bytes, None)?;
     Ok(Reply::Committed(intent.receipt))
 }
 
@@ -869,9 +869,23 @@ pub(crate) fn report_committed(receipt: &serde_json::Value) -> Result<()> {
     })
 }
 
-fn publish(ws: &Path, lock: &str, intent: &[u8]) -> Result<()> {
+fn publish(
+    ws: &Path,
+    lock: &str,
+    intent: &[u8],
+    shortcut: Option<&crate::portable::RemapTarget<'_>>,
+) -> Result<()> {
     store::put(&ws.join("migrating"), intent)?;
-    store::put(&ws.join("bay.lock"), lock.as_bytes())?;
+    store::put_checked(&ws.join("bay.lock"), lock.as_bytes(), &|| {
+        if let Some(target) = shortcut {
+            if let Err(error) = target.check() {
+                // The old lock is still authoritative. Settle only this intent.
+                recover(ws)?;
+                return Err(error);
+            }
+        }
+        Ok(())
+    })?;
     recover(ws)
 }
 
@@ -949,7 +963,7 @@ fn rename(root: &Path, ws: &Path, cfg: &Config, name: &str, options: &[String]) 
         bytes.len() <= 1 << 20 && lock.len() <= 1 << 20,
         "rename exceeds the recoverable transition size"
     );
-    publish(ws, &lock, &bytes)?;
+    publish(ws, &lock, &bytes, None)?;
     Ok(Reply::Silent)
 }
 
@@ -989,7 +1003,7 @@ fn exchange(ws: &Path, cfg: &Config, args: &[String]) -> Result<Reply> {
     let receipt = serde_json::json!({"workspace":cfg.id,"generation":cfg.generation+1,"host":host,"exchange":enable,"base_generation":pair,"effect":"Host-side Apply and Absorb require separate review. The sandbox never mounts this folder."});
     let mut workspace = cfg.workspace.clone();
     workspace.exchange = enable;
-    change_workspace(ws, cfg, workspace, "exchange", receipt, options)
+    change_workspace(ws, cfg, workspace, "exchange", receipt, options, None)
 }
 
 pub(crate) fn change_workspace(
@@ -999,6 +1013,7 @@ pub(crate) fn change_workspace(
     verb: &str,
     receipt: serde_json::Value,
     options: &[String],
+    shortcut: Option<&crate::portable::RemapTarget<'_>>,
 ) -> Result<Reply> {
     let prior = store::read(&ws.join("bay.toml"))?;
     require!(
@@ -1038,7 +1053,7 @@ pub(crate) fn change_workspace(
     };
     let bytes = serde_json::to_vec(&intent)?;
     require!(bytes.len() <= 1 << 20, "transition record too large");
-    publish(ws, &lock, &bytes)?;
+    publish(ws, &lock, &bytes, shortcut)?;
     Ok(Reply::Committed(intent.receipt))
 }
 
@@ -1135,10 +1150,20 @@ mod tests {
         store::put(&lock, b"first")?;
         store::put(&prefs, intent.prior.as_bytes())?;
 
+        let target = ws.join("shortcut");
+        fs::create_dir(&target)?;
+        let held = crate::portable::RemapTarget::open(&target)?;
+        fs::rename(&target, ws.join("former"))?;
+        fs::create_dir(&target)?;
+        assert!(publish(ws, "second", &bytes, Some(&held)).is_err());
+        assert_eq!(store::read(&lock)?, "first");
+        assert_eq!(store::read(&prefs)?, "process");
+        assert!(!journal.exists() && !log.exists());
+
         // An unavailable receipt store fails after the authoritative rename.
         // It must not roll a committed generation back to the old provider.
         store::put(&log, b"occupied")?;
-        assert!(publish(ws, "second", &bytes).is_err());
+        assert!(publish(ws, "second", &bytes, None).is_err());
         assert_eq!(store::read(&lock)?, "second");
         assert_eq!(store::read(&prefs)?, "process");
         assert_eq!(fs::read(&journal)?, bytes);

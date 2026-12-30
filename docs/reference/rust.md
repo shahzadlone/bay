@@ -7844,6 +7844,12 @@ A previously selected guest OMP or Pi conversation can still affect a switch to 
 
 Use `bay remap --id demo /new/shortcut -n` then repeat with `--confirm PLAN_ID` to change where bare `bay` finds that Draft. This changes neither its data nor its Apply destination. The target directory must already exist. Live originals cannot be rebound this way.
 
+The review binds the destination's device, inode and, where available,
+creation time. Bay checks the same directory again just before committing
+the new settings. If it moved or was replaced, inspect the folder and
+preview again. A committed shortcut is still a path, not a lock against
+future renames. `--clear` doesn't require the old directory to exist.
+
 **Check `requires_fresh_routes` before confirming.** Moving or removing
 a shortcut, toggling exchange or changing the name advances the approved
 generation. Service grants do not follow it. Review required routes

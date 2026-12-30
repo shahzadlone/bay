@@ -456,6 +456,42 @@ fn migration_reviews_nested_inputs_without_replacing_root_hints() -> Result<()> 
     Ok(())
 }
 
+/// Keep the destination inode alive during approval publication. A shortcut
+/// is still path-based after commit; this is not ongoing folder custody.
+pub(crate) struct RemapTarget<'a> {
+    path: &'a Path,
+    held: fs::File,
+}
+
+impl<'a> RemapTarget<'a> {
+    pub(crate) fn open(path: &'a Path) -> Result<Self> {
+        use rustix::fs::{Mode, OFlags, open};
+        let held = open(
+            path,
+            OFlags::PATH | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+        .map_err(std::io::Error::from)?;
+        Ok(Self {
+            path,
+            held: held.into(),
+        })
+    }
+
+    pub(crate) fn check(&self) -> Result<()> {
+        use std::os::unix::fs::MetadataExt;
+        let prior = self.held.metadata()?;
+        let current = self.path.symlink_metadata()?;
+        require!(
+            current.is_dir()
+                && self.path.canonicalize()? == self.path
+                && (prior.dev(), prior.ino()) == (current.dev(), current.ino()),
+            "shortcut directory changed during approval; preview again"
+        );
+        Ok(())
+    }
+}
+
 pub(crate) fn remap(
     root: &Path,
     ws: &Path,
@@ -492,14 +528,15 @@ pub(crate) fn remap(
             "opening":opening,
             "effect":"Remove shortcut only. Source and exchange unchanged. Open by ID. Bare bay may now select another binding or offer setup. Folder defaults are separate; clear stale choices with bay default --clear."
         });
-        return crate::migration::change_workspace(ws, cfg, next, "remap", receipt, options);
+        return crate::migration::change_workspace(ws, cfg, next, "remap", receipt, options, None);
     }
     require!(
         !folder.starts_with('-'),
         "expected DIR or --clear; prefix a dash-leading path with ./"
     );
     let target = crate::workspace::path(root, Path::new(folder))?;
-    let meta = fs::metadata(&target)?;
+    let destination_dir = RemapTarget::open(&target)?;
+    let meta = destination_dir.held.metadata()?;
     require!(
         cfg.workspace.binding.as_ref() != Some(&target),
         "directory already bound"
@@ -510,10 +547,19 @@ pub(crate) fn remap(
     next.binding = Some(target.clone());
     let receipt = json!({
         "workspace":cfg.id,"generation":cfg.generation+1,"previous":cfg.workspace.binding,
-        "binding":target,"directory":[meta.dev(),meta.ino()],
+        "binding":target,"directory":[meta.dev(),meta.ino()],"directory_created":meta.created().ok(),
         "opening":opening,"destination":destination,
         "effect":"Shortcut only. Review fallback at the old folder and displaced ancestors at the destination. Folder defaults do not move. No file copy, host access, source or exchange change.",
         "source":cfg.workspace.source,"exchange":cfg.workspace.exchange
     });
-    crate::migration::change_workspace(ws, cfg, next, "remap", receipt, options)
+    destination_dir.check()?;
+    crate::migration::change_workspace(
+        ws,
+        cfg,
+        next,
+        "remap",
+        receipt,
+        options,
+        Some(&destination_dir),
+    )
 }

@@ -491,6 +491,12 @@ custody.
 
 #### Additional local controls
 
+- **W1 · Partial — shortcut cutover.** Linux debug `59bf170abf00`,
+  one publication unit and six stopped CLI cases. A replaced destination at lock
+  publication left the earlier preferences and generation in place,
+  without a receipt or outstanding transition. No protection against
+  external renames after publication.
+
 - **I2/R1 · Partial — Git working metadata.** Standalone Linux Git lab
   `613b1dde37fd` (one unit and ten profile tests). Selected file and parent-directory user attributes
   blocked Workspace capture. Repository comparison ignored working
