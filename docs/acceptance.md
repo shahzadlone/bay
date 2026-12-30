@@ -6839,6 +6839,29 @@ controls. Keep the D5 disk, R3 guest and D6 model holds in force.
   disposable OpenSSL keys for the same script's moved-folder Start
   checks. Require the batch to leave no marker on refusal, then verify
   positive batch, explicit UUID and ambiguous-parent override controls.
+
+  Include `f1beff4` in the successor source. Record these separately:
+
+  - **Detection control (source only).** In
+    `selection_rejects_new_members_and_lost_markers_without_another_lease`,
+    remove a registration marker during lookup without removing the
+    workspace. The timestamp-only implementation missed the removal
+    when the directory stamp stayed unchanged. The new comparison of
+    the actual names refused it. The test does not force a timestamp
+    collision on every filesystem. This changed detection, not which
+    Bay won: no wrong workspace was observed opening.
+  - **Selection and recovery (extracted host).** Bind an ancestor and a
+    nested Draft. Record both UUIDs. From the nested folder, verify
+    implicit `bay plan` returns the nested UUID. Move the nested workspace
+    aside in the disposable fixture, leaving its marker intact. Implicit
+    Plan must refuse, not return the ancestor. `bay plan --id` with the
+    ancestor UUID must still identify the ancestor. Restore the nested
+    workspace and verify implicit Plan returns its original UUID. Record
+    actual Open separately under the guarded launch checks above.
+  - **Distinct overlap control.** `99426a7` used real directory identities
+    with synthetic alternate paths to check visible ancestor matches.
+    That is not a bind-mount trial, evidence about hidden ancestors or
+    proof of exclusive writer ownership. Keep real mount evidence separate.
 - **D3/D4 · Cold grants and pending reviews (`4ffc4c2`, `97a7339`).**
   Use a new disposable Process Draft and synthetic endpoints only.
   Follow [cold grant lifetimes](reference/rust.md#omp-and-network-access) and
