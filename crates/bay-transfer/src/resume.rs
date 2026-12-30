@@ -138,7 +138,7 @@ impl Progress {
 
 /// Operator-selected host paths stay on the host. The observer cannot create
 /// a transfer, resume it or select another receipt from a client request.
-pub struct TransferObserver(Args);
+pub struct TransferObserver(Args, std::sync::OnceLock<Hash>);
 
 #[derive(clap::Parser)]
 #[command(name = "bay adapter transfer")]
@@ -161,27 +161,30 @@ impl TransferObserver {
     }
 
     fn new(host: Binding) -> Self {
-        Self(Args {
-            key: host.key,
-            out: host.out,
-            archive: host.archive,
-            resume: Some(host.resume),
-            expect_resume: None,
-            sha256: host.sha256,
-            dry_run: false,
-            cancel: false,
-            expect_cancel: None,
-            begin: None,
-            repair: false,
-            after_chunk: None,
-            expect_repair: None,
-            inspect: true,
-            stage_only: false,
-            publish_only: false,
-            bytes_per_second: None,
-            max_chunks: None,
-            through_chunk: None,
-        })
+        Self(
+            Args {
+                key: host.key,
+                out: host.out,
+                archive: host.archive,
+                resume: Some(host.resume),
+                expect_resume: None,
+                sha256: host.sha256,
+                dry_run: false,
+                cancel: false,
+                expect_cancel: None,
+                begin: None,
+                repair: false,
+                after_chunk: None,
+                expect_repair: None,
+                inspect: true,
+                stage_only: false,
+                publish_only: false,
+                bytes_per_second: None,
+                max_chunks: None,
+                through_chunk: None,
+            },
+            std::sync::OnceLock::new(),
+        )
     }
 
     pub fn matches(&self, id: Uuid) -> bool {
@@ -189,7 +192,15 @@ impl TransferObserver {
     }
 
     pub fn inspect(&self, root: &Path) -> Result<Vec<u8>> {
-        Ok(serde_json::to_vec(&transfer(root, &self.0)?)?)
+        let key = storage::key(&self.0.key)?;
+        let plan = Plan::new(root, &self.0)?;
+        Ok(serde_json::to_vec(&copy(
+            root,
+            &self.0,
+            &key,
+            plan,
+            self.1.get(),
+        )?)?)
     }
 }
 
@@ -345,11 +356,42 @@ impl TransferStep {
         &self.observer
     }
 
+    /// Authenticate the existing manifest, not the whole payload. Once
+    /// observed, all writes through this launcher require this exact journal.
+    pub fn bind_journal(&self, root: &Path, expected: Option<&str>) -> Result<String> {
+        let args = &self.observer.0;
+        let key = storage::key(&args.key)?;
+        let plan = Plan::new(root, args)?;
+        let stage = Stage::resume(&plan, &key, true)?;
+        stage.recheck(&plan, args, &key)?;
+        stage.check_name(&stage.payload.metadata()?, &plan)?;
+        let identity = stage.identity(&plan);
+        let digest = format!("{:x}", sha2::digest::Output::<Sha256>::from(identity));
+        if expected.is_some_and(|pin| pin != digest)
+            || self.observer.1.get_or_init(|| identity) != &identity
+        {
+            return Err(Error::ResumeChanged);
+        }
+        Ok(digest)
+    }
+
+    pub fn journal_bound(&self) -> bool {
+        self.observer.1.get().is_some()
+    }
+
     pub fn advance(&self, root: &Path, expected: u64) -> Result<Option<Vec<u8>>> {
         let args = &self.observer.0;
         let key = storage::key(&args.key)?;
         let plan = Plan::new(root, args)?;
         let stage = Stage::resume(&plan, &key, args.publish_only)?;
+        if self
+            .observer
+            .1
+            .get()
+            .is_some_and(|pin| *pin != stage.identity(&plan))
+        {
+            return Err(Error::ResumeChanged);
+        }
         if stage.cancelled || stage.published {
             return Ok(None);
         }
@@ -729,6 +771,19 @@ impl Stage {
             return Err(Error::Transfer);
         }
         Ok(())
+    }
+
+    // The sealed manifest is immutable across append, cancellation and
+    // publication. Do not include mutable payload length or timestamps.
+    fn identity(&self, plan: &Plan) -> Hash {
+        let mut hash = Sha256::new();
+        hash.update(b"bay.transfer.journal.v1");
+        hash.update(plan.binding);
+        hash.update(self.manifest.dev().to_be_bytes());
+        hash.update(self.manifest.ino().to_be_bytes());
+        hash.update(self.manifest.ctime().to_be_bytes());
+        hash.update(self.manifest.ctime_nsec().to_be_bytes());
+        hash.finalize().into()
     }
 
     fn review_hash(&self, domain: &[u8], plan: &Plan, before: &Metadata) -> Sha256 {
@@ -1523,16 +1578,25 @@ pub(super) fn transfer(root: &Path, args: &Args) -> Result<Outcome> {
         }
         return preview(plan, args, &key);
     }
-    copy(root, args, &key, plan).map(Outcome::Progress)
+    copy(root, args, &key, plan, None).map(Outcome::Progress)
 }
 
-fn copy(root: &Path, args: &Args, key: &[u8; 32], plan: Plan<'_>) -> Result<Progress> {
+fn copy(
+    root: &Path,
+    args: &Args,
+    key: &[u8; 32],
+    plan: Plan<'_>,
+    journal: Option<&Hash>,
+) -> Result<Progress> {
     let observe = args.inspect || (args.begin.is_some() && plan.stage.try_exists()?);
     let mut stage = if args.resume.is_some() || observe {
         Stage::resume(&plan, key, observe || args.publish_only)?
     } else {
         Stage::begin(root, args, &plan, key)?
     };
+    if journal.is_some_and(|pin| *pin != stage.identity(&plan)) {
+        return Err(Error::ResumeChanged);
+    }
     let reviewed = args
         .expect_resume
         .as_deref()

@@ -491,6 +491,13 @@ custody.
 
 #### Additional local controls
 
+- **W7 · Partial — journal-bound reconnect.** Linux debug `96e282606ad2`,
+  30 transfer, two protocol and four adapter tests. Same owner, source,
+  UUID, offset and delegation in two directories: the wrong journal
+  was refused. Replacement at the same destination blocked inspection
+  and writes. The right journal stayed identifiable from staging through
+  publication. This checks local continuity, not remote custody.
+
 - **W7 · Partial — delegated copy settings.** Linux debug `518d5f750050`.
   Three stopped pipe, two client and one transfer test distinguished
   missing and changed resume pins at the same verified offset with

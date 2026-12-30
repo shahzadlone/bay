@@ -4699,6 +4699,18 @@ bay adapter advance --resume "$transfer_id" --sha256 "$backup_sha256" \
 
 This allows chunks 1–8, not eight more chunks per connection. If six are verified, only two remain authorized. The client can still inspect progress at the ceiling; advancing past it returns `policy_denied`. A ceiling covering the last chunk permits publication, even if the copy was already staged. Choose a lower ceiling to prevent publication through this pipe. The rate paces newly written ciphertext only; a very low rate can hold the journal lock for a long time. Both limits must be positive. They apply only to this launcher, not to other operators. Repeat both flags on reconnect. The observation-only pipe accepts neither flag.
 
+**Reconnect to the same copy.** A transfer UUID is local to its output
+directory. Two journals can have the same UUID, owner, source, progress
+and limits. Require `transfer_journal_v1` alongside the intended write
+capability. On the first trusted connection call
+`Client::bind_transfer_journal(owner, transfer, None)` and save its opaque
+ID. On every reconnect, including a change to staging or publication,
+pass `Some(&saved_id)`. A failed match retires the connection. Do not
+retry without the saved ID. This option blocks writes until binding
+succeeds and checks the journal again under lock on each write.
+It authenticates the manifest, not the current payload or progress.
+Older connections without the feature have no such check.
+
 **Check the entire delegation on every connection.** Require
 `transfer_authority_v1` alongside the intended write capability
 (`transfer_advance_v1`, `transfer_stage_v1` or `transfer_publish_v1`).

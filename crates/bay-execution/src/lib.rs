@@ -22,9 +22,9 @@ pub mod traffic;
 pub mod trials;
 pub mod wip;
 pub use progress::{
-    TRANSFER_ADVANCE, TRANSFER_AUTHORITY, TRANSFER_INSPECT, TRANSFER_LIMITS, TRANSFER_PUBLISH,
-    TRANSFER_STAGE, TransferAuthority, TransferLimits, TransferMode, TransferPhase,
-    TransferProgress,
+    TRANSFER_ADVANCE, TRANSFER_AUTHORITY, TRANSFER_INSPECT, TRANSFER_JOURNAL, TRANSFER_LIMITS,
+    TRANSFER_PUBLISH, TRANSFER_STAGE, TransferAuthority, TransferLimits, TransferMode,
+    TransferPhase, TransferProgress,
 };
 mod pipes;
 mod transfer;
@@ -272,6 +272,12 @@ pub enum Action {
     TransferAuthority {
         owner: String,
         transfer: Uuid,
+    },
+    TransferJournal {
+        owner: String,
+        transfer: Uuid,
+        #[serde(deserialize_with = "Deserialize::deserialize")]
+        expected: Option<String>,
     },
     TransferStage {
         owner: String,

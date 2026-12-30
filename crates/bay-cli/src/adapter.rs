@@ -225,6 +225,9 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
     let mut reader = io::stdin().lock();
     let mut writer = io::stdout().lock();
     let hello: Hello = api::read_json(&mut reader)?;
+    let journal_required =
+        advance.is_some() && hello.required.iter().any(|f| f == api::TRANSFER_JOURNAL);
+    let journal_feature = journal_required.then_some(api::TRANSFER_JOURNAL);
     let guest_attention = matches!(features, [api::status::FEATURE | api::status::GIT_FEATURE])
         && hello
             .required
@@ -246,14 +249,19 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
             && hello
                 .required
                 .iter()
-                .all(|f| features.contains(&f.as_str())),
+                .all(|f| features.contains(&f.as_str()) || journal_feature == Some(f.as_str())),
         "unsupported protocol or required capability"
     );
     api::write_json(
         &mut writer,
         &Welcome {
             major: 1,
-            features: features.iter().map(|s| s.to_string()).collect(),
+            features: features
+                .iter()
+                .copied()
+                .chain(journal_feature)
+                .map(str::to_owned)
+                .collect(),
             owner: owner.clone(),
             max_data: api::MAX_DATA,
             max_ms: api::MAX_MS,
@@ -658,6 +666,42 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
                 }
                 _ => State::PolicyDenied,
             };
+        } else if let Action::TransferJournal {
+            owner: expected,
+            transfer,
+            expected: pin,
+        } = &req.action
+        {
+            response.meta.state = match advance {
+                Some(step) if journal_required && bytes.is_empty() => {
+                    if expected != &owner || !step.observer().matches(*transfer) {
+                        State::Stale
+                    } else {
+                        match step.bind_journal(root, pin.as_deref()) {
+                            Ok(id) => {
+                                response.out = serde_json::to_vec(
+                                    &serde_json::json!({"transfer_id":transfer,"journal_id":id}),
+                                )?;
+                                State::Ready
+                            }
+                            Err(bay_transfer::Error::ResumeChanged) => State::Stale,
+                            Err(_) => State::SetupFailed,
+                        }
+                    }
+                }
+                _ => State::PolicyDenied,
+            };
+            stale = response.meta.state != State::Ready;
+        } else if journal_required
+            && advance.is_some_and(|step| !step.journal_bound())
+            && matches!(
+                req.action,
+                Action::TransferAdvance { .. }
+                    | Action::TransferPublish { .. }
+                    | Action::TransferStage { .. }
+            )
+        {
+            response.meta.state = State::PolicyDenied;
         } else if let Some(bound) = observer {
             response.meta.state = transfer_request(
                 root,
@@ -1279,6 +1323,7 @@ fn dispatch(root: &Path, action: Action, input: &[u8], response: &mut Response) 
         | Action::GroupCheckModel { .. }
         | Action::TransferLimits { .. }
         | Action::TransferAuthority { .. }
+        | Action::TransferJournal { .. }
         | Action::TransferStage { .. }
         | Action::TransferPublish { .. }
         | Action::TransferAdvance { .. } => {

@@ -11,6 +11,11 @@ pub const TRANSFER_STAGE: &str = "transfer_stage_v1";
 pub const TRANSFER_PUBLISH: &str = "transfer_publish_v1";
 pub const TRANSFER_LIMITS: &str = "transfer_limits_v1";
 pub const TRANSFER_AUTHORITY: &str = "transfer_authority_v1";
+pub const TRANSFER_JOURNAL: &str = "transfer_journal_v1";
+
+fn valid_pin(pin: &str) -> bool {
+    pin.len() == 64 && pin.bytes().all(|c| matches!(c,b'0'..=b'9'|b'a'..=b'f'))
+}
 
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -51,11 +56,10 @@ impl TransferAuthority {
             })
             || self.mode == TransferMode::Publish
                 && (self.through_chunk.is_some() || self.bytes_per_second.is_some())
-            || self.expect_resume.as_deref().is_some_and(|pin| {
-                self.through_chunk.is_some()
-                    || pin.len() != 64
-                    || !pin.bytes().all(|c| matches!(c,b'0'..=b'9'|b'a'..=b'f'))
-            })
+            || self
+                .expect_resume
+                .as_deref()
+                .is_some_and(|pin| self.through_chunk.is_some() || !valid_pin(pin))
         {
             return Err(Error::Frame);
         }
@@ -131,6 +135,41 @@ where
     R: Read,
     W: Write,
 {
+    /// Supply None only on the first trusted pipe. On reconnect require
+    /// the saved journal identity even when transfer UUID and progress match.
+    pub fn bind_transfer_journal(
+        &mut self,
+        owner: &str,
+        transfer: Uuid,
+        expected: Option<&str>,
+    ) -> Result<String> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Journal {
+            transfer_id: Uuid,
+            journal_id: String,
+        }
+        if expected.is_some_and(|pin| !valid_pin(pin)) {
+            return Err(Error::Frame);
+        }
+        let data = self.transfer_reply(
+            owner,
+            Action::TransferJournal {
+                owner: owner.into(),
+                transfer,
+                expected: expected.map(str::to_owned),
+            },
+        )?;
+        let report: Journal = decode_object(&data)?;
+        if report.transfer_id != transfer
+            || !valid_pin(&report.journal_id)
+            || expected.is_some_and(|pin| pin != report.journal_id)
+        {
+            return Err(Error::Frame);
+        }
+        Ok(report.journal_id)
+    }
+
     /// Compare the complete reply against the approved launcher on every connection.
     pub fn transfer_authority(&mut self, owner: &str, transfer: Uuid) -> Result<TransferAuthority> {
         let data = self.transfer_reply(
@@ -279,6 +318,7 @@ where
             Action::TransferInspect { .. } => TRANSFER_INSPECT,
             Action::TransferLimits { .. } => TRANSFER_LIMITS,
             Action::TransferAuthority { .. } => TRANSFER_AUTHORITY,
+            Action::TransferJournal { .. } => TRANSFER_JOURNAL,
             Action::TransferStage { .. } => TRANSFER_STAGE,
             Action::TransferPublish { .. } => TRANSFER_PUBLISH,
             Action::TransferAdvance { .. } => TRANSFER_ADVANCE,

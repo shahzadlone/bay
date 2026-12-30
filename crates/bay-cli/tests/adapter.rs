@@ -2502,6 +2502,127 @@ fn group_graph_requires_owner_and_revision_but_never_starts_the_member() {
 }
 
 #[test]
+fn reconnect_binds_the_exact_journal_not_just_owner_uuid_and_progress() {
+    use bay_execution::{
+        Error, TRANSFER_ADVANCE, TRANSFER_JOURNAL, TRANSFER_PUBLISH, TRANSFER_STAGE, TransferPhase,
+    };
+    use std::os::unix::fs::PermissionsExt;
+    let h = Host::new();
+    let base = h.dir.path();
+    fs::set_permissions(base, fs::Permissions::from_mode(0o700)).unwrap();
+    let owner = h.cli(&["owner"]);
+    h.cli(&["keygen", "key"]);
+    fs::write(h.workspace().join("project/blob"), vec![11; 2 << 20]).unwrap();
+    h.cli(&[
+        "export", "--id", "trial", "--key", "key", "--out", "archive",
+    ]);
+    let bytes = fs::read(base.join("archive")).unwrap();
+    let sha = format!("{:x}", Sha256::digest(&bytes));
+    let uid = Uuid::new_v4();
+    let id = uid.to_string();
+    let common = ["--key", "key", "--sha256", &sha, "archive"];
+    let begin = |dest: &str| {
+        h.cli(
+            &[
+                &[
+                    "transfer",
+                    "--out",
+                    dest,
+                    "--begin",
+                    &id,
+                    "--max-chunks",
+                    "1",
+                ][..],
+                &common,
+            ]
+            .concat(),
+        );
+    };
+    for name in ["a", "b"] {
+        fs::create_dir(base.join(name)).unwrap();
+        fs::set_permissions(base.join(name), fs::Permissions::from_mode(0o700)).unwrap();
+        begin(&format!("{name}/copy"));
+    }
+    let connect = |dest: &str, feature: &str, flags: &[&str]| {
+        h.negotiated(
+            &[
+                &["advance", "--resume", &id, "--out", dest][..],
+                flags,
+                &common,
+            ]
+            .concat(),
+            vec![feature.into(), TRANSFER_JOURNAL.into()],
+        )
+    };
+    let mut a = connect("a/copy", TRANSFER_ADVANCE, &[]);
+    let first = a.client.inspect_transfer(&owner, uid).unwrap();
+    assert!(matches!(
+        a.client.advance_transfer(&owner, &first),
+        Err(Error::Transfer(State::PolicyDenied))
+    ));
+    let pin = a.client.bind_transfer_journal(&owner, uid, None).unwrap();
+    let mut b = connect("b/copy", TRANSFER_ADVANCE, &[]);
+    assert_eq!(
+        b.client
+            .inspect_transfer(&owner, uid)
+            .unwrap()
+            .verified_bytes,
+        first.verified_bytes
+    );
+    assert_eq!(
+        a.client.transfer_authority(&owner, uid).unwrap(),
+        b.client.transfer_authority(&owner, uid).unwrap()
+    );
+    assert!(matches!(
+        b.client.bind_transfer_journal(&owner, uid, Some(&pin)),
+        Err(Error::Transfer(State::Stale))
+    ));
+    assert!(b.client.bind_transfer_journal(&owner, uid, None).is_err());
+    assert!(b.client.advance_transfer(&owner, &first).is_err());
+    let mut stage = connect("a/copy", TRANSFER_STAGE, &["--stage-only"]);
+    stage
+        .client
+        .bind_transfer_journal(&owner, uid, Some(&pin))
+        .unwrap();
+    let mut progress = first;
+    while progress.phase == TransferPhase::Paused {
+        progress = stage.client.stage_transfer(&owner, &progress).unwrap();
+    }
+    let mut publish = connect("a/copy", TRANSFER_PUBLISH, &["--publish-only"]);
+    publish
+        .client
+        .bind_transfer_journal(&owner, uid, Some(&pin))
+        .unwrap();
+    publish.client.publish_transfer(&owner, &progress).unwrap();
+    assert_eq!(
+        publish
+            .client
+            .bind_transfer_journal(&owner, uid, Some(&pin))
+            .unwrap(),
+        pin
+    );
+    assert_eq!(fs::read(base.join("a/copy")).unwrap(), bytes);
+    let mut b = connect("b/copy", TRANSFER_ADVANCE, &[]);
+    let old = b.client.bind_transfer_journal(&owner, uid, None).unwrap();
+    assert_ne!(old, pin);
+    let prior = b.client.inspect_transfer(&owner, uid).unwrap();
+    assert_eq!(prior.verified_bytes, 1 << 20);
+    let dir = base.join(format!("b/.bay-transfer-{id}"));
+    fs::rename(&dir, base.join("previous")).unwrap();
+    begin("b/copy");
+    assert!(matches!(
+        b.client.inspect_transfer(&owner, uid),
+        Err(Error::Transfer(State::Stale))
+    ));
+    assert!(matches!(
+        b.client.advance_transfer(&owner, &prior),
+        Err(Error::Transfer(State::Stale))
+    ));
+    assert_eq!(dir.join("payload").metadata().unwrap().len(), 1 << 20);
+    assert!(!base.join("b/copy").exists());
+}
+
+#[test]
 fn advancing_a_pinned_copy_is_offset_bound_across_reconnects() {
     for mode in ["copy", "ceiling", "publication"] {
         advance_pinned_copy(mode);
