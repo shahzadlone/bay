@@ -1,7 +1,7 @@
 //! Local membership only. A selection is never authority to start or move a writer.
 mod backup;
 mod bundle;
-pub(crate) use bundle::verify as verify_bundle;
+pub(crate) use bundle::{verify as verify_bundle, verify_kit};
 mod check;
 mod inventory;
 mod receipt;

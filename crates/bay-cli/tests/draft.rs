@@ -11278,6 +11278,7 @@ fn kit_entries_stay_private_and_inert_across_registry_loss() {
         &["--show-entries"],
         &["--records", &new],
         &["--bundle", "."],
+        &["--index-sha256", "wrong"],
         &["--check-image"],
         &["--check-store"],
     ] {
@@ -11307,6 +11308,131 @@ fn kit_entries_stay_private_and_inert_across_registry_loss() {
     );
     assert_eq!(review["candidate"]["network"]["mode"], "off");
     assert_eq!(review["active"]["entry"]["kind"], "shell");
+}
+
+#[test]
+fn signed_kit_matches_only_its_own_member_in_verified_group_media() {
+    use sha2::{Digest, Sha256};
+    let f = Fixture::new();
+    let disk = tempfile::tempdir_in("/tmp").unwrap();
+    let base = disk.path();
+    fs::set_permissions(base, fs::Permissions::from_mode(0o700)).unwrap();
+    let paths = ["key", "signing", "kit", "tools"].map(|file| base.join(file));
+    let [key, signing, file, tools] = paths.each_ref().map(|p| p.to_str().unwrap());
+    f.ok(&["keygen", key]);
+    let signer = f.ok(&["profile", "keygen", "--out", signing]);
+    let enroll = |name, binary| f.ok(&["enroll", name, "--empty", "--pi-binary", binary, "--yes"]);
+    let a = enroll("first", "/usr/bin/true");
+    let b = enroll("second", "/usr/bin/false");
+    let approve = |args: &[&str]| {
+        let plan = f.json(&[args, &["-n"]].concat());
+        f.ok(&[args, &["--confirm", plan["plan_id"].as_str().unwrap()]].concat())
+    };
+    approve(&[
+        "kit",
+        "export",
+        "--id",
+        &a,
+        "--key",
+        key,
+        "--sign-key",
+        signing,
+        "--out",
+        file,
+    ]);
+    approve(&["group", "create", "team", &a, &b]);
+    let result: serde_json::Value =
+        serde_json::from_str(&approve(&["group", "bundle", "team", "--out", tools])).unwrap();
+    let pin = result["index_sha256"].as_str().unwrap();
+    drop(f);
+    let fresh = Fixture::new();
+    let args = [
+        "kit",
+        "verify",
+        file,
+        "--key",
+        key,
+        "--signer",
+        &signer,
+        "--group-bundle",
+        tools,
+    ];
+    let paired = [&args[..], &["--index-sha256", pin]].concat();
+    let checked = fresh.json(&paired);
+    assert_eq!(checked["verified_group_member"]["source"], a);
+    assert_eq!(
+        checked["verified_group_member"]["tools"],
+        result["tools"][&a]
+    );
+    assert!(!checked.to_string().contains(&b));
+    assert!(!fresh.root.join("tool-store").exists());
+    fresh.bad(&args);
+    fresh.bad(&[&args[..7], &["--index-sha256", pin]].concat());
+    fresh.bad(&[&paired[..], &["--bundle", tools]].concat());
+    fresh.bad(&[&paired[..], &["--entries-toml"]].concat());
+    fresh.bad(&[&args[..], &["--index-sha256", &"0".repeat(64)]].concat());
+    let index = paths[3].join("group.json");
+    let original = fs::read(&index).unwrap();
+    let reject_pair = |modified: &serde_json::Value| {
+        let data = serde_json::to_vec(modified).unwrap();
+        let other = format!("{:x}", Sha256::digest(&data));
+        fs::write(&index, data).unwrap();
+        fresh.ok(&[
+            "tool",
+            "verify",
+            "--group-bundle",
+            tools,
+            "--sha256",
+            &other,
+        ]);
+        fresh.bad(&[&args[..], &["--index-sha256", &other]].concat());
+    };
+    let mut modified = result["index"].clone();
+    let pos = modified["members"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|m| m["source"] == a)
+        .unwrap();
+    modified["members"][pos]["generation"] =
+        (modified["members"][pos]["generation"].as_u64().unwrap() + 1).into();
+    reject_pair(&modified);
+
+    let path = |id: &str| paths[3].join(format!("{id}.toml"));
+    let mut changed = result["index"].clone();
+    let replacement = uuid::Uuid::new_v4().to_string();
+    fs::rename(path(&a), path(&replacement)).unwrap();
+    changed["members"][pos]["source"] = replacement.as_str().into();
+    changed["members"]
+        .as_array_mut()
+        .unwrap()
+        .sort_by(|m, n| m["source"].as_str().cmp(&n["source"].as_str()));
+    reject_pair(&changed);
+    fs::rename(path(&replacement), path(&a)).unwrap();
+
+    let mut swapped = result["index"].clone();
+    let (left, right) = swapped["members"].as_array_mut().unwrap().split_at_mut(1);
+    std::mem::swap(
+        &mut left[0]["manifest_sha256"],
+        &mut right[0]["manifest_sha256"],
+    );
+    let swap = || {
+        let first = fs::read(path(&a)).unwrap();
+        fs::copy(path(&b), path(&a)).unwrap();
+        fs::write(path(&b), first).unwrap();
+    };
+    swap();
+    reject_pair(&swapped);
+    swap();
+    fs::write(&index, original).unwrap();
+    fresh.ok(&paired);
+    fs::write(
+        paths[3].join(result["tools"][&b]["pi"].as_str().unwrap()),
+        b"broken",
+    )
+    .unwrap();
+    let failure = fresh.run(&[&paired[..], &["--show-profiles"]].concat());
+    assert!(!failure.status.success() && failure.stdout.is_empty());
 }
 
 #[test]
@@ -11554,6 +11680,8 @@ fn configuration_kit_rebuilds_only_approved_settings_on_a_clean_host() {
     assert!(!fresh.root.join("tool-store").exists());
     let paired = [&verify[..], &["--bundle", tools, "--check-image"]].concat();
     let matched = fresh.json(&paired);
+    let mixed = fresh.run(&[&paired[..], &["--index-sha256", "wrong", "--show-profiles"]].concat());
+    assert!(!mixed.status.success() && mixed.stdout.is_empty());
     assert_eq!(matched["image_check"]["status"], "not_required");
     assert_eq!(matched["image_check"]["barrier"], "process");
     assert_eq!(

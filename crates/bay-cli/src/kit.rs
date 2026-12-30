@@ -83,6 +83,11 @@ enum Operation {
         entries_toml: bool,
         #[arg(long)]
         bundle: Option<PathBuf>,
+        /// Verify the whole group directory and match this signed kit's member recipe.
+        #[arg(long, requires = "index_sha256", conflicts_with_all = ["bundle","entries_toml"])]
+        group_bundle: Option<PathBuf>,
+        #[arg(long, requires = "group_bundle", conflicts_with_all = ["bundle", "entries_toml"])]
+        index_sha256: Option<String>,
         #[arg(long)]
         records: Option<Uuid>,
         #[arg(long, requires = "records")]
@@ -592,6 +597,8 @@ fn prepare(root: &Path, opts: Options) -> Result<Reply> {
             show_entries,
             entries_toml,
             bundle,
+            group_bundle,
+            index_sha256,
             records,
             check_installed,
             sealed_history,
@@ -687,6 +694,16 @@ fn prepare(root: &Path, opts: Options) -> Result<Reply> {
             if let Some(dir) = bundle {
                 opened.review["verified_bundle"] =
                     recipe::kit_bundle(&dir, &opened.kit.inventory.recipe)?;
+            }
+            if let (Some(dir), Some(pin)) = (group_bundle, index_sha256) {
+                let inventory = &opened.kit.inventory;
+                opened.review["verified_group_member"] = crate::group::verify_kit(
+                    &dir,
+                    &pin,
+                    inventory.source,
+                    inventory.generation,
+                    &inventory.recipe,
+                )?;
             }
             if show_entries || entries_toml {
                 let startup = opened.kit.startup.as_ref().ok_or_else(|| {

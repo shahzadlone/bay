@@ -491,6 +491,12 @@ custody.
 
 #### Additional local controls
 
+- **W2 · Partial — signed kit and shared media.** Linux debug `77092c2eb3f9`,
+  four CLI cases including incompatible pin flags. A fresh registry checked
+  the original kit against a two-member export. Independently valid indexes
+  with a different source, generation or swapped recipes failed pairing.
+  Damaged sibling bytes withheld the report. No live installation claim.
+
 - **R1 · Partial — matching group tool index.** Linux debug `743b58209c55`,
   seven CLI cases and a migration unit test. Backup preview and receipt
   identified the separately verified four-member tool bundle. One changed

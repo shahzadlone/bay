@@ -7546,6 +7546,21 @@ and bytes. Extra files, unsafe permissions, edited manifests and
 mismatched executables fail the check. Omit this flag for a kit with no
 standalone tools. No installation, launch or approval occurs.
 
+For shared media, use the independently saved index pin instead of
+`--bundle`:
+
+```sh
+bay kit verify "$@" --group-bundle "$disk/tools" --index-sha256 "$index_pin"
+```
+
+Bay checks the whole directory, including other members' executable
+bytes. `verified_group_member` reports only the signed kit's source UUID,
+generation, exact recipe digest, slots and index pin. A different member
+or generation fails even when the binaries match. The kit signer does
+not vouch for other members. To install, use `--artifacts "$disk/tools"`
+with `kit restore`; Restore checks only the signed kit's requested pins,
+not the entire group.
+
 By default verification needs no installed image. `--check-image`
 uses the same local settings and image checks as a fresh offline shell
 restore. `image_check.status` is `not_required` for Process or `verified`

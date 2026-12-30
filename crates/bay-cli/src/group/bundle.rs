@@ -89,7 +89,41 @@ pub(crate) fn verify(dir: &Path, expected: &str) -> Result<()> {
     actions::output(&check(dir, expected)?)
 }
 
-fn check(dir: &Path, expected: &str) -> Result<Value> {
+#[derive(Serialize)]
+struct Verified<'pin> {
+    index: Index,
+    index_sha256: &'pin str,
+    verified_artifacts: usize,
+    artifact_bytes: u64,
+    tools: BTreeMap<Uuid, BTreeMap<String, String>>,
+}
+
+pub(crate) fn verify_kit(
+    dir: &Path,
+    expected: &str,
+    source: Uuid,
+    generation: u64,
+    approved: &recipe::Recipe,
+) -> Result<Value> {
+    require!(
+        !approved.tools.is_empty(),
+        "kit does not request host executables"
+    );
+    let verified = check(dir, expected)?;
+    let pin = config::digest_source(&toml::to_string_pretty(approved)?);
+    require!(
+        verified.index.members.iter().any(|m| m.source == source
+            && m.generation == generation
+            && m.manifest_sha256.as_deref() == Some(&pin)),
+        "group bundle does not match kit source, generation and recipe"
+    );
+    Ok(
+        json!({"index_sha256":expected,"manifest_sha256":pin,"source":source,
+        "generation":generation,"tools":approved.tools}),
+    )
+}
+
+fn check<'pin>(dir: &Path, expected: &'pin str) -> Result<Verified<'pin>> {
     store::private(dir)?;
     let directory = recipe::stamp(dir)?;
     let path = dir.join(INDEX);
@@ -137,9 +171,13 @@ fn check(dir: &Path, expected: &str) -> Result<Value> {
         recipe::stamp(dir)? == directory,
         "group bundle directory changed"
     );
-    Ok(
-        json!({"index":index,"index_sha256":expected,"verified_artifacts":count,"artifact_bytes":bytes,"tools":manifests}),
-    )
+    Ok(Verified {
+        index,
+        index_sha256: expected,
+        verified_artifacts: count,
+        artifact_bytes: bytes,
+        tools: manifests,
+    })
 }
 
 struct Contents {
