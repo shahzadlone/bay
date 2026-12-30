@@ -1,5 +1,5 @@
-use super::{Manifest, Opened, custody};
-use crate::{Result, actions, config, recipe, store, workspace};
+use super::{Manifest, Opened, Reply, custody};
+use crate::{Result, config, recipe, store, workspace};
 use serde_json::json;
 use std::{fs::File, os::unix::fs::MetadataExt, path::Path};
 use uuid::Uuid;
@@ -129,7 +129,7 @@ pub(super) fn install(
     opened: Opened<'_>,
     artifacts: Option<&Path>,
     approval: Option<&str>,
-) -> Result<()> {
+) -> Result<Reply> {
     let manifest = &opened.kit.inventory;
     let id = workspace::enrollment_id(approval)?;
     let base = root.join("workspaces");
@@ -163,7 +163,7 @@ pub(super) fn install(
         ))?
     );
     let Some(approval) = approval else {
-        return actions::output(&json!({"plan_id":plan,"review":review}));
+        return Ok(Reply::Report(json!({"plan_id":plan,"review":review})));
     };
     require!(approval == plan, "kit restore review expired");
     let scratch = crate::fork::Scratch::new(root, ".kit-")?;
@@ -224,5 +224,5 @@ pub(super) fn install(
     );
     scratch.check()?;
     store::publish_workspace(root, &ws, &storage, id)?;
-    store::report_workspace(id)
+    Ok(Reply::Restored(id))
 }

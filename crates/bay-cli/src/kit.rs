@@ -503,8 +503,32 @@ fn decode<'a>(root: &Path, data: &'a [u8], signer: &str) -> Result<Opened<'a>> {
     })
 }
 
+enum Reply {
+    Report(Value),
+    Entries(String),
+    Rekeyed(Value),
+    Restored(Uuid),
+}
+
 pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
-    let opts = Options::try_parse_from(args)?;
+    // Release the registry, keys and decrypted input before terminal I/O.
+    match prepare(root, Options::try_parse_from(args)?)? {
+        Reply::Report(report) => actions::output(&report),
+        Reply::Entries(text) => {
+            use std::io::Write;
+            let mut out = std::io::stdout().lock();
+            out.write_all(text.as_bytes())?;
+            Ok(out.flush()?)
+        }
+        Reply::Rekeyed(review) => actions::committed(
+            &review,
+            "Settings kit published but output failed. Verify the destination with the new key before retrying.",
+        ),
+        Reply::Restored(id) => store::report_workspace(id),
+    }
+}
+
+fn prepare(root: &Path, opts: Options) -> Result<Reply> {
     let input = match &opts.operation {
         Operation::Verify { input, .. }
         | Operation::Restore { input, .. }
@@ -551,14 +575,11 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
                 parent.ino(),
             ))?;
             let Some(confirmation) = approval.confirm else {
-                return actions::output(&json!({"plan_id":plan,"review":review}));
+                return Ok(Reply::Report(json!({"plan_id":plan,"review":review})));
             };
             require!(confirmation == plan, "settings key rotation review expired");
             data.rekey(root, &new_key, &next, (&dir, &out))?;
-            actions::committed(
-                &review,
-                "Settings kit published but output failed. Verify the destination with the new key before retrying.",
-            )
+            Ok(Reply::Rekeyed(review))
         }
         Operation::Verify {
             show_profiles,
@@ -657,18 +678,14 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
                     Error::Refused("this kit has no workspace entry definitions".into())
                 })?;
                 if entries_toml {
-                    use std::io::Write;
-                    let text = startup.fragment()?;
-                    let mut out = std::io::stdout().lock();
-                    out.write_all(text.as_bytes())?;
-                    return Ok(out.flush()?);
+                    return Ok(Reply::Entries(startup.fragment()?));
                 }
                 opened.review["approved_entries"] = serde_json::to_value(startup)?;
             }
             if show_profiles {
                 opened.review["approved_profiles"] = serde_json::to_value(&opened.kit.snapshots)?;
             }
-            actions::output(&opened.review)
+            Ok(Reply::Report(opened.review))
         }
         Operation::Restore {
             name,

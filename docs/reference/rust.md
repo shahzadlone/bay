@@ -7379,6 +7379,11 @@ bay plan fresh
 bay open fresh
 ```
 
+Kit verification, Restore and key rotation release registry locks before
+printing. If a reply stalls, inspect the reviewed Restore UUID with
+`bay plan` or verify the new kit with the new key from another terminal.
+Don't repeat a write to recover its output.
+
 `--bundle` checks a complete `bay recipe --bundle` directory against
 the canonical `tools.toml` reconstructed from the signed kit. It checks
 the exact barrier and tool slots, not just the presence of binaries.

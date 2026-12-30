@@ -491,6 +491,14 @@ custody.
 
 #### Additional local controls
 
+- **R1 · Partial — blocked kit receipts.** Stopped Linux debug
+  `142358834a73` (3 CLI tests).
+  `kit_entries_stay_private_and_inert_across_registry_loss` holds stdout
+  full across key rotation and Restore. After each publication it takes
+  the registry lock independently and runs Verify with the new key or
+  Plan with the reviewed UUID before draining the receipt. No guest or
+  harness launch.
+
 - **D0/R1 · Partial — publication identity.** Linux offline, debug
   `cee81fd90940` (3 units, 8 stopped CLI cases).
   `displaced_workspace_storage_never_receives_a_success_receipt` replaces

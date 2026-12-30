@@ -11112,7 +11112,14 @@ fn kit_entries_stay_private_and_inert_across_registry_loss() {
     fresh.bad(&confirm);
     assert!(!rotated.exists());
     fs::rename(&first_key, &next).unwrap();
-    private(&fresh.ok(&confirm));
+    private(&stalled_receipt(
+        &fresh,
+        &confirm,
+        &rotated,
+        &[
+            "kit", "verify", dest, "--key", next_key, "--signer", &signer,
+        ],
+    ));
     fresh.bad(&confirm);
     assert_eq!(
         fresh.json(&[
@@ -11148,11 +11155,15 @@ fn kit_entries_stay_private_and_inert_across_registry_loss() {
         ]
         .concat(),
     );
-    let new = fresh.ok(&[
-        &restore[..],
-        &["--confirm", review["plan_id"].as_str().unwrap()],
-    ]
-    .concat());
+    let plan = review["plan_id"].as_str().unwrap();
+    let expected = plan.split_once(':').unwrap().0;
+    let new = stalled_receipt(
+        &fresh,
+        &[&restore[..], &["--confirm", plan]].concat(),
+        &fresh.root.join("registrations").join(expected),
+        &["plan", "--id", expected],
+    );
+    assert_eq!(new, expected);
     let recovered = fresh.root.join("workspaces").join(&new);
     for part in ["bay.toml", "bay.lock", "kit-records/inventory.json"] {
         private(&read(&recovered.join(part)));
@@ -17426,16 +17437,28 @@ fn trial_marker_failure_recovers_only_the_original_promotion() {
 
 #[test]
 fn stalled_enrollment_receipt_does_not_hold_registry_or_original() {
-    use rustix::fs::{FlockOperation, flock};
-    use std::io::{ErrorKind, Read, Write};
-    use std::os::{fd::OwnedFd, unix::net::UnixStream};
-    use std::time::{Duration, Instant};
-
     let f = Fixture::new();
     let args = ["enroll", "direct", "--from", ".", "--quiesced", "--live"];
     let (token, _) = enrollment_review(&f, &args);
     let id = token.split_once(':').unwrap().0;
     let registered = f.root.join("registrations").join(id);
+    let receipt = stalled_receipt(
+        &f,
+        &[&args[..], &["--confirm", &token]].concat(),
+        &registered,
+        &["enroll", "other", "--empty", "--yes"],
+    );
+    assert_eq!(receipt, id);
+    assert_eq!(f.json(&["plan", "direct"])["id"], id);
+}
+
+fn stalled_receipt(f: &Fixture, args: &[&str], published: &Path, while_blocked: &[&str]) -> String {
+    use rustix::fs::{FlockOperation, flock};
+    use std::io::{ErrorKind, Read, Write};
+    use std::os::{fd::OwnedFd, unix::net::UnixStream};
+    use std::time::{Duration, Instant};
+
+    assert!(!published.exists());
     let (mut reader, mut writer) = UnixStream::pair().unwrap();
     writer.set_nonblocking(true).unwrap();
     let mut prefix = 0;
@@ -17452,7 +17475,6 @@ fn stalled_enrollment_receipt_does_not_hold_registry_or_original() {
         .env("BAY_HOME", &f.root)
         .current_dir(&f.src)
         .args(args)
-        .args(["--confirm", &token])
         .stdout(OwnedFd::from(writer))
         .stderr(std::process::Stdio::piped())
         .spawn()
@@ -17461,7 +17483,7 @@ fn stalled_enrollment_receipt_does_not_hold_registry_or_original() {
     let until = Instant::now() + Duration::from_secs(10);
     let mut released = false;
     while Instant::now() < until && child.try_wait().unwrap().is_none() {
-        if registered.is_dir() && flock(&registry, FlockOperation::NonBlockingLockExclusive).is_ok()
+        if published.exists() && flock(&registry, FlockOperation::NonBlockingLockExclusive).is_ok()
         {
             released = flock(
                 fs::File::open(&f.src).unwrap(),
@@ -17473,7 +17495,7 @@ fn stalled_enrollment_receipt_does_not_hold_registry_or_original() {
         std::thread::sleep(Duration::from_millis(5));
     }
     drop(registry);
-    let second = released.then(|| f.run(&["enroll", "other", "--empty", "--yes"]));
+    let concurrent = released.then(|| f.run(while_blocked));
     let still_waiting = child.try_wait().unwrap().is_none();
     reader
         .set_read_timeout(Some(Duration::from_secs(5)))
@@ -17482,9 +17504,11 @@ fn stalled_enrollment_receipt_does_not_hold_registry_or_original() {
     reader.read_to_end(&mut bytes).unwrap();
     let result = child.wait_with_output().unwrap();
     assert!(result.status.success(), "{result:?}");
-    assert!(still_waiting && released && second.unwrap().status.success());
-    assert_eq!(&bytes[prefix..], format!("{id}\n").as_bytes());
-    assert_eq!(f.json(&["plan", "direct"])["id"], id);
+    assert!(still_waiting && released);
+    let concurrent = concurrent.unwrap();
+    assert!(concurrent.status.success(), "{concurrent:?}");
+    let reply = std::str::from_utf8(&bytes[prefix..]).unwrap();
+    reply.strip_suffix('\n').unwrap().to_owned()
 }
 
 #[test]
