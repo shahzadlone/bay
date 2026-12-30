@@ -135,6 +135,8 @@ struct Check {
     archive: PathBuf,
     #[arg(long, conflicts_with = "parent_set")]
     ancestor: Vec<PathBuf>,
+    #[arg(long, requires = "key", conflicts_with_all = ["ancestor", "parent_set", "parent_set_sha256", "parent_archive", "parent_sha256", "parent_key"])]
+    membership_only: bool,
     #[command(flatten)]
     parent: Option<Parent>,
 }
@@ -285,6 +287,26 @@ fn verify_links(opts: &Check, child: &Set, stamp: Stamp, args: &Parent) -> Resul
 pub(crate) fn verify(args: &[String]) -> Result<()> {
     let opts = Check::try_parse_from(args)?;
     let (set, stamp) = load(&opts.set, &opts.sha256, &opts.archive_sha256)?;
+    if opts.membership_only {
+        let key = opts
+            .parent
+            .as_ref()
+            .and_then(|p| p.key.as_deref())
+            .ok_or_else(|| {
+                crate::Error::Refused("expected recovery key for membership check".into())
+            })?;
+        let source = authenticate(&set, key, &opts.archive)?;
+        require!(
+            open(&opts.set)?.1 == stamp,
+            "packing list changed during authentication"
+        );
+        source.check()?;
+        return actions::output(&json!({
+            "scope":"current_membership_only", "archive_sha256":set.archive_sha256,
+            "set_sha256":opts.sha256, "authenticated":true, "group":set.group,
+            "members":set.members.len(), "lineage":"unknown", "writer_transfer":false
+        }));
+    }
     if let Some(parent) = &opts.parent {
         return verify_links(&opts, &set, stamp, parent);
     }

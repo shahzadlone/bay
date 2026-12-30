@@ -3062,6 +3062,49 @@ fn backup_set_binds_direct_forks_and_checks_shared_ancestor_once_offline() {
         "--parent-key",
         "key",
     ];
+    let membership = ["--membership-only", "--key", "second"];
+    let current_only = [&check[..], &membership[..]].concat();
+    fs::rename(base.join("prior"), base.join("away")).unwrap();
+    let receipt: Value = serde_json::from_str(&h.ok(&current_only)).unwrap();
+    assert_eq!(receipt["scope"], "current_membership_only");
+    assert_eq!(receipt["authenticated"], true);
+    assert_eq!(receipt["group"], set["group"]);
+    assert_eq!(receipt["members"], 3);
+    assert_eq!(receipt["lineage"], "unknown");
+    assert_eq!(receipt["writer_transfer"], false);
+    assert_eq!(receipt["set_sha256"], list_pin);
+    assert_eq!(receipt["archive_sha256"], pin);
+    assert!(!receipt.to_string().contains(&a) && !receipt.to_string().contains(&prior));
+    fs::rename(base.join("away"), base.join("prior")).unwrap();
+    h.reject(&[&check[..], &["--membership-only"]].concat());
+    h.reject(&[&check[..], &["--key", "second"]].concat());
+    h.reject(&[&check[..], &["--membership-only", "--key", "key"]].concat());
+    h.reject(&[&current_only[..], &["--ancestor", "prior"]].concat());
+    for option in pair[2..].chunks_exact(2) {
+        h.reject(&[&current_only[..], option].concat());
+    }
+    for field in ["revision", "id", "replacement", "members"] {
+        let mut altered = set.clone();
+        match field {
+            "revision" => altered["group"]["revision"] = serde_json::json!(123),
+            "id" => altered["group"]["id"] = serde_json::json!(uuid::Uuid::new_v4()),
+            "replacement" => {
+                let rows = altered["members"].as_array_mut().unwrap();
+                let local = rows.iter_mut().find(|m| m["workspace"] == fresh).unwrap();
+                local["workspace"] = serde_json::json!(extra);
+                rows.sort_by(|a, b| a["workspace"].as_str().cmp(&b["workspace"].as_str()));
+            }
+            _ => {
+                altered["members"].as_array_mut().unwrap().pop();
+            }
+        }
+        fs::write(base.join("altered"), serde_json::to_vec(&altered).unwrap()).unwrap();
+        let changed_pin = digest("altered");
+        let mut bad = current_only.clone();
+        bad[2] = "altered";
+        bad[4] = &changed_pin;
+        h.reject(&bad);
+    }
     let both = [&check[..], &pair[..]].concat();
     let proof: Value = serde_json::from_str(&h.ok(&both)).unwrap();
     assert_eq!(proof["authenticated"], true);

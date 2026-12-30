@@ -396,6 +396,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay keygen FILE
   bay verify --key KEY [--sha256 DIGEST] [--receipt] ARCHIVE
   bay verify --set LIST --sha256 LIST_PIN --archive-sha256 PIN ARCHIVE [--ancestor MEDIA]...   listed bytes only, not lineage or decryption
+    authenticate this list's exact membership only: --membership-only --key KEY (no ancestor media)
     alternatively authenticate direct links: --key KEY --parent-set LIST --parent-set-sha256 PIN --parent-archive MEDIA --parent-sha256 PIN --parent-key KEY
   bay verify --receipt --key NEW --rekeyed-from ORIGINAL --source-key OLD --source-sha256 PIN [--sha256 NEW_PIN] ARCHIVE
   bay rekey --key OLD --new-key NEW --out NEW_ARCHIVE [--sha256 DIGEST] [--receipt] ARCHIVE

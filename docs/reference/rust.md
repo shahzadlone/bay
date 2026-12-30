@@ -5263,6 +5263,22 @@ PIN ARCHIVE`, compare the source identities, and rehearse an offline
 restore. The list neither proves the local fork receipt was accurate nor
 covers separately stored tools, sealed files or identities.
 
+**Does this list describe the archive I have?** With the recovery key,
+check one full archive against the independently pinned list, even if
+the original registry and earlier media are gone:
+
+```sh
+bay verify --set "$disk/set.json" --sha256 "$list_pin" \
+  --archive-sha256 "$archive_pin" "$disk/latest.bay" \
+  --membership-only --key "$key"
+```
+
+`current_membership_only` authenticates the full archive and compares
+the exact workspace UUIDs, plus group UUID and revision when applicable.
+The receipt shows the count, group identity and both pins, not workspace
+IDs or ancestry claims. It does not verify parent links, check present-day
+files or transfer ownership. Do not combine it with ancestor or parent flags.
+
 **Authenticate one direct link group.** If you kept both lists, compare
 each against its own authenticated full archive. Use the earlier list's
 independent pin and the original archive's independent pin, not values

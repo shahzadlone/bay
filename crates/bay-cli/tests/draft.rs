@@ -15676,6 +15676,24 @@ fn reexport_preserves_local_points_but_requires_separate_ancestral_media() {
     fs::write(base.join("set"), &set).unwrap();
     let pin = format!("{:x}", Sha256::digest(set.as_bytes()));
     fs::rename(&f.root, base.join("third")).unwrap();
+    let membership = f.json(&[
+        "verify",
+        "--set",
+        "../set",
+        "--sha256",
+        &pin,
+        "--archive-sha256",
+        last_pin,
+        "../last",
+        "--membership-only",
+        "--key",
+        "../key",
+    ]);
+    assert_eq!(membership["scope"], "current_membership_only");
+    assert_eq!(membership["members"], 1);
+    assert!(membership["group"].is_null());
+    assert_eq!(membership["lineage"], "unknown");
+    assert!(!membership.to_string().contains(&child));
     let verified = f.json(&[
         "verify",
         "--set",
