@@ -491,6 +491,15 @@ custody.
 
 #### Additional local controls
 
+- **W1 · Partial — two Drafts, one binding.** Stopped CLI case
+  `same_folder_drafts_never_share_checkpoint_or_default_approvals` uses
+  a single synthetic original. Reject ambiguous selection, another
+  Bay's matching override and refresh confirmations and replay after
+  releasing the override. Adopt a shared retention change in just one
+  Draft. Require both histories and the sibling's lock and preferences
+  to remain byte-for-byte or structurally unchanged, with the other
+  proposal still pending.
+
 - **W1/W5 · Partial — removing individual checkpoint triggers.** Linux
   debug `2548940c5cf5` passed the stopped
   `draft` case `checkpoint_trigger_removal_distinguishes_hidden_defaults_from_preset_saves`.

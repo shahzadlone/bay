@@ -8587,6 +8587,64 @@ fn inherit_override_rechecks_defaults_and_removes_only_selected_fields() {
 }
 
 #[test]
+fn same_folder_drafts_never_share_checkpoint_or_default_approvals() {
+    let f = Fixture::new();
+    let defaults = f.root.join("defaults.toml");
+    fs::write(&defaults, "[checkpoints]\nretain=3\n").unwrap();
+    fs::set_permissions(&defaults, fs::Permissions::from_mode(0o600)).unwrap();
+    let ws = f.enroll();
+    let first = ws.file_name().unwrap().to_str().unwrap();
+    let second = f.ok(&["enroll", "second", "--from", ".", "--quiesced", "--yes"]);
+    let sibling = f.root.join("workspaces").join(&second);
+    let untouched = || {
+        (
+            read(&sibling.join("bay.lock")),
+            read(&sibling.join("bay.toml")),
+        )
+    };
+    let before = untouched();
+    let list = |id: &str| f.json(&["checkpoint", "list", "--id", id]);
+    let history = (list(first), list(&second));
+    let review = |value: &str| {
+        f.json(&["checkpoint", "retain", value, "--id", first, "-n"])["plan_id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let install = |id: &str, value: &str, plan: &str| {
+        f.run(&["checkpoint", "retain", value, "--id", id, "--confirm", plan])
+            .status
+            .success()
+    };
+    f.bad(&["checkpoint", "retain", "3", "-n"]);
+    let pin = review("3");
+    assert!(!install(&second, "3", &pin));
+    assert!(install(first, "3", &pin));
+    let release = review("inherit");
+    assert!(install(first, "inherit", &release));
+    assert!(!install(first, "3", &pin));
+    assert_eq!(untouched(), before);
+
+    fs::write(&defaults, "[checkpoints]\nretain=7\n").unwrap();
+    let refresh = f.ok(&["config", "refresh", "--id", first, "-n"]);
+    let approval = refresh.split_once("Review ID: ").unwrap().1;
+    f.bad(&["config", "refresh", "--id", &second, "--confirm", approval]);
+    f.ok(&["config", "refresh", "--id", first, "--confirm", approval]);
+    let explain = |id: &str| f.json(&["config", "explain", "checkpoints.retain", "--id", id]);
+    let adopted = explain(first);
+    let waiting = explain(&second);
+    assert_eq!(adopted["id"], first);
+    assert_eq!(adopted["active"], 7);
+    assert_eq!(adopted["pending"], false);
+    assert_eq!(waiting["id"], second);
+    assert_eq!(waiting["active"], 3);
+    assert_eq!(waiting["candidate"], 7);
+    assert_eq!(waiting["pending"], true);
+    assert_eq!(untouched(), before);
+    assert_eq!((list(first), list(&second)), history);
+}
+
+#[test]
 fn interval_override_is_separate_from_event_saves_and_pending_defaults() {
     let f = Fixture::new();
     let ws = f.enroll();
