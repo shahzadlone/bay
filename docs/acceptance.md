@@ -6923,6 +6923,42 @@ controls. Keep the D5 disk, R3 guest and D6 model holds in force.
     with synthetic alternate paths to check visible ancestor matches.
     That is not a bind-mount trial, evidence about hidden ancestors or
     proof of exclusive writer ownership. Keep real mount evidence separate.
+- **D0/D2 · New approvals and rollback boundaries.** For the successor,
+  use separate disposable registries. Never let an older controller
+  write the newer registry. Keep older media and their original pins;
+  an expired preview is not evidence of an unreadable backup.
+  1. **Enroll (`cd31aae`, `68a641b`).** Review an ordinary text file with
+     no recognizable secret name and a separate ignored `.ENV.Test` with
+     synthetic text. Require the general warning in both cases, a name
+     hint for the second, and no file contents. Take a fresh v8 review
+     with a registration directory already present. Replace just that
+     directory in a stopped fixture, keeping the original intact.
+     Confirmation must refuse without publishing. Restore it, preview
+     again and confirm. Repeat the competing first-use check separately
+     under guarded admission, including the single winning UUID.
+  2. **Tracked inputs (`b803eff`, `cfcb2f9`, `914b144`).** On a disposable
+     legacy fixture, check `bay profile tracking --channel editor` before
+     reading any host source. Expect `legacy` for the old binding.
+     Untrack and approve Track anew; require `bound`. Keep the source
+     absent while inspecting the grant: it should still be `bound`, not
+     a claim of available content. Remove the channel head in this
+     fixture only. Require `unavailable`, then a fresh Untrack review and
+     successful withdrawal. Check `untracked`. New local channels and
+     upgraded heads are not backwards readable. Fixed pins and signed
+     profiles need separate positive checks.
+  3. **Offline recovery (`b3ae8be`, `d606265`).** Use new previews for
+     single Fork, Kit Restore and whole-group Fork. Change only the
+     selected registration parent for the first two, or occupy the new
+     directory name for the third. Require refusal with no recovered
+     UUID and no overwrite. Separately pause a group **preview** after
+     staging begins and before its final destination check. Create the
+     destination with a synthetic canary. Resume; require a failed
+     preview, no plan ID, unchanged canary and no published registry.
+     Record an unobserved timing window as untested, not as a pass.
+     Restore the fixture, preview again, then
+     compare the resulting files, mappings and inert settings against
+     independent expectations with the source unavailable. Do not
+     substitute local debug tests for the independent recovery drill.
 - **D3/D4 · Cold grants and pending reviews (`4ffc4c2`, `97a7339`).**
   Use a new disposable Process Draft and synthetic endpoints only.
   Follow [cold grant lifetimes](reference/rust.md#omp-and-network-access) and
