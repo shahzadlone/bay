@@ -6305,6 +6305,13 @@ request locally before sending it also leaves the pipe usable.
 
 ### Read-only workspace status
 
+A failed typed observation must return empty output and error streams.
+The Rust client treats a failure carrying data as a malformed frame,
+not as a new reading or a normal refusal. Neither successful nor failed
+observations can carry execution targets, receipts, bundles or replay
+flags. This applies to group and transfer reports too, not to batch
+commands that legitimately return output and receipts.
+
 Typed workspace, resource, group and transfer observations use a JSON
 object at the top level. Match by field name, not by position: object key
 order may vary, but a positional array is not a compatible observation.

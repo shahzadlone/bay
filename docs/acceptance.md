@@ -491,6 +491,11 @@ custody.
 
 #### Additional local controls
 
+- **W7 · Partial — failed observations.** Offline `bay-execution`
+  `failed_observations_must_not_include_a_result` distinguishes an
+  empty stale refusal from contradictory data, stderr or replay.
+  Keep the larger output budget for group inventories.
+
 - **W1/W5 · Partial — removed inherited limit.** In a stopped Draft,
   `explain_removing_retention_override_warns_before_editing_preferences`
   distinguishes a missing lower-layer retention count from no reduction.

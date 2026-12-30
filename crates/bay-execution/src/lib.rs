@@ -432,6 +432,31 @@ pub struct Reply {
     pub replay: bool,
 }
 impl Reply {
+    // A typed observation never carries execution metadata. On failure
+    // the host also withholds the data, not merely its success status.
+    fn observation(
+        &self,
+        out: &[u8],
+        err: &[u8],
+        limit: usize,
+        failure: ObservationFailure,
+    ) -> Result<()> {
+        if !err.is_empty()
+            || out.len() > limit
+            || self.receipt.is_some()
+            || self.target.is_some()
+            || self.bundle.is_some()
+            || self.replay
+            || (self.state != State::Ready && !out.is_empty())
+        {
+            return Err(Error::Frame);
+        }
+        if self.state != State::Ready {
+            return Err(failure(self.state));
+        }
+        Ok(())
+    }
+
     pub fn new(request: Uuid, state: State) -> Self {
         Self {
             request,
@@ -566,18 +591,7 @@ where
             action,
         };
         let (reply, out, err) = self.call(&request, &[])?;
-        if !err.is_empty()
-            || out.len() > MAX_META
-            || reply.receipt.is_some()
-            || reply.target.is_some()
-            || reply.bundle.is_some()
-            || reply.replay
-        {
-            return Err(Error::Frame);
-        }
-        if reply.state != State::Ready {
-            return Err(failure(reply.state));
-        }
+        reply.observation(&out, &err, MAX_META, failure)?;
         decode_object(&out)
     }
 
@@ -635,6 +649,45 @@ mod client_tests {
             max_data: MAX_DATA,
             max_ms: MAX_MS,
         }
+    }
+
+    #[test]
+    fn failed_observations_must_not_include_a_result() {
+        let mut reply = Reply::new(Uuid::new_v4(), State::Stale);
+        for failure in [
+            Error::Transfer as ObservationFailure,
+            Error::Group,
+            Error::Resources,
+            Error::Status,
+        ] {
+            assert!(matches!(
+                reply.observation(b"{}", &[], MAX_META, failure),
+                Err(Error::Frame)
+            ));
+            assert!(matches!(
+                reply.observation(&[], b"details", MAX_META, failure),
+                Err(Error::Frame)
+            ));
+            reply.replay = true;
+            assert!(matches!(
+                reply.observation(&[], &[], MAX_META, failure),
+                Err(Error::Frame)
+            ));
+            reply.replay = false;
+        }
+        assert!(matches!(
+            reply.observation(&[], &[], MAX_META, Error::Transfer),
+            Err(Error::Transfer(State::Stale))
+        ));
+        reply.state = State::Ready;
+        let graph = vec![b' '; MAX_META + 1];
+        assert!(matches!(
+            reply.observation(&graph, &[], MAX_META, Error::Status),
+            Err(Error::Frame)
+        ));
+        reply
+            .observation(&graph, &[], MAX_DATA, Error::Group)
+            .unwrap();
     }
 
     #[test]

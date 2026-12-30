@@ -228,17 +228,7 @@ where
             action,
         };
         let (reply, out, err) = self.call(&request, &[])?;
-        if reply.state != State::Ready {
-            return Err(Error::Transfer(reply.state));
-        }
-        if !err.is_empty()
-            || reply.target.is_some()
-            || reply.receipt.is_some()
-            || reply.bundle.is_some()
-            || reply.replay
-        {
-            return Err(Error::Frame);
-        }
+        reply.observation(&out, &err, crate::MAX_DATA, Error::Transfer)?;
         Ok(out)
     }
 }

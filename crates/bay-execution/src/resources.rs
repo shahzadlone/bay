@@ -300,18 +300,7 @@ fn decode(
     now: u64,
 ) -> crate::Result<Sample> {
     use crate::Error;
-    if !err.is_empty()
-        || out.len() > crate::MAX_META
-        || reply.receipt.is_some()
-        || reply.target.is_some()
-        || reply.bundle.is_some()
-        || reply.replay
-    {
-        return Err(Error::Frame);
-    }
-    if reply.state != crate::State::Ready {
-        return Err(Error::Resources(reply.state));
-    }
+    reply.observation(out, err, crate::MAX_META, Error::Resources)?;
     let value: Sample = crate::decode_object(out)?;
     if !value.valid_for(workspace, now) {
         return Err(Error::Frame);

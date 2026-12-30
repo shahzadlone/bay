@@ -711,17 +711,7 @@ where
             action,
         };
         let (reply, bytes, err) = self.call(&request, &[])?;
-        if reply.state != State::Ready {
-            return Err(Error::Group(reply.state));
-        }
-        if !err.is_empty()
-            || reply.replay
-            || reply.target.is_some()
-            || reply.receipt.is_some()
-            || reply.bundle.is_some()
-        {
-            return Err(Error::Frame);
-        }
+        reply.observation(&bytes, &err, crate::MAX_DATA, Error::Group)?;
         crate::decode_object(&bytes)
     }
 
