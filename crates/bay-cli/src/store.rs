@@ -718,6 +718,84 @@ pub(crate) fn backfill(root: &Path, owner: &str, args: &[String]) -> Result<()> 
     }
 }
 
+// The combined library also includes independent projects, and can predate
+// the native workspace directory. Do not hold the registry across probes.
+#[derive(PartialEq)]
+pub(crate) struct Library {
+    registry: (u64, u64),
+    owner: String,
+    projects: DirectoryStamp,
+    workspaces: Option<DirectoryStamp>,
+    registrations: Option<DirectoryStamp>,
+}
+
+#[derive(PartialEq)]
+struct DirectoryStamp(u64, u64, i64, i64);
+
+impl DirectoryStamp {
+    fn read(dir: &Path) -> Result<Option<Self>> {
+        match dir.symlink_metadata() {
+            Ok(m) => {
+                require!(m.is_dir(), "registry storage unavailable");
+                Ok(Some(Self(m.dev(), m.ino(), m.ctime(), m.ctime_nsec())))
+            }
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e.into()),
+        }
+    }
+}
+
+impl Library {
+    pub(crate) fn read(root: &Path) -> Result<Self> {
+        let guard = DirectoryLock::Shared.acquire(root)?;
+        let identity = guard.metadata()?;
+        Ok(Self {
+            registry: (identity.dev(), identity.ino()),
+            owner: owner(root)?,
+            projects: DirectoryStamp::read(&root.join("projects"))?
+                .ok_or_else(|| Error::Refused("project storage unavailable".into()))?,
+            workspaces: DirectoryStamp::read(&root.join("workspaces"))?,
+            registrations: DirectoryStamp::read(&root.join("registrations"))?,
+        })
+    }
+
+    pub(crate) fn recheck(self, root: &Path) -> Result<()> {
+        require!(
+            self == Self::read(root)?,
+            "registered projects changed during inspection; refresh"
+        );
+        Ok(())
+    }
+}
+
+#[test]
+fn library_refuses_displaced_stores_without_blocking_registration() -> Result<()> {
+    let lab = tempfile::tempdir()?;
+    let root = lab.path().join("registry");
+    init(&root)?;
+    let initial = Library::read(&root)?;
+    let registration = lock(&root)?;
+    assert!(Library::read(&root).is_err());
+    drop(registration);
+    initial.recheck(&root)?;
+    for name in ["projects", "workspaces", "registrations"] {
+        let snapshot = Library::read(&root)?;
+        let path = root.join(name);
+        if path.exists() {
+            fs::rename(&path, lab.path().join(name))?;
+        }
+        dir(&path)?;
+        assert!(snapshot.recheck(&root).is_err());
+    }
+    let before = Library::read(&root)?;
+    let old = lab.path().join("old");
+    fs::rename(&root, &old)?;
+    init(&root)?;
+    fs::copy(old.join("owner"), root.join("owner"))?;
+    assert!(before.recheck(&root).is_err());
+    Ok(())
+}
+
 /// Compare before and after a registry-wide scan. The shared lease covers
 /// enumeration only, never member probes, notification or terminal output.
 #[derive(PartialEq)]
@@ -733,18 +811,14 @@ impl Inventory {
         let registry = DirectoryLock::Shared.acquire(root)?;
         let identity = registry.metadata()?;
         let owner = owner(root)?;
-        let directory = root.join("workspaces").symlink_metadata()?;
-        require!(directory.is_dir(), "workspace storage unavailable");
+        let DirectoryStamp(dev, ino, seconds, nanos) =
+            DirectoryStamp::read(&root.join("workspaces"))?
+                .ok_or_else(|| Error::Refused("workspace storage unavailable".into()))?;
         let paths = workspaces(root)?;
         Ok(Self {
             registry: (identity.dev(), identity.ino()),
             owner,
-            directory: (
-                directory.dev(),
-                directory.ino(),
-                directory.ctime(),
-                directory.ctime_nsec(),
-            ),
+            directory: (dev, ino, seconds, nanos),
             paths,
         })
     }

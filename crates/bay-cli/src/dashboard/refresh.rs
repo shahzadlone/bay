@@ -49,12 +49,16 @@ fn order(a: &Value, b: &Value) -> std::cmp::Ordering {
 impl Inventory {
     pub fn read(root: &Path) -> Result<Self> {
         let observed = Instant::now();
-        let mut items = rows(root, true, GitProbe::Skip, true, false)?;
+        let library = crate::store::Library::read(root)?;
+        let paths = crate::store::workspaces(root)?;
+        let mut items = rows(root, paths, true, GitProbe::Skip, true, false)?;
+        let trials = crate::trial::summaries(root).ok();
+        library.recheck(root)?;
         items.sort_unstable_by(order);
         Ok(Self {
             git: (0..items.len()).map(|_| None).collect(),
             items: Arc::new(items),
-            trials: crate::trial::summaries(root).ok(),
+            trials,
             observed,
             failed: false,
         })

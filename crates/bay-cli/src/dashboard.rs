@@ -758,6 +758,7 @@ enum GitProbe {
 
 fn rows(
     root: &Path,
+    paths: Vec<std::path::PathBuf>,
     live: bool,
     git: GitProbe,
     interactive: bool,
@@ -774,7 +775,7 @@ fn rows(
         }
         items.push(value);
     }
-    for ws in store::workspaces(root)? {
+    for ws in paths {
         let cfg = match config::load(root, &ws) {
             Ok(cfg) => cfg,
             Err(_) if interactive => {
@@ -915,11 +916,17 @@ pub(crate) fn list(root: &Path, args: &[String]) -> Result<()> {
     } else {
         GitProbe::Skip
     };
-    if json && git == GitProbe::Skip && store::workspaces(root)?.is_empty() {
-        return list_json(&bay_core::list(root)?);
+    let library = store::Library::read(root)?;
+    let paths = store::workspaces(root)?;
+    if json && git == GitProbe::Skip && paths.is_empty() {
+        // The legacy wire format preserves Project field declaration order.
+        let projects = bay_core::list(root)?;
+        library.recheck(root)?;
+        return list_json(&projects);
     }
     let live = !json || git != GitProbe::Skip || args.iter().any(|s| s == "--runtime");
-    let items = rows(root, live, git, false, json)?;
+    let items = rows(root, paths, live, git, false, json)?;
+    library.recheck(root)?;
     if json {
         return list_json(&items);
     }

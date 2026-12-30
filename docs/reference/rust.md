@@ -889,6 +889,12 @@ the exit code before updating a launcher. A failed write can leave a
 partial list or label. Discard it and request a new observation rather
 than treating missing rows as stopped or removed.
 
+A change to the owner or project, workspace or registration directories
+during a library scan can invalidate the result. Retry `bay list` or
+refresh with **R** in the console. Bay does not hold the registry lock
+while checking Git. Rows are observations at different times, not a
+simultaneous snapshot of every running process.
+
 
 Alternatively, with an initialized registry, run bare `bay` in an unbound folder. Stop outside writers. Name the Bay, highlight a workspace mode with the arrows and press **Enter** to review. The default is a private Draft. Read the entry command, permissions, recovery settings and file warnings. Press **f** for the inventory, **v** for settings and policy sources, **Esc** to return from either. **Space** advances one page. Only **Y** on the last review page creates and opens the Bay. If two terminals review the same unbound folder, only one first-use approval can succeed. Reopen after a binding change. If the workspace store is missing, check the mount and registry instead of initializing over missing data. Explicit `enroll` can intentionally create additional bindings; choose among them with `--id`.
 

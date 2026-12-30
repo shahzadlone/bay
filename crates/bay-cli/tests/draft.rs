@@ -11434,6 +11434,37 @@ fn named_entries_require_review_and_never_disclose_arguments_in_the_list() {
 }
 
 #[test]
+fn mixed_list_keeps_legacy_projects_without_requiring_native_storage() {
+    let f = Fixture::new();
+    let mut guest: Value =
+        serde_json::from_str(include_str!("../../bay-core/tests/fixtures/beta.json")).unwrap();
+    guest["owner"] = read(&f.root.join("owner")).trim().into();
+    let file = f.root.join("projects/beta.json");
+    fs::write(&file, guest.to_string()).unwrap();
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+    let empty = f.root.join("workspaces");
+    fs::remove_dir(&empty).unwrap();
+    let raw = f.ok(&["list", "--json"]);
+    let golden = include_str!("../../bay-core/tests/fixtures/beta.json")
+        .replace(
+            "0123456789abcdef0123456789abcdef",
+            guest["owner"].as_str().unwrap(),
+        )
+        .split_whitespace()
+        .collect::<String>();
+    assert_eq!(raw, format!("[{golden}]"));
+    let legacy: Value = serde_json::from_str(&raw).unwrap();
+    assert_eq!(legacy[0]["id"], "beta");
+    assert_eq!(legacy[0]["vm"], guest["vm"]);
+    f.ok(&["init"]);
+    let ws = f.enroll();
+    let combined = f.json(&["list", "--json"]);
+    assert_eq!(combined[0], legacy[0]);
+    assert_eq!(combined[1]["id"], ws.file_name().unwrap().to_str().unwrap());
+    assert_eq!(combined[1]["phase_observed"], false);
+}
+
+#[test]
 fn redirected_interactive_overrides_leave_legacy_registration_stopped() {
     let f = Fixture::new();
     let mut guest: Value =

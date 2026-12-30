@@ -491,6 +491,12 @@ custody.
 
 #### Additional local controls
 
+- **W1/W4 · Partial · Linux debug `eab9b91016cb`.** Four inventory
+  and refresh checks and six stopped CLI checks passed. Changing the
+  registry or replacing a project, workspace or registration directory
+  invalidated the scan. Legacy-only JSON matched the original field
+  order; mixed lists preserved the legacy row. No live PTY check.
+
 - **W1/D2 · Partial · Linux debug `182eb6c5a7c4`.** Five stopped
   selection and registration checks passed. After the calling directory
   was removed, explicit Plan by name and UUID and checkpoint listing by
