@@ -491,6 +491,20 @@ custody.
 
 #### Additional local controls
 
+- **W1/W5 · Partial — checkpoint overrides matching defaults.** Offline
+  Linux `bay-cli` unit
+  `checkpoint_overrides_can_hold_inherited_values_until_explicitly_released`
+  reviews and commits three matching workspace preferences, refuses stale
+  confirmations and duplicate overrides, changes the lower layer and
+  checks the proposed values. Pending defaults block inheritance. After
+  restoring the reviewed layer, all three releases leave Beginning intact.
+  A second case holds the built-in three and timer-off values against new
+  defaults while still inheriting an unrelated preset. Linux debug
+  `53dc032f927b` passed the four stopped `draft` integration cases
+  `frequency_override_preserves`, `interval_override_is_separate`,
+  `rolling_override_defers` and `inherit_override_rechecks`. No running
+  agent, signed approval or interactive session.
+
 - **D2/W5 · Partial — quiet timer race.** Linux `bay-history` unit
   `unchanged_timer_refuses_a_late_edit_without_a_watch_event` discards
   notifications after hashing a matching tree, then changes an existing

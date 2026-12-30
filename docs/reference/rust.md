@@ -2331,6 +2331,16 @@ custody can defer a due attempt. Check `error` and `bay checkpoint list`
 for the result; unchanged content can skip a point. A failed automatic
 Stop restarts the interval just like a failed explicit Stop.
 
+**Keep this value even if the profile changes.** Suppose your profile
+sets `retain = 3`. To keep three rolling points in just this Bay, stop
+it and run `bay checkpoint retain 3 -n`. If `transition.override_only`
+is true, the value stays the same but its source becomes `bay.toml`.
+After review use `bay checkpoint retain 3 --confirm PLAN_ID`. The same
+rule applies to `frequency` and `interval`, including a timer set to
+`0`. A repeated local setting is refused. A source-only change advances
+the generation and requires fresh route approvals, but saves and expires
+nothing.
+
 **Return one setting to its inherited value.** Use `inherit` instead
 of a count, preset or interval. Unlike setting the same value yourself,
 this removes the override from `bay.toml`. Changes to the supplying

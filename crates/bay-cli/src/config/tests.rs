@@ -28,6 +28,95 @@ fn preferences_for(kind: &str) -> String {
     )
 }
 
+fn checkpoint_workspace(root: &Path, ws: &Path) -> Result<Config> {
+    let local = preferences_for("shell");
+    let cfg = resolve(root, &local, 1)?;
+    store::put(&ws.join("bay.toml"), local.as_bytes())?;
+    store::put(&ws.join("bay.lock"), toml::to_string(&cfg)?.as_bytes())?;
+    store::dir(&ws.join("project"))?;
+    store::dir(&ws.join("home"))?;
+    bay_history::save(ws, "origin", None, None)?;
+    Ok(cfg)
+}
+
+#[test]
+fn checkpoint_overrides_can_hold_inherited_values_until_explicitly_released() -> Result<()> {
+    use crate::migration::retention::{Setting, commit, review};
+    let dir = tempfile::tempdir()?;
+    let (root, ws) = registry(&dir)?;
+    let defaults = root.join("defaults.toml");
+    let lower = b"[checkpoints]\nretain='all'\nfrequency='balanced'\ninterval_minutes=5\n";
+    store::put(&defaults, lower)?;
+    let mut cfg = checkpoint_workspace(&root, &ws)?;
+    let initial = cfg.checkpoints.effective();
+    let changes = [
+        (Setting::Retain("all"), Setting::Retain("inherit")),
+        (
+            Setting::Frequency("balanced"),
+            Setting::Frequency("inherit"),
+        ),
+        (Setting::Interval("5"), Setting::Interval("inherit")),
+    ];
+    let stale = review(&ws, &cfg, changes[1].0)?.id;
+    for (setting, _) in changes {
+        let plan = review(&ws, &cfg, setting)?;
+        if setting.key() == "frequency" {
+            assert!(commit(&ws, &cfg, setting, &stale, false).is_err());
+        }
+        let id = plan.id.clone();
+        let report = plan.report();
+        assert_eq!(report["transition"]["override_only"], true);
+        assert_eq!(report["requires_fresh_routes"], true);
+        commit(&ws, &cfg, setting, &id, false)?;
+        cfg = load(&root, &ws)?;
+        assert!(review(&ws, &cfg, setting).is_err());
+        assert_eq!(cfg.checkpoints.effective(), initial);
+    }
+    store::put(
+        &defaults,
+        b"[checkpoints]\nretain=1\nfrequency='manual'\ninterval_minutes=0\n",
+    )?;
+    let locked = store::read(&ws.join("bay.toml"))?;
+    assert_eq!(resolve(&root, &locked, 5)?.checkpoints.effective(), initial);
+    assert!(review(&ws, &cfg, changes[0].1).is_err());
+    store::put(&defaults, lower)?;
+    for (_, inherit) in changes {
+        let plan = review(&ws, &cfg, inherit)?;
+        let receipt = commit(&ws, &cfg, inherit, &plan.id, false)?;
+        assert_eq!(receipt["inherited_from"], "defaults.toml");
+        cfg = load(&root, &ws)?;
+        assert_eq!(cfg.checkpoints.effective(), initial);
+    }
+    assert_eq!(cfg.generation, 7);
+    assert_eq!(bay_history::list(&ws)?.len(), 1);
+    bay_history::verify(&ws, "origin")?;
+    Ok(())
+}
+
+#[test]
+fn local_checkpoint_defaults_can_keep_timers_off_when_lower_layers_change() -> Result<()> {
+    use crate::migration::retention::{Setting, commit, review};
+    let dir = tempfile::tempdir()?;
+    let (root, ws) = registry(&dir)?;
+    let mut cfg = checkpoint_workspace(&root, &ws)?;
+    for setting in [Setting::Interval("0"), Setting::Retain("3")] {
+        let plan = review(&ws, &cfg, setting)?;
+        let receipt = commit(&ws, &cfg, setting, &plan.id, false)?;
+        assert_eq!(receipt["override_only"], true);
+        cfg = load(&root, &ws)?;
+        assert!(review(&ws, &cfg, setting).is_err());
+    }
+    store::put(
+        &root.join("defaults.toml"),
+        b"[checkpoints]\ninterval_minutes=1\nretain=1\nfrequency='balanced'\n",
+    )?;
+    let proposal = resolve(&root, &store::read(&ws.join("bay.toml"))?, 4)?;
+    assert_eq!(proposal.checkpoints.interval_minutes, 0);
+    assert_eq!(proposal.checkpoints.limit(), Some(3));
+    assert_eq!(proposal.checkpoints.frequency, "balanced");
+    Ok(())
+}
+
 #[test]
 fn legacy_settings_approval_survives_a_retention_reduction_and_new_save_fences() -> Result<()> {
     let dir = tempfile::tempdir()?;

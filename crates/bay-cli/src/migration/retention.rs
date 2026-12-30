@@ -53,6 +53,12 @@ fn edit(source: &str, key: &str, mut value: toml_edit::Value) -> Result<String> 
         let old = existing
             .as_value_mut()
             .ok_or_else(|| Error::Refused("Invalid checkpoint setting".into()))?;
+        // Only an existing local value can be a no-op. Writing the same
+        // value as a lower layer stops following that layer for this field.
+        require!(
+            old.as_integer() != value.as_integer() || old.as_str() != value.as_str(),
+            "Already using this workspace checkpoint override"
+        );
         *value.decor_mut() = old.decor().clone();
         *old = value;
     } else {
@@ -89,6 +95,11 @@ impl Review {
             report["frequency"] = frequency;
             report["effect"] = json!(
                 "Workspace preset only. Explicit triggers and timer remain. No save now. Future saves use existing retention and byte budget."
+            );
+        }
+        if report["transition"]["override_only"] == true {
+            report["effect"] = json!(
+                "Keep the current value as a workspace override. Future defaults and profiles will not change this field until you inherit it again. No save or expiry now."
             );
         }
         if report["transition"].get("inherited_from").is_some() {
@@ -159,10 +170,6 @@ pub(crate) fn review(ws: &Path, cfg: &Config, setting: Setting<'_>) -> Result<Re
         let value = match setting {
             Setting::Retain(amount) => {
                 let retain = parse(amount)?;
-                require!(
-                    cfg.checkpoints.retain != retain,
-                    "Already using this rolling limit"
-                );
                 receipt["previous_retain"] = json!(cfg.checkpoints.retain);
                 receipt["retain"] = json!(retain);
                 updated.checkpoints.retain = retain;
@@ -172,10 +179,6 @@ pub(crate) fn review(ws: &Path, cfg: &Config, setting: Setting<'_>) -> Result<Re
                 }
             }
             Setting::Frequency(preset) => {
-                require!(
-                    cfg.checkpoints.frequency != preset,
-                    "Already using this preset"
-                );
                 receipt["previous_frequency"] = json!(cfg.checkpoints.frequency);
                 receipt["frequency"] = json!(preset);
                 preset.clone_into(&mut updated.checkpoints.frequency);
@@ -189,10 +192,6 @@ pub(crate) fn review(ws: &Path, cfg: &Config, setting: Setting<'_>) -> Result<Re
                     .ok_or_else(|| {
                         Error::Refused("Expected whole minutes from 0 (off) to 525600".into())
                     })?;
-                require!(
-                    minutes != cfg.checkpoints.interval_minutes,
-                    "Already using this checkpoint interval"
-                );
                 receipt["previous_interval_minutes"] = json!(cfg.checkpoints.interval_minutes);
                 receipt["interval_minutes"] = json!(minutes);
                 updated.checkpoints.interval_minutes = minutes;
@@ -200,6 +199,9 @@ pub(crate) fn review(ws: &Path, cfg: &Config, setting: Setting<'_>) -> Result<Re
             }
         };
         let next = edit(&prior, field, value)?;
+        if updated.checkpoints == cfg.checkpoints {
+            receipt["override_only"] = json!(true);
+        }
         if let Some(origins) = &mut updated.origins {
             origins.insert(format!("checkpoints.{field}"), "bay.toml".into());
         }

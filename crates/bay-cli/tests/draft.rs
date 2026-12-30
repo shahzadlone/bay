@@ -8449,7 +8449,11 @@ fn frequency_override_preserves_explicit_triggers_and_rechecks_history() {
     let pending = f.ok(&["config", "refresh", "-n"]);
     let hash = pending.split_once("Review ID: ").unwrap().1;
     f.ok(&["config", "refresh", "--confirm", hash]);
-    for invalid in ["minimal", "Frequent", "always", "all", "0"] {
+    assert_eq!(
+        f.json(&["checkpoint", "frequency", "minimal", "-n"])["transition"]["override_only"],
+        true
+    );
+    for invalid in ["Frequent", "always", "all", "0"] {
         f.bad(&["checkpoint", "frequency", invalid, "-n"]);
     }
     let first = f.json(&preview);
@@ -8476,6 +8480,7 @@ fn frequency_override_preserves_explicit_triggers_and_rechecks_history() {
     assert!(changes.contains("Handoff") && !changes.contains("reattach"));
     assert!(!confirm(&fresh, "manual").status.success());
     assert!(confirm(&fresh, "frequent").status.success());
+    f.bad(&["checkpoint", "frequency", "frequent", "-n"]);
     assert!(read(&path).contains(local));
     assert_eq!(f.json(&["plan"])["checkpoints"], effects["effective"]);
     let generation = fresh["transition"]["generation"].to_string();
@@ -8591,7 +8596,11 @@ fn interval_override_is_separate_from_event_saves_and_pending_defaults() {
     fs::write(&path, format!("{initial}\n# pending\n")).unwrap();
     f.bad(&command);
     fs::write(&path, initial).unwrap();
-    for bad in ["0", "01", "+1", "525601", "1m", "-1"] {
+    assert_eq!(
+        f.json(&["checkpoint", "interval", "0", "-n"])["transition"]["override_only"],
+        true
+    );
+    for bad in ["01", "+1", "525601", "1m", "-1"] {
         f.bad(&["checkpoint", "interval", bad, "-n"]);
     }
     let maximum = f.json(&["checkpoint", "interval", "525600", "--dry-run"]);
@@ -8631,6 +8640,7 @@ fn interval_override_is_separate_from_event_saves_and_pending_defaults() {
     assert_eq!(receipt["interval_minutes"], 1);
     let disable = f.json(&["checkpoint", "interval", "0", "-n"]);
     assert!(confirm(&disable, "0").status.success());
+    f.bad(&["checkpoint", "interval", "0", "-n"]);
     assert_eq!(f.json(&["plan"])["checkpoints"]["interval_minutes"], 0);
     assert_eq!(before, f.json(&["checkpoint", "list"]));
     f.ok(&["checkpoint", "verify", &point]);
@@ -8642,7 +8652,11 @@ fn rolling_override_defers_expiry_and_preserves_the_reviewed_scope() {
     let ws = f.enroll();
     let prefs = ws.join("bay.toml");
     let original = read(&prefs);
-    for invalid in ["0", "-1", "+1", "01", "All", "9223372036854775808", "3"] {
+    assert_eq!(
+        f.json(&["checkpoint", "retain", "3", "-n"])["transition"]["override_only"],
+        true
+    );
+    for invalid in ["0", "-1", "+1", "01", "All", "9223372036854775808"] {
         f.bad(&["checkpoint", "retain", invalid, "-n"]);
     }
     let first = f.ok(&["checkpoint", "--label", "private-label"]);
@@ -8679,6 +8693,7 @@ fn rolling_override_defers_expiry_and_preserves_the_reviewed_scope() {
     let receipt = f.json(&["checkpoint", "retain", "1", "--confirm", id]);
     assert_eq!(receipt["previous_retain"], 3);
     assert_eq!(receipt["retain"], 1);
+    f.bad(&["checkpoint", "retain", "1", "-n"]);
     assert_eq!(f.json(&["migrate", "receipts", "2"]), receipt);
     assert_eq!(f.json(&["checkpoint", "list"]), before);
     let explain = f.json(&["config", "explain", "checkpoints.retain"]);
