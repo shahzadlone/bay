@@ -26,7 +26,9 @@ pub(crate) enum Error {
     WorkspacePublished { id: uuid::Uuid, issue: &'static str },
     #[error("Grant withdrawal report interrupted. Do not replay.\n{0}")]
     WithdrawalReport(String),
-    #[error("Files published; durability uncertain. Check {path:?} before retrying: {source}")]
+    #[error(
+        "Files published; durability or location uncertain. Check {path:?} before retrying: {source}"
+    )]
     ExtractionPublished {
         path: std::path::PathBuf,
         source: io::Error,

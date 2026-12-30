@@ -1945,6 +1945,11 @@ additional checkpoint.
 
 For a stopped workspace, `bay checkpoint extract POINT --out NEW_DIRECTORY` writes a separate verified project tree without changing your current work. Append `--host` for a point that captured a host component. Use an absolute new path under a private directory outside the registry and original workspace. Never execute extracted code without review. This is not an export of the private home or conversation history.
 
+If publication succeeds but Bay cannot confirm the final location or
+directory sync, it reports uncertainty and does not remove the copy.
+Locate it before retrying. Use `--verify` with the original component
+and source pin to check the recovered contents, not just the folder name.
+
 Choose a normal directory, not `.git` or a path under it (any ASCII
 capitalization). The same restriction applies to inherited extractions,
 new sources and bindings, Live startup, host exchanges, `bay init`,
@@ -2987,9 +2992,10 @@ digest and output path; press **Space** through longer reviews and
 requires a new review. Extraction never overwrites a directory, runs
 the recovered code, imports a conversation or changes either working
 tree. Treat the extracted files as private and untrusted.
-Keep the parent in place until the command returns. **Files published;
-durability uncertain** means the new directory is already visible but
-the final directory sync failed. Check it before retrying.
+Keep the parent private and in place until the command returns.
+**Files published; durability or location uncertain** means the rename
+succeeded but the final sync or path check failed. Locate and verify
+the published copy before retrying; the requested path may have changed.
 
 ```sh
 bay checkpoint extract POINT --out "$lab/recovered" --paired

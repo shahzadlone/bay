@@ -984,27 +984,39 @@ impl<'a> ExtractionStage<'a> {
         &self.path
     }
 
-    fn publish(mut self, dest: &Path) -> Result<()> {
-        use rustix::fs::{AtFlags, RenameFlags, renameat_with, statat};
-        let name = self.path.file_name().unwrap();
-        let actual = statat(self.parent, name, AtFlags::SYMLINK_NOFOLLOW)?;
-        require!(
-            (actual.st_dev, actual.st_ino) == self.identity,
-            "extraction staging replaced"
-        );
+    fn check_parent(&self, dest: &Path) -> Result<()> {
         use std::os::unix::fs::MetadataExt;
         bay_reconcile::check_host_path(dest)?;
         let parent = dest
             .parent()
             .ok_or_else(|| Error::Refused("expected extraction parent".into()))?;
+        store::private(parent)?;
         let pinned = self.parent.metadata()?;
         let named = parent.symlink_metadata()?;
         require!(
-            parent.canonicalize()? == parent
-                && named.is_dir()
-                && (named.dev(), named.ino()) == (pinned.dev(), pinned.ino()),
+            (named.dev(), named.ino()) == (pinned.dev(), pinned.ino()),
             "extraction parent changed; review again"
         );
+        Ok(())
+    }
+
+    fn publish(mut self, dest: &Path) -> Result<()> {
+        use rustix::fs::{Mode, OFlags, RenameFlags, openat, renameat_with};
+        use std::os::unix::fs::MetadataExt;
+        let name = self.path.file_name().unwrap();
+        // Keep the staged inode alive through the final path check.
+        let directory = std::fs::File::from(openat(
+            self.parent,
+            name,
+            OFlags::PATH | OFlags::NOFOLLOW | OFlags::DIRECTORY | OFlags::CLOEXEC,
+            Mode::empty(),
+        )?);
+        let actual = directory.metadata()?;
+        require!(
+            (actual.dev(), actual.ino()) == self.identity,
+            "extraction staging replaced"
+        );
+        self.check_parent(dest)?;
         renameat_with(
             self.parent,
             name,
@@ -1013,12 +1025,26 @@ impl<'a> ExtractionStage<'a> {
             RenameFlags::NOREPLACE,
         )?;
         self.published = true;
-        self.parent
-            .sync_all()
-            .map_err(|source| Error::ExtractionPublished {
-                path: dest.to_owned(),
-                source,
-            })
+        self.finish(dest)
+    }
+
+    fn finish(&self, dest: &Path) -> Result<()> {
+        use std::os::unix::fs::MetadataExt;
+        let uncertain = |source| Error::ExtractionPublished {
+            path: dest.to_owned(),
+            source,
+        };
+        self.parent.sync_all().map_err(uncertain)?;
+        if self.check_parent(dest).is_err()
+            || !dest
+                .symlink_metadata()
+                .is_ok_and(|meta| meta.is_dir() && (meta.dev(), meta.ino()) == self.identity)
+        {
+            return Err(uncertain(std::io::Error::other(
+                "extraction location changed; locate the published directory and check it with --verify",
+            )));
+        }
+        Ok(())
     }
 }
 
@@ -1078,9 +1104,49 @@ fn extraction_refuses_parent_moved_into_git_after_review() -> Result<()> {
 }
 
 #[test]
+fn extraction_finish_refuses_a_replaced_tree_or_displaced_private_parent() -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = tempfile::tempdir()?;
+    let parent = temp.path().join("review");
+    store::dir(&parent)?;
+    let dir = std::fs::File::open(&parent)?;
+    let mut stage = ExtractionStage::new(&dir, tempfile::tempdir_in(&parent)?)?;
+    let dest = parent.join("published");
+    std::fs::rename(stage.path(), &dest)?;
+    stage.published = true;
+    stage.finish(&dest)?;
+    let uncertain = || {
+        assert!(
+            matches!(stage.finish(&dest),Err(Error::ExtractionPublished{path,..}) if path == dest)
+        )
+    };
+    let saved = parent.join("saved");
+    std::fs::rename(&dest, &saved)?;
+    store::dir(&dest)?;
+    std::fs::write(dest.join("keep"), "other")?;
+    uncertain();
+    std::fs::rename(&dest, parent.join("other"))?;
+    std::fs::rename(&saved, &dest)?;
+    std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o755))?;
+    uncertain();
+    std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o700))?;
+    let moved = temp.path().join("moved");
+    std::fs::rename(&parent, &moved)?;
+    store::dir(&parent)?;
+    std::fs::rename(moved.join("published"), &dest)?;
+    uncertain();
+    drop(stage);
+    assert!(dest.is_dir());
+    assert_eq!(std::fs::read(moved.join("other/keep"))?, b"other");
+    Ok(())
+}
+
+#[test]
 fn extracted_files_are_reported_after_publication_even_when_sync_fails() -> Result<()> {
     use rustix::fs::{Mode, OFlags, open};
     let root = tempfile::tempdir()?;
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700))?;
     // O_PATH permits descriptor-relative rename, but not fsync.
     let dir = std::fs::File::from(open(
         root.path(),

@@ -491,6 +491,13 @@ custody.
 
 #### Additional local controls
 
+- **D2/W5 · Partial · Linux debug `85cb2c18a09e`.** Four publication
+  checks and six stopped extraction cases passed, including paired fork
+  recovery, missing Live source, Reset and retired receipts. Replaced
+  output, displaced or newly public parent and failed directory sync
+  reported uncertainty without removing files. The two finalization
+  tests also passed with umask `022`. No power-loss claim.
+
 - **W2 · Partial · Linux debug `13afa7025fea`.** Five checks passed.
   A bare profile digest shared across channels remained ambiguous after
   one head advanced. A qualified source staged a cross-channel review;
