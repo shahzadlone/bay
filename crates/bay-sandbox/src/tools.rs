@@ -126,9 +126,9 @@ fn staged_object(store: &Path, mut input: File, digest: &str) -> Result<tempfile
     Ok(tmp)
 }
 
-/// Verify one shared object from scratch, including its launch-time metadata.
-pub fn verify_object(store: &Path, digest: &str) -> Result<()> {
-    verified_stamp(store, digest).map(drop)
+/// Return the length from the same stable file whose bytes and metadata were verified.
+pub fn verify_object(store: &Path, digest: &str) -> Result<u64> {
+    verified_stamp(store, digest).map(|stamp| stamp.len)
 }
 
 /// Pin only bytes already present in this store. Never repopulate a missing object.

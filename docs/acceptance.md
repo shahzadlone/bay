@@ -491,6 +491,12 @@ custody.
 
 #### Additional local controls
 
+- **R1/W2 · Partial — group tool accounting.** Linux debug `32fd2c6d5c26`
+  (five stopped CLI cases).
+  `group_tools_reports_each_consumer_without_touching_unselected_bays`
+  checks one shared binary in two Bays, changed bytes, missing object
+  and an unavailable consumer. No guest, installation or data transfer.
+
 - **W3 · Partial — other-boot cleanup.** Linux debug `c4550e196842`
   (three broker units and one CLI case). Offline mixed-policy unit
   checks a different boot invalidates the review and that removal

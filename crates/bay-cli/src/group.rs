@@ -253,7 +253,9 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
                     sample,
                 )?)?;
             } else if matches!(command, Command::Tools(_)) {
-                let members = crate::tools::group_staged(root, &registry.owner, &selected.members);
+                let (members, shared) =
+                    crate::tools::group_staged(root, &registry.owner, &selected.members);
+                response["shared"] = shared;
                 response["complete"] = members.iter().all(|row| row["complete"] == true).into();
                 response["members"] = members.into();
             } else {

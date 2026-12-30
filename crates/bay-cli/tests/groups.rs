@@ -1090,13 +1090,33 @@ fn group_tools_reports_each_consumer_without_touching_unselected_bays() {
         assert!(!report.to_string().contains("private-"));
         report
     };
-    let object = h.root.join("tool-store").join(pin.as_str().unwrap());
+    let digest = pin.as_str().unwrap();
+    let object = h.root.join("tool-store").join(digest);
+    let size = fs::metadata("/usr/bin/true").unwrap().len();
+    let shared = &first["shared"];
+    assert_eq!(shared["objects"][digest]["references"], 2);
+    assert_eq!(shared["objects"][digest]["verified_bytes"], size);
+    assert_eq!(shared["unique_verified_bytes"], size);
+    assert_eq!(shared["logical_verified_bytes"], size * 2);
+    assert_eq!(shared["unresolved_references"], 0);
     fs::rename(&object, h.dir.path().join("saved")).unwrap();
-    for row in partial()["members"].as_array().unwrap() {
+    fs::copy("/usr/bin/false", &object).unwrap();
+    fs::set_permissions(&object, fs::Permissions::from_mode(0o500)).unwrap();
+    let damaged = partial();
+    assert_eq!(damaged["shared"]["objects"][digest]["state"], "unverified");
+    assert!(damaged["shared"]["objects"][digest]["verified_bytes"].is_null());
+    assert_eq!(damaged["shared"]["unique_verified_bytes"], 0);
+    fs::remove_file(&object).unwrap();
+    let missing = partial();
+    assert_eq!(missing["shared"]["logical_verified_bytes"], 0);
+    assert_eq!(missing["shared"]["unresolved_references"], 2);
+    for row in missing["members"].as_array().unwrap() {
         assert_eq!(row["staged"]["pi"]["state"], "missing");
     }
     fs::rename(paths.join(&a), h.dir.path().join("private-unavailable")).unwrap();
     let report = partial();
+    assert_eq!(report["shared"]["unresolved_references"], 1);
+    assert_eq!(report["shared"]["objects"][digest]["references"], 1);
     let rows = report["members"].as_array().unwrap();
     assert_eq!(
         rows.iter().find(|r| r["id"] == a).unwrap()["state"],

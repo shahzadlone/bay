@@ -7026,6 +7026,15 @@ Incomplete checks print the other results and exit nonzero. A changed
 selection invalidates the report. No tools run, no repairs, and no
 simultaneous snapshot. Use registry-wide verification before cleanup.
 
+For recovery planning, `shared.objects` groups observed shared slots by
+digest. `references` counts slots, not distinct Bays. `unique_verified_bytes`
+counts each verified executable once; `logical_verified_bytes` counts it
+once per reference. A missing or unverified object has `verified_bytes:
+null` and its slots add to `unresolved_references`. Unreadable members,
+invalid descriptors, standalone binaries and guest images are outside
+these totals. Check `complete` and each member; zero unresolved shared
+references is not a complete backup or a destination space estimate.
+
 **Which Drafts need another export?** `group exports` compares each stopped
 Draft's latest local `export --verify` receipt with its current generation
 and checkpoint index. `recent_matching` counts only rows where all three

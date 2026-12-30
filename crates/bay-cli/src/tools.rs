@@ -292,20 +292,34 @@ pub(crate) fn run(root: &Path, owner: &str, args: &[String]) -> Result<()> {
     )
 }
 
-fn object_state(objects: &Path, store: &Result<bool>, digest: &str) -> &'static str {
-    match store {
-        Err(_) => "unverified",
-        Ok(false) => "missing",
+#[derive(serde::Serialize)]
+struct SharedObject {
+    state: &'static str,
+    verified_bytes: Option<u64>,
+    references: usize,
+}
+
+fn object_state(objects: &Path, store: &Result<bool>, digest: &str) -> SharedObject {
+    let (state, verified_bytes) = match store {
+        Err(_) => ("unverified", None),
+        Ok(false) => ("missing", None),
         Ok(true)
             if objects
                 .join(digest)
                 .symlink_metadata()
                 .is_err_and(|error| error.kind() == ErrorKind::NotFound) =>
         {
-            "missing"
+            ("missing", None)
         }
-        Ok(true) if bay_sandbox::tools::verify_object(objects, digest).is_ok() => "verified",
-        Ok(true) => "unverified",
+        Ok(true) => match bay_sandbox::tools::verify_object(objects, digest) {
+            Ok(bytes) => ("verified", Some(bytes)),
+            Err(_) => ("unverified", None),
+        },
+    };
+    SharedObject {
+        state,
+        verified_bytes,
+        references: 0,
     }
 }
 
@@ -334,7 +348,7 @@ impl Slot {
 fn staged(
     root: &Path,
     ws: &Path,
-    checked: &mut BTreeMap<String, &'static str>,
+    checked: &mut BTreeMap<String, SharedObject>,
 ) -> Result<BTreeMap<&'static str, Slot>> {
     use bay_sandbox::tools;
     let dir = ws.join("tools");
@@ -365,13 +379,17 @@ fn staged(
     let mut store = None;
     for slot in slots.values_mut() {
         if let Slot::Shared { sha256, state } = slot {
-            if let Some(observed) = checked.get(sha256) {
-                *state = observed;
-            } else {
-                let status = store.get_or_insert_with(|| present(&objects));
-                *state = object_state(&objects, status, sha256);
-                checked.insert(sha256.clone(), *state);
-            }
+            let observed = match checked.get_mut(sha256) {
+                Some(observed) => observed,
+                None => {
+                    let status = store.get_or_insert_with(|| present(&objects));
+                    checked
+                        .entry(sha256.clone())
+                        .or_insert_with(|| object_state(&objects, status, sha256))
+                }
+            };
+            observed.references += 1;
+            *state = observed.state;
         }
     }
     Ok(slots)
@@ -383,7 +401,7 @@ pub(crate) fn group_staged(
     root: &Path,
     owner: &str,
     members: &[uuid::Uuid],
-) -> Vec<serde_json::Value> {
+) -> (Vec<serde_json::Value>, serde_json::Value) {
     let mut checked = BTreeMap::new();
     let base = root.join("workspaces");
     let mut inspect = |id: &uuid::Uuid| -> Result<serde_json::Value> {
@@ -405,14 +423,32 @@ pub(crate) fn group_staged(
             "complete":slots.values().all(Slot::inspected)}),
         )
     };
-    members
+    let rows = members
         .iter()
         .map(|id| {
             inspect(id).unwrap_or_else(
                 |_| json!({"id":id,"state":"unavailable","staged":null,"complete":false}),
             )
         })
-        .collect()
+        .collect();
+    let mut verified = 0_u64;
+    let mut logical = 0_u64;
+    let mut unresolved = 0_usize;
+    for object in checked.values() {
+        if let Some(bytes) = object.verified_bytes {
+            verified += bytes;
+            logical += bytes * object.references as u64;
+        } else {
+            unresolved += object.references;
+        }
+    }
+    let shared = json!({
+        "objects":checked,
+        "unique_verified_bytes":verified,
+        "logical_verified_bytes":logical,
+        "unresolved_references":unresolved,
+    });
+    (rows, shared)
 }
 
 pub(crate) fn counts(
@@ -535,7 +571,7 @@ fn verify(root: &Path, all: bool) -> Result<()> {
     }
     for (digest, mut pins) in inventory.pins {
         pins.sort_unstable();
-        let state = object_state(&objects, &store, &digest);
+        let state = object_state(&objects, &store, &digest).state;
         complete &= state == "verified";
         rows.insert(digest, json!({"state":state,"pins":pins}));
     }
