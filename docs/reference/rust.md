@@ -7376,6 +7376,22 @@ check does not compare the new registry's active policy or new timeline,
 test a boot, authorize a move or prove storage independence. Use
 `bay group check NAME` to check local readiness separately.
 
+After reinstalling the approved host tools, add the **original backup
+receipt's** non-null `expected_tool_index_sha256` to the same comparison:
+
+```sh
+BAY_HOME="$disk/new-registry" bay group receipt --plan-id PLAN \
+  --sha256 "$backup_sha256" --compare "$disk/backend.bay" --key "$keys/recovery" \
+  --tool-index-sha256 "$index_pin"
+```
+
+Look for `staged_host_tools` under `coverage`. Bay checks each recovered
+UUID against its original member, using the archived settings generation
+and today's installed recipe. Missing, extra or changed slots fail the
+whole comparison. No old registry or executable media is needed. This
+doesn't test guest images, system packages, credentials or execution.
+Without the flag, a successful comparison covers data only.
+
 ### Recover just one group member
 
 Use `bay verify` to find its UUID, even for a one-member kit. Pick a new name on the recovery host.

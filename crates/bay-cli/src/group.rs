@@ -105,6 +105,9 @@ enum Command {
         compare: Option<std::path::PathBuf>,
         #[arg(long, requires = "compare")]
         key: Option<std::path::PathBuf>,
+        /// Also match installed host tools to the independently saved backup index.
+        #[arg(long, requires = "compare")]
+        tool_index_sha256: Option<String>,
     },
     Update(Change),
     /// Forget only the selection, even if a member is unavailable.
@@ -204,12 +207,20 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
             sha256,
             compare,
             key,
+            tool_index_sha256,
         } => receipt::inspect(
             root,
             &registry,
             &plan_id,
             &sha256,
-            compare.as_deref().zip(key.as_deref()),
+            compare
+                .as_deref()
+                .zip(key.as_deref())
+                .map(|(archive, key)| receipt::Comparison {
+                    archive,
+                    key,
+                    tool_index: tool_index_sha256.as_deref(),
+                }),
             guard,
         ),
         Command::Exports {

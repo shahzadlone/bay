@@ -48,11 +48,15 @@ struct Member {
 
 impl Index {
     pub(super) fn new(group: &Group) -> Self {
+        Self::source(group.id, group.revision, group.members.len())
+    }
+
+    pub(super) fn source(group: Uuid, revision: u64, count: usize) -> Self {
         Self {
             version: 1,
-            group: group.id,
-            revision: group.revision,
-            members: Vec::with_capacity(group.members.len()),
+            group,
+            revision,
+            members: Vec::with_capacity(count),
         }
     }
 
@@ -61,14 +65,24 @@ impl Index {
         cfg: &config::Config,
         recipe: Option<&recipe::Recipe>,
     ) -> Result<Option<String>> {
+        self.record_source(cfg.id, cfg.generation, cfg.barrier.private_kernel(), recipe)
+    }
+
+    pub(super) fn record_source(
+        &mut self,
+        source: Uuid,
+        generation: u64,
+        guest_image: bool,
+        recipe: Option<&recipe::Recipe>,
+    ) -> Result<Option<String>> {
         let text = recipe
             .filter(|r| !r.tools.is_empty())
             .map(toml::to_string_pretty)
             .transpose()?;
         self.members.push(Member {
-            source: cfg.id,
-            generation: cfg.generation,
-            guest_image: cfg.barrier.private_kernel(),
+            source,
+            generation,
+            guest_image,
             manifest_sha256: text.as_deref().map(config::digest_source),
         });
         Ok(text)
@@ -189,6 +203,28 @@ struct Contents {
     bytes: u64,
 }
 
+pub(super) fn exact_recipe(
+    ws: &Path,
+    cfg: &config::Config,
+    tools: &mut bay_sandbox::tools::GroupReview,
+) -> Result<recipe::Recipe> {
+    let approved = recipe::measured(ws, cfg, Some(tools))?;
+    let dir = ws.join("tools");
+    if crate::workspace::present(&dir)? {
+        store::private(&dir)?;
+        for item in fs::read_dir(dir)? {
+            require!(
+                item?
+                    .file_name()
+                    .to_str()
+                    .is_some_and(|s| approved.tools.contains_key(s)),
+                "unrecognized tool in group member"
+            );
+        }
+    }
+    Ok(approved)
+}
+
 impl Contents {
     fn collect(root: &Path, group: &Group) -> Result<Self> {
         require!(
@@ -229,18 +265,7 @@ impl Contents {
         cfg: &config::Config,
         tools: &mut bay_sandbox::tools::GroupReview,
     ) -> Result<()> {
-        let approved = recipe::measured(ws, cfg, Some(tools))?;
-        if crate::workspace::present(&ws.join("tools"))? {
-            for item in fs::read_dir(ws.join("tools"))? {
-                require!(
-                    item?
-                        .file_name()
-                        .to_str()
-                        .is_some_and(|s| approved.tools.contains_key(s)),
-                    "unrecognized tool in group member"
-                );
-            }
-        }
+        let approved = exact_recipe(ws, cfg, tools)?;
         let Some(text) = self.index.record(cfg, Some(&approved))? else {
             return Ok(());
         };

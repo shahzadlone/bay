@@ -24,6 +24,18 @@ struct Original {
     name: String,
 }
 
+pub(super) struct Comparison<'a> {
+    pub archive: &'a Path,
+    pub key: &'a Path,
+    pub tool_index: Option<&'a str>,
+}
+
+#[derive(Deserialize)]
+struct OriginalTools {
+    generation: u64,
+    barrier: config::Barrier,
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Receipt {
@@ -41,7 +53,7 @@ pub(super) fn inspect(
     registry: &Registry,
     plan: &str,
     digest: &str,
-    comparison: Option<(&Path, &Path)>,
+    comparison: Option<Comparison<'_>>,
     guard: std::fs::File,
 ) -> Result<()> {
     let receipt: Receipt = serde_json::from_str(&store::read(&root.join("group-fork.json"))?)?;
@@ -70,13 +82,22 @@ pub(super) fn inspect(
     );
     let locks = inventory::lock_members(root, &group.members)?;
     let mut revision = None;
+    let expected = comparison.as_ref().and_then(|c| c.tool_index);
+    if let Some(pin) = expected {
+        require!(
+            bay_core::valid_digest(pin),
+            "expected a SHA-256 tool index pin"
+        );
+    }
+    let mut index = None;
+    let mut tools = bay_sandbox::tools::GroupReview::default();
     for member in &receipt.members {
         let ws = root.join("workspaces").join(member.id.to_string());
-        let index = group
+        let position = group
             .members
             .binary_search(&member.id)
             .map_err(|_| crate::Error::Refused("group selection changed since recovery".into()))?;
-        inventory::check_member(&ws, &locks[index])?;
+        inventory::check_member(&ws, &locks[position])?;
         let cfg = config::load(root, &ws)?;
         if comparison.is_some() {
             super::backup::stopped(&ws)?;
@@ -101,14 +122,44 @@ pub(super) fn inspect(
         );
         revision = source_revision;
         let ancestor = fork::ancestor(&ws)?;
-        let original: Original = toml::from_str(&store::read(&ancestor.join("bay.lock"))?)?;
+        let lock = store::read(&ancestor.join("bay.lock"))?;
+        let original: Original = toml::from_str(&lock)?;
         require!(
             original.id == member.source && original.name == member.name,
             "recovered mapping differs from the archived workspace"
         );
+        if expected.is_some() {
+            let original: OriginalTools = toml::from_str(&lock)?;
+            let installed = super::bundle::exact_recipe(&ws, &cfg, &mut tools)?;
+            require!(
+                original.barrier.private_kernel() == cfg.barrier.private_kernel(),
+                "recovered tool source changed between host and guest"
+            );
+            let index = index.get_or_insert_with(|| {
+                super::bundle::Index::source(
+                    receipt.source_group,
+                    source_revision.unwrap(),
+                    receipt.members.len(),
+                )
+            });
+            index.record_source(
+                member.source,
+                original.generation,
+                original.barrier.private_kernel(),
+                Some(&installed),
+            )?;
+        }
         bay_history::verify_settled(&ancestor)?;
     }
-    if let Some((archive, key)) = comparison {
+    if let Some(Comparison { archive, key, .. }) = comparison {
+        if let Some(pin) = expected {
+            let index =
+                index.ok_or_else(|| crate::Error::Refused("missing source members".into()))?;
+            require!(
+                index.expected_pin()?.as_deref() == Some(pin),
+                "installed tools differ from backup; review each member's tool recipe"
+            );
+        }
         let source = bay_transfer::GroupKit {
             id: receipt.source_group,
             name: group.name.clone(),
@@ -121,12 +172,20 @@ pub(super) fn inspect(
         inventory::verify_locks(root, &group.members, &locks)?;
         drop(locks);
         drop(guard);
+        let mut report = serde_json::json!({
+            "receipt": receipt, "comparison": "matched",
+            "coverage": ["project", "home", "ancestral_settings", "ancestral_history"],
+            "writer_transfer": false,
+        });
+        if let Some(pin) = expected {
+            report["tool_index_sha256"] = pin.into();
+            report["coverage"]
+                .as_array_mut()
+                .unwrap()
+                .push("staged_host_tools".into());
+        }
         return actions::committed(
-            &serde_json::json!({
-                "receipt": receipt, "comparison": "matched",
-                "coverage": ["project", "home", "ancestral_settings", "ancestral_history"],
-                "writer_transfer": false,
-            }),
+            &report,
             "Group comparison output failed; repeat bay group receipt --compare.",
         );
     }

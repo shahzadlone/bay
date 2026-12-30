@@ -491,6 +491,13 @@ custody.
 
 #### Additional local controls
 
+- **R1 · Partial — post-fork tools.** Linux debug `2c7cc3435619`, seven
+  offline CLI cases. Comparing a recovered group to its
+  archive and independently retained tool index required the exact installed
+  slots. Missing objects, a wrong pin and an unexpected second consumer
+  blocked tool coverage without changing the plain data comparison. Same
+  host only, no claim about operating the tools.
+
 - **W2 · Partial — shared executable measurements.** Linux debug `9021777ceecf`,
   two sandbox units and eight offline CLI cases. One locked group
   pass reuses a digest only for the same observed private object. Missing

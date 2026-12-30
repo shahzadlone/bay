@@ -1370,6 +1370,102 @@ fn group_check_requires_resolvable_tools_without_starting_or_repairing_them() {
 }
 
 #[test]
+fn recovered_tools_match_backup_only_after_exact_reinstallation() {
+    let mut h = Host::new();
+    let a = h.ok(&[
+        "enroll",
+        "one",
+        "--empty",
+        "--pi-binary",
+        "/usr/bin/true",
+        "--yes",
+    ]);
+    let b = h.enroll("two");
+    let approve = |args: &[&str]| {
+        let p = h.group(&[args, &["-n"]].concat());
+        let result = h.group(&[args, &["--confirm", p["plan_id"].as_str().unwrap()]].concat());
+        (p, result)
+    };
+    approve(&["create", "team", &a, &b]);
+    let base = h.dir.path();
+    let paths = ["key", "kit", "new"].map(|s| base.join(s));
+    let [key, archive, dest] = paths.each_ref().map(|p| p.to_str().unwrap());
+    h.ok(&["keygen", key]);
+    let (review, receipt) = approve(&["backup", "team", "--key", key, "--out", archive]);
+    let pin = receipt["expected_tool_index_sha256"].as_str().unwrap();
+    let backup = receipt["backup_sha256"].as_str().unwrap();
+    let pi = review["review"]["members"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["id"] == a)
+        .unwrap()["external_tools"]["pi"]
+        .as_str()
+        .unwrap();
+    let (fork, _) = approve(&[
+        "fork", "--key", key, "--sha256", backup, "--out", dest, archive,
+    ]);
+    let plan = fork["plan_id"].as_str().unwrap();
+    fs::rename(&h.root, base.join("offline")).unwrap();
+    h.root = dest.into();
+    let proof = ["group", "receipt", "--plan-id", plan, "--sha256", backup];
+    let compare = [&proof[..], &["--compare", archive, "--key", key]].concat();
+    let check = [&compare[..], &["--tool-index-sha256", pin]].concat();
+    h.reject(&[&proof[..], &["--tool-index-sha256", pin]].concat());
+    h.reject(&check);
+    let data: Value = serde_json::from_str(&h.ok(&compare)).unwrap();
+    let destination = |source: &str| {
+        data["receipt"]["members"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["source"] == source)
+            .unwrap()["id"]
+            .as_str()
+            .unwrap()
+    };
+    let install = |id: &str| {
+        let args = [
+            "recipe",
+            "--id",
+            id,
+            "--add",
+            "pi",
+            "--from",
+            "/usr/bin/true",
+            "--sha256",
+            pi,
+        ];
+        let preview: Value = serde_json::from_str(&h.ok(&[&args[..], &["-n"]].concat())).unwrap();
+        h.ok(&[
+            &args[..],
+            &["--confirm", preview["plan_id"].as_str().unwrap()],
+        ]
+        .concat());
+    };
+    install(destination(&a));
+    let matched: Value = serde_json::from_str(&h.ok(&check)).unwrap();
+    assert_eq!(matched["tool_index_sha256"], pin);
+    assert!(
+        matched["coverage"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c == "staged_host_tools")
+    );
+    h.reject(&[&compare[..], &["--tool-index-sha256", &"0".repeat(64)]].concat());
+    let object = h.root.join("tool-store").join(pi);
+    let held = h.root.join("held");
+    fs::rename(&object, &held).unwrap();
+    h.reject(&check);
+    fs::rename(&held, &object).unwrap();
+    h.ok(&check);
+    install(destination(&b));
+    h.reject(&check);
+    h.ok(&compare);
+}
+
+#[test]
 fn lost_group_fork_reply_recovers_the_original_mapping_without_reenrolling() {
     let mut host = Host::new();
     let id = host.enroll("one");
