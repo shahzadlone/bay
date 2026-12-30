@@ -358,12 +358,20 @@ fn manual_shell_is_independent_of_entry_and_pinned_across_default_changes() -> R
     let field = explain_sources(&root, &ws, &active, Some("lifecycle.host_shell"))?;
     assert_eq!(field["without_override"]["value"], "sh");
     assert_eq!(field["source"], "bay.toml");
+    let effects = &field["shell_effects"];
+    assert_eq!(effects["active"]["default_entry"], "startup");
+    assert_eq!(effects["candidate"]["interactive_shell"][0], "/bin/bash");
+    assert_eq!(
+        effects["without_override"]["interactive_shell"][0],
+        "/bin/sh"
+    );
     let custom = resolve(&root, &format!("{text}argv=['/bin/echo','manual']\n"), 2)?;
     assert_eq!(
         custom.entry.projected_command(&custom)?,
         ["/bin/echo", "manual"]
     );
     assert_eq!(custom.lifecycle.shell().command(), ["/bin/sh", "-i"]);
+    assert!(shell_effects(&custom)["default_entry"].is_null());
     for shell in ["sh -c", "/tmp/bash", "SH", ""] {
         assert!(
             resolve(

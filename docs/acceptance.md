@@ -491,6 +491,11 @@ custody.
 
 #### Additional local controls
 
+- **W1/W4 · Partial — shell inheritance.** Stopped Draft settings
+  checks distinguish implicit shells, explicit commands, successor
+  shells, headless presets, invalid lower layers and both guest barrier
+  proposals. No command arguments disclosed, no image or entry started.
+
 - **W1/W5 · Partial — storage policy inheritance.** Stopped Draft
   `storage_override_review_changes_only_the_selected_fallback` checks
   built-in and host values, preserved sibling settings and invalid

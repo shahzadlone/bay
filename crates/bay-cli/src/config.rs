@@ -1489,6 +1489,31 @@ fn explain_section(
     Ok(report)
 }
 
+fn shell_effects(config: &Config) -> serde_json::Value {
+    if config.barrier.private_kernel() {
+        return serde_json::json!({"barrier":config.barrier.kind, "guest_managed":true});
+    }
+    let usage = |entry: &Entry| {
+        if entry.kind == "shell" && entry.argv.is_empty() {
+            Some("startup")
+        } else if entry.on_exit == Some(OnExit::Shell) {
+            Some("after_success")
+        } else {
+            None
+        }
+    };
+    let presets = config
+        .entries
+        .iter()
+        .filter_map(|(name, entry)| usage(entry).map(|when| (name, when)))
+        .collect::<std::collections::BTreeMap<_, _>>();
+    serde_json::json!({
+        "barrier":config.barrier.kind, "guest_managed":false,
+        "interactive_shell":config.lifecycle.shell().command(),
+        "default_entry":usage(&config.entry), "named_entries":presets,
+    })
+}
+
 fn network_effects(active: &Config, candidate: &Config) -> serde_json::Value {
     let previous = active.network.required.as_deref().unwrap_or_default();
     let required = candidate.network.required.as_deref().unwrap_or_default();
@@ -1527,6 +1552,7 @@ fn override_effects(
             },
         }),
         key if Checkpoints::SESSION_FIELDS.contains(&key) => config.session_effects(),
+        "lifecycle.host_shell" => shell_effects(config),
         key if key.starts_with("lifecycle.") => config.shutdown_summary(),
         _ => network_effects(active, config),
     };
@@ -1561,6 +1587,12 @@ fn override_effects(
                     "checkpoints.on_stop" => policy.on_stop = Some(enabled),
                     _ => policy.on_handoff = Some(enabled),
                 }
+            }
+            ("lifecycle.host_shell", Some(_)) => {
+                let Ok(shell) = HostShell::deserialize(value) else {
+                    return invalid();
+                };
+                candidate.lifecycle.host_shell = Some(shell);
             }
             ("lifecycle.empty_preset", Some(preset)) => {
                 candidate.lifecycle.empty_preset = Some(preset.into())
@@ -1725,6 +1757,8 @@ pub(crate) fn explain_sources(
             report["preset_effects"] = override_effects(active, candidate, key, &without_override);
         } else if Checkpoints::TRIGGER_FIELDS.contains(&key) {
             report["trigger_effects"] = override_effects(active, candidate, key, &without_override);
+        } else if key == "lifecycle.host_shell" {
+            report["shell_effects"] = override_effects(active, candidate, key, &without_override);
         } else if matches!(
             key,
             "lifecycle.on_empty"

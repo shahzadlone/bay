@@ -1320,6 +1320,14 @@ in the join menu, shell entries without arguments and successful
 entry command stays independent: Bay never runs its arguments as part
 of a manual shell. A warm rejoin keeps the existing process.
 
+In `shell_effects`, compare `active`, `candidate` and `without_override`.
+`interactive_shell` is the manual shell command. `default_entry` and
+`named_entries` say which entries also use it at `startup` or
+`after_success`. A null default or an omitted preset does not use that
+setting. Custom arguments are not printed. `guest_managed: true` means
+the VM chooses the shell. This is a settings preview, not an image
+availability check.
+
 `host_shell` means **host-managed barrier**, not a host terminal. The
 program runs inside the boundary and must exist there. A Bash-only
 image cannot run `sh`. Enrollment, settings refresh and migration check

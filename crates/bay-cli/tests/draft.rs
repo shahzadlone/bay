@@ -553,6 +553,44 @@ fn unresolved_guest_record_keeps_host_files_out_of_service() {
 }
 
 #[test]
+fn shell_review_distinguishes_startup_from_successors_without_disclosing_argv() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let lock = read(&ws.join("bay.lock"));
+    let path = ws.join("bay.toml");
+    let text = format!(
+        "{}\n[lifecycle]\nhost_shell='sh'\n\
+        [entries.console]\nkind='shell'\n\
+        [entries.custom]\nkind='shell'\nargv=['/bin/sh','-i']\n\
+        [entries.build]\nkind='exec'\nargv=['echo','private-input']\non_exit='shell'\n\
+        [entries.background]\nkind='none'\n",
+        read(&path)
+    );
+    fs::write(&path, &text).unwrap();
+    let explain = || f.json(&["config", "explain", "lifecycle.host_shell"]);
+    let report = explain();
+    assert!(!report.to_string().contains("private-input"));
+    let effects = &report["shell_effects"];
+    assert_eq!(effects["candidate"]["interactive_shell"][0], "/bin/sh");
+    assert_eq!(
+        effects["without_override"]["interactive_shell"][0],
+        "/bin/bash"
+    );
+    for key in ["candidate", "without_override"] {
+        assert_eq!(
+            effects[key]["named_entries"],
+            serde_json::json!({"console":"startup","build":"after_success"})
+        );
+    }
+    let defaults = f.root.join("defaults.toml");
+    fs::write(&defaults, "[lifecycle]\nhost_shell='other'\n").unwrap();
+    fs::set_permissions(&defaults, fs::Permissions::from_mode(0o600)).unwrap();
+    assert!(explain()["shell_effects"]["without_override"]["error"].is_string());
+    assert_eq!(read(&path), text);
+    assert_eq!(read(&ws.join("bay.lock")), lock);
+}
+
+#[test]
 fn removed_named_entry_explains_only_the_exact_approved_name() {
     let f = Fixture::new();
     let ws = f.enroll();
@@ -9389,12 +9427,19 @@ fn preset_effects_distinguish_guest_custody_from_immediate_empty_stop() {
         fs::write(
             &policy,
             format!(
-                "{}\n[lifecycle]\nempty_preset='standalone'\non_empty='keep'\n",
+                "{}\n[lifecycle]\nempty_preset='standalone'\non_empty='keep'\nhost_shell='sh'\n",
                 toml::to_string(&proposed).unwrap()
             ),
         )
         .unwrap();
         let settings = read(&policy);
+        let shell = f.json(&["config", "explain", "lifecycle.host_shell"]);
+        for key in ["candidate", "without_override"] {
+            assert_eq!(
+                shell["shell_effects"][key],
+                serde_json::json!({"barrier":kind, "guest_managed":true})
+            );
+        }
         fs::write(
             &policy,
             format!("{settings}\n[checkpoints]\non_open=true\non_stop=false\n"),
