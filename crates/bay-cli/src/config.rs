@@ -1671,16 +1671,58 @@ fn shell_effects(config: &Config) -> serde_json::Value {
     })
 }
 
-fn network_effects(active: &Config, candidate: &Config) -> serde_json::Value {
+#[derive(Serialize)]
+pub(crate) struct NetworkEffects<'a> {
+    mode: &'a str,
+    required: &'a [String],
+    added_requirements: Vec<&'a str>,
+    removed_requirements: Vec<&'a str>,
+    unchanged_requirements: Vec<&'a str>,
+    grants_checked: bool,
+}
+
+impl NetworkEffects<'_> {
+    pub(crate) fn explain(&self, out: &mut dyn std::io::Write) -> Result<()> {
+        for (label, routes) in [
+            ("No longer required", &self.removed_requirements),
+            ("New requirement", &self.added_requirements),
+            ("Still required", &self.unchanged_requirements),
+        ] {
+            for route in routes {
+                writeln!(out, "{label}: {route}")?;
+            }
+        }
+        Ok(())
+    }
+}
+
+pub(crate) fn network_changes<'a>(active: &'a Config, candidate: &'a Config) -> NetworkEffects<'a> {
     let previous = active.network.required.as_deref().unwrap_or_default();
     let required = candidate.network.required.as_deref().unwrap_or_default();
-    serde_json::json!({
-        "mode":candidate.network.mode,
-        "required":required,
-        "added_requirements":required.iter().filter(|r| !previous.contains(r)).collect::<Vec<_>>(),
-        "removed_requirements":previous.iter().filter(|r| !required.contains(r)).collect::<Vec<_>>(),
-        "grants_checked":false,
-    })
+    let mut effects = NetworkEffects {
+        mode: &candidate.network.mode,
+        required,
+        removed_requirements: previous
+            .iter()
+            .filter(|r| !required.contains(r))
+            .map(String::as_str)
+            .collect(),
+        added_requirements: Vec::new(),
+        unchanged_requirements: Vec::new(),
+        grants_checked: false,
+    };
+    for route in required {
+        if previous.contains(route) {
+            effects.unchanged_requirements.push(route);
+        } else {
+            effects.added_requirements.push(route);
+        }
+    }
+    effects
+}
+
+fn network_effects(active: &Config, candidate: &Config) -> serde_json::Value {
+    serde_json::json!(network_changes(active, candidate))
 }
 
 // Simulate removal in the already resolved candidate, preserving other
@@ -1957,6 +1999,7 @@ pub(crate) fn explain_sources(
     review["candidate"] = settings(&candidate);
     review["candidate_sources"] = display_sources(Some(winners));
     review["candidate_shutdown"] = candidate.shutdown_summary();
+    review["network_effects"] = network_effects(active, &candidate);
     review["checkpoint_trigger_changes"] = active
         .checkpoints
         .trigger_changes(

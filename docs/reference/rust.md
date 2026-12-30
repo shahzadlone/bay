@@ -5245,6 +5245,14 @@ The list names dependencies, **not permissions**. Approve each endpoint separate
 
 `bay group check` reports `required_route_unavailable` when a stopped member lacks eligible saved routes. The group client only sees the reason, not the route or credential. Explicit offline enrollment and offline migrations pin an empty list even if your defaults require a service.
 
+**What will a new configuration require?** `bay config refresh -n` and
+single-profile Absorb previews label every service operation as **New
+requirement**, **Still required** or **No longer required**. Switching
+`repo:git.fetch` to `repo:git.push` removes one requirement and adds
+another. For scripts, `bay config explain --sources` returns the same
+three lists in `network_effects`. They describe launch requirements,
+not provider connectivity or permission to use a service.
+
 **Before removing a network override**, use `bay config explain network.mode`
 or `bay config explain network.required` in a private terminal. Each
 `network_effects` view compares required names and operations with the

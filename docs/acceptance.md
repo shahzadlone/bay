@@ -491,6 +491,11 @@ custody.
 
 #### Additional local controls
 
+- **W3 · Partial — required operation changes.** Linux debug `8af48abd1192`,
+  six stopped CLI cases. Offline review distinguished
+  unchanged fetch, a locally cleared list and switching fetch to push on
+  the same route. No grant or provider check was requested.
+
 - **W1/X1 · Partial — private defaults approval.** Linux debug
   `92be3f63e19d`, three stopped CLI cases and one unit. A workspace Settings
   key invalidated an unsigned plan. A noninteractive confirmation and

@@ -1384,6 +1384,7 @@ pub(crate) fn preview(
         writeln!(report, "{impact}")?;
     }
     if cfg.network.mode != "off" || next.network.mode != "off" {
+        config::network_changes(cfg, &next).explain(&mut report)?;
         writeln!(
             report,
             "{}",

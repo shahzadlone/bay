@@ -9892,6 +9892,13 @@ fn network_explanation_distinguishes_required_operations_from_grants() {
     let approved = read(&ws.join("bay.lock"));
     let effects = |field| f.json(&["config", "explain", field])["network_effects"].take();
     assert!(effects("network.mode")["without_override"].is_null());
+    let summary = || f.json(&["config", "explain", "--sources"])["network_effects"].take();
+    assert_eq!(
+        summary()["unchanged_requirements"],
+        serde_json::json!(["repo:git.fetch"])
+    );
+    let refresh = || f.ok(&["config", "refresh", "-n"]);
+    assert!(refresh().contains("Still required: repo:git.fetch"));
     fs::write(
         &policy,
         format!("{base}\n[network]\nmode='balanced'\nrequired=[]\n"),
@@ -9903,6 +9910,10 @@ fn network_explanation_distinguishes_required_operations_from_grants() {
     )
     .unwrap();
     let list = effects("network.required");
+    assert_eq!(summary(), list["candidate"]);
+    let dropped = refresh();
+    assert!(dropped.contains("No longer required: repo:git.fetch"));
+    assert!(!dropped.contains("New requirement: repo:git.push"));
     assert_eq!(
         list["candidate"]["removed_requirements"],
         serde_json::json!(["repo:git.fetch"])
@@ -9930,6 +9941,10 @@ fn network_explanation_distinguishes_required_operations_from_grants() {
     )
     .unwrap();
     assert!(effects("network.mode")["without_override"]["error"].is_string());
+    let changed = refresh();
+    assert!(changed.contains("New requirement: repo:git.push"));
+    assert!(changed.contains("No longer required: repo:git.fetch"));
+    assert_eq!(summary()["unchanged_requirements"], serde_json::json!([]));
     fs::write(
         &defaults,
         "[network]\nmode='off'\nrequired=['repo:git.fetch','repo:git.push']\n",
