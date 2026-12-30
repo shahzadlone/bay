@@ -1211,6 +1211,22 @@ fn inspect_defaults(root: &Path, paths: &[PathBuf]) -> Result<DefaultsInventory>
 
 type DefaultsCheck<'review> = &'review dyn Fn() -> Result<()>;
 
+fn anonymous_defaults(parent: &std::fs::File) -> Result<Option<std::fs::File>> {
+    use rustix::fs::{Mode, OFlags, openat};
+    use rustix::io::Errno;
+    match openat(
+        parent,
+        ".",
+        OFlags::TMPFILE | OFlags::WRONLY | OFlags::CLOEXEC,
+        Mode::RUSR | Mode::WUSR,
+    ) {
+        Ok(file) => Ok(Some(file.into())),
+        // Encrypted registry mounts may not implement O_TMPFILE.
+        Err(Errno::OPNOTSUPP | Errno::INVAL | Errno::ISDIR) => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
 fn publish_defaults(
     root: &Path,
     registry: &std::fs::File,
@@ -1225,18 +1241,34 @@ fn publish_defaults(
         store::same_directory(&dir, &parent)?,
         "defaults storage changed; review again"
     );
-    let stage = PathBuf::from(format!("/proc/self/fd/{}", parent.as_raw_fd()));
-    let mut staged = tempfile::NamedTempFile::new_in(&stage)?;
-    staged.write_all(text.as_bytes())?;
-    staged.as_file().sync_all()?;
-    check()?;
     let current = || -> Result<bool> {
         Ok(store::same_directory(root, registry)? && store::same_directory(&dir, &parent)?)
     };
-    require!(current()?, "defaults storage changed; review again");
-    staged
-        .persist_noclobber(stage.join(revision))
-        .map_err(|e| e.error)?;
+    let prepare = |file: &mut std::fs::File| -> Result<()> {
+        file.write_all(text.as_bytes())?;
+        file.sync_all()?;
+        check()?;
+        require!(current()?, "defaults storage changed; review again");
+        Ok(())
+    };
+    if let Some(mut staged) = anonymous_defaults(&parent)? {
+        use rustix::fs::{AtFlags, CWD, linkat};
+        prepare(&mut staged)?;
+        linkat(
+            CWD,
+            format!("/proc/self/fd/{}", staged.as_raw_fd()),
+            &parent,
+            revision,
+            AtFlags::SYMLINK_FOLLOW,
+        )?;
+    } else {
+        let stage = PathBuf::from(format!("/proc/self/fd/{}", parent.as_raw_fd()));
+        let mut staged = tempfile::NamedTempFile::new_in(&stage)?;
+        prepare(staged.as_file_mut())?;
+        staged
+            .persist_noclobber(stage.join(revision))
+            .map_err(|e| e.error)?;
+    }
     require!(
         parent.sync_all().is_ok()
             && current().unwrap_or(false)
@@ -1255,7 +1287,11 @@ fn retained_defaults_refuse_displaced_storage_and_preserve_an_occupied_revision(
     let moved = root.join("moved");
     let text = "# private\n";
     let revision = digest_source(text);
+    let anonymous = anonymous_defaults(&registry)?.is_some();
     let displaced = publish_defaults(&root, &registry, &revision, text, &|| {
+        if anonymous {
+            assert!(std::fs::read_dir(&dir)?.next().is_none());
+        }
         std::fs::rename(&dir, &moved)?;
         store::dir(&dir)
     });

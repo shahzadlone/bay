@@ -3347,7 +3347,10 @@ Repeat `-n` to check `retained` after a lost reply; do not replay the
 approval. If Bay reports publication with unconfirmed storage or contents,
 check the registry mount and verify the retained revision before relying on
 it. A visible file alone does not prove the write survived a crash.
-No timer prunes it.
+No timer prunes it. On filesystems supporting anonymous temporary files,
+the plaintext has no directory entry until publication. On other mounts
+a crash may leave a private staging file in `defaults-history`; the
+inventory counts unexpected entries without adopting them as revisions.
 Removing the copy removes this fallback for every matching Bay.
 
 Use `bay registry defaults` to inventory private plaintext copies even
