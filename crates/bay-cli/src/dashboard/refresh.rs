@@ -77,7 +77,7 @@ impl Inventory {
                 key(row) == key(old) && row["owner"] == old["owner"] && selection.matches(row)
             })
         });
-        if !sweep && self.library == next.library {
+        if !sweep && self.library.unchanged(&next.library) {
             for (index, row) in next.items.iter().enumerate() {
                 if row["version"] != 2 || Some(index) == selection.index {
                     continue;
@@ -234,12 +234,14 @@ impl<'scope, 'env> Monitor<'scope, 'env> {
         if let Some(update) = self.deferred.take() {
             // A modal can defer either kind of observation long after
             // the worker finished. Check the stamp at delivery as well.
-            let stamp = match &update {
-                Update::Git(..) => Some(&inventory.library),
-                Update::Inventory(result) => result.as_ref().ok().map(|next| &next.library),
+            let changed = match &update {
+                Update::Git(..) => inventory.library.check_sample(self.root).is_err(),
+                Update::Inventory(result) => result
+                    .as_ref()
+                    .is_ok_and(|next| next.library.recheck(self.root).is_err()),
             };
             match update {
-                _ if stamp.is_some_and(|library| library.recheck(self.root).is_err()) => {
+                _ if changed => {
                     inventory.failed = true;
                     self.next = Some(Instant::now());
                 }

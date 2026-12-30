@@ -859,7 +859,11 @@ finish, the selection stays put until you navigate again. **D** never
 opens a terminal or fetches from a remote.
 If registry storage or membership changes, the next inventory drops
 cached Git labels. A pending sample that fails this check triggers an
-inventory refresh. Select an unchecked row to check just that project
+inventory refresh. Bay compares actual directory entries at each
+inventory refresh, even when timestamps coincide. Between refreshes
+it monitors membership changes for pending Git samples, repeating
+the entry comparison if watches are unavailable. This does not watch
+file edits inside a project. Select an unchecked row to check just that project
 or press **R** for a full sweep.
 
 For a custom report restricted to native workspaces:

@@ -830,8 +830,14 @@ pub(crate) fn backfill(root: &Path, owner: &str, args: &[String]) -> Result<()> 
 
 // The combined library also includes independent projects, and can predate
 // the native workspace directory. Do not hold the registry across probes.
-#[derive(PartialEq)]
 pub(crate) struct Library {
+    stamp: LibraryStamp,
+    members: Vec<(usize, std::ffi::OsString, u64)>,
+    watch: Option<std::os::fd::OwnedFd>,
+}
+
+#[derive(PartialEq)]
+struct LibraryStamp {
     registry: (u64, u64),
     owner: String,
     projects: DirectoryStamp,
@@ -855,9 +861,8 @@ impl DirectoryStamp {
     }
 }
 
-impl Library {
-    pub(crate) fn read(root: &Path) -> Result<Self> {
-        let guard = DirectoryLock::Shared.acquire(root)?;
+impl LibraryStamp {
+    fn read(root: &Path, guard: &File) -> Result<Self> {
         let identity = guard.metadata()?;
         Ok(Self {
             registry: (identity.dev(), identity.ino()),
@@ -869,13 +874,127 @@ impl Library {
         })
     }
 
+    fn directories(&self) -> impl Iterator<Item = &'static str> {
+        std::iter::once("projects")
+            .chain(self.workspaces.as_ref().map(|_| "workspaces"))
+            .chain(self.registrations.as_ref().map(|_| "registrations"))
+    }
+
+    fn members(&self, root: &Path) -> Result<Vec<(usize, std::ffi::OsString, u64)>> {
+        use std::os::unix::fs::DirEntryExt;
+        let mut members = Vec::new();
+        for (index, name) in self.directories().enumerate() {
+            for entry in fs::read_dir(root.join(name))? {
+                let entry = entry?;
+                members.push((index, entry.file_name(), entry.ino()));
+            }
+        }
+        members.sort_unstable();
+        Ok(members)
+    }
+
+    fn watch(&self, root: &Path) -> Option<std::os::fd::OwnedFd> {
+        use rustix::fs::inotify::{CreateFlags, WatchFlags as W, add_watch, init};
+        let fd = init(CreateFlags::NONBLOCK | CreateFlags::CLOEXEC).ok()?;
+        for name in self.directories() {
+            add_watch(
+                &fd,
+                root.join(name),
+                W::ONLYDIR
+                    | W::DONT_FOLLOW
+                    | W::CREATE
+                    | W::DELETE
+                    | W::DELETE_SELF
+                    | W::MOVE_SELF
+                    | W::MOVED_FROM
+                    | W::MOVED_TO,
+            )
+            .ok()?;
+        }
+        Some(fd)
+    }
+}
+
+impl Library {
+    pub(crate) fn read(root: &Path) -> Result<Self> {
+        let guard = DirectoryLock::Shared.acquire(root)?;
+        let stamp = LibraryStamp::read(root, &guard)?;
+        let watch = stamp.watch(root);
+        let members = stamp.members(root)?;
+        Ok(Self {
+            stamp,
+            members,
+            watch,
+        })
+    }
+
+    // Poll without consuming. Overflow, watch loss or an earlier change
+    // must keep invalidating this snapshot until it is replaced.
+    fn quiet(&self) -> bool {
+        use rustix::event::{PollFd, PollFlags, Timespec, poll};
+        self.watch.as_ref().is_none_or(|fd| {
+            matches!(
+                poll(
+                    &mut [PollFd::new(fd, PollFlags::IN)],
+                    Some(&Timespec {
+                        tv_sec: 0,
+                        tv_nsec: 0
+                    })
+                ),
+                Ok(0)
+            )
+        })
+    }
+
+    pub(crate) fn unchanged(&self, next: &Self) -> bool {
+        self.stamp == next.stamp && self.members == next.members && self.quiet()
+    }
+
     pub(crate) fn recheck(&self, root: &Path) -> Result<()> {
+        self.verify(root, true)
+    }
+
+    pub(crate) fn check_sample(&self, root: &Path) -> Result<()> {
+        self.verify(root, self.watch.is_none())
+    }
+
+    fn verify(&self, root: &Path, compare_members: bool) -> Result<()> {
+        let guard = DirectoryLock::Shared.acquire(root)?;
         require!(
-            *self == Self::read(root)?,
+            self.stamp == LibraryStamp::read(root, &guard)?
+                && (!compare_members || self.members == self.stamp.members(root)?)
+                && self.quiet(),
             "registered projects changed during inspection; refresh"
         );
         Ok(())
     }
+}
+
+#[test]
+fn library_rejects_membership_changes_even_with_identical_stamps() -> Result<()> {
+    let lab = tempfile::tempdir()?;
+    let root = lab.path().join("registry");
+    init(&root)?;
+    for name in ["workspaces", "registrations", "projects"] {
+        let directory = root.join(name);
+        dir(&directory)?;
+        let mut prior = Library::read(&root)?;
+        assert!(prior.watch.is_some());
+        prior.check_sample(&root)?;
+        let entry = directory.join("member");
+        dir(&entry)?;
+        let next = Library::read(&root)?;
+        // Simulate two writes within the same filesystem clock tick.
+        prior.stamp = LibraryStamp::read(&root, &File::open(&root)?)?;
+        assert!(prior.check_sample(&root).is_err());
+        assert!(prior.check_sample(&root).is_err());
+        prior.watch = None;
+        assert!(!prior.unchanged(&next));
+        assert!(prior.check_sample(&root).is_err());
+        assert!(prior.recheck(&root).is_err());
+        fs::remove_dir(entry)?;
+    }
+    Ok(())
 }
 
 #[test]

@@ -491,6 +491,13 @@ custody.
 
 #### Additional local controls
 
+- **W4 · Partial — same-tick library changes.** Linux debug `2c242896fe6c`:
+  seven inventory/refresh checks and six stopped CLI checks passed.
+  The fixture equalized directory stamps after changing entries in
+  `projects`, `workspaces` and `registrations`. Both repeated Linux watch
+  checks and the no-watch comparison rejected stale observations.
+  No live terminal or remote filesystem qualification.
+
 - **D0/W1 · Partial — selection during registration changes.** Linux
   debug `176a7b901640`: one mutation check under an existing exclusive
   lease and seven stopped CLI checks passed. Timestamp checks alone
