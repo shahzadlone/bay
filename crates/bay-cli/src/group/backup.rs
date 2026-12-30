@@ -62,7 +62,12 @@ pub(super) fn draft_ready(ws: &Path, cfg: &config::Config) -> Result<()> {
     Ok(())
 }
 
-fn inspect(root: &Path, ws: &Path, options: &Backup) -> Result<Value> {
+fn inspect(
+    root: &Path,
+    ws: &Path,
+    options: &Backup,
+    index: &mut super::bundle::Index,
+) -> Result<Value> {
     stopped(ws)?;
     let cfg = config::load(root, ws)?;
     require!(
@@ -81,7 +86,11 @@ fn inspect(root: &Path, ws: &Path, options: &Backup) -> Result<Value> {
         "review pending defaults, profiles or workspace settings before group backup"
     );
     bay_profiles::verify_pins(ws, &cfg.pins)?;
-    let manifest = portable::backup_manifest(ws, &cfg, options.skip_tool_check)?;
+    let recipe = (!options.skip_tool_check)
+        .then(|| crate::recipe::current(ws, &cfg))
+        .transpose()?;
+    index.record(&cfg, recipe.as_ref())?;
+    let manifest = portable::backup_manifest(ws, &cfg, recipe.as_ref())?;
     Ok(
         json!({"id":cfg.id,"generation":cfg.generation,"checkpoints":manifest["history"]["points"],
         "git_wip":manifest["git_wip"],"sealed":manifest["sealed"],
@@ -126,14 +135,15 @@ fn review_backup(
         "choose a new archive in a private directory outside BAY_HOME"
     );
     let mut members = Vec::with_capacity(group.members.len());
+    let mut index = super::bundle::Index::new(group);
     for (id, lock) in group.members.iter().zip(locks) {
         let ws = root.join("workspaces").join(id.to_string());
         inventory::check_member(&ws, lock)?;
-        members.push(inspect(root, &ws, options)?);
+        members.push(inspect(root, &ws, options, &mut index)?);
     }
     inventory::verify_locks(root, &group.members, locks)?;
     let review = json!({"action":"group_backup","group":group,"members":members,"output":options.out,
-        "skip_tool_check":options.skip_tool_check,
+        "skip_tool_check":options.skip_tool_check,"expected_tool_index_sha256":index.expected_pin()?,
         "coverage":["project","private home with login exclusions","history","portable configuration"],
         "excluded":["originals","tool binaries","image layers","active grants","host bindings","external volumes","running sessions","sealed inputs","Git WIP shelves"],
         "same_filesystem":fs::metadata(root)?.dev()==parent.dev(),"writer_transfer":false});
@@ -235,7 +245,8 @@ pub(super) fn run(root: &Path, group: &Group, options: Backup, guard: fs::File) 
     drop(guard);
     actions::committed(
         &json!({"plan_id":plan,"verified":verified,"backup_sha256":digest,"output":options.out,
-            "skip_tool_check":options.skip_tool_check,"writer_transfer":false}),
+            "skip_tool_check":options.skip_tool_check,"writer_transfer":false,
+            "expected_tool_index_sha256":review["expected_tool_index_sha256"]}),
         "Group archive published but receipt output failed. Keep the key and use bay verify --receipt --key KEY ARCHIVE.",
     )
 }

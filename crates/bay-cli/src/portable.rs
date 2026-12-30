@@ -158,23 +158,29 @@ pub(crate) fn combine(args: &[String]) -> Result<()> {
     Ok(())
 }
 
-enum Inventory {
+enum Inventory<'a> {
     Workspace,
-    GroupBackup { skip_tool_check: bool },
+    GroupBackup {
+        recipe: Option<&'a crate::recipe::Recipe>,
+    },
 }
 
 pub(crate) fn manifest(ws: &Path, cfg: &Config) -> Result<Value> {
     inventory(ws, cfg, Inventory::Workspace, None)
 }
 
-pub(crate) fn backup_manifest(ws: &Path, cfg: &Config, skip_tool_check: bool) -> Result<Value> {
-    inventory(ws, cfg, Inventory::GroupBackup { skip_tool_check }, None)
+pub(crate) fn backup_manifest(
+    ws: &Path,
+    cfg: &Config,
+    recipe: Option<&crate::recipe::Recipe>,
+) -> Result<Value> {
+    inventory(ws, cfg, Inventory::GroupBackup { recipe }, None)
 }
 
 fn inventory(
     ws: &Path,
     cfg: &Config,
-    purpose: Inventory,
+    purpose: Inventory<'_>,
     inspect: Option<(&mut bay_history::SeedVisitor<'_>, &mut u64)>,
 ) -> Result<Value> {
     require!(
@@ -205,11 +211,13 @@ fn inventory(
             bay_history::fingerprint(&home)?,
         ),
     };
+    let current;
     let recipe = match purpose {
-        Inventory::GroupBackup {
-            skip_tool_check: true,
-        } => None,
-        _ => Some(crate::recipe::current(ws, cfg)?),
+        Inventory::GroupBackup { recipe } => recipe,
+        Inventory::Workspace => {
+            current = crate::recipe::current(ws, cfg)?;
+            Some(&current)
+        }
     };
     Ok(json!({
         "schema":"bay.workspace.v1", "id":cfg.id, "generation":cfg.generation,

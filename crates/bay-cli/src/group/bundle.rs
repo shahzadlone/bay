@@ -30,7 +30,7 @@ pub(super) struct Options {
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Index {
+pub(super) struct Index {
     version: u8,
     group: Uuid,
     revision: u64,
@@ -44,6 +44,43 @@ struct Member {
     generation: u64,
     guest_image: bool,
     manifest_sha256: Option<String>,
+}
+
+impl Index {
+    pub(super) fn new(group: &Group) -> Self {
+        Self {
+            version: 1,
+            group: group.id,
+            revision: group.revision,
+            members: Vec::with_capacity(group.members.len()),
+        }
+    }
+
+    pub(super) fn record(
+        &mut self,
+        cfg: &config::Config,
+        recipe: Option<&recipe::Recipe>,
+    ) -> Result<Option<String>> {
+        let text = recipe
+            .filter(|r| !r.tools.is_empty())
+            .map(toml::to_string_pretty)
+            .transpose()?;
+        self.members.push(Member {
+            source: cfg.id,
+            generation: cfg.generation,
+            guest_image: cfg.barrier.private_kernel(),
+            manifest_sha256: text.as_deref().map(config::digest_source),
+        });
+        Ok(text)
+    }
+
+    pub(super) fn expected_pin(&self) -> Result<Option<String>> {
+        self.members
+            .iter()
+            .any(|member| member.manifest_sha256.is_some())
+            .then(|| config::digest(self))
+            .transpose()
+    }
 }
 
 const INDEX: &str = "group.json";
@@ -121,12 +158,7 @@ impl Contents {
             "group bundle exceeds 4096 members"
         );
         let mut bundle = Self {
-            index: Index {
-                version: 1,
-                group: group.id,
-                revision: group.revision,
-                members: Vec::with_capacity(group.members.len()),
-            },
+            index: Index::new(group),
             manifests: BTreeMap::new(),
             tools: BTreeMap::new(),
             sources: BTreeMap::new(),
@@ -138,19 +170,12 @@ impl Contents {
             backup::stopped(&ws)?;
             let cfg = config::load(root, &ws)?;
             require!(cfg.id == source, "group member changed");
-            let guest_image = cfg.barrier.private_kernel();
-            let manifest_sha256 = if guest_image {
-                None
+            if cfg.barrier.private_kernel() {
+                bundle.index.record(&cfg, None)?;
             } else {
                 bundle.installations.push(recipe::installation(&ws)?);
-                bundle.collect_member(&ws, &cfg)?
-            };
-            bundle.index.members.push(Member {
-                source,
-                generation: cfg.generation,
-                guest_image,
-                manifest_sha256,
-            });
+                bundle.collect_member(&ws, &cfg)?;
+            }
         }
         require!(
             !bundle.sources.is_empty(),
@@ -159,7 +184,7 @@ impl Contents {
         Ok(bundle)
     }
 
-    fn collect_member(&mut self, ws: &Path, cfg: &config::Config) -> Result<Option<String>> {
+    fn collect_member(&mut self, ws: &Path, cfg: &config::Config) -> Result<()> {
         let approved = recipe::current(ws, cfg)?;
         if crate::workspace::present(&ws.join("tools"))? {
             for item in fs::read_dir(ws.join("tools"))? {
@@ -172,9 +197,9 @@ impl Contents {
                 );
             }
         }
-        if approved.tools.is_empty() {
-            return Ok(None);
-        }
+        let Some(text) = self.index.record(cfg, Some(&approved))? else {
+            return Ok(());
+        };
         for (name, digest) in &approved.tools {
             if !self.sources.contains_key(digest) {
                 self.bytes += bay_sandbox::tools::installed_file(ws, name)?
@@ -184,11 +209,9 @@ impl Contents {
                     .insert(digest.clone(), (ws.to_owned(), name.clone()));
             }
         }
-        let text = toml::to_string_pretty(&approved)?;
-        let pin = config::digest_source(&text);
         self.manifests.insert(cfg.id, text);
         self.tools.insert(cfg.id, approved.tools);
-        Ok(Some(pin))
+        Ok(())
     }
 
     fn write(&self, stage: &Path, index: &[u8]) -> Result<()> {

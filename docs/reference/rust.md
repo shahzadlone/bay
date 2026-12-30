@@ -7249,6 +7249,14 @@ bay tool verify --group-bundle "$disk/tools" --sha256 "$index_pin"
 Use the source UUID in the verified `index.members` to find the matching
 `manifest_sha256` and the **new** UUID in your fork receipt. Compare against
 the group backup review: tool export and data backup are separate operations.
+`review.expected_tool_index_sha256` in the data preview and
+`expected_tool_index_sha256` in the successful backup receipt must match
+the separate tool bundle's `index_sha256`. Use that independently saved
+value for `--sha256`. It covers group identity, revision, member UUIDs,
+settings generations and per-member host recipes. A different value means
+the two sets don't match; review again rather than mixing them. A null
+value means either no staged host tools or `--skip-tool-check`, **not**
+that any bundle is acceptable. The archive alone cannot recover this pin.
 A null manifest means no staged host tools; `guest_image` means recover the
 image separately. System tools, profiles, login state and grants aren't
 included. Install only after reviewing the destination and exact recipe:

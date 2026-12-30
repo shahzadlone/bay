@@ -491,6 +491,12 @@ custody.
 
 #### Additional local controls
 
+- **R1 · Partial — matching group tool index.** Linux debug `743b58209c55`,
+  seven CLI cases and a migration unit test. Backup preview and receipt
+  identified the separately verified four-member tool bundle. One changed
+  executable invalidated the original pairing. No tool index claimed for
+  an empty set or skipped verification. No automatic installation.
+
 - **W2/R1 · Partial — separate group tools.** Linux debug `24bde19acb69`,
   four CLI cases with disposable registries:
   verify membership, changed installations, shared bytes and a member without

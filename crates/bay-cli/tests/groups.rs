@@ -747,6 +747,7 @@ fn cold_group_kit_recovers_every_member_or_publishes_nothing() {
     ]);
     assert_eq!(result["verified"]["group"]["id"], group["id"]);
     assert_eq!(archive.metadata().unwrap().len(), forecast);
+    assert_eq!(result.get("expected_tool_index_sha256"), Some(&Value::Null));
     assert_eq!(result["verified"]["projects"].as_array().unwrap().len(), 2);
     use sha2::{Digest, Sha256};
     let pin = result["backup_sha256"].as_str().unwrap();
@@ -1069,6 +1070,25 @@ fn group_bundle_deduplicates_and_restores_pinned_recipes_without_source() {
     let review = preview();
     assert!(!out.exists());
     assert_eq!(review["review"]["distinct_artifacts"], 1);
+    let key = h.dir.path().join("key");
+    let archive = h.dir.path().join("data");
+    h.ok(&["keygen", key.to_str().unwrap()]);
+    let backup = [
+        "backup",
+        id,
+        "--revision",
+        "1",
+        "--key",
+        key.to_str().unwrap(),
+        "--out",
+        archive.to_str().unwrap(),
+    ];
+    let backup_preview = || h.group(&[&backup[..], &["-n"]].concat());
+    let prior = backup_preview();
+    assert_eq!(
+        prior["review"]["expected_tool_index_sha256"],
+        review["review"]["index_sha256"]
+    );
     assert_eq!(
         review["review"]["artifact_bytes"],
         fs::metadata("/usr/bin/true").unwrap().len()
@@ -1109,6 +1129,17 @@ fn group_bundle_deduplicates_and_restores_pinned_recipes_without_source() {
     assert_eq!(fs::read_dir(&out).unwrap().count(), 6);
     assert!(!out.join(format!("{c}.toml")).exists());
     let pin = result["index_sha256"].as_str().unwrap();
+    assert_ne!(prior["review"]["expected_tool_index_sha256"], pin);
+    let data_plan = backup_preview();
+    let receipt = h.group(
+        &[
+            &backup[..],
+            &["--confirm", data_plan["plan_id"].as_str().unwrap()],
+        ]
+        .concat(),
+    );
+    assert_eq!(receipt["expected_tool_index_sha256"], pin);
+    assert_eq!(data_plan["review"]["expected_tool_index_sha256"], pin);
     let verify = ["tool", "verify", "--group-bundle", dir, "--sha256", pin];
     fs::rename(&h.root, h.dir.path().join("offline")).unwrap();
     let verified: Value = serde_json::from_str(&h.ok(&verify)).unwrap();
@@ -1838,6 +1869,10 @@ fn missing_tool_rescue_is_explicit_and_preserves_history_and_dirty_files() {
     }
     let receipt = h.group(&args);
     assert_eq!(receipt["skip_tool_check"], true);
+    assert_eq!(
+        receipt.get("expected_tool_index_sha256"),
+        Some(&Value::Null)
+    );
     let dest = base.join("restore");
     h.ok(&[
         "import",
