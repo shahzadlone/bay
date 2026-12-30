@@ -491,6 +491,11 @@ custody.
 
 #### Additional local controls
 
+- **W2 · Partial — channel signer evidence.** Local and restored-only
+  catalogs reported no signer. A trusted empty channel reported its floor
+  without a signed head. Publisher and recipient agreed after import;
+  changing the stored sequence invalidated the report.
+
 - **W1 · Partial — retained setting names.** Linux debug `bf31c3d2d5da`,
   one profile unit and two CLI cases. Offline comparisons reported
   additions, changes and removals without returning either argument list.

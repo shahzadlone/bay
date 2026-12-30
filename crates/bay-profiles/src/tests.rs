@@ -165,6 +165,7 @@ fn profile_kit_rebuilds_offline_without_heads_or_private_history() -> Result<()>
     let page: serde_json::Value =
         serde_json::from_str(&command(r, &["revisions", "--channel", "daily"])?)?;
     assert!(page["current"].is_null());
+    assert_eq!(page.get("signer"), Some(&serde_json::Value::Null));
     let saved = page["revisions"][0]["digest"].as_str().unwrap();
     assert_eq!(format!("daily@{saved}"), pins[0]);
     let identical = compare_revision(r, fresh.path(), &pins, &pins[0])?;
@@ -570,6 +571,7 @@ fn retained_profile_pages_verify_only_the_selected_channel_and_page() -> Result<
     );
     let page: serde_json::Value = serde_json::from_str(&first)?;
     assert_eq!(page["current"], active);
+    assert_eq!(page.get("signer"), Some(&serde_json::Value::Null));
     assert_eq!(page["next_after"], ids[15]);
     let check = |page: &serde_json::Value, expected: &[String]| {
         let rows = page["revisions"].as_array().unwrap();
@@ -1167,6 +1169,25 @@ fn signed_release_freezes_signer_verifies_bytes_and_refuses_replay() -> Result<(
             &id,
         ],
     )?;
+    let status = ["revisions", "--channel", "team"];
+    let pending: serde_json::Value = serde_json::from_str(&command(r, &status)?)?;
+    assert_eq!(
+        pending["signer"],
+        serde_json::json!({
+            "public_key":public,"minimum_sequence":3,"current_sequence":null
+        })
+    );
+    assert!(pending["current"].is_null());
+    let signed = command(p, &status)?;
+    assert!(!signed.contains("set number") && !signed.contains(key));
+    let head: serde_json::Value = serde_json::from_str(&signed)?;
+    assert_eq!(head["current"], id);
+    assert_eq!(
+        head["signer"],
+        serde_json::json!({
+            "public_key":public,"minimum_sequence":3,"current_sequence":3
+        })
+    );
     let release = external.path().join("release");
     let path = release.to_str().unwrap();
     command(p, &["export-release", "--channel", "team", "--out", path])?;
@@ -1194,5 +1215,13 @@ fn signed_release_freezes_signer_verifies_bytes_and_refuses_replay() -> Result<(
     unlocked_receipt(r, &approve, &id)?;
     assert_eq!(pin(r, "team")?, format!("team@{id}"));
     assert!(command(r, &approve).is_err());
+    assert_eq!(command(r, &status)?, signed);
+    let channel = r.join("profiles/team/channel.json");
+    let raw = fs::read_to_string(&channel)?;
+    let altered = raw.replace("\"sequence\":3", "\"sequence\":4");
+    assert_ne!(raw, altered);
+    fs::set_permissions(&channel, fs::Permissions::from_mode(0o600))?;
+    fs::write(channel, altered)?;
+    assert!(command(r, &status).is_err());
     Ok(())
 }

@@ -3466,6 +3466,15 @@ After offline kit recovery, `current: null` can coexist with retained
 pins. Use the listed digest to review that channel's restored bytes.
 The review alone does not create a head or restore signer trust.
 
+**Who approved the current channel?** `bay profile revisions --channel team`
+returns `signer: null` if there is no local signer policy. Otherwise compare
+`signer.public_key` and `signer.minimum_sequence` to your independent trust
+record. Before the first signed release, `signer.current_sequence` and
+`current` are both null. A sequence applies only to the verified current
+digest, never to the whole page. An unreadable or invalid signed head
+blocks the report. A valid signature cannot prove that this registry has
+seen the latest release; keep the last accepted sequence independently.
+
 **Would an older version change this Bay?** Before `profile diff`, compare
 a retained revision with a stopped Bay's approved copy, even if the Bay
 is pinned or another channel also changed:

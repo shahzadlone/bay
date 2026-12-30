@@ -112,6 +112,15 @@ impl Trust {
             .map_err(|_| invalid())
     }
 
+    /// Metadata for a channel whose current approval was just verified.
+    pub(super) fn signer_status(&self) -> serde_json::Value {
+        serde_json::json!({
+            "public_key": self.public_key,
+            "minimum_sequence": self.minimum_sequence,
+            "current_sequence": self.head.as_ref().map(|a| a.claim.sequence),
+        })
+    }
+
     fn sequence(&self) -> u64 {
         self.head.as_ref().map_or(0, |a| a.claim.sequence)
     }

@@ -319,6 +319,10 @@ impl Channel {
             "expected a lowercase SHA-256 cursor",
         )?;
         let current = self.state.current(name)?;
+        let signer = match &self.state {
+            Head::Local(_) => None,
+            Head::Signed(trust) => Some(trust.signer_status()),
+        };
         let mut page = std::collections::BTreeSet::<String>::new();
         let mut more = false;
         for entry in self.dir.entries()? {
@@ -352,7 +356,7 @@ impl Channel {
             }));
         }
         Ok(serde_json::json!({
-            "channel":name, "current":current, "revisions":revisions,
+            "channel":name, "current":current, "signer":signer, "revisions":revisions,
             "next_after":page.last().filter(|_| more),
         }))
     }
