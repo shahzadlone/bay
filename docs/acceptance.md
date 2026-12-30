@@ -491,6 +491,15 @@ custody.
 
 #### Additional local controls
 
+- **D0/R1 · Partial — publication identity.** Linux offline, debug
+  `cee81fd90940` (3 units, 8 stopped CLI cases).
+  `displaced_workspace_storage_never_receives_a_success_receipt` replaces
+  the workspace store before publication, checks both directories and
+  the retained stage, restores the store, then replaces the published
+  UUID directory and registry. The original registry retains the UUID
+  reservation even when Bay cannot confirm the published path. No
+  mount or power cut.
+
 - **D0 · Partial — stalled enrollment reply.** Linux stopped
   `stalled_enrollment_receipt_does_not_hold_registry_or_original` fills
   the receipt socket before confirming Live registration. With the first

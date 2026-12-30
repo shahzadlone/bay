@@ -698,6 +698,10 @@ The `Enrollment review:` value on stderr binds the proposed UUID, registry stora
 Bay releases the registry and any Live folder lock before printing
 the new UUID. If output stalls, another terminal can inspect the
 registration. Don't repeat enrollment just because the receipt is late.
+If Bay reports a published UUID but can no longer verify its directory,
+check the original storage and mount first. A different folder under
+the same name is not proof that registration succeeded. Don't enroll
+another copy or backfill a replacement.
 
 **How long will a manual save last?** Check History in the enrollment
 review. New saves can displace manual ones, even if named. The protected

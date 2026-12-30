@@ -358,24 +358,96 @@ pub(crate) fn init(path: &Path) -> Result<String> {
     Ok(id)
 }
 
+fn check_publication_dir(path: &Path, held: &File) -> Result<()> {
+    private(path)?;
+    let expected = held.metadata()?;
+    let current = path.symlink_metadata()?;
+    require!(
+        (current.dev(), current.ino()) == (expected.dev(), expected.ino()),
+        "workspace directory changed during publication; review storage before retrying"
+    );
+    Ok(())
+}
+
+// A registration is an identity fence, not proof that a workspace is
+// intact. Anchor it to the original registry even after a mount change.
+fn registration_child(parent: &File, name: &str) -> Result<File> {
+    use rustix::fs::{Mode, OFlags, mkdirat, openat};
+    match mkdirat(parent, name, Mode::RWXU) {
+        Ok(()) | Err(rustix::io::Errno::EXIST) => parent.sync_all()?,
+        Err(e) => return Err(e.into()),
+    }
+    let child = File::from(openat(
+        parent,
+        name,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    )?);
+    let meta = child.metadata()?;
+    require!(
+        meta.uid() == rustix::process::getuid().as_raw() && meta.mode() & 0o077 == 0,
+        "expected private registration directory"
+    );
+    Ok(child)
+}
+
+fn register_published(
+    root: &Path,
+    registry: &File,
+    storage: &File,
+    workspace: &File,
+    id: Uuid,
+) -> Result<()> {
+    let name = id.to_string();
+    let records = registration_child(registry, "registrations")
+        .and_then(|dir| registration_child(&dir, &name))
+        .map_err(|_| Error::WorkspacePublished {
+            id,
+            issue: "registration unconfirmed",
+        })?;
+    let base = root.join("workspaces");
+    check_publication_dir(root, registry)
+        .and_then(|()| check_publication_dir(&root.join("registrations").join(&name), &records))
+        .and_then(|()| check_publication_dir(&base, storage))
+        .and_then(|()| check_publication_dir(&base.join(name), workspace))
+        .map_err(|_| Error::WorkspacePublished {
+            id,
+            issue: "published directory no longer verified; inspect the original storage",
+        })
+}
+
 /// After the no-replace rename, even a failed sync must identify the new
 /// workspace. Never roll it back or report an ordinary creation failure.
 pub(crate) fn publish_workspace(root: &Path, stage: &Path, storage: &File, id: Uuid) -> Result<()> {
-    use rustix::fs::{CWD, RenameFlags, renameat_with};
+    use rustix::fs::{Mode, OFlags, RenameFlags, openat, renameat_with};
+    let base = root.join("workspaces");
+    let registry = File::open(root)?;
     let source = File::open(stage.parent().unwrap())?;
-    File::open(stage)?.sync_all()?;
-    renameat_with(CWD, stage, storage, id.to_string(), RenameFlags::NOREPLACE)?;
-    storage
-        .sync_all()
-        .and_then(|()| source.sync_all())
-        .map_err(|_| Error::WorkspacePublished {
-            id,
-            issue: "durability uncertain",
-        })?;
-    remember(root, id).map_err(|_| Error::WorkspacePublished {
+    let leaf = stage.file_name().unwrap();
+    let workspace = File::from(openat(
+        &source,
+        leaf,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC | OFlags::NOFOLLOW,
+        Mode::empty(),
+    )?);
+    workspace.sync_all()?;
+    check_publication_dir(root, &registry)?;
+    check_publication_dir(&base, storage)?;
+    check_publication_dir(stage, &workspace)?;
+    renameat_with(
+        &source,
+        leaf,
+        storage,
+        id.to_string(),
+        RenameFlags::NOREPLACE,
+    )?;
+    let durability = storage.sync_all().and_then(|()| source.sync_all());
+    let registration = register_published(root, &registry, storage, &workspace, id);
+    durability.map_err(|_| Error::WorkspacePublished {
         id,
-        issue: "registration unconfirmed",
-    })
+        issue: "durability uncertain",
+    })?;
+    registration
 }
 
 pub(crate) fn report_workspace(id: Uuid) -> Result<()> {
@@ -389,10 +461,65 @@ pub(crate) fn report_workspace(id: Uuid) -> Result<()> {
 }
 
 #[test]
+fn displaced_workspace_storage_never_receives_a_success_receipt() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path().join("registry");
+    let root = root.as_path();
+    dir(root)?;
+    let base = root.join("workspaces");
+    let prior = root.join("previous");
+    let stage = root.join("stage");
+    dir(&base)?;
+    dir(&stage)?;
+    let storage = File::open(&base)?;
+    let workspace = File::open(&stage)?;
+    let id = Uuid::new_v4();
+    fs::write(stage.join("note"), "reviewed")?;
+    fs::rename(&base, &prior)?;
+    dir(&base)?;
+    assert!(matches!(
+        publish_workspace(root, &stage, &storage, id),
+        Err(Error::Refused(_))
+    ));
+    assert!(!root.join("registrations").exists());
+    assert!(fs::read_dir(&prior)?.next().is_none());
+    assert!(fs::read_dir(&base)?.next().is_none());
+    fs::remove_dir(&base)?;
+    fs::rename(&prior, &base)?;
+    publish_workspace(root, &stage, &storage, id)?;
+    let visible = base.join(id.to_string());
+    fs::rename(&visible, &prior)?;
+    dir(&visible)?;
+    let registry = File::open(root)?;
+    let marker = root.join("registrations").join(id.to_string());
+    fs::remove_dir(&marker)?;
+    assert!(matches!(
+        register_published(root, &registry, &storage, &workspace, id),
+        Err(Error::WorkspacePublished {id: actual, ..}) if actual == id
+    ));
+    assert!(marker.is_dir());
+    assert_eq!(fs::read(prior.join("note"))?, b"reviewed");
+    assert!(fs::read_dir(visible)?.next().is_none());
+    fs::remove_dir(&marker)?;
+    let moved = temp.path().join("moved");
+    fs::rename(root, &moved)?;
+    dir(root)?;
+    assert!(matches!(
+        register_published(root, &registry, &storage, &workspace, id),
+        Err(Error::WorkspacePublished {id: actual, ..}) if actual == id
+    ));
+    assert!(moved.join("registrations").join(id.to_string()).is_dir());
+    assert!(fs::read_dir(root)?.next().is_none());
+    Ok(())
+}
+
+#[test]
 fn published_workspace_survives_sync_and_registration_errors() -> Result<()> {
     use rustix::fs::{Mode, OFlags, open};
     let temp = tempfile::tempdir()?;
-    let root = temp.path();
+    let root = temp.path().join("registry");
+    let root = root.as_path();
+    dir(root)?;
     let base = root.join("workspaces");
     dir(&base)?;
     let stage = root.join("stage");
