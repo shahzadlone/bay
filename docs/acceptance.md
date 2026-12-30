@@ -491,6 +491,14 @@ custody.
 
 #### Additional local controls
 
+- **W1/R3 · Partial — visible original-folder aliases.** Linux debug
+  `d8736371574a`: two graph tests and eight stopped CLI/adapter tests
+  covered both Live enrollment orders, Draft warnings, sibling independence,
+  redaction, indirect writers and displaced roots. The alias test used real
+  directory identities with synthetic alternate spelling, including absent
+  and linked descendants. No mount was created. Hidden ancestors, external
+  writers and exclusive Move remain unqualified.
+
 - **W1/W4 · Partial · Linux debug `eab9b91016cb`.** Four inventory
   and refresh checks and six stopped CLI checks passed. Changing the
   registry or replacing a project, workspace or registration directory

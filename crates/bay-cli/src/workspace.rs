@@ -326,6 +326,7 @@ pub(crate) fn check_overlap(
     let Some(src) = workspace.source.as_deref() else {
         return Ok(());
     };
+    let source = std::cell::LazyCell::new(|| crate::group::WriterRoot::new(src));
     for other in store::workspaces(root)? {
         let cfg = config::load(root, &other)?;
         if Some(cfg.id) == except {
@@ -335,7 +336,7 @@ pub(crate) fn check_overlap(
         if let Some(target) = existing.source.as_deref() {
             require!(
                 (workspace.original().is_none() && existing.original().is_none())
-                    || (!src.starts_with(target) && !target.starts_with(src)),
+                    || !source.overlaps(&crate::group::WriterRoot::new(target)),
                 "source overlaps a Live workspace; use a separate directory"
             );
         }

@@ -7609,7 +7609,16 @@ the previous claim prevents a cold launch. Inspect `bay entry status
 --id ID` and the effects of the last attempt. Group Check does not run
 the command, clear a claim or authorize a retry.
 
-`writers` checks registered Live and exchange-enabled original folders. It detects identical or nested paths and matching directory identities. An overlapping Bay outside the selection contributes a count, not its name or path. A private Draft without exchange is not a writer of its seed directory.
+`writers` checks registered Live and exchange-enabled original folders.
+In addition to identical or nested paths, Bay compares directory identities
+with other roots and their visible parents. For example, if one registered
+root also appears as a parent of another under a different mount path,
+Bay counts the overlap. Sharing only a parent does not make two siblings
+overlap. Live enrollment and shared Draft warnings use the same check.
+An overlapping Bay outside a group contributes a count to the group
+report, not its name or path. A private Draft without exchange is not
+a writer of its seed directory. A mount that hides the shared ancestor
+may prevent detection.
 
 `root_observed` means the folder matched its recorded identity during inspection. Moving the original aside and creating another folder at the same path does not count. Missing or unverifiable bindings make `roots_complete` false even for writers outside the selection. Bay still reports possible path overlaps. This check takes no writer lock and cannot rule out changes, aliases or external programs. A zero outside count is **not** clearance to move; the report never stops a writer or expands the group.
 

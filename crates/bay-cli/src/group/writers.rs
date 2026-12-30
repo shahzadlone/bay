@@ -20,6 +20,7 @@ struct Writer {
 pub(crate) struct WriterRoot<P = PathBuf> {
     path: P,
     object: Option<(u64, u64)>,
+    parents: Vec<(u64, u64)>,
 }
 
 impl<P> WriterRoot<P>
@@ -33,13 +34,39 @@ where
             .filter(|m| m.is_dir())
             .filter(|_| root.canonicalize().is_ok_and(|p| p == root))
             .map(|m| (m.dev(), m.ino()));
-        Self { path, object }
+        // A bind-mounted ancestor can identify another registered root
+        // even when the two source paths have no common lexical prefix.
+        // Never infer a relationship merely from sharing a parent.
+        let mut parents = Vec::new();
+        let mut canonical = object.is_some();
+        for ancestor in root.ancestors().skip(1) {
+            // Missing or linked descendants do not erase the overlap
+            // evidence supplied by the nearest canonical directory.
+            if !canonical {
+                canonical = ancestor.canonicalize().is_ok_and(|p| p == ancestor);
+                if !canonical {
+                    continue;
+                }
+            }
+            match ancestor.symlink_metadata() {
+                Ok(m) if m.is_dir() => parents.push((m.dev(), m.ino())),
+                _ => canonical = false,
+            }
+        }
+        Self {
+            path,
+            object,
+            parents,
+        }
     }
 
     pub(crate) fn overlaps(&self, other: &Self) -> bool {
         self.path.as_ref().starts_with(&other.path)
             || other.path.as_ref().starts_with(&self.path)
-            || self.object.is_some() && self.object == other.object
+            || self
+                .object
+                .is_some_and(|id| other.object == Some(id) || other.parents.contains(&id))
+            || other.object.is_some_and(|id| self.parents.contains(&id))
     }
 }
 
@@ -134,6 +161,18 @@ fn connections(sorted: &[Writer]) -> Vec<Vec<usize>> {
             }
         }
     }
+    // An alias may sort after its descendants. Each exact identity
+    // already forms a chain, so link to just one representative.
+    for (i, writer) in sorted.iter().enumerate() {
+        for parent in &writer.root.parents {
+            if let Some(&j) = aliases.get(parent) {
+                if i != j && !writer.root.path.starts_with(&sorted[j].root.path) {
+                    edges[i].push(j);
+                    edges[j].push(i);
+                }
+            }
+        }
+    }
     edges
 }
 
@@ -184,12 +223,55 @@ fn reach(group: &Group, mut writers: Vec<Writer>) -> serde_json::Value {
 }
 
 #[test]
+fn physical_ancestor_matches_in_both_directions_but_not_siblings() {
+    let lab = tempfile::tempdir().unwrap();
+    let base = lab.path().canonicalize().unwrap();
+    let nested = base.join("nested");
+    let sibling = base.join("sibling");
+    fs::create_dir(&nested).unwrap();
+    fs::create_dir(&sibling).unwrap();
+    let missing = WriterRoot::new(base.join("absent/sub"));
+    let redirect = base.join("shortcut");
+    std::os::unix::fs::symlink(&nested, &redirect).unwrap();
+    let linked = WriterRoot::new(redirect.join("missing"));
+    let mut alias = WriterRoot::new(base);
+    // Use identities from real directories with a different logical
+    // spelling; no mount or special permissions are needed.
+    alias.path = PathBuf::from("/z-alias");
+    let child = WriterRoot::new(nested);
+    let adjacent = WriterRoot::new(sibling);
+    assert!(child.overlaps(&alias) && alias.overlaps(&child));
+    assert!(!child.overlaps(&adjacent));
+    assert!(missing.object.is_none() && alias.overlaps(&missing));
+    assert!(linked.object.is_none() && alias.overlaps(&linked));
+    assert!(!child.overlaps(&linked));
+    let writer = |root| Writer {
+        id: Uuid::new_v4(),
+        root,
+        live: false,
+        observed: true,
+    };
+    let selected = writer(child);
+    let group = Group {
+        id: Uuid::new_v4(),
+        name: "sample".into(),
+        revision: 1,
+        members: vec![selected.id],
+    };
+    let report = reach(&group, vec![writer(alias), selected, writer(adjacent)]);
+    assert_eq!(report["direct_outside"], 1);
+    assert_eq!(report["indirect_outside"], 1);
+    assert_eq!(report["move_supported"], false);
+}
+
+#[test]
 fn writer_directory_identity_connects_disjoint_paths_and_their_descendants() {
     let writer = |path: &str, device, inode| Writer {
         id: Uuid::new_v4(),
         root: WriterRoot {
             path: path.into(),
             object: Some((device, inode)),
+            parents: Vec::new(),
         },
         live: false,
         observed: true,
