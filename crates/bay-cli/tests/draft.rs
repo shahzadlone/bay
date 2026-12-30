@@ -8937,6 +8937,36 @@ fn inherit_override_rechecks_defaults_and_removes_only_selected_fields() {
 }
 
 #[test]
+fn last_settings_generation_remains_readable_but_cannot_issue_a_new_review() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let lock = ws.join("bay.lock");
+    let mut config: toml::Table = toml::from_str(&read(&lock)).unwrap();
+    config.insert("generation".into(), (i64::MAX - 1).into());
+    fs::write(&lock, toml::to_string(&config).unwrap()).unwrap();
+    f.ok(&["rename", "last"]);
+    assert_eq!(f.json(&["manifest"])["generation"], i64::MAX);
+    let approved = read(&lock);
+    let prefs = read(&ws.join("bay.toml"));
+    for args in [
+        &["rename", "again", "-n"][..],
+        &["checkpoint", "retain", "12", "-n"],
+        &["config", "refresh", "-n"],
+    ] {
+        let result = f.run(args);
+        let report = String::from_utf8_lossy(&result.stderr);
+        assert!(
+            !result.status.success() && report.contains("generation exhausted"),
+            "{args:?}: {report}"
+        );
+        assert!(result.stdout.is_empty());
+    }
+    assert_eq!(read(&lock), approved);
+    assert_eq!(read(&ws.join("bay.toml")), prefs);
+    assert_eq!(f.json(&["manifest"])["generation"], i64::MAX);
+}
+
+#[test]
 fn same_folder_drafts_never_share_checkpoint_or_default_approvals() {
     let f = Fixture::new();
     let defaults = f.root.join("defaults.toml");

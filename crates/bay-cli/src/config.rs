@@ -922,9 +922,16 @@ fn needs_migration(active: &Config, candidate: &Config) -> bool {
     candidate.barrier.kind != active.barrier.kind || candidate.barrier.image != active.barrier.image
 }
 
+/// bay.lock must represent the successor as a signed TOML integer, even
+/// when the source is an older JSON record with an unsigned generation.
+pub(crate) fn next_generation(current: u64) -> Result<u64> {
+    require!(current < i64::MAX as u64, "settings generation exhausted");
+    Ok(current + 1)
+}
+
 pub(crate) fn refresh_candidate(root: &Path, ws: &Path, active: &Config) -> Result<Config> {
     let text = store::read(&ws.join("bay.toml"))?;
-    let proposed = preferences(root, &text, active.generation + 1)?;
+    let proposed = preferences(root, &text, next_generation(active.generation)?)?;
     if needs_migration(active, &proposed) {
         return Err(Error::MigrationRequired(active.id));
     }
@@ -962,10 +969,7 @@ pub(crate) fn profile_candidate(
     }
     let slot = slot.ok_or_else(|| Error::Refused("expected one followed profile name".into()))?;
     verify_baseline(root, ws, &text, active)?;
-    let generation = active
-        .generation
-        .checked_add(1)
-        .ok_or_else(|| Error::Refused("settings generation exhausted".into()))?;
+    let generation = next_generation(active.generation)?;
     let candidate = read_preferences(
         root,
         &text,

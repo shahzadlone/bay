@@ -78,7 +78,7 @@ fn eligible(
         )?;
     }
     pin.clone_into(prior);
-    cfg.generation += 1;
+    cfg.generation = config::next_generation(cfg.generation)?;
     require!(cfg == next, "unrelated preference or profile change");
     // Validate even when confirming. Only a complete review may name an
     // eligible follower, and stdout must never own the workspace lock.

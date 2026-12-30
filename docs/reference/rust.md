@@ -3371,6 +3371,9 @@ If another terminal renames the Bay or adopts settings during selection,
 Bay refuses a stale review with `Workspace changed`. Check the UUID and
 repeat the preview. This applies to scoped profile and tracked-file Absorb
 as well as host file transfers.
+`settings generation exhausted` is different: the next revision would
+not fit in `bay.lock`. Keep the existing workspace and its backup. Do
+not reset the counter by hand or reuse an earlier approval.
 
 **One approval for selected followers.** Individual review is the default. To participate, add `[updates]` with `approval = "followers"` to each host-managed `bay.toml` or its reviewed profile settings and approve that change individually. Override with `approval = "individual"`. Participation never installs future updates automatically.
 

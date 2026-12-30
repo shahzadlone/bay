@@ -253,7 +253,7 @@ pub(super) fn run(
         "review pending settings first"
     );
     let mut updated = cfg.clone();
-    updated.generation += 1;
+    updated.generation = config::next_generation(updated.generation)?;
     updated.workspace.mode = if live { "original" } else { "copy" }.into();
     updated.workspace.seed = updated.workspace.mode.clone();
     updated.workspace.exchange = opt.allow_exchange;

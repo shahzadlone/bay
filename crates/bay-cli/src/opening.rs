@@ -293,7 +293,7 @@ pub(crate) fn shortcuts(
         bindings.push(Binding {
             path: path.to_owned(),
             id: current.id,
-            generation: current.generation + 1,
+            generation: config::next_generation(current.generation)?,
             name: current.name.clone(),
             mode: current.workspace.mode.clone(),
         });

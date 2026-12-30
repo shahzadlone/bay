@@ -491,6 +491,12 @@ custody.
 
 #### Additional local controls
 
+- **W1/R4 · Partial — last settings generation.** Linux debug
+  `097da4eb09ea` (two upgrade units, eight stopped CLI tests). Tests use
+  a synthetic near-limit lock and interrupted legacy upgrade records.
+  The final representable generation remains readable; subsequent
+  changes cannot wrap or publish an unusable successor. No VM boot.
+
 - **W1/W2 · Partial — stopped command selection.** Linux debug
   `000d912ad939` (one race unit and 12 stopped CLI tests).
   `comparisons_reject_reconfiguration_between_selection_and_inspection`

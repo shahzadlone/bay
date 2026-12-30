@@ -1074,10 +1074,7 @@ pub(crate) fn legacy_proposal(root: &Path, ws: &Path, cfg: &Config) -> Result<Co
         "image no longer matches approved lock"
     );
     let mut next = config::offline_lock(root, &store::read(&ws.join("bay.toml"))?, &cfg.barrier)?;
-    next.generation = cfg
-        .generation
-        .checked_add(1)
-        .ok_or_else(|| crate::Error::Refused("settings generation exhausted".into()))?;
+    next.generation = config::next_generation(cfg.generation)?;
     checked_proposal(cfg, next)
 }
 

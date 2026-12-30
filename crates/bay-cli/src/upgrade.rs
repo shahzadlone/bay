@@ -105,7 +105,7 @@ fn publish(
             && cfg.barrier.kind == "microvm"
             && cfg.barrier.image.as_ref()
                 == Some(intent.image.as_ref().unwrap_or(&intent.source.image))
-            && cfg.generation == intent.source.generation + 1,
+            && cfg.generation == config::next_generation(intent.source.generation)?,
         "upgrade destination changed"
     );
     let contents = config::digest(&(
@@ -148,7 +148,7 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
         require!(journal.try_exists()?, "retired VM has no pending upgrade");
         let intent: Intent = serde_json::from_str(&store::read(&journal)?)?;
         let mut expected = intent.source.clone();
-        expected.generation += 1;
+        expected.generation = config::next_generation(expected.generation)?;
         expected.phase = "retired".into();
         require!(
             expected == p
@@ -182,16 +182,13 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
         "--backup-sha256 is only for recovery of an older unpinned upgrade"
     );
     require!(!opt.out.try_exists()?, "choose a fresh backup path");
+    let generation = config::next_generation(p.generation)?;
     if let Some(pin) = &opt.image {
         locked.replace_image(pin)?;
     }
     let destination = opt.image.as_ref().unwrap_or(&p.image);
     let id = identity(&p)?;
     crate::trial::available_identity(root, id)?;
-    let generation = p
-        .generation
-        .checked_add(1)
-        .ok_or_else(|| Error::Refused("generation exhausted".into()))?;
     let mut prefs = toml::toml! {
         schema=1
         profiles=[]
@@ -368,6 +365,14 @@ fn interrupted_upgrade_publishes_only_the_verified_stage() -> Result<()> {
         let (_, expected) = resume_pin(&intent, legacy.then_some(pin.as_str()))?;
         let rollback = bay_transfer::VmRollback::verify(&key, &archive, name, &expected)?;
         let output = root.join("workspaces").join(id.to_string());
+        let original = intent.source.generation;
+        for exhausted in [i64::MAX as u64, u64::MAX] {
+            intent.source.generation = exhausted;
+            assert!(matches!(publish(&root, &stage, &intent, &rollback, &key),
+                Err(Error::Refused(message)) if message.contains("generation exhausted")));
+            assert!(!output.exists());
+        }
+        intent.source.generation = original;
         let prior = intent.backup_sha256.replace("e".repeat(64));
         assert!(publish(&root, &stage, &intent, &rollback, &key).is_err());
         assert!(!output.exists());

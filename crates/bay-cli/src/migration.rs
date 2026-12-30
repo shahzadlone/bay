@@ -747,7 +747,7 @@ fn run(
         updated.barrier.kind != cfg.barrier.kind || updated.barrier.image != cfg.barrier.image,
         "already using this barrier and image"
     );
-    updated.generation += 1;
+    updated.generation = config::next_generation(updated.generation)?;
     updated.record_offline_transition(true);
     updated.workspace.exchange = false;
     let mut barrier = updated.barrier.clone();
@@ -888,7 +888,7 @@ fn rename(root: &Path, ws: &Path, cfg: &Config, name: &str, options: &[String]) 
     let next = if changed {
         let mut prefs: toml::Table = toml::from_str(&prior)?;
         prefs.insert("name".into(), name.into());
-        updated.generation += 1;
+        updated.generation = config::next_generation(updated.generation)?;
         toml::to_string_pretty(&prefs)?
     } else {
         prior.clone()
@@ -1008,7 +1008,7 @@ pub(crate) fn change_workspace(
     let mut prefs: toml::Table = toml::from_str(&prior)?;
     let mut updated = cfg.clone();
     updated.workspace = workspace;
-    updated.generation += 1;
+    updated.generation = config::next_generation(updated.generation)?;
     prefs.insert(
         "workspace".into(),
         toml::Value::try_from(&updated.workspace)?,

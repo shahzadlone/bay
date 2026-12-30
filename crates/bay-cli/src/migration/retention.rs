@@ -130,10 +130,7 @@ pub(crate) fn review(ws: &Path, cfg: &Config, setting: Setting<'_>) -> Result<Re
         "Review pending workspace edits before changing checkpoint settings"
     );
     let mut updated = cfg.clone();
-    updated.generation = cfg
-        .generation
-        .checked_add(1)
-        .ok_or_else(|| Error::Refused("Settings generation exhausted".into()))?;
+    updated.generation = config::next_generation(cfg.generation)?;
     let mut receipt = json!({"workspace":cfg.id,"generation":updated.generation});
     let field = if matches!(setting, Setting::Interval(_)) {
         "interval_minutes"
