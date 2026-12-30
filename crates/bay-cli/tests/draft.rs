@@ -8410,6 +8410,21 @@ fn explain_removing_retention_override_warns_before_editing_preferences() {
     assert!(explain()["lower_retention_next_save"]["without_override"].is_null());
     assert_eq!(read(&prefs), local);
     f.ok(&["checkpoint", "verify", &second]);
+    let history = f.json(&["checkpoint", "list"]);
+    let lock = read(&ws.join("bay.lock"));
+    fs::write(&defaults, "checkpoints=false\n").unwrap();
+    let complete = format!("{local}frequency='minimal'\n");
+    fs::write(&prefs, &complete).unwrap();
+    let report = explain();
+    assert!(report["without_override"]["error"].is_string());
+    assert_eq!(
+        report["lower_retention_next_save"]["without_override"],
+        report["without_override"]
+    );
+    assert!(report["lower_retention_next_save"]["candidate"].is_null());
+    assert_eq!(read(&prefs), complete);
+    assert_eq!(read(&ws.join("bay.lock")), lock);
+    assert_eq!(f.json(&["checkpoint", "list"]), history);
 }
 
 #[test]

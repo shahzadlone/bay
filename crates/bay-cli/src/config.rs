@@ -1655,7 +1655,10 @@ pub(crate) fn explain_sources(
                 without_override = serde_json::json!({"source":"built-in","value":value});
             } else if matches!(
                 key,
-                "checkpoints.frequency" | "network.mode" | "lifecycle.on_empty"
+                "checkpoints.frequency"
+                    | "checkpoints.retain"
+                    | "network.mode"
+                    | "lifecycle.on_empty"
             ) {
                 without_override =
                     serde_json::json!({"error":"missing required inherited setting"});
@@ -1707,10 +1710,13 @@ pub(crate) fn explain_sources(
             report["network_effects"] = override_effects(active, candidate, key, &without_override);
         }
         if key == "checkpoints.retain" {
+            let inherited = match without_override.get("value") {
+                Some(value) => retention_impact(ws, active, value)?,
+                None => without_override,
+            };
             report["lower_retention_next_save"] = serde_json::json!({
                 "candidate": retention_impact(ws, active, &report["candidate"])?,
-                "without_override": without_override.get("value")
-                    .map(|v| retention_impact(ws, active, v)).transpose()?,
+                "without_override": inherited,
             });
         }
         return Ok(report);

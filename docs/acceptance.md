@@ -491,6 +491,11 @@ custody.
 
 #### Additional local controls
 
+- **W1/W5 · Partial — removed inherited limit.** In a stopped Draft,
+  `explain_removing_retention_override_warns_before_editing_preferences`
+  distinguishes a missing lower-layer retention count from no reduction.
+  Verify the active lock, local settings and checkpoint list are unchanged.
+
 - **W7 · Partial — named envelopes.** `bay-execution` client and
   stopped `adapter` controls reject positional Hello, Welcome, Request
   and Reply frames. Reordered object fields still negotiate. An invalid
