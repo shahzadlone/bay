@@ -66,6 +66,7 @@ pub(crate) fn compare_export(
         .then(|| crate::backup_set::Member::inspect(ws, cfg));
     let mut report = json!({
         "comparison":"matched","workspace":cfg.id,"generation":cfg.generation,
+        "excluded_host_exchange":bay_transfer::EXCLUDED_HOST_EXCHANGE,
         "verified_points":points,"coverage":["project","home","settings","history"]
     });
     if let (Some(base), Some(pin)) = (&opts.base, &opts.base_sha256) {

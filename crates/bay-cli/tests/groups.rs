@@ -696,6 +696,12 @@ fn cold_group_kit_recovers_every_member_or_publishes_nothing() {
     let initial = review();
     let stale = initial["plan_id"].as_str().unwrap();
     assert!(!archive.exists());
+    assert!(
+        initial["review"]["excluded_host_exchange"]
+            .as_str()
+            .unwrap()
+            .contains("cannot undo past host writes")
+    );
     fs::write(project.join("notes"), "dirty now").unwrap();
     fs::write(b.join("project/large"), vec![12; 600_037]).unwrap();
     host.reject(&[
@@ -746,6 +752,10 @@ fn cold_group_kit_recovers_every_member_or_publishes_nothing() {
         &plan,
     ]);
     assert_eq!(result["verified"]["group"]["id"], group["id"]);
+    assert_eq!(
+        result["excluded_host_exchange"],
+        initial["review"]["excluded_host_exchange"]
+    );
     assert_eq!(archive.metadata().unwrap().len(), forecast);
     assert_eq!(result.get("expected_tool_index_sha256"), Some(&Value::Null));
     assert_eq!(result["verified"]["projects"].as_array().unwrap().len(), 2);
@@ -1562,6 +1572,12 @@ fn lost_group_reply_recovers_exact_kit_and_rejects_revised_membership() {
     );
     let recovered: Value =
         serde_json::from_str(&host.ok(&["verify", "--key", key, "--receipt", kit])).unwrap();
+    assert!(
+        recovered["excluded_host_exchange"]
+            .as_str()
+            .unwrap()
+            .contains("cannot undo past host writes")
+    );
     let compare = [
         "group",
         "compare",
@@ -1746,6 +1762,7 @@ fn group_exports_separate_age_generation_index_and_availability() {
         assert!(!summary.to_string().contains(secret));
     }
     let marker = ws.join("last-export.json");
+    let receipt: Value = serde_json::from_slice(&fs::read(&marker).unwrap()).unwrap();
     let mut old = receipt.clone();
     old["verified_unix_seconds"] = 1.into();
     fs::write(&marker, old.to_string()).unwrap();

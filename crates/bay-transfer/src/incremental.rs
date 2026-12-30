@@ -174,6 +174,7 @@ impl workspace::Sink for Capture<'_> {
 /// Identifies the exact encrypted output, not an independently restored backup.
 #[derive(serde::Serialize)]
 pub struct DeltaReceipt {
+    pub excluded_host_exchange: &'static str,
     pub workspace_id: String,
     pub base_sha256: String,
     pub delta_sha256: String,
@@ -250,6 +251,7 @@ fn capture(
     let (workspace_id, base_sha256, _) = input.emit(ws, &mut writer, original)?;
     writer.finish()?;
     let receipt = DeltaReceipt {
+        excluded_host_exchange: crate::EXCLUDED_HOST_EXCHANGE,
         workspace_id,
         base_sha256,
         delta_bytes: sealed.bytes,
@@ -535,6 +537,7 @@ pub fn preview_incremental(
     }
     Ok(CombinePreview {
         inputs: DeltaReceipt {
+            excluded_host_exchange: crate::EXCLUDED_HOST_EXCHANGE,
             workspace_id: inventory.projects.into_iter().next().ok_or(Error::Base)?,
             base_sha256: format!("{:x}", sha2::digest::Output::<Sha256>::from(identity)),
             delta_sha256: digest,
@@ -595,6 +598,7 @@ pub fn compare_incremental(
     crate::check_verified_input(key, &recovery, archive, &revision)?;
     inputs.check()?;
     Ok(crate::BackupReceipt {
+        excluded_host_exchange: crate::EXCLUDED_HOST_EXCHANGE,
         verified,
         backup_sha256: format!("{:x}", wire.hash.finalize()),
     })
@@ -682,6 +686,7 @@ pub fn compare_delta_export(
         return Err(Error::VerificationChanged);
     }
     Ok(DeltaReceipt {
+        excluded_host_exchange: crate::EXCLUDED_HOST_EXCHANGE,
         workspace_id,
         base_sha256,
         delta_sha256,
@@ -752,6 +757,7 @@ fn verify_rebuilt(
         return Err(Error::Base);
     }
     Ok(receipt.then(|| crate::BackupReceipt {
+        excluded_host_exchange: crate::EXCLUDED_HOST_EXCHANGE,
         verified,
         backup_sha256: format!("{:x}", wire.hash.finalize()),
     }))

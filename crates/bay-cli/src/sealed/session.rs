@@ -832,6 +832,7 @@ impl<'a> Custody<'a> {
             let mut retiring = retiring;
             if let (Some(report), Some(media)) = (&mut retiring, backup) {
                 report["matched_full_backup_sha256"] = json!(media.pin()?);
+                report["excluded_host_exchange"] = bay_transfer::EXCLUDED_HOST_EXCHANGE.into();
             }
             return Ok(CaptureReply::Preview(
                 json!({"plan_id":hash,"workspace":cfg.id,"scope":scope,"name":name,"host":host,"comparison":base,"capture":review,"retention":retention,"reset":retiring,

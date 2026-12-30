@@ -197,8 +197,12 @@ pub enum Error {
     Chunk,
 }
 
+/// Host-local authority is not part of a portable recovery or its comparison.
+pub const EXCLUDED_HOST_EXCHANGE: &str = "Apply, Absorb and exchange Undo receipts and preimages stay local. Import cannot undo past host writes. Checkpoint Restore and Undo are separate.";
+
 #[derive(Debug, Serialize)]
 pub struct BackupReceipt {
+    pub excluded_host_exchange: &'static str,
     pub verified: Inventory,
     pub backup_sha256: String,
 }
@@ -686,6 +690,7 @@ fn verify_rotation(
         return Err(Error::RotationComparisonChanged);
     }
     Ok(BackupReceipt {
+        excluded_host_exchange: EXCLUDED_HOST_EXCHANGE,
         verified,
         backup_sha256,
     })
@@ -759,6 +764,7 @@ fn rekey(
         .map_err(|_| Error::RotationPublished)?;
     match pin {
         Some(backup_sha256) => report(&BackupReceipt {
+            excluded_host_exchange: EXCLUDED_HOST_EXCHANGE,
             verified,
             backup_sha256,
         }),
@@ -925,6 +931,7 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
             check_verified_input(&key, &recovery, &archive, &revision)?;
             if receipt {
                 report(&BackupReceipt {
+                    excluded_host_exchange: EXCLUDED_HOST_EXCHANGE,
                     verified,
                     backup_sha256,
                 })

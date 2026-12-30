@@ -1585,6 +1585,7 @@ pub(crate) fn reset_preview(
     let id = if let Some(media) = backup {
         let matched = media.bind(cfg, id)?;
         lines.push(format!("Full backup matched: {}. Rechecked before Reset. Separate storage, conversation keys and inherited history not verified.",media.pin()?));
+        lines.push(bay_transfer::EXCLUDED_HOST_EXCHANGE.into());
         matched
     } else {
         lines.push("Independent backup not verified. Cancel and use bay export first to keep this history.".into());
@@ -3483,6 +3484,7 @@ fn inspect_or_change(root: &Path, ws: &Path, args: &[String], generation: u64) -
                 return output(&serde_json::json!({
                     "workspace_id": cfg.id, "verified_points": points,
                     "excluded_ancestry":excluded,
+                    "excluded_host_exchange":bay_transfer::EXCLUDED_HOST_EXCHANGE,
                     "format": if base.is_some() { "delta" } else { "full" },
                     "space": preview
                 }));
@@ -3525,7 +3527,9 @@ fn inspect_or_change(root: &Path, ws: &Path, args: &[String], generation: u64) -
                     "Archive published and verified but recording the local receipt failed. Use bay verify --receipt.".into()))?;
                 drop(published);
                 drop(_guard);
-                return crate::portable::archive_receipt(&serde_json::to_string_pretty(&receipt)?);
+                let mut report = serde_json::to_value(receipt)?;
+                report["excluded_host_exchange"] = bay_transfer::EXCLUDED_HOST_EXCHANGE.into();
+                return crate::portable::archive_receipt(&serde_json::to_string_pretty(&report)?);
             }
         }
         "observe" => {

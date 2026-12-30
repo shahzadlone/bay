@@ -491,6 +491,15 @@ custody.
 
 #### Additional local controls
 
+- **W6/R1 · Partial — host Undo stays local.** Linux debug `360e155bdbfe`,
+  14 stopped CLI and four transfer cases. A synthetic Apply changed
+  the original and produced an inspectable receipt and Undo preview.
+  After the source registry and folder disappeared, a fresh fork
+  recovered the changed file and verified both inherited checkpoints,
+  without the original journal, receipt lookup or host Undo. Full,
+  incremental and group notices distinguish these exclusions from
+  checkpoint recovery. No separate-machine or device-loss qualification.
+
 - **W5/R1 · Partial — backup-bound Reset.** Linux debug `460b6f535123`,
   six stopped CLI cases. Stopped Live and Draft
   refused missing, substituted or stale full archives, changed files and

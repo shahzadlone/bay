@@ -148,6 +148,7 @@ fn review_backup(
     let review = json!({"action":"group_backup","group":group,"members":members,"output":options.out,
         "skip_tool_check":options.skip_tool_check,"expected_tool_index_sha256":index.expected_pin()?,
         "coverage":["project","private home with login exclusions","local history","portable configuration"],
+        "excluded_host_exchange":bay_transfer::EXCLUDED_HOST_EXCHANGE,
         "excluded":["inherited history","originals","tool binaries","image layers","active grants","host bindings","external volumes","running sessions","sealed inputs","Git WIP shelves"],
         "same_filesystem":fs::metadata(root)?.dev()==parent.dev(),"writer_transfer":false});
     let plan = config::digest(&(
@@ -221,6 +222,7 @@ pub(super) fn compare(
     actions::committed(
         &json!({
             "comparison":"matched","group":group.id,"revision":group.revision,
+            "excluded_host_exchange":bay_transfer::EXCLUDED_HOST_EXCHANGE,
             "members":group.members.len(),"backup_sha256":pin,"writer_transfer":false
         }),
         "Group comparison output failed; repeat the check.",
@@ -256,6 +258,7 @@ pub(super) fn run(root: &Path, group: &Group, options: Backup, guard: fs::File) 
     drop(guard);
     actions::committed(
         &json!({"plan_id":plan,"verified":verified,"backup_sha256":digest,"output":options.out,
+            "excluded_host_exchange":bay_transfer::EXCLUDED_HOST_EXCHANGE,
             "skip_tool_check":options.skip_tool_check,"writer_transfer":false,
             "expected_tool_index_sha256":review["expected_tool_index_sha256"]}),
         "Group archive published but receipt output failed. Keep the key and use bay verify --receipt --key KEY ARCHIVE.",

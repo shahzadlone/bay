@@ -1951,6 +1951,12 @@ fn strict_guest_reset_replaces_a_source_free_beginning_with_the_reviewed_omp_ses
     .concat();
     let reviewed = f.json(&guarded);
     assert_eq!(reviewed["reset"]["matched_full_backup_sha256"], pin);
+    assert!(
+        reviewed["reset"]["excluded_host_exchange"]
+            .as_str()
+            .unwrap()
+            .contains("cannot undo past host writes")
+    );
     f.bad(
         &[
             &reset[..],
@@ -14377,6 +14383,14 @@ fn export_space_preview_measures_stopped_files_without_publication_or_repair() {
     assert!(!dir.join("delta").exists());
     let actual = f.json(&delta[..7]);
     assert_eq!(measured["space"]["archive_bytes"], actual["delta_bytes"]);
+    for value in [&report, &full, &measured, &actual] {
+        assert!(
+            value["excluded_host_exchange"]
+                .as_str()
+                .unwrap()
+                .contains("cannot undo past host writes")
+        );
+    }
     let compare = [
         "export",
         "--key",
@@ -14594,6 +14608,7 @@ fn verified_export_records_history_not_a_promise_of_availability() {
         status["last_verified_export"]
     );
     let marker = ws.join("last-export.json");
+    let receipt: Value = serde_json::from_slice(&fs::read(&marker).unwrap()).unwrap();
     let mut future = receipt.clone();
     future["verified_unix_seconds"] = u64::MAX.into();
     fs::write(&marker, future.to_string()).unwrap();
@@ -16515,6 +16530,56 @@ fn apply_protects_files_despite_torn_conversation_and_failed_diagnostics() {
             assert_eq!(points[1]["session_issue"], "unavailable");
         }
     }
+}
+
+#[test]
+fn backup_after_apply_carries_files_but_no_host_undo_authority() {
+    let recovered = Fixture::new();
+    let disk = tempfile::tempdir_in("/tmp").unwrap();
+    fs::set_permissions(disk.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    let paths = ["key", "archive"].map(|name| disk.path().join(name));
+    let [key, archive] = paths.each_ref().map(|p| p.to_str().unwrap());
+    let operation = {
+        let source = Fixture::new();
+        let ws = source.enroll();
+        fs::write(ws.join("project/hello"), "approved").unwrap();
+        let preview = source.json(&["apply", "--path", "hello", "-n", "--json"]);
+        let id = preview["plan_id"].as_str().unwrap();
+        source.ok(&["apply", "--confirm", id]);
+        assert_eq!(read(&source.src.join("hello")), "approved");
+        assert_eq!(source.json(&["exchange", "receipts", id])["writes"], 1);
+        source.ok(&["undo", id, "-n"]);
+        source.ok(&["keygen", key]);
+        let receipt = source.json(&["export", "--key", key, "--out", archive, "--verify"]);
+        assert!(
+            receipt["excluded_host_exchange"]
+                .as_str()
+                .unwrap()
+                .contains("cannot undo past host writes")
+        );
+        id.to_owned()
+    };
+    let verified = recovered.json(&["verify", "--receipt", "--key", key, archive]);
+    assert!(
+        verified["excluded_host_exchange"]
+            .as_str()
+            .unwrap()
+            .contains("cannot undo past host writes")
+    );
+    let fork = ["fork", "cold", "--key", key, archive];
+    let plan = recovered.json(&[&fork[..], &["-n"]].concat());
+    let uuid =
+        recovered.ok(&[&fork[..], &["--confirm", plan["plan_id"].as_str().unwrap()]].concat());
+    let ws = recovered.root.join("workspaces").join(&uuid);
+    assert_eq!(read(&ws.join("project/hello")), "approved");
+    assert!(!ws.join("reconcile").try_exists().unwrap());
+    assert_eq!(
+        recovered.json(&["ancestry", "--verify", "--id", &uuid])["verified_points"],
+        2
+    );
+    recovered.bad(&["exchange", "receipts", &operation, "--id", &uuid]);
+    recovered.bad(&["undo", &operation, "--id", &uuid, "-n"]);
+    assert_eq!(read(&recovered.src.join("hello")), "original");
 }
 
 #[test]

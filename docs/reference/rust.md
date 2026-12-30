@@ -4169,6 +4169,22 @@ headroom above the output size. A positive shortfall is a warning, not
 a failed command. Zero does not reserve space or test write permission,
 quotas, inode availability or the physical cost of filesystem metadata.
 
+**Can I undo an Apply from this backup? No.** Full, incremental and
+group previews and receipts flag `excluded_host_exchange`. Look under
+`review` for a group preview. Even if a checkpoint records the operation
+ID, the host-side Apply, Absorb and exchange Undo receipts and the file
+versions kept for reversing those writes stay with the source registry.
+Keep the original and that registry if you still need `bay undo`.
+Resolve pending exchanges there before retiring either one.
+
+Checkpoint Restore and its Undo are separate: portable local history
+can help you recover file contents, but a fork gets inherited history,
+not permission to write the original. Matching a backup before
+`bay checkpoint reset` does not back up the exchange journal or
+prove that a host write can be reversed. `--backup-set` lists media
+dependencies only. Bare `bay verify` reports inventory; add `--receipt`
+for the digest and exclusion notice.
+
 To record a full backup of a stopped Process workspace (Draft or Live), use a new output path:
 
 ```sh
