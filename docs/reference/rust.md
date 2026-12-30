@@ -3423,6 +3423,11 @@ could not read the catalog for that check. Wait for publication to finish
 and preview again. A busy recipient during review is not an approval:
 check the exclusions and requested UUIDs before confirming. Bay does
 not wait for a publisher while reviewing the private home.
+Catalog commands also refuse a conflicting reader or writer rather than
+queueing behind it. A busy publication hasn't consumed the review.
+Check the channel again before publishing. `profile list` and `resolve`
+report a snapshot, not a reservation: another operator may publish
+while your terminal is still displaying it.
 
 The preview checks each home before listing it as eligible and releases
 that workspace before printing its diff. If summary output fails before

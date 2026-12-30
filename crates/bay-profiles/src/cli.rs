@@ -207,15 +207,20 @@ pub(super) fn execute(root: &Path, args: &[String], out: &mut dyn Write) -> Resu
     let catalog = Catalog::open(root, write)?;
     match cmd {
         Command::Resolve { reference } => {
-            writeln!(out, "{}", catalog.snapshot(&reference)?.digest)?
+            let digest = catalog.snapshot(&reference)?.digest;
+            drop(catalog);
+            writeln!(out, "{digest}")?
         }
         Command::List => {
+            let mut report = Vec::new();
             for name in catalog.names()? {
                 let channel = catalog.channel(&name, false)?;
                 if let Some(id) = channel.state.current(&name)? {
-                    writeln!(out, "{name} {id}")?;
+                    writeln!(report, "{name} {id}")?;
                 }
             }
+            drop(catalog);
+            out.write_all(&report)?;
         }
         Command::Diff { name, source } => {
             let channel = catalog.channel(&name.channel, true)?;
@@ -241,11 +246,11 @@ pub(super) fn execute(root: &Path, args: &[String], out: &mut dyn Write) -> Resu
             let next = input.capture(root, &channel.bundle)?;
             review_candidate(root, catalog, out, name, channel, next)?;
         }
-        Command::Publish(input) => publish(root, &catalog, out, input, None)?,
+        Command::Publish(input) => publish(root, catalog, out, input, None)?,
         Command::Sign {
             publish: input,
             key_file,
-        } => publish(root, &catalog, out, input, Some(&key_file))?,
+        } => publish(root, catalog, out, input, Some(&key_file))?,
         Command::Trust {
             name,
             public_key,
@@ -304,6 +309,7 @@ pub(super) fn execute(root: &Path, args: &[String], out: &mut dyn Write) -> Resu
             scope(&channel.bundle, &release.bundle, approve_scope)?;
             trust.accept(release.approval);
             channel.publish(&expect, &release.bundle)?;
+            drop(catalog);
             writeln!(out, "{expect}")?;
         }
         Command::Keygen { .. }
@@ -360,7 +366,7 @@ fn scope(old: &Bundle, next: &Bundle, approved: bool) -> Result<()> {
 
 fn publish(
     root: &Path,
-    catalog: &Catalog,
+    catalog: Catalog,
     out: &mut dyn Write,
     input: Publish,
     key: Option<&Path>,
@@ -377,6 +383,7 @@ fn publish(
         }
     }
     channel.publish(&input.digest, &next)?;
+    drop(catalog);
     writeln!(out, "{}", input.digest)?;
     Ok(())
 }

@@ -125,6 +125,7 @@ impl Native<'_> {
         archive: File,
         seed: File,
     ) -> Result<()> {
+        let profile = lifecycle::load_profile(db)?;
         let guard = exclusive(&self.base.join("admission.lock"))?;
         let p = &db.project;
         self.ensure_absent(p)?;
@@ -138,8 +139,7 @@ impl Native<'_> {
             self.launch(p, None)?;
             drop(guard);
             lifecycle::initialize(self, p, seed)?;
-            if !p.profile.is_empty() {
-                let (pin, bytes) = bay_profiles::bundle(db.root, &p.profile)?;
+            if let Some((pin, bytes)) = profile {
                 self.guest(p, &["profile-apply", &pin], &bytes)?;
             }
             self.stop(p)

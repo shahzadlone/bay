@@ -139,12 +139,7 @@ pub(crate) struct Catalog(Dir);
 
 impl Catalog {
     pub(crate) fn try_read(root: &Path) -> Result<Self> {
-        let dir = Self::directory_root(root, false)?;
-        dir.try_read_lock().map_err(|error| match error {
-            Error::Io(e) if e.kind() == std::io::ErrorKind::WouldBlock => Error::Busy,
-            other => other,
-        })?;
-        Ok(Self(dir))
+        Self::open(root, false)
     }
 
     pub fn open(root: &Path, write: bool) -> Result<Self> {
@@ -153,7 +148,10 @@ impl Catalog {
 
     pub(crate) fn locked(root: &Path, create: bool, exclusive: bool) -> Result<Self> {
         let dir = Self::directory_root(root, create)?;
-        dir.lock(exclusive)?;
+        dir.try_lock(exclusive).map_err(|error| match error {
+            Error::Io(e) if e.kind() == std::io::ErrorKind::WouldBlock => Error::Busy,
+            other => other,
+        })?;
         Ok(Self(dir))
     }
 

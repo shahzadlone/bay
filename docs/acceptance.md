@@ -491,6 +491,16 @@ custody.
 
 #### Additional local controls
 
+- **W2 · Partial — catalog command contention.** Linux offline
+  `paused_catalog_reader_refuses_publication_without_consuming_review`
+  checks shared reads and publication after release. List, Resolve,
+  Publish and signed Import allow a competing writer during receipt
+  delivery. A held publisher refuses Update and Untrack before output.
+  The legacy VM path reads its pinned profile before registration;
+  `installing_an_applied_profile_validates_it_and_never_changes_a_channel`
+  checks an offline held writer, captured bytes and the no-profile case.
+  No live workstation profile or guest was used.
+
 - **W2 · Partial — selected followers.** Linux debug `0bb405cc75f7`, stopped disposable
   `group_review_covers_only_the_exact_approved_data_revision_and_recipients`
   separates explicit UUIDs from all eligible recipients for profile and

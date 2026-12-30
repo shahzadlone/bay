@@ -103,6 +103,19 @@ fn installing_an_applied_profile_validates_it_and_never_changes_a_channel() -> R
     install_profile(root, &profile, &digest)?;
     assert_eq!(bay_profiles::bundle(root, &digest)?.1, data);
     assert!(!root.join("profiles/channels").exists());
+    let mut db = Locked::acquire(root, Some("sample"), false)?;
+    db.project.profile.clone_from(&digest);
+    let prepared = crate::lifecycle::load_profile(&db)?.unwrap();
+    let writer = File::open(root.join("profiles"))?;
+    flock(&writer, FlockOperation::NonBlockingLockExclusive)?;
+    assert!(matches!(
+        crate::lifecycle::load_profile(&db),
+        Err(crate::Error::Profile(bay_profiles::Error::Busy))
+    ));
+    assert_eq!(prepared.0, digest);
+    assert_eq!(prepared.1, data);
+    db.project.profile.clear();
+    assert!(crate::lifecycle::load_profile(&db)?.is_none());
     Ok(())
 }
 

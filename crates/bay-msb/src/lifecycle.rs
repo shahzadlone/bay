@@ -92,6 +92,14 @@ fn rollback(machine: &dyn Machine, db: &mut Locked<'_>) -> Result<()> {
     db.phase("stopped")
 }
 
+/// Finish profile reads before publishing a new VM or entering `starting`.
+pub(super) fn load_profile(db: &Locked<'_>) -> Result<Option<(String, Vec<u8>)>> {
+    if db.project.profile.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(bay_profiles::bundle(db.root, &db.project.profile)?))
+}
+
 pub(super) fn boot(machine: &dyn Machine, db: &mut Locked<'_>, no_refresh: bool) -> Result<()> {
     require(
         db.project.phase != "stopping",
@@ -115,11 +123,7 @@ pub(super) fn boot(machine: &dyn Machine, db: &mut Locked<'_>, no_refresh: bool)
             }
         }
     }
-    let profile = if no_refresh || db.project.profile.is_empty() {
-        None
-    } else {
-        Some(bay_profiles::bundle(db.root, &db.project.profile)?)
-    };
+    let profile = if no_refresh { None } else { load_profile(db)? };
     bay_core::git::invalidate(db.root, &db.project)?;
     db.phase("starting")?;
     let launch = || -> Result<()> {

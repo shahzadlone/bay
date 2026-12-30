@@ -83,18 +83,11 @@ impl Dir {
         Ok((metadata.dev(), metadata.ino()))
     }
 
-    pub fn try_read_lock(&self) -> Result<()> {
-        Ok(at::flock(
-            &self.0,
-            at::FlockOperation::NonBlockingLockShared,
-        )?)
-    }
-
-    pub fn lock(&self, exclusive: bool) -> Result<()> {
+    pub fn try_lock(&self, exclusive: bool) -> Result<()> {
         let op = if exclusive {
-            at::FlockOperation::LockExclusive
+            at::FlockOperation::NonBlockingLockExclusive
         } else {
-            at::FlockOperation::LockShared
+            at::FlockOperation::NonBlockingLockShared
         };
         Ok(at::flock(&self.0, op)?)
     }

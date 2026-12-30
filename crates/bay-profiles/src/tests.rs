@@ -307,6 +307,45 @@ fn slow_output_cannot_overwrite_a_newer_review_or_publication() -> Result<()> {
     Ok(())
 }
 
+fn unlocked_receipt(root: &Path, args: &[&str], expected: &str) -> Result<()> {
+    struct Consumer<'a>(&'a Path, Vec<u8>);
+    impl std::io::Write for Consumer<'_> {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            let _writer =
+                catalog::Catalog::open(self.0, true).expect("output retained catalog custody");
+            self.1.extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut out = Consumer(root, Vec::new());
+    let argv: Vec<_> = std::iter::once("profile")
+        .chain(args.iter().copied())
+        .map(str::to_owned)
+        .collect();
+    cli::execute(root, &argv, &mut out)?;
+    assert_eq!(out.1, format!("{expected}\n").as_bytes());
+    Ok(())
+}
+
+#[test]
+fn paused_catalog_reader_refuses_publication_without_consuming_review() -> Result<()> {
+    let root = private();
+    let src = private();
+    let root = root.path();
+    let digest = review(root, "daily", &daily(src.path()))?;
+    let args = ["publish", "--channel", "daily", "--approve-scope", &digest];
+    let reader = SettingsReader::try_open(root)?;
+    assert!(matches!(command(root, &args), Err(Error::Busy)));
+    assert_eq!(command(root, &["list"])?, "");
+    drop(reader);
+    unlocked_receipt(root, &args, &digest)?;
+    unlocked_receipt(root, &["list"], &format!("daily {digest}"))?;
+    unlocked_receipt(root, &["resolve", "@daily"], &digest)
+}
+
 #[test]
 fn paused_publication_never_holds_home_or_follower_review() -> Result<()> {
     let root = private();
@@ -323,6 +362,20 @@ fn paused_publication_never_holds_home_or_follower_review() -> Result<()> {
         scope.spawn(move || {
             let mut output = Vec::new();
             assert!(matches!(pin(root, "@daily"), Err(Error::Busy)));
+            for args in [
+                &["list"][..],
+                &["resolve", "@daily"],
+                &["update", "--channel", "daily", "-n"],
+                &[
+                    "untrack",
+                    "--channel",
+                    "daily",
+                    "--confirm",
+                    &"a".repeat(64),
+                ],
+            ] {
+                assert!(matches!(command(root, args), Err(Error::Busy)), "{args:?}");
+            }
             assert!(matches!(
                 follower_files(root, &pins[0], &pins[0]),
                 Err(Error::Busy)
@@ -1019,7 +1072,7 @@ fn signed_release_freezes_signer_verifies_bytes_and_refuses_replay() -> Result<(
         "--approve-scope",
         path,
     ];
-    command(r, &approve)?;
+    unlocked_receipt(r, &approve, &id)?;
     assert_eq!(pin(r, "team")?, format!("team@{id}"));
     assert!(command(r, &approve).is_err());
     Ok(())
