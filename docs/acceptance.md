@@ -491,6 +491,12 @@ custody.
 
 #### Additional local controls
 
+- **W1/W2 · Partial — signed enrollment.** Linux debug `5c376e527bca`,
+  ten stopped CLI cases. A re-signed identical digest
+  invalidated the original enrollment review without registering a Bay.
+  A fresh review succeeded and offline enrollment by qualified pin still
+  worked after removing the channel head.
+
 - **W1/W2 · Partial — signer disclosure.** Linux debug `3a1863cd600a`,
   eight stopped CLI cases. Full, named, retained and
   batch previews displayed the reviewed signer and release sequence;

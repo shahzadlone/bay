@@ -3524,9 +3524,13 @@ review `bay config refresh -n` separately. Fixed profiles, `--file` and
 follower batches do not accept this one-Bay rollback. Preserve diverged
 managed files before retrying; this is not a project or home restore.
 
-**Signed follower?** Compare `Verified release` in the preview with your
+**Signed follower?** At enrollment and when updating, compare `Verified
+release` in the preview with your
 independent record: channel, exact digest, Ed25519 public key, release
-sequence and configured minimum. A batch prints the evidence for each
+sequence and configured minimum. Enrollment rechecks the release after
+copying the project and before registration. If the channel changed,
+review again; a prior enrollment token cannot approve re-signed bytes.
+A batch prints the evidence for each
 eligible recipient. A fixed pin has no signer claim. Both `--profile NAME`
 and `--profile NAME@SHA256` must match the currently
 verified signed release at preview and adoption. Re-signing the same

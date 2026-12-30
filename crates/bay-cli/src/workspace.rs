@@ -477,6 +477,7 @@ pub(crate) fn enrollment_id(confirmation: Option<&str>) -> Result<Uuid> {
 
 fn enrollment_review(
     locked: &Config,
+    releases: &[(&str, serde_json::Value)],
     storage: &File,
     seed: Option<&bay_history::SeedReview>,
     tools: &[ReviewedTool],
@@ -496,6 +497,7 @@ fn enrollment_review(
         binaries,
         low,
     ))?;
+    let hash = bind_releases(hash, releases)?;
     Ok(format!("{}:{hash}", locked.id))
 }
 
@@ -760,6 +762,10 @@ fn create(
         writeln!(info, "  {field}: {source}")?;
     }
     locked.origins = Some(origins);
+    let releases = followed_releases(root, &locked)?;
+    for (pin, signer) in &releases {
+        explain_release(info, pin, signer)?;
+    }
     review_access(root, &locked, out)?;
     if let Some(original) = workspace.original() {
         writeln!(
@@ -831,7 +837,7 @@ fn create(
     if opt.dry_run {
         eprintln!(
             "Enrollment review: {}",
-            enrollment_review(&locked, &storage, seed.as_ref(), &tools, low)?
+            enrollment_review(&locked, &releases, &storage, seed.as_ref(), &tools, low)?
         );
         return Ok(None);
     }
@@ -846,7 +852,7 @@ fn create(
         }
     } else if let Some(token) = &opt.confirm {
         require!(
-            *token == enrollment_review(&locked, &storage, seed.as_ref(), &tools, low)?,
+            *token == enrollment_review(&locked, &releases, &storage, seed.as_ref(), &tools, low)?,
             "enrollment changed; run -n and review again"
         );
     } else if !opt.yes && !approve_source(workspace.source.as_deref().zip(seed.as_ref()))? {
@@ -937,11 +943,20 @@ fn create(
     for tool in tools {
         tool.stage(root, &ws)?;
     }
-    if !locked.pins.is_empty() {
+    // Take catalog custody only after the potentially slow Beginning copy.
+    let selection = if locked.pins.is_empty() {
+        None
+    } else {
+        let catalog = bay_profiles::SettingsReader::try_open(root)?;
+        require!(
+            followed_releases(root, &locked)? == releases,
+            "profile release changed during enrollment; review again"
+        );
         bay_profiles::install(root, &ws, &locked.pins, false)?;
-    }
+        Some(catalog)
+    };
     store::publish_workspace(root, &ws, &storage, id)?;
-    drop((original_lock, registry, staging));
+    drop((selection, original_lock, registry, staging));
     store::report_workspace(id)?;
     Ok(Some(id))
 }
@@ -1207,7 +1222,7 @@ fn home_review(
     }
 }
 
-fn explain_release(out: &mut Vec<u8>, pin: &str, signer: &serde_json::Value) -> Result<()> {
+fn explain_release(out: &mut dyn Write, pin: &str, signer: &serde_json::Value) -> Result<()> {
     writeln!(
         out,
         "Verified release: {pin}\n  Ed25519 public key: {}\n  Sequence: {} (minimum {})",
@@ -1222,12 +1237,10 @@ fn explain_release(out: &mut Vec<u8>, pin: &str, signer: &serde_json::Value) -> 
 
 // A full refresh resolves every follower, not just the profiles whose
 // content changed. Fixed pins authorize only bytes and need no live head.
-fn refresh_review(
+fn followed_releases<'a>(
     root: &Path,
-    next: &Config,
-    hash: String,
-    mut report: Option<&mut Vec<u8>>,
-) -> Result<String> {
+    next: &'a Config,
+) -> Result<Vec<(&'a str, serde_json::Value)>> {
     let mut catalog = None;
     let mut approvals = Vec::new();
     for (reference, pin) in next.profiles.iter().zip(&next.pins) {
@@ -1241,12 +1254,13 @@ fn refresh_review(
             None => catalog.insert(bay_profiles::SettingsReader::try_open(root)?),
         };
         if let Some(signer) = reader.check_selection(pin, false)? {
-            if let Some(out) = report.as_deref_mut() {
-                explain_release(out, pin, &signer)?;
-            }
-            approvals.push((pin, signer));
+            approvals.push((pin.as_str(), signer));
         }
     }
+    Ok(approvals)
+}
+
+fn bind_releases(hash: String, approvals: &[(&str, serde_json::Value)]) -> Result<String> {
     if approvals.is_empty() {
         Ok(hash)
     } else {
@@ -1309,7 +1323,15 @@ pub(crate) fn scoped_review(
             };
             config::digest(&(purpose, cfg, name, binding, hash))
         }
-        None => refresh_review(root, next, hash, report),
+        None => {
+            let releases = followed_releases(root, next)?;
+            if let Some(out) = report {
+                for (pin, signer) in &releases {
+                    explain_release(out, pin, signer)?;
+                }
+            }
+            bind_releases(hash, &releases)
+        }
     }
 }
 

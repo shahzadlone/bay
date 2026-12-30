@@ -7442,8 +7442,25 @@ fn signed_follower_accepts_only_the_current_release_even_by_exact_digest() {
         format!("team@{pin}")
     };
     let first = sign(5);
-    let id = f.ok(&["enroll", "target", "--empty", "--profile", "@team", "--yes"]);
+    let enroll = ["enroll", "target", "--empty", "--profile", "@team"];
+    let (stale, _) = enrollment_review(&f, &enroll);
     let old = sign(6);
+    assert_eq!(sign(5), first);
+    f.bad(&[&enroll[..], &["--confirm", &stale]].concat());
+    assert!(f.json(&["list", "--json"]).as_array().unwrap().is_empty());
+    let preview = f.run(&[&enroll[..], &["-n"]].concat());
+    let report = String::from_utf8(preview.stderr).unwrap();
+    assert!(
+        preview.status.success()
+            && report.contains(&public)
+            && report.contains("Sequence: 5 (minimum 3)")
+    );
+    let token = report
+        .lines()
+        .find_map(|line| line.strip_prefix("Enrollment review: "))
+        .unwrap();
+    let id = f.ok(&[&enroll[..], &["--confirm", token]].concat());
+    assert_eq!(sign(6), old);
     let args = ["absorb", "--id", &id, "--profile", &old];
     let named = ["absorb", "--id", &id, "--profile", "team"];
     let ordinary = f.ok(&[&named[..], &["-n"]].concat());
@@ -7455,7 +7472,7 @@ fn signed_follower_accepts_only_the_current_release_even_by_exact_digest() {
     let approval = preview.split_once("Review ID: ").unwrap().1.trim();
     for report in [&full, &ordinary, &preview] {
         assert!(report.contains(&format!("Verified release: {old}")));
-        assert!(report.contains(&public) && report.contains("Sequence: 4 (minimum 3)"));
+        assert!(report.contains(&public) && report.contains("Sequence: 6 (minimum 3)"));
         assert!(!report.contains(key) && !report.contains("not proof of a signed release"));
     }
     let head = sign(7);
@@ -7500,6 +7517,10 @@ fn signed_follower_accepts_only_the_current_release_even_by_exact_digest() {
     fs::remove_file(f.root.join("profiles/team/channel.json")).unwrap();
     f.ok(&[&refresh[..], &["--confirm", approval]].concat());
     assert!(read(&fixed_ws.join("bay.lock")).contains(&old));
+    let offline = ["enroll", "offline", "--empty", "--profile", &first];
+    let (token, _) = enrollment_review(&f, &offline);
+    let offline_id = f.ok(&[&offline[..], &["--confirm", &token]].concat());
+    assert!(read(&f.root.join("workspaces").join(offline_id).join("bay.lock")).contains(&first));
 }
 
 #[test]
