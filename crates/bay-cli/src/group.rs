@@ -419,6 +419,7 @@ pub(crate) enum Observation {
     Model(u64),
     Writers,
     WriterClosure,
+    Tools,
     Exports(u64),
 }
 
@@ -489,6 +490,11 @@ pub(crate) fn observation(
         Observation::Inventory => serde_json::to_vec(&Inventory::inspect(root, selected)?)?,
         Observation::Writers => serde_json::to_vec(&writers::inspect(root, selected)?)?,
         Observation::WriterClosure => serde_json::to_vec(&writers::closure(root, selected)?)?,
+        Observation::Tools => serde_json::to_vec(&bay_execution::GroupTools {
+            id: group,
+            revision,
+            members: crate::tools::group_counts(root, owner, &selected.members),
+        })?,
     };
     Ok(Some(report))
 }

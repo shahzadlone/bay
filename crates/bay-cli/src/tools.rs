@@ -403,34 +403,12 @@ pub(crate) fn group_staged(
     members: &[uuid::Uuid],
 ) -> (Vec<serde_json::Value>, serde_json::Value) {
     let mut checked = BTreeMap::new();
-    let base = root.join("workspaces");
-    let mut inspect = |id: &uuid::Uuid| -> Result<serde_json::Value> {
-        store::private(&base)?;
-        let ws = base.join(id.to_string());
-        store::private(&ws)?;
-        let _guard = crate::runtime::inspect_stopped(&ws)?;
-        crate::runtime::require_custody(&ws)?;
-        let cfg = config::load(root, &ws)?;
-        require!(cfg.id == *id && cfg.owner == owner, "Workspace changed");
-        if cfg.barrier.private_kernel() {
-            return Ok(
-                json!({"id":id,"generation":cfg.generation,"state":"guest_image","staged":null,"complete":false}),
-            );
-        }
-        let slots = staged(root, &ws, &mut checked)?;
-        Ok(
-            json!({"id":id,"generation":cfg.generation,"state":"observed","staged":slots,
+    let rows = members.iter().map(|&id| match group_slots(root, owner, id, &mut checked) {
+        Ok((cfg, Some(slots))) => json!({"id":id,"generation":cfg.generation,"state":"observed","staged":slots,
             "complete":slots.values().all(Slot::inspected)}),
-        )
-    };
-    let rows = members
-        .iter()
-        .map(|id| {
-            inspect(id).unwrap_or_else(
-                |_| json!({"id":id,"state":"unavailable","staged":null,"complete":false}),
-            )
-        })
-        .collect();
+        Ok((cfg, None)) => json!({"id":id,"generation":cfg.generation,"state":"guest_image","staged":null,"complete":false}),
+        Err(_) => json!({"id":id,"state":"unavailable","staged":null,"complete":false}),
+    }).collect();
     let mut verified = 0_u64;
     let mut logical = 0_u64;
     let mut unresolved = 0_usize;
@@ -464,6 +442,59 @@ pub(crate) fn counts(
         "Cannot inspect staged tools"
     );
     let slots = staged(root, ws, &mut BTreeMap::new())?;
+    Ok(slot_counts(cfg, monotonic_ms, &slots))
+}
+
+pub(crate) fn group_counts(
+    root: &Path,
+    owner: &str,
+    members: &[uuid::Uuid],
+) -> Vec<bay_execution::MemberTools> {
+    use bay_execution::MemberTools;
+    let mut checked = BTreeMap::new();
+    let start = bay_execution::resources::now_ms();
+    members
+        .iter()
+        .map(
+            |&workspace| match group_slots(root, owner, workspace, &mut checked) {
+                Ok((cfg, Some(slots))) => MemberTools::Observed(slot_counts(&cfg, start, &slots)),
+                Ok((cfg, None)) => MemberTools::GuestImage {
+                    workspace,
+                    generation: cfg.generation,
+                },
+                Err(_) => MemberTools::Unavailable { workspace },
+            },
+        )
+        .collect()
+}
+
+type StagedSlots = BTreeMap<&'static str, Slot>;
+
+fn group_slots(
+    root: &Path,
+    owner: &str,
+    id: uuid::Uuid,
+    checked: &mut BTreeMap<String, SharedObject>,
+) -> Result<(config::Config, Option<StagedSlots>)> {
+    let base = root.join("workspaces");
+    store::private(&base)?;
+    let ws = base.join(id.to_string());
+    store::private(&ws)?;
+    let _guard = crate::runtime::inspect_stopped(&ws)?;
+    crate::runtime::require_custody(&ws)?;
+    let cfg = config::load(root, &ws)?;
+    require!(cfg.id == id && cfg.owner == owner, "Workspace changed");
+    let slots = (!cfg.barrier.private_kernel())
+        .then(|| staged(root, &ws, checked))
+        .transpose()?;
+    Ok((cfg, slots))
+}
+
+fn slot_counts(
+    cfg: &config::Config,
+    monotonic_ms: u64,
+    slots: &StagedSlots,
+) -> bay_execution::tools::Observation {
     let mut sample = bay_execution::tools::Observation {
         workspace: cfg.id,
         generation: cfg.generation,
@@ -486,7 +517,7 @@ pub(crate) fn counts(
             _ => sample.unverified += 1,
         }
     }
-    Ok(sample)
+    sample
 }
 
 fn verify_selected(root: &Path, owner: &str, id: &str) -> Result<()> {

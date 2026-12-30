@@ -12,6 +12,61 @@ pub const GROUP_CHECK_MODEL: &str = "group_check_model_v1";
 pub const GROUP_EXPORTS: &str = "group_exports_v1";
 pub const GROUP_WRITERS: &str = "group_writers_v1";
 pub const GROUP_WRITER_CLOSURE: &str = "group_writer_closure_v1";
+pub const GROUP_TOOLS: &str = "group_tools_v1";
+
+#[derive(Debug, Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct GroupTools {
+    pub id: Uuid,
+    pub revision: u64,
+    pub members: Vec<MemberTools>,
+}
+
+#[derive(Debug, Deserialize, serde::Serialize)]
+#[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
+pub enum MemberTools {
+    Observed(crate::tools::Observation),
+    GuestImage { workspace: Uuid, generation: u64 },
+    Unavailable { workspace: Uuid },
+}
+
+impl GroupTools {
+    fn matches(&self, inventory: &GroupInventory, start: u64, now: u64) -> bool {
+        inventory.matches(self.id, self.revision)
+            && self.members.len() == inventory.members.len()
+            && self
+                .members
+                .iter()
+                .zip(&inventory.members)
+                .all(|(row, member)| {
+                    if let MemberTools::Unavailable { workspace } = row {
+                        return *workspace == member.id();
+                    }
+                    let GroupMember::Registered {
+                        id,
+                        config_generation,
+                        barrier,
+                        ..
+                    } = member
+                    else {
+                        return false;
+                    };
+                    let guest = matches!(barrier.as_str(), "microvm" | "fullvm");
+                    match row {
+                        MemberTools::GuestImage {
+                            workspace,
+                            generation,
+                        } => guest && workspace == id && generation == config_generation,
+                        MemberTools::Observed(sample) => {
+                            !guest
+                                && sample.monotonic_ms >= start
+                                && sample.valid_for(*id, *config_generation, now)
+                        }
+                        MemberTools::Unavailable { .. } => false,
+                    }
+                })
+    }
+}
 
 const WRITER_UNKNOWNS: &[&str] = &[
     "external_writers",
@@ -649,6 +704,24 @@ where
         if !(start..=now()?).contains(&report.as_of_unix_seconds)
             || !report.matches(expected, max_age_seconds)
         {
+            return Err(Error::Frame);
+        }
+        Ok(report)
+    }
+
+    /// Only from a pinned --tools reader. A missing observation is not an empty tool set.
+    pub fn group_tools(&mut self, owner: &str, expected: &GroupInventory) -> Result<GroupTools> {
+        let start = crate::resources::now_ms();
+        let report: GroupTools = self.group_report(
+            owner,
+            GROUP_TOOLS,
+            Action::GroupTools {
+                owner: owner.into(),
+                group: expected.id,
+                revision: expected.revision,
+            },
+        )?;
+        if !report.matches(expected, start, crate::resources::now_ms()) {
             return Err(Error::Frame);
         }
         Ok(report)

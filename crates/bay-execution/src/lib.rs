@@ -3,9 +3,10 @@
 mod group;
 pub use group::{
     ExportBlock, ExportState, GROUP_CHECK, GROUP_CHECK_MODEL, GROUP_CHECK_WINDOW, GROUP_EXPORTS,
-    GROUP_INVENTORY, GROUP_WRITER_CLOSURE, GROUP_WRITERS, GroupCheck, GroupCheckWindow,
-    GroupExports, GroupInventory, GroupMember, GroupWriterClosure, GroupWriters,
-    INVENTORY_UNKNOWNS, MemberCheck, MemberExport, Resource, WriterReview,
+    GROUP_INVENTORY, GROUP_TOOLS, GROUP_WRITER_CLOSURE, GROUP_WRITERS, GroupCheck,
+    GroupCheckWindow, GroupExports, GroupInventory, GroupMember, GroupTools, GroupWriterClosure,
+    GroupWriters, INVENTORY_UNKNOWNS, MemberCheck, MemberExport, MemberTools, Resource,
+    WriterReview,
 };
 pub mod audit;
 pub mod deadlines;
@@ -283,6 +284,11 @@ pub enum Action {
         revision: u64,
     },
     GroupWriters {
+        owner: String,
+        group: Uuid,
+        revision: u64,
+    },
+    GroupTools {
         owner: String,
         group: Uuid,
         revision: u64,

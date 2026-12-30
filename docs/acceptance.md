@@ -491,6 +491,11 @@ custody.
 
 #### Additional local controls
 
+- **W7 · Partial — pinned tool counts.** Linux debug `d0a75e6a0376`,
+  seven SDK units and six stopped disposable registry cases:
+  separate reader handshake, zero slots vs missing object vs custody hold,
+  altered inventory rejection and redacted reports. No runtime or guest inspection.
+
 - **W1 · Partial — shortcut cutover.** Linux debug `59bf170abf00`,
   one publication unit and six stopped CLI cases. A replaced destination at lock
   publication left the earlier preferences and generation in place,

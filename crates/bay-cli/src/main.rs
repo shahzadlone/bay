@@ -140,6 +140,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay adapter trials UUID [--recovery]   read-only inventory or recovery states for one parent
   bay adapter group UUID --revision N    read-only reports for a pinned selection
   bay adapter group UUID --revision N --closure   only inventory and writer closure
+  bay adapter group UUID --revision N --tools     only inventory and staged tool counts
   bay adapter group UUID --revision N --min-remaining S   only inventory and a fixed readiness window
   bay adapter group UUID --revision N --require-model --min-remaining S   inventory and a fixed model check
   bay adapter history UUID               recent checkpoint events, no labels or contents

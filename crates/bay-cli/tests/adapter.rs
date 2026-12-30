@@ -561,6 +561,113 @@ fn deadlines_include_optional_saved_routes_but_never_disclose_service_details() 
 }
 
 #[test]
+fn group_tools_reader_is_scoped_and_distinguishes_missing_from_unavailable() {
+    use bay_execution::{GROUP_READER, GROUP_TOOLS, MemberTools};
+    let h = Host::new();
+    let owner = h.cli(&["owner"]);
+    let member = h.cli(&[
+        "enroll",
+        "private-client",
+        "--empty",
+        "--pi-binary",
+        "/usr/bin/true",
+        "--entry",
+        "pi",
+        "--yes",
+    ]);
+    let review: serde_json::Value =
+        serde_json::from_str(&h.cli(&["group", "create", "pair", "trial", &member, "-n"])).unwrap();
+    let graph: serde_json::Value = serde_json::from_str(&h.cli(&[
+        "group",
+        "create",
+        "pair",
+        "trial",
+        &member,
+        "--confirm",
+        review["plan_id"].as_str().unwrap(),
+    ]))
+    .unwrap();
+    let group = graph["id"].as_str().unwrap();
+    let id = group.parse().unwrap();
+    let mut reader = h.negotiated(
+        &["group", group, "--revision", "1", "--tools"],
+        vec![GROUP_READER.into(), GROUP_TOOLS.into()],
+    );
+    let mut inventory = reader.client.group_inventory(&owner, id, 1).unwrap();
+    let position = inventory
+        .members
+        .iter()
+        .position(|m| m.id() != h.id)
+        .unwrap();
+    let report = reader.client.group_tools(&owner, &inventory).unwrap();
+    assert!(matches!(&report.members[position], MemberTools::Observed(o) if o.verified == 1));
+    assert!(matches!(&report.members[1-position], MemberTools::Observed(o) if o.total == 0));
+    let query = || Action::GroupTools {
+        owner: owner.clone(),
+        group: id,
+        revision: 1,
+    };
+    let state = h.dir.path().join("state");
+    let ws = state.join("workspaces").join(&member);
+    let pin: serde_json::Value =
+        serde_json::from_slice(&fs::read(ws.join("tools/pi")).unwrap()).unwrap();
+    let digest = pin["sha256"].as_str().unwrap();
+    let raw = String::from_utf8(reader.call(query(), &[]).1).unwrap();
+    for private in ["private-client", "pi", "/usr/bin", "tool-store", digest] {
+        assert!(!raw.contains(private));
+    }
+    assert_eq!(reader.call(query(), b"input").0.state, State::PolicyDenied);
+    assert_eq!(
+        reader
+            .call(
+                Action::GroupWriters {
+                    owner: owner.clone(),
+                    group: id,
+                    revision: 1
+                },
+                &[]
+            )
+            .0
+            .state,
+        State::PolicyDenied
+    );
+    assert_eq!(h.connect().call(query(), &[]).0.state, State::Unsupported);
+    assert_eq!(
+        h.pipe(&["group", group, "--revision", "1"], GROUP_READER)
+            .call(query(), &[])
+            .0
+            .state,
+        State::PolicyDenied
+    );
+    fs::remove_file(state.join("tool-store").join(digest)).unwrap();
+    let report = reader.client.group_tools(&owner, &inventory).unwrap();
+    assert!(matches!(&report.members[position], MemberTools::Observed(o) if o.missing == 1));
+    inventory.members.swap(0, 1);
+    assert!(matches!(
+        reader.client.group_tools(&owner, &inventory),
+        Err(bay_execution::Error::Frame)
+    ));
+    inventory.members.swap(0, 1);
+    if let bay_execution::GroupMember::Registered {
+        config_generation, ..
+    } = &mut inventory.members[position]
+    {
+        *config_generation += 1;
+    }
+    assert!(matches!(
+        reader.client.group_tools(&owner, &inventory),
+        Err(bay_execution::Error::Frame)
+    ));
+    fs::write(ws.join("transfer.hold"), "held").unwrap();
+    let report = reader.client.group_tools(&owner, &inventory).unwrap();
+    assert!(matches!(
+        &report.members[position],
+        MemberTools::Unavailable { .. }
+    ));
+    assert!(!ws.join("scope").exists());
+}
+
+#[test]
 fn staged_tools_observer_rechecks_custody_and_returns_only_counts() {
     let host = Host::new();
     let id = host.cli(&[
@@ -1568,6 +1675,7 @@ fn group_writers_report_nested_access_without_disclosing_other_projects() {
     let group_id = id.to_string();
     let scoped = &["group", &group_id, "--revision", "1"][..];
     let closure_args = &["group", &group_id, "--revision", "1", "--closure"][..];
+    let tools_args = &["group", &group_id, "--revision", "1", "--tools"][..];
     let window_args = &[
         "group",
         &group_id,
@@ -1602,6 +1710,14 @@ fn group_writers_report_nested_access_without_disclosing_other_projects() {
             ],
         ),
         (closure_args, vec![bay_execution::GROUP_READER.into()]),
+        (tools_args, vec![bay_execution::GROUP_READER.into()]),
+        (
+            scoped,
+            vec![
+                bay_execution::GROUP_READER.into(),
+                bay_execution::GROUP_TOOLS.into(),
+            ],
+        ),
         (window_args, vec![bay_execution::GROUP_READER.into()]),
         (
             scoped,

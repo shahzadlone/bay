@@ -39,7 +39,7 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
     let mut required_run = None;
     let mut required_window = None;
     let mut group_reader = None;
-    let mut writer_closure = false;
+    let mut group_feature = None;
     let mut group_window = None;
     let mut repair = None;
     let step;
@@ -124,22 +124,23 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
             (None, None)
         }
         [cmd, id, flag, revision, options @ ..] if cmd == "group" && flag == "--revision" => {
-            writer_closure = match options {
-                [] => false,
-                [opt] if opt == "--closure" => true,
+            group_feature = match options {
+                [] => None,
+                [opt] if opt == "--closure" => Some(api::GROUP_WRITER_CLOSURE),
+                [opt] if opt == "--tools" => Some(api::GROUP_TOOLS),
                 [opt, seconds] if opt == "--min-remaining" => {
                     group_window = Some((
                         runtime::routes::minimum_seconds(seconds)?,
                         api::GROUP_CHECK_WINDOW,
                     ));
-                    false
+                    None
                 }
                 [model, opt, seconds] if model == "--require-model" && opt == "--min-remaining" => {
                     group_window = Some((
                         runtime::routes::minimum_seconds(seconds)?,
                         api::GROUP_CHECK_MODEL,
                     ));
-                    false
+                    None
                 }
                 _ => {
                     return Err(crate::Error::Refused(
@@ -171,13 +172,7 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
     };
     let features: &[&str] = if let Some((_, _, _, features)) = &meter {
         features
-    } else if writer_closure {
-        &[
-            api::GROUP_READER,
-            api::GROUP_INVENTORY,
-            api::GROUP_WRITER_CLOSURE,
-        ]
-    } else if let Some((_, feature)) = group_window {
+    } else if let Some(feature) = group_feature.or(group_window.map(|(_, feature)| feature)) {
         &[api::GROUP_READER, api::GROUP_INVENTORY, feature]
     } else if group_reader.is_some() {
         &[
@@ -241,11 +236,7 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
             && (repair.is_none() || hello.required.iter().any(|s| s == api::repair::FEATURE))
             && (group_reader.is_none() || hello.required.iter().any(|s| s == api::GROUP_READER))
             && group_window.is_none_or(|(_, feature)| hello.required.iter().any(|s| s == feature))
-            && (!writer_closure
-                || hello
-                    .required
-                    .iter()
-                    .any(|s| s == api::GROUP_WRITER_CLOSURE))
+            && group_feature.is_none_or(|feature| hello.required.iter().any(|s| s == feature))
             && hello
                 .required
                 .iter()
@@ -678,6 +669,11 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
                     group,
                     revision,
                 }
+                | Action::GroupTools {
+                    owner: who,
+                    group,
+                    revision,
+                }
                 | Action::GroupWriterClosure {
                     owner: who,
                     group,
@@ -715,7 +711,10 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
                     && *revision == pin.revision
                     && match &req.action {
                         Action::GroupInventory { .. } => true,
-                        Action::GroupWriterClosure { .. } => writer_closure,
+                        Action::GroupWriterClosure { .. } => {
+                            group_feature == Some(api::GROUP_WRITER_CLOSURE)
+                        }
+                        Action::GroupTools { .. } => group_feature == Some(api::GROUP_TOOLS),
                         Action::GroupCheckWindow {
                             minimum_remaining_seconds,
                             ..
@@ -730,7 +729,7 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
                             group_window
                                 == Some((*minimum_remaining_seconds, api::GROUP_CHECK_MODEL))
                         }
-                        _ => !writer_closure && group_window.is_none(),
+                        _ => group_feature.is_none() && group_window.is_none(),
                     }
                     && bytes.is_empty() =>
                 {
@@ -1162,6 +1161,11 @@ fn group_request(
             group,
             revision,
         } => (owner, group, revision, Observation::Writers),
+        Action::GroupTools {
+            owner,
+            group,
+            revision,
+        } => (owner, group, revision, Observation::Tools),
         Action::GroupWriterClosure {
             owner,
             group,
@@ -1235,6 +1239,7 @@ fn dispatch(root: &Path, action: Action, input: &[u8], response: &mut Response) 
         | Action::Status { .. }
         | Action::TransferInspect { .. }
         | Action::TransferRepairPreview { .. }
+        | Action::GroupTools { .. }
         | Action::GroupWriterClosure { .. }
         | Action::GroupCheckModel { .. }
         | Action::TransferLimits { .. }

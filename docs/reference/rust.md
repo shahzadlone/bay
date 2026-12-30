@@ -7133,6 +7133,19 @@ A failed report (`setup_failed`) does not retire the reader. For example,
 an unreadable outside workspace can block overlap review without blocking
 the selected group's inventory. Never treat a failed report as zero writers.
 
+For **inventory and staged tool counts only**, start
+`bay adapter group UUID --revision N --tools`. Require `group_reader_v1`
+and `group_tools_v1`. Pass `Client::group_inventory`'s result to
+`Client::group_tools` with the same owner. Inventory includes names and
+dependency references. The separate tool reply contains no tool names,
+paths or digests. Each stopped host member reports verified shared,
+missing shared, verified standalone and unverified slot counts. Zero slots
+is different from `unavailable` (including busy or held) and `guest_image`
+(not inspected). Samples are sequential, not a launch guarantee. The client
+rejects mismatched observed generations and counts aged two seconds or
+more from scan start. For slow or incomplete scans, use `bay group tools`
+privately on the host. Neither reader starts or repairs a tool.
+
 For **only inventory and transitive writer counts**, start
 `bay adapter group UUID --revision N --closure`. Require both
 `group_reader_v1` and `group_writer_closure_v1`. Call
