@@ -1,0 +1,247 @@
+//! Independent host tool media. A group archive never grants install authority.
+use super::{Group, Target, backup, inventory};
+use crate::{Result, actions, config, recipe, store};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    collections::BTreeMap,
+    fs::{self, File},
+    os::unix::fs::MetadataExt,
+    path::{Path, PathBuf},
+};
+use uuid::Uuid;
+
+#[derive(clap::Args)]
+pub(super) struct Options {
+    #[command(flatten)]
+    pub target: Target,
+    #[arg(long)]
+    out: PathBuf,
+    #[arg(
+        short = 'n',
+        long,
+        conflicts_with = "confirm",
+        required_unless_present = "confirm"
+    )]
+    dry_run: bool,
+    #[arg(long)]
+    confirm: Option<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Index {
+    version: u8,
+    group: Uuid,
+    revision: u64,
+    members: Vec<Member>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Member {
+    source: Uuid,
+    generation: u64,
+    guest_image: bool,
+    manifest_sha256: Option<String>,
+}
+
+const INDEX: &str = "group.json";
+
+pub(crate) fn verify(dir: &Path, expected: &str) -> Result<()> {
+    actions::output(&check(dir, expected)?)
+}
+
+fn check(dir: &Path, expected: &str) -> Result<Value> {
+    store::private(dir)?;
+    let directory = recipe::stamp(dir)?;
+    let path = dir.join(INDEX);
+    let mut files = BTreeMap::from([(INDEX.to_owned(), recipe::stamp(&path)?)]);
+    let text = store::read(&path)?;
+    require!(
+        config::digest_source(&text) == expected,
+        "group bundle index pin mismatch"
+    );
+    let index: Index = serde_json::from_str(&text)?;
+    require!(
+        index.version == 1
+            && !index.group.is_nil()
+            && index.revision != 0
+            && index.members.len() <= 4096
+            && index.members.windows(2).all(|p| p[0].source < p[1].source),
+        "invalid group bundle index"
+    );
+    let mut manifests = BTreeMap::new();
+    for member in &index.members {
+        require!(
+            !member.source.is_nil()
+                && member.generation != 0
+                && !(member.guest_image && member.manifest_sha256.is_some()),
+            "invalid group bundle member"
+        );
+        if let Some(pin) = &member.manifest_sha256 {
+            let name = format!("{}.toml", member.source);
+            let path = dir.join(&name);
+            files.insert(name, recipe::stamp(&path)?);
+            manifests.insert(member.source, recipe::bundle_recipe(&path, pin)?.tools);
+        }
+    }
+    require!(!manifests.is_empty(), "no host tools in group bundle");
+    let (count, bytes) = recipe::verify_artifacts(dir, manifests.values().flatten(), &|name| {
+        files.contains_key(name)
+    })?;
+    for (name, before) in files {
+        require!(
+            recipe::stamp(&dir.join(name))? == before,
+            "group bundle manifest changed"
+        );
+    }
+    require!(
+        recipe::stamp(dir)? == directory,
+        "group bundle directory changed"
+    );
+    Ok(
+        json!({"index":index,"index_sha256":expected,"verified_artifacts":count,"artifact_bytes":bytes,"tools":manifests}),
+    )
+}
+
+struct Contents {
+    index: Index,
+    manifests: BTreeMap<Uuid, String>,
+    tools: BTreeMap<Uuid, BTreeMap<String, String>>,
+    sources: BTreeMap<String, (PathBuf, String)>,
+    installations: Vec<recipe::Installation>,
+    bytes: u64,
+}
+
+impl Contents {
+    fn collect(root: &Path, group: &Group) -> Result<Self> {
+        require!(
+            group.members.len() <= 4096,
+            "group bundle exceeds 4096 members"
+        );
+        let mut bundle = Self {
+            index: Index {
+                version: 1,
+                group: group.id,
+                revision: group.revision,
+                members: Vec::with_capacity(group.members.len()),
+            },
+            manifests: BTreeMap::new(),
+            tools: BTreeMap::new(),
+            sources: BTreeMap::new(),
+            installations: Vec::new(),
+            bytes: 0,
+        };
+        for &source in &group.members {
+            let ws = root.join("workspaces").join(source.to_string());
+            backup::stopped(&ws)?;
+            let cfg = config::load(root, &ws)?;
+            require!(cfg.id == source, "group member changed");
+            let guest_image = cfg.barrier.private_kernel();
+            let manifest_sha256 = if guest_image {
+                None
+            } else {
+                bundle.installations.push(recipe::installation(&ws)?);
+                bundle.collect_member(&ws, &cfg)?
+            };
+            bundle.index.members.push(Member {
+                source,
+                generation: cfg.generation,
+                guest_image,
+                manifest_sha256,
+            });
+        }
+        require!(
+            !bundle.sources.is_empty(),
+            "no staged host executables to bundle"
+        );
+        Ok(bundle)
+    }
+
+    fn collect_member(&mut self, ws: &Path, cfg: &config::Config) -> Result<Option<String>> {
+        let approved = recipe::current(ws, cfg)?;
+        if crate::workspace::present(&ws.join("tools"))? {
+            for item in fs::read_dir(ws.join("tools"))? {
+                require!(
+                    item?
+                        .file_name()
+                        .to_str()
+                        .is_some_and(|s| approved.tools.contains_key(s)),
+                    "unrecognized tool in group member"
+                );
+            }
+        }
+        if approved.tools.is_empty() {
+            return Ok(None);
+        }
+        for (name, digest) in &approved.tools {
+            if !self.sources.contains_key(digest) {
+                self.bytes += bay_sandbox::tools::installed_file(ws, name)?
+                    .metadata()?
+                    .len();
+                self.sources
+                    .insert(digest.clone(), (ws.to_owned(), name.clone()));
+            }
+        }
+        let text = toml::to_string_pretty(&approved)?;
+        let pin = config::digest_source(&text);
+        self.manifests.insert(cfg.id, text);
+        self.tools.insert(cfg.id, approved.tools);
+        Ok(Some(pin))
+    }
+
+    fn write(&self, stage: &Path, index: &[u8]) -> Result<()> {
+        for (pin, (ws, slot)) in &self.sources {
+            recipe::copy_artifact(stage, &bay_sandbox::tools::installed_file(ws, slot)?, pin)?;
+        }
+        for (id, text) in &self.manifests {
+            store::put(&stage.join(format!("{id}.toml")), text.as_bytes())?;
+        }
+        store::put(&stage.join(INDEX), index)
+    }
+}
+
+pub(super) fn run(root: &Path, group: &Group, opts: Options, guard: File) -> Result<()> {
+    let locks = inventory::lock_members(root, &group.members)?;
+    let (profiles, parent) = crate::sealed::export_directory(root, &guard, &opts.out)?;
+    let meta = parent.metadata()?;
+    let bundle = Contents::collect(root, group)?;
+    let text = serde_json::to_string(&bundle.index)?;
+    require!(text.len() <= 1 << 20, "group bundle index too large");
+    let expected = config::digest_source(&text);
+    let review = json!({"index":bundle.index,"index_sha256":expected,"out":opts.out,
+        "artifact_bytes":bundle.bytes,"distinct_artifacts":bundle.sources.len(),"tools":bundle.tools,
+        "effect":"Copy unencrypted host executables once with per-source recipes. No workspace files, images, credentials or grants. Installation requires separate review."});
+    let plan = config::digest(&(
+        "group-bundle-v1",
+        store::owner(root)?,
+        &review,
+        &bundle.installations,
+        meta.dev(),
+        meta.ino(),
+        meta.created().ok(),
+    ))?;
+    inventory::verify_locks(root, &group.members, &locks)?;
+    let Some(approval) = opts.confirm else {
+        drop((locks, profiles, parent));
+        return super::report(&json!({"plan_id":plan,"review":review}), guard);
+    };
+    require!(approval == plan, "group tool bundle review expired");
+    recipe::publish_bundle(
+        &guard,
+        root,
+        &parent,
+        &opts.out,
+        &|stage| {
+            bundle.write(stage, text.as_bytes())?;
+            inventory::verify_locks(root, &group.members, &locks)
+        },
+        &|| check(&opts.out, &expected).map(drop),
+    )?;
+    drop((guard, locks, profiles, parent));
+    actions::committed(
+        &review,
+        "Group tool bundle published but output failed. Use bay tool verify --group-bundle with the reviewed index pin; do not repeat confirmation.",
+    )
+}

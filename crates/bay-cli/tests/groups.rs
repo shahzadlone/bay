@@ -1045,6 +1045,125 @@ fn group_check_requires_writable_omp_state_before_the_first_turn() {
 }
 
 #[test]
+fn group_bundle_deduplicates_and_restores_pinned_recipes_without_source() {
+    let h = Host::new();
+    let enroll = |name, slot| h.ok(&["enroll", name, "--empty", slot, "/usr/bin/true", "--yes"]);
+    let a = enroll("one", "--pi-binary");
+    let b = enroll("two", "--omp-binary");
+    let c = h.enroll("plain");
+    let d = enroll("shared", "--omp-binary");
+    let create = ["create", "pair", &a, &b, &c, &d];
+    let proposal = h.group(&[&create[..], &["-n"]].concat());
+    let group = h.group(
+        &[
+            &create[..],
+            &["--confirm", proposal["plan_id"].as_str().unwrap()],
+        ]
+        .concat(),
+    );
+    let id = group["id"].as_str().unwrap();
+    let out = h.dir.path().join("tools");
+    let dir = out.to_str().unwrap();
+    let args = ["bundle", id, "--revision", "1", "--out", dir];
+    let preview = || h.group(&[&args[..], &["-n"]].concat());
+    let review = preview();
+    assert!(!out.exists());
+    assert_eq!(review["review"]["distinct_artifacts"], 1);
+    assert_eq!(
+        review["review"]["artifact_bytes"],
+        fs::metadata("/usr/bin/true").unwrap().len()
+    );
+    let command = [
+        "group",
+        "bundle",
+        id,
+        "--revision",
+        "1",
+        "--out",
+        dir,
+        "--confirm",
+        review["plan_id"].as_str().unwrap(),
+    ];
+    h.reject(&["group", "bundle", id, "--revision", "2", "--out", dir, "-n"]);
+    let hold = h.root.join("workspaces").join(&b).join("transfer.hold");
+    fs::write(&hold, b"paused").unwrap();
+    h.reject(&command);
+    assert!(!out.exists());
+    fs::remove_file(hold).unwrap();
+    let changed = h.root.join("workspaces").join(&b).join("tools/omp");
+    let replacement = h.dir.path().join("replacement");
+    fs::copy("/usr/bin/false", &replacement).unwrap();
+    fs::set_permissions(&replacement, fs::Permissions::from_mode(0o500)).unwrap();
+    fs::rename(replacement, changed).unwrap();
+    h.reject(&command);
+    assert!(!out.exists());
+    let review = preview();
+    let confirm = [
+        &args[..],
+        &["--confirm", review["plan_id"].as_str().unwrap()],
+    ]
+    .concat();
+    let result = h.group(&confirm);
+    assert_eq!(result["distinct_artifacts"], 2);
+    h.reject(&[&["group"][..], &confirm].concat());
+    assert_eq!(fs::read_dir(&out).unwrap().count(), 6);
+    assert!(!out.join(format!("{c}.toml")).exists());
+    let pin = result["index_sha256"].as_str().unwrap();
+    let verify = ["tool", "verify", "--group-bundle", dir, "--sha256", pin];
+    fs::rename(&h.root, h.dir.path().join("offline")).unwrap();
+    let verified: Value = serde_json::from_str(&h.ok(&verify)).unwrap();
+    assert_eq!(verified["index"], review["review"]["index"]);
+    assert_eq!(verified["tools"], review["review"]["tools"]);
+    assert_eq!(verified["tools"][&a]["pi"], verified["tools"][&d]["omp"]);
+    assert_ne!(verified["tools"][&a]["pi"], verified["tools"][&b]["omp"]);
+    assert_eq!(verified["verified_artifacts"], 2);
+    assert!(!h.root.exists());
+    h.reject(&[
+        "tool",
+        "verify",
+        "--group-bundle",
+        dir,
+        "--sha256",
+        &"0".repeat(64),
+    ]);
+    fs::write(out.join("extra"), "unexpected").unwrap();
+    h.reject(&verify);
+    fs::remove_file(out.join("extra")).unwrap();
+    h.ok(&["init"]);
+    let new = h.enroll("recovered");
+    let row = verified["index"]["members"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["source"] == a)
+        .unwrap();
+    let path = out.join(format!("{a}.toml"));
+    let args = [
+        "recipe",
+        "--id",
+        &new,
+        "--install",
+        path.to_str().unwrap(),
+        "--manifest-sha256",
+        row["manifest_sha256"].as_str().unwrap(),
+        "--artifacts",
+        dir,
+    ];
+    let plan: Value = serde_json::from_str(&h.ok(&[&args[..], &["-n"]].concat())).unwrap();
+    h.ok(&[&args[..], &["--confirm", plan["plan_id"].as_str().unwrap()]].concat());
+    let tools: Value = serde_json::from_str(&h.ok(&["tool", "verify", "--id", &new])).unwrap();
+    assert_eq!(tools["staged"]["pi"]["state"], "verified");
+    assert!(tools["staged"]["omp"].is_null());
+    let artifact = out.join(tools["staged"]["pi"]["sha256"].as_str().unwrap());
+    let data = fs::read(&artifact).unwrap();
+    fs::write(&artifact, b"broken").unwrap();
+    h.reject(&verify);
+    fs::write(&artifact, data).unwrap();
+    fs::copy(out.join(format!("{b}.toml")), path).unwrap();
+    h.reject(&verify);
+}
+
+#[test]
 fn group_tools_reports_each_consumer_without_touching_unselected_bays() {
     let h = Host::new();
     let enroll = |name| {

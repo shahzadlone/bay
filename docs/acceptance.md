@@ -491,6 +491,13 @@ custody.
 
 #### Additional local controls
 
+- **W2/R1 · Partial — separate group tools.** Linux debug `24bde19acb69`,
+  four CLI cases with disposable registries:
+  verify membership, changed installations, shared bytes and a member without
+  tools. Check media with source offline, reject extra entries, altered
+  artifacts and substituted recipes. Install one recipe into a new Draft
+  without inheriting sibling slots. No guest tools or execution claim.
+
 - **R1 · Partial — recovery input continuity.** Linux debug `fa73326a1464`,
   16 transfer and 12 CLI publication and recovery tests. Offline recovery refused
   a linked archive, a changed key after extraction and an identical copy

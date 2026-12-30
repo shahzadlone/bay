@@ -175,14 +175,14 @@ fn removals(cfg: &Config, old: &Recipe, next: &Recipe, remove: Option<&str>) -> 
 // An upgrade followed by a rollback can recreate the same recipe. Bind
 // consent to this particular installation, not just the pair of versions.
 #[derive(Serialize, PartialEq)]
-struct Installation {
+pub(crate) struct Installation {
     directory: Option<(u64, u64, i64, i64)>,
     revision: Option<uuid::Uuid>,
 }
 
 const REVISION: &str = "tool-revision";
 
-fn installation(ws: &Path) -> Result<Installation> {
+pub(crate) fn installation(ws: &Path) -> Result<Installation> {
     let marker = ws.join(REVISION);
     let revision = if crate::workspace::present(&marker)? {
         Some(
@@ -493,7 +493,7 @@ fn manifest_pin(text: &str) -> String {
     format!("{:x}", Sha256::digest(text.as_bytes()))
 }
 
-fn stamp(path: &Path) -> Result<(u64, u64, i64, i64)> {
+pub(crate) fn stamp(path: &Path) -> Result<(u64, u64, i64, i64)> {
     let m = path.symlink_metadata()?;
     Ok((m.dev(), m.ino(), m.ctime(), m.ctime_nsec()))
 }
@@ -522,7 +522,20 @@ fn check_bundle(dir: &Path, expected: &str) -> Result<serde_json::Value> {
     let directory = stamp(dir)?;
     let manifest = dir.join("tools.toml");
     let original = stamp(&manifest)?;
-    let recipe = read_recipe(&manifest, Some(expected))?;
+    let recipe = bundle_recipe(&manifest, expected)?;
+    let (count, bytes) = verify_artifacts(dir, recipe.tools.iter(), &|name| name == "tools.toml")?;
+    require!(
+        stamp(&manifest)? == original && stamp(dir)? == directory,
+        "tool bundle changed during verification"
+    );
+    Ok(
+        serde_json::json!({"manifest_sha256":expected,"verified_artifacts":count,
+        "artifact_bytes":bytes,"tools":recipe.tools}),
+    )
+}
+
+pub(crate) fn bundle_recipe(manifest: &Path, expected: &str) -> Result<Recipe> {
+    let recipe = read_recipe(manifest, Some(expected))?;
     require!(
         recipe.version == 1
             && recipe.platform == "linux/amd64"
@@ -537,10 +550,22 @@ fn check_bundle(dir: &Path, expected: &str) -> Result<serde_json::Value> {
                 ),
         "unsupported tool bundle"
     );
+    Ok(recipe)
+}
+
+type MetadataEntry<'index> = &'index dyn Fn(&str) -> bool;
+type WriteBundle<'inputs> = &'inputs dyn Fn(&Path) -> Result<()>;
+type VerifyBundle<'review> = &'review dyn Fn() -> Result<()>;
+
+pub(crate) fn verify_artifacts<'a>(
+    dir: &Path,
+    tools: impl Iterator<Item = (&'a String, &'a String)>,
+    metadata: MetadataEntry<'_>,
+) -> Result<(usize, u64)> {
     let mut files = BTreeMap::new();
     let mut bytes = 0;
-    for (name, pin) in &recipe.tools {
-        if files.contains_key(pin) {
+    for (name, pin) in tools {
+        if files.contains_key(pin.as_str()) {
             continue;
         }
         let path = dir.join(pin);
@@ -555,12 +580,13 @@ fn check_bundle(dir: &Path, expected: &str) -> Result<serde_json::Value> {
             "unsafe bundle artifact for {name}; expected private single-link file {pin}"
         );
         bytes += meta.len();
-        files.insert(pin, (name, before));
+        files.insert(pin.as_str(), (name, before));
     }
     for entry in fs::read_dir(dir)? {
         let name = entry?.file_name();
         require!(
-            name == "tools.toml" || recipe.tools.values().any(|pin| name == pin.as_str()),
+            name.to_str()
+                .is_some_and(|s| metadata(s) || files.contains_key(s)),
             "unexpected tool bundle entry"
         );
     }
@@ -570,14 +596,7 @@ fn check_bundle(dir: &Path, expected: &str) -> Result<serde_json::Value> {
             "bundle artifact changed during verification for {name}; expected SHA-256 {pin}"
         );
     }
-    require!(
-        stamp(&manifest)? == original && stamp(dir)? == directory,
-        "tool bundle changed during verification"
-    );
-    Ok(
-        serde_json::json!({"manifest_sha256":expected,"verified_artifacts":files.len(),
-        "artifact_bytes":bytes,"tools":recipe.tools}),
-    )
+    Ok((files.len(), bytes))
 }
 
 fn bundle(
@@ -587,8 +606,6 @@ fn bundle(
     out: &Path,
     approval: Option<&str>,
 ) -> Result<Report> {
-    use std::{io::Write, os::fd::AsRawFd};
-
     require!(
         !recipe.tools.is_empty(),
         "no staged host executables to bundle"
@@ -624,41 +641,66 @@ fn bundle(
         ));
     };
     require!(id == plan, "bundle review expired");
+    publish_bundle(
+        &registry,
+        root,
+        &parent,
+        out,
+        &|stage| {
+            for (pin, input) in &inputs {
+                copy_artifact(stage, input, pin)?;
+            }
+            store::put(&stage.join("tools.toml"), text.as_bytes())
+        },
+        &|| check_bundle(out, &expected).map(drop),
+    )?;
+    Ok(Report::Bundle(review))
+}
+
+pub(crate) fn copy_artifact(stage: &Path, input: &File, pin: &str) -> Result<()> {
+    let path = stage.join(pin);
+    let mut file = File::create_new(&path)?;
+    file.set_permissions(fs::Permissions::from_mode(0o600))?;
+    io::copy(&mut input.take((512 << 20) + 1), &mut file)?;
+    file.sync_all()?;
+    require!(inspect(&path)?.1 == pin, "tool changed during export");
+    Ok(())
+}
+
+pub(crate) fn publish_bundle(
+    registry: &File,
+    root: &Path,
+    parent: &File,
+    out: &Path,
+    populate: WriteBundle<'_>,
+    check: VerifyBundle<'_>,
+) -> Result<()> {
+    use std::os::fd::AsRawFd;
+    let meta = parent.metadata()?;
     let dir = format!("/proc/self/fd/{}", parent.as_raw_fd());
     let mut stage = tempfile::Builder::new()
         .prefix(".bundle-")
         .permissions(fs::Permissions::from_mode(0o700))
         .tempdir_in(dir)?;
-    for (pin, input) in inputs {
-        let path = stage.path().join(pin);
-        let mut file = File::create_new(&path)?;
-        file.set_permissions(fs::Permissions::from_mode(0o600))?;
-        io::copy(&mut input.take((512 << 20) + 1), &mut file)?;
-        file.sync_all()?;
-        require!(inspect(&path)?.1 == *pin, "tool changed during export");
-    }
-    let mut manifest = File::create_new(stage.path().join("tools.toml"))?;
-    manifest.set_permissions(fs::Permissions::from_mode(0o600))?;
-    manifest.write_all(text.as_bytes())?;
-    manifest.sync_all()?;
+    populate(stage.path())?;
     let staged = File::open(stage.path())?;
     staged.sync_all()?;
     let original = staged.metadata()?;
-    let now = crate::sealed::export_parent(root, &registry, out)?.metadata()?;
+    let now = crate::sealed::export_parent(root, registry, out)?.metadata()?;
     require!(
         (now.dev(), now.ino()) == (meta.dev(), meta.ino()),
         "bundle destination changed"
     );
     renameat_with(
-        &parent,
+        parent,
         stage.path().file_name().unwrap(),
-        &parent,
+        parent,
         out.file_name().unwrap(),
         RenameFlags::NOREPLACE,
     )?;
     stage.disable_cleanup(true);
     parent.sync_all().map_err(|_|crate::Error::Refused(
-        "Tool bundle published but storage sync failed. Check storage and bay tool verify --bundle before use.".into()
+        "Tool bundle published but storage sync failed. Check storage and use bay tool verify with the reviewed bundle pin before use.".into()
     ))?;
     // A successful rename and fsync on held descriptors do not establish
     // that the reviewed destination still names the published executable set.
@@ -672,7 +714,7 @@ fn bundle(
                 && (published.dev(), published.ino()) == (original.dev(), original.ino()),
             "bundle publication changed"
         );
-        check_bundle(out, &expected)?;
+        check()?;
         require!(
             stamp(base)?
                 == (
@@ -692,8 +734,7 @@ fn bundle(
         );
         Ok(())
     };
-    verify().map_err(|_| crate::Error::Refused(format!(
-        "Tool bundle published but final verification failed. Preserve both copies. Check the destination and bay tool verify --bundle with --sha256 {expected}; do not repeat confirmation."
-    )))?;
-    Ok(Report::Bundle(review))
+    verify().map_err(|_| crate::Error::Refused(
+        "Tool bundle published but final verification failed. Preserve both copies. Check the destination and bay tool verify with the reviewed pin; do not repeat confirmation.".into()
+    ))
 }

@@ -66,6 +66,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay group git UUID --revision N        pin membership by UUID, never name
   bay group show UUID --revision N       also for check, tools, exports, observations, writers, backup and compare
   bay group tools GROUP [--revision N]   check staged tools; use UUID for pinned selection
+  bay group bundle GROUP [--revision N] --out DIR {-n | --confirm PLAN}   copy shared executables once
   bay group exports GROUP --max-age-seconds N   compare historical export receipts, not archives
   bay group observations GROUP --max-age-ms MS [--at SEQUENCE | --at-ms UNIX_MS] [--defra]
   bay group observations GROUP --max-age-ms MS --sample git|recovery|profiles|barrier
@@ -341,6 +342,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay tool prune SHA256 {-n | --confirm PLAN}
   bay tool verify --id NAME_OR_UUID      check staged tools in one stopped Bay
   bay tool verify --bundle DIR --sha256 MANIFEST_PIN   no registry required
+  bay tool verify --group-bundle DIR --sha256 INDEX_PIN   verify all member recipes offline
   bay tool restore SHA256 --from FILE {-n | --confirm PLAN}
   bay task task-v1|transform-v1 MODULE --module-sha256 HEX --engine-sha256 HEX < TEXT
   bay sealed list
@@ -549,13 +551,17 @@ fn run(mut args: Vec<String>) -> Result<()> {
         }
         "verify" => return Ok(bay_transfer::run(Path::new(""), &args)?),
         "combine" => return portable::combine(&args),
-        "tool" if matches!(&args[1..], [op, flag, ..] if op == "verify" && flag == "--bundle") => {
+        "tool" if matches!(&args[1..], [op, flag, ..] if op == "verify" && matches!(flag.as_str(), "--bundle" | "--group-bundle")) =>
+        {
             let [_, _, _, dir, flag, pin] = &args[..] else {
                 return Err(Error::Refused(
-                    "usage: bay tool verify --bundle DIR --sha256 MANIFEST_PIN".into(),
+                    "usage: bay tool verify --bundle|--group-bundle DIR --sha256 PIN".into(),
                 ));
             };
             require!(flag == "--sha256", "expected --sha256 MANIFEST_PIN");
+            if args[2] == "--group-bundle" {
+                return group::verify_bundle(Path::new(dir), pin);
+            }
             return recipe::verify_bundle(Path::new(dir), pin);
         }
         _ => (),

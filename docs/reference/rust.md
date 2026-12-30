@@ -7233,6 +7233,37 @@ artifacts separately. Changing a measured tool requires a fresh preview.
 An empty map says nothing about system tools or dependencies inside a guest
 image. The measurements are not installation approval or proof of origin.
 
+**Take a shared tool set to another machine.** Stop the group and
+export a separate, **unencrypted** directory outside projects and Bay
+storage. Executables are stored once per SHA-256 even across different
+tool slots. Inspect the selected UUIDs, generations, total artifact bytes
+and intended destination. Keep `review.index_sha256` independently.
+
+```sh
+bay group bundle "$group" --revision 3 --out "$disk/tools" -n
+bay group bundle "$group" --revision 3 --out "$disk/tools" --confirm "$bundle_plan"
+# No registry or running workspace required on the receiving machine.
+bay tool verify --group-bundle "$disk/tools" --sha256 "$index_pin"
+```
+
+Use the source UUID in the verified `index.members` to find the matching
+`manifest_sha256` and the **new** UUID in your fork receipt. Compare against
+the group backup review: tool export and data backup are separate operations.
+A null manifest means no staged host tools; `guest_image` means recover the
+image separately. System tools, profiles, login state and grants aren't
+included. Install only after reviewing the destination and exact recipe:
+
+```sh
+bay recipe --id "$new" --install "$disk/tools/$source.toml" --artifacts "$disk/tools" \
+  --manifest-sha256 "$member_pin" -n
+bay recipe --id "$new" --install "$disk/tools/$source.toml" --artifacts "$disk/tools" \
+  --manifest-sha256 "$member_pin" --confirm "$install_plan"
+```
+
+Installation is per workspace, not a group-wide change. If export output
+was lost, verify the destination with the original index pin instead of
+repeating confirmation. Don't trust a replacement pin stored beside the copy.
+
 **Lost the tool store?** You can still rescue stopped Drafts. Add
 `--skip-tool-check` to both `group backup` commands, preview again and
 confirm only the new plan. This skips executable measurements for the

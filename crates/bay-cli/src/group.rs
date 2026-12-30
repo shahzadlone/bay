@@ -1,5 +1,7 @@
 //! Local membership only. A selection is never authority to start or move a writer.
 mod backup;
+mod bundle;
+pub(crate) use bundle::verify as verify_bundle;
 mod check;
 mod inventory;
 mod receipt;
@@ -64,6 +66,8 @@ enum Command {
     Git(Target),
     /// Inspect staged executables in selected stopped Bays without running them.
     Tools(Target),
+    /// Copy approved host executables once, with one recipe per source UUID.
+    Bundle(bundle::Options),
     /// Show last-observed coverage, not current runtime or Git state.
     Observations {
         #[command(flatten)]
@@ -301,6 +305,10 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
             &sha256,
             guard,
         ),
+        Command::Bundle(opts) => {
+            let selected = opts.target.select(&registry)?;
+            bundle::run(root, selected, opts, guard)
+        }
         Command::Backup(opts) => {
             let selected = opts.target.select(&registry)?;
             backup::run(root, selected, opts, guard)
