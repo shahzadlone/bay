@@ -7978,6 +7978,93 @@ fn signed_follower_accepts_only_the_current_release_even_by_exact_digest() {
 }
 
 #[test]
+fn explain_defaults_compares_only_verified_global_sections_and_never_guesses_a_baseline() {
+    let f = Fixture::new();
+    let old = f.enroll();
+    let defaults = f.root.join("defaults.toml");
+    let initial = "[network]\nmode='off'\n[checkpoints]\nretain=5\n";
+    fs::write(&defaults, initial).unwrap();
+    fs::set_permissions(&defaults, fs::Permissions::from_mode(0o600)).unwrap();
+    let id = f.ok(&["enroll", "other", "--empty", "--yes"]);
+    let explain = ["config", "explain", "--defaults", "--id", &id];
+    let original = f.json(&explain);
+    assert_eq!(original["baseline"], "current");
+    assert_eq!(original["changes"], serde_json::json!([]));
+    let legacy = f.json(&["config", "explain", "--defaults"]);
+    assert_eq!(legacy["baseline"], "unrecorded");
+    assert!(legacy["changes"].is_null());
+    let changed = "[entry]\nkind='manual'\n# private-argv\n[checkpoints]\nretain=9\n";
+    fs::write(&defaults, changed).unwrap();
+    let absent = f.json(&explain);
+    assert_eq!(absent["baseline"], "not-retained");
+    assert!(absent["changes"].is_null());
+    fs::write(&defaults, initial).unwrap();
+    let plan = f.json(&["config", "retain-defaults", "--id", &id, "-n"]);
+    f.ok(&[
+        "config",
+        "retain-defaults",
+        "--id",
+        &id,
+        "--confirm",
+        plan["plan_id"].as_str().unwrap(),
+    ]);
+    let ws = f.root.join("workspaces").join(&id);
+    let lock = fs::read(ws.join("bay.lock")).unwrap();
+    fs::write(ws.join("bay.toml"), "private-broken").unwrap();
+    fs::write(&defaults, format!("{initial}# comment\n")).unwrap();
+    let comments = f.json(&explain);
+    assert_ne!(comments["current_sha256"], comments["approved_sha256"]);
+    assert_eq!(comments["changes"], serde_json::json!([]));
+    fs::write(&defaults, changed).unwrap();
+    let report = f.json(&explain);
+    assert_eq!(report["baseline"], "retained");
+    assert_eq!(
+        report["changes"],
+        serde_json::json!([
+            {"section":"entry","change":"added"},
+            {"section":"checkpoints","change":"changed"},
+            {"section":"network","change":"removed"}
+        ])
+    );
+    let serialized = report.to_string();
+    for private in [
+        "private-",
+        "manual",
+        "\"retain\"",
+        "retain=",
+        "mode",
+        "kind",
+    ] {
+        assert!(!serialized.contains(private));
+    }
+    fs::remove_file(&defaults).unwrap();
+    let removed = f.json(&explain);
+    assert!(removed["current_sha256"].is_null());
+    assert_eq!(
+        removed["changes"],
+        serde_json::json!([
+            {"section":"checkpoints","change":"removed"},
+            {"section":"network","change":"removed"}
+        ])
+    );
+    fs::write(&defaults, "[private-unknown]\n").unwrap();
+    let bad = f.run(&explain);
+    assert!(!bad.status.success() && bad.stdout.is_empty());
+    assert!(!String::from_utf8_lossy(&bad.stderr).contains("private-unknown"));
+    fs::remove_file(&defaults).unwrap();
+    fs::write(
+        f.root
+            .join("defaults-history")
+            .join(plan["defaults_sha256"].as_str().unwrap()),
+        changed,
+    )
+    .unwrap();
+    f.bad(&explain);
+    assert_eq!(fs::read(ws.join("bay.lock")).unwrap(), lock);
+    assert!(old.join("bay.lock").is_file());
+}
+
+#[test]
 fn registry_defaults_separates_verified_copies_from_approved_references() {
     let f = Fixture::new();
     let args = ["registry", "defaults"];

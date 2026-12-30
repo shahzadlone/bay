@@ -1391,6 +1391,77 @@ pub(crate) fn scoped_defaults(root: &Path, cfg: &Config) -> Result<Option<String
     Ok(retained_defaults(root, revision)?.or(current))
 }
 
+const DEFAULT_SECTIONS: [&str; 7] = [
+    "schema",
+    "entry",
+    "checkpoints",
+    "network",
+    "lifecycle",
+    "barrier",
+    "profiles",
+];
+
+fn defaults_table(text: &str) -> Result<toml::Table> {
+    let overlay: toml::Table = toml::from_str(text)?;
+    require!(
+        overlay
+            .keys()
+            .all(|key| DEFAULT_SECTIONS.contains(&key.as_str())),
+        "invalid global settings"
+    );
+    require!(
+        overlay
+            .get("schema")
+            .is_none_or(|v| v.as_integer() == Some(1)),
+        "unsupported defaults schema"
+    );
+    Ok(overlay)
+}
+
+/// Compare the global layer alone, including sections masked by the workspace.
+/// A lock fingerprint does not reveal the previous contents of that layer.
+pub(crate) fn explain_defaults(root: &Path, cfg: &Config) -> Result<serde_json::Value> {
+    use serde_json::json;
+    let current = read_defaults(root)?;
+    let revision = current.as_deref().map(digest_source);
+    let after = current
+        .as_deref()
+        .map(defaults_table)
+        .transpose()?
+        .unwrap_or_default();
+    let (state, sections) = match cfg.defaults_sha256.as_deref() {
+        None => ("unrecorded", None),
+        Some(saved) if revision.as_deref() == Some(saved) => ("current", Some(Vec::new())),
+        Some(saved) => match retained_defaults(root, saved)? {
+            None => ("not-retained", None),
+            Some(text) => {
+                let before = defaults_table(&text)?;
+                let changes: Vec<_> = DEFAULT_SECTIONS
+                    .into_iter()
+                    .filter_map(|name| {
+                        let change = match (before.get(name), after.get(name)) {
+                            (None, Some(_)) => "added",
+                            (Some(_), None) => "removed",
+                            (Some(a), Some(b)) if a != b => "changed",
+                            _ => return None,
+                        };
+                        Some(json!({"section":name, "change":change}))
+                    })
+                    .collect();
+                ("retained", Some(changes))
+            }
+        },
+    };
+    require!(
+        current == read_defaults(root)?,
+        "registry defaults changed during inspection; retry"
+    );
+    Ok(json!({
+        "workspace": cfg.id, "generation": cfg.generation, "baseline": state,
+        "approved_sha256": cfg.defaults_sha256, "current_sha256": revision, "changes": sections
+    }))
+}
+
 struct ProfileFocus<'a> {
     active: &'a Config,
     selection: Option<(usize, &'a str)>,
@@ -1411,29 +1482,10 @@ fn read_preferences(
         None => read_defaults(root)?,
     };
     if let Some(text) = defaults {
-        let overlay: toml::Table = toml::from_str(&text)?;
+        let overlay = defaults_table(&text)?;
         // Commit to the same bytes we parsed, including shadowed preferences.
         // Do not copy unrelated commands or comments into portable locks.
         table.insert("defaults_sha256".into(), digest_source(&text).into());
-        require!(
-            overlay.keys().all(|k| matches!(
-                k.as_str(),
-                "schema"
-                    | "entry"
-                    | "checkpoints"
-                    | "network"
-                    | "lifecycle"
-                    | "barrier"
-                    | "profiles"
-            )),
-            "invalid global settings"
-        );
-        require!(
-            overlay
-                .get("schema")
-                .is_none_or(|v| v.as_integer() == Some(1)),
-            "unsupported defaults schema"
-        );
         note_sources(trace, "defaults.toml", &overlay);
         merge(&mut table, overlay);
     }

@@ -491,6 +491,12 @@ custody.
 
 #### Additional local controls
 
+- **W1 · Partial** — `068374064994`: seven Draft checks and one group check
+  plus CLI Clippy and Dylint passed. `config explain --defaults` distinguished
+  unrecorded and missing baselines, retained section changes, comment-only edits
+  and removal. It withheld damaged baselines and unknown sections, omitted
+  private values and left approvals unchanged. No live adoption attempted.
+
 - **X4 · Partial** — Linux `tools/placement`, nightly 2026-08-20,
   `--features vm-lab`: sixteen in-process slot, decision and journal tests
   plus Clippy and Dylint passed. A displaced writer could not acknowledge

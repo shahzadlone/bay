@@ -3361,6 +3361,19 @@ a crash may leave a private staging file in `defaults-history`; the
 inventory counts unexpected entries without adopting them as revisions.
 Removing the copy removes this fallback for every matching Bay.
 
+**What changed in the global file alone?** On a stopped Bay, run
+`bay config explain --defaults --id demo`. Compare `approved_sha256` and
+`current_sha256` (null if absent). With a matching file (`current`) or
+a verified historical baseline (`retained`), `changes` lists added,
+removed and changed top-level sections without showing their values.
+Different fingerprints with `changes: []` can mean a comment-only edit.
+`unrecorded` or `not-retained` gives `changes: null`: the previous file
+is unknown, not necessarily empty. A damaged historical copy needed for
+comparison causes refusal. The command checks TOML, section names and
+schema, not whether the new settings will work. It ignores pending local
+edits and does not resolve profiles. Use `bay config refresh -n` for
+the combined effect before adopting anything.
+
 Use `bay registry defaults` to inventory private plaintext copies even
 after removing `defaults.toml`. Each SHA-256 lists the registered Bay UUIDs
 whose approved settings referenced it when sampled. `verified` means the

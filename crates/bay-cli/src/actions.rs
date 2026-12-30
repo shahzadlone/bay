@@ -3727,6 +3727,12 @@ fn inspect_or_change(root: &Path, ws: &Path, args: &[String], generation: u64) -
                 writeln!(out, "{}", toml::to_string_pretty(&cfg)?)?;
                 out.flush()?;
             }
+            [verb, flag] if cmd == "config" && verb == "explain" && flag == "--defaults" => {
+                let report = config::explain_defaults(root, &cfg)?;
+                _guard.check_workspace(ws)?;
+                drop(_guard);
+                return output(&report);
+            }
             [verb, flag] if cmd == "config" && verb == "explain" && flag == "--preferences" => {
                 use std::io::Write;
                 let text = config::approved_preferences(&cfg)?;
@@ -3752,7 +3758,7 @@ fn inspect_or_change(root: &Path, ws: &Path, args: &[String], generation: u64) -
             }
             _ => {
                 return Err(Error::Refused(
-                    "config explain [--preferences | --sources | entry | barrier | SECTION.FIELD] | config refresh [-n | --confirm PLAN]".into(),
+                    "config explain [--preferences | --defaults | --sources | entry | barrier | SECTION.FIELD] | config refresh [-n | --confirm PLAN]".into(),
                 ));
             }
         },
