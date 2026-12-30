@@ -10,6 +10,58 @@ pub const TRANSFER_ADVANCE: &str = "transfer_advance_v1";
 pub const TRANSFER_STAGE: &str = "transfer_stage_v1";
 pub const TRANSFER_PUBLISH: &str = "transfer_publish_v1";
 pub const TRANSFER_LIMITS: &str = "transfer_limits_v1";
+pub const TRANSFER_AUTHORITY: &str = "transfer_authority_v1";
+
+#[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum TransferMode {
+    Advance,
+    Stage,
+    Publish,
+}
+
+/// Immutable launcher settings. Not proof of journal state or progress.
+#[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct TransferAuthority {
+    pub transfer_id: Uuid,
+    pub mode: TransferMode,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    pub expect_resume: Option<String>,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    pub through_chunk: Option<NonZeroU64>,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    pub bytes_per_second: Option<NonZeroU64>,
+}
+
+impl TransferAuthority {
+    fn validate(&self, transfer: Uuid, features: &[String]) -> Result<()> {
+        let mode = match self.mode {
+            TransferMode::Advance => TRANSFER_ADVANCE,
+            TransferMode::Stage => TRANSFER_STAGE,
+            TransferMode::Publish => TRANSFER_PUBLISH,
+        };
+        if self.transfer_id != transfer
+            || !features.iter().any(|f| f == mode)
+            || features.iter().any(|f| {
+                matches!(
+                    f.as_str(),
+                    TRANSFER_ADVANCE | TRANSFER_STAGE | TRANSFER_PUBLISH
+                ) && f != mode
+            })
+            || self.mode == TransferMode::Publish
+                && (self.through_chunk.is_some() || self.bytes_per_second.is_some())
+            || self.expect_resume.as_deref().is_some_and(|pin| {
+                self.through_chunk.is_some()
+                    || pin.len() != 64
+                    || !pin.bytes().all(|c| matches!(c,b'0'..=b'9'|b'a'..=b'f'))
+            })
+        {
+            return Err(Error::Frame);
+        }
+        Ok(())
+    }
+}
 
 /// Launcher settings only. Explicit null means no ceiling or no pacing;
 /// an omitted field must not be interpreted as unrestricted.
@@ -79,6 +131,20 @@ where
     R: Read,
     W: Write,
 {
+    /// Compare the complete reply against the approved launcher on every connection.
+    pub fn transfer_authority(&mut self, owner: &str, transfer: Uuid) -> Result<TransferAuthority> {
+        let data = self.transfer_reply(
+            owner,
+            Action::TransferAuthority {
+                owner: owner.into(),
+                transfer,
+            },
+        )?;
+        let report: TransferAuthority = decode_object(&data)?;
+        report.validate(transfer, &self.welcome.features)?;
+        Ok(report)
+    }
+
     /// Inspect the current advance or staging pipe, not the journal.
     pub fn transfer_limits(&mut self, owner: &str, transfer: Uuid) -> Result<TransferLimits> {
         let data = self.transfer_reply(
@@ -212,6 +278,7 @@ where
             Action::TransferRepairPreview { .. } => crate::repair::FEATURE,
             Action::TransferInspect { .. } => TRANSFER_INSPECT,
             Action::TransferLimits { .. } => TRANSFER_LIMITS,
+            Action::TransferAuthority { .. } => TRANSFER_AUTHORITY,
             Action::TransferStage { .. } => TRANSFER_STAGE,
             Action::TransferPublish { .. } => TRANSFER_PUBLISH,
             Action::TransferAdvance { .. } => TRANSFER_ADVANCE,
@@ -236,6 +303,41 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn authority_requires_explicit_settings_and_one_matching_mode() {
+        let id = Uuid::new_v4();
+        let mut frame = serde_json::json!({"transfer_id":id,"mode":"publish","expect_resume":"a".repeat(64),"through_chunk":null,"bytes_per_second":null});
+        let check = |value: &serde_json::Value, features: &[String]| {
+            let report: TransferAuthority = decode_object(&serde_json::to_vec(value).unwrap())?;
+            report.validate(id, features)
+        };
+        let features = [TRANSFER_PUBLISH.into()];
+        check(&frame, &features).unwrap();
+        assert!(check(&frame, &[]).is_err());
+        assert!(check(&frame, &[TRANSFER_STAGE.into()]).is_err());
+        assert!(check(&frame, &[TRANSFER_PUBLISH.into(), TRANSFER_ADVANCE.into()]).is_err());
+        for key in ["expect_resume", "through_chunk", "bytes_per_second"] {
+            let mut bad = frame.clone();
+            bad.as_object_mut().unwrap().remove(key);
+            assert!(check(&bad, &features).is_err());
+            bad[key] = 1.into();
+            assert!(check(&bad, &features).is_err());
+        }
+        frame["mode"] = "stage".into();
+        let stage = [TRANSFER_STAGE.into()];
+        frame["through_chunk"] = 3.into();
+        assert!(check(&frame, &stage).is_err());
+        frame["through_chunk"] = serde_json::Value::Null;
+        for pin in ["short".to_owned(), "A".repeat(64), "z".repeat(64)] {
+            frame["expect_resume"] = pin.into();
+            assert!(check(&frame, &stage).is_err());
+        }
+        frame["expect_resume"] = serde_json::Value::Null;
+        check(&frame, &stage).unwrap();
+        frame["transfer_id"] = Uuid::new_v4().to_string().into();
+        assert!(check(&frame, &stage).is_err());
+    }
 
     #[test]
     fn absent_or_zero_limits_are_not_unrestricted() {

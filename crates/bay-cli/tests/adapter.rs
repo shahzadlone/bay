@@ -2509,7 +2509,9 @@ fn advancing_a_pinned_copy_is_offset_bound_across_reconnects() {
 }
 
 fn advance_pinned_copy(mode: &str) {
-    use bay_execution::{TRANSFER_ADVANCE, TRANSFER_INSPECT, TransferPhase};
+    use bay_execution::{
+        TRANSFER_ADVANCE, TRANSFER_AUTHORITY, TRANSFER_INSPECT, TransferMode, TransferPhase,
+    };
     use std::os::unix::fs::PermissionsExt;
     let h = Host::new();
     let dir = h.dir.path();
@@ -2601,7 +2603,39 @@ fn advance_pinned_copy(mode: &str) {
         &["--through-chunk", "2", "--bytes-per-second", "4194304"],
     ]
     .concat();
-    let mut step = h.pipe(&bounded, TRANSFER_ADVANCE);
+    let mut step = h.negotiated(
+        &bounded,
+        vec![TRANSFER_ADVANCE.into(), TRANSFER_AUTHORITY.into()],
+    );
+    let report = step.client.transfer_authority(&owner, transfer).unwrap();
+    assert_eq!(report.mode, TransferMode::Advance);
+    assert!(report.expect_resume.is_none());
+    assert_eq!(report.through_chunk.unwrap().get(), 2);
+    assert_eq!(report.bytes_per_second.unwrap().get(), 4194304);
+    let authority = |owner: &str, transfer| Action::TransferAuthority {
+        owner: owner.into(),
+        transfer,
+    };
+    assert_eq!(
+        step.call(authority("other", transfer), &[]).0.state,
+        State::Stale
+    );
+    assert_eq!(
+        step.call(authority(&owner, Uuid::new_v4()), &[]).0.state,
+        State::Stale
+    );
+    assert_eq!(
+        step.call(authority(&owner, transfer), b"x").0.state,
+        State::PolicyDenied
+    );
+    assert_eq!(
+        watch.call(authority(&owner, transfer), &[]).0.state,
+        State::PolicyDenied
+    );
+    assert!(matches!(
+        watch.client.transfer_authority(&owner, transfer),
+        Err(bay_execution::Error::Unsupported)
+    ));
     let limits = step.client.transfer_limits(&owner, transfer).unwrap();
     assert_eq!(limits.through_chunk.unwrap().get(), 2);
     assert_eq!(limits.bytes_per_second.unwrap().get(), 4194304);
@@ -2632,6 +2666,27 @@ fn advance_pinned_copy(mode: &str) {
         &[&args[..], &["--expect-resume", &old]].concat(),
         TRANSFER_ADVANCE,
     );
+    let approved = pinned.client.transfer_authority(&owner, transfer).unwrap();
+    assert_eq!(approved.expect_resume.as_deref(), Some(old.as_str()));
+    for extra in [&[][..], &["--expect-resume", &"f".repeat(64)]] {
+        let mut other = h.pipe(&[&args[..], extra].concat(), TRANSFER_ADVANCE);
+        assert_eq!(
+            other
+                .client
+                .inspect_transfer(&owner, transfer)
+                .unwrap()
+                .verified_bytes,
+            prior.verified_bytes
+        );
+        assert_eq!(
+            other.client.transfer_limits(&owner, transfer).unwrap(),
+            pinned.client.transfer_limits(&owner, transfer).unwrap()
+        );
+        assert_ne!(
+            other.client.transfer_authority(&owner, transfer).unwrap(),
+            approved
+        );
+    }
     assert_eq!(pinned.call(action(&owner), &[]).0.state, State::Stale);
     assert_eq!(payload.metadata().unwrap().len(), (1 << 20) + 13);
     let start = Instant::now();
@@ -2746,6 +2801,12 @@ fn advance_pinned_copy(mode: &str) {
         &[&private[..], &["--expect-resume", &stage_pin]].concat(),
         bay_execution::TRANSFER_STAGE,
     );
+    let report = approved
+        .client
+        .transfer_authority(&owner, transfer)
+        .unwrap();
+    assert_eq!(report.mode, TransferMode::Stage);
+    assert_eq!(report.expect_resume.as_deref(), Some(stage_pin.as_str()));
     let staged = approved.client.stage_transfer(&owner, &next).unwrap();
     assert_eq!(staged.phase, TransferPhase::Staged);
     assert_eq!(staged.missing_bytes, 0);
@@ -2807,6 +2868,9 @@ fn advance_pinned_copy(mode: &str) {
             &[&publication[..], &["--expect-resume", &publish_pin]].concat(),
             bay_execution::TRANSFER_PUBLISH,
         );
+        let report = pipe.client.transfer_authority(&owner, transfer).unwrap();
+        assert_eq!(report.mode, TransferMode::Publish);
+        assert_eq!(report.expect_resume.as_deref(), Some(publish_pin.as_str()));
         let done = pipe.client.publish_transfer(&owner, &staged).unwrap();
         assert_eq!(done.phase, TransferPhase::Complete);
         assert_eq!(done.verified_bytes, staged.verified_bytes);

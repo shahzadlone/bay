@@ -189,13 +189,19 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
                 api::TRANSFER_INSPECT,
                 api::TRANSFER_ADVANCE,
                 api::TRANSFER_LIMITS,
+                api::TRANSFER_AUTHORITY,
             ],
             TransferAuthority::Stage => &[
                 api::TRANSFER_INSPECT,
                 api::TRANSFER_STAGE,
                 api::TRANSFER_LIMITS,
+                api::TRANSFER_AUTHORITY,
             ],
-            TransferAuthority::Publish => &[api::TRANSFER_INSPECT, api::TRANSFER_PUBLISH],
+            TransferAuthority::Publish => &[
+                api::TRANSFER_INSPECT,
+                api::TRANSFER_PUBLISH,
+                api::TRANSFER_AUTHORITY,
+            ],
         }
     } else if repair.is_some() {
         &[api::repair::FEATURE]
@@ -839,6 +845,35 @@ fn transfer_request(
     let (expected, transfer, step) = match (action, advance) {
         (Action::TransferInspect { owner, transfer }, _) => (owner, transfer, None),
         (
+            Action::TransferAuthority {
+                owner: expected,
+                transfer,
+            },
+            Some(step),
+        ) => {
+            if owner != expected || !bound.matches(transfer) {
+                return State::Stale;
+            }
+            let authority = api::TransferAuthority {
+                transfer_id: transfer,
+                mode: match step.authority() {
+                    TransferAuthority::Advance => api::TransferMode::Advance,
+                    TransferAuthority::Stage => api::TransferMode::Stage,
+                    TransferAuthority::Publish => api::TransferMode::Publish,
+                },
+                expect_resume: step.expect_resume().map(str::to_owned),
+                through_chunk: step.through_chunk(),
+                bytes_per_second: step.bytes_per_second(),
+            };
+            return match serde_json::to_vec(&authority) {
+                Ok(bytes) => {
+                    *out = bytes;
+                    State::Ready
+                }
+                Err(_) => State::SetupFailed,
+            };
+        }
+        (
             Action::TransferLimits {
                 owner: expected,
                 transfer,
@@ -1243,6 +1278,7 @@ fn dispatch(root: &Path, action: Action, input: &[u8], response: &mut Response) 
         | Action::GroupWriterClosure { .. }
         | Action::GroupCheckModel { .. }
         | Action::TransferLimits { .. }
+        | Action::TransferAuthority { .. }
         | Action::TransferStage { .. }
         | Action::TransferPublish { .. }
         | Action::TransferAdvance { .. } => {

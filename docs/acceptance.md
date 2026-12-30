@@ -491,6 +491,13 @@ custody.
 
 #### Additional local controls
 
+- **W7 · Partial — delegated copy settings.** Linux debug `518d5f750050`.
+  Three stopped pipe, two client and one transfer test distinguished
+  missing and changed resume pins at the same verified offset with
+  identical limits, including separate staging and publication modes.
+  No change to progress or limits replies. Settings alone do not identify
+  a journal or prove completion.
+
 - **W6/R1 · Partial — host Undo stays local.** Linux debug `360e155bdbfe`,
   14 stopped CLI and four transfer cases. A synthetic Apply changed
   the original and produced an inspectable receipt and Undo preview.

@@ -4699,6 +4699,19 @@ bay adapter advance --resume "$transfer_id" --sha256 "$backup_sha256" \
 
 This allows chunks 1–8, not eight more chunks per connection. If six are verified, only two remain authorized. The client can still inspect progress at the ceiling; advancing past it returns `policy_denied`. A ceiling covering the last chunk permits publication, even if the copy was already staged. Choose a lower ceiling to prevent publication through this pipe. The rate paces newly written ciphertext only; a very low rate can hold the journal lock for a long time. Both limits must be positive. They apply only to this launcher, not to other operators. Repeat both flags on reconnect. The observation-only pipe accepts neither flag.
 
+**Check the entire delegation on every connection.** Require
+`transfer_authority_v1` alongside the intended write capability
+(`transfer_advance_v1`, `transfer_stage_v1` or `transfer_publish_v1`).
+Call `Client::transfer_authority(owner, transfer)` before writing. Compare
+`transfer_id`, `mode` (`advance`, `stage` or `publish`), `expect_resume`,
+`through_chunk` and `bytes_per_second` with the approved launcher.
+A `null` pin means no `--expect-resume` restriction. Refuse mismatches,
+missing fields and unsupported inspection; do not fall back to the offset
+or limits. Two pipes at the same offset may have different approvals.
+Publication-only pipes always report null chunk and rate limits. This
+reports the configured pin, not whether it is still current: inspect
+progress separately and expect stale reviews to fail at write time.
+
 **Check the limits after reconnecting.** Require `transfer_limits_v1`
 alongside `transfer_advance_v1` or `transfer_stage_v1`. Call
 `Client::transfer_limits(owner, transfer)` before sending a write.
@@ -4708,6 +4721,7 @@ fields or an unsupported capability are not permission to proceed.
 The reply describes only this pipe. It does not open the journal, inspect
 the source or prove that a write will succeed. Inspect progress separately.
 Read-only and publication-only pipes do not offer this operation.
+This older report cannot distinguish an unpinned launcher from a pinned one.
 
 On a lost reply reconnect with identical arguments and inspect again. Bay compares the expected verified offset under the journal lock. An old offset, cancelled journal or already published copy refuses advancement. A torn chunk resumes only after checking its existing bytes. For large sequential copies prefer `bay transfer --resume`: every independent step rechecks the earlier prefix.
 

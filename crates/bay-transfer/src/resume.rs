@@ -329,6 +329,10 @@ impl TransferStep {
         }
     }
 
+    pub fn expect_resume(&self) -> Option<&str> {
+        self.expect_resume.as_deref()
+    }
+
     pub fn through_chunk(&self) -> Option<NonZeroU64> {
         self.through_chunk
     }
