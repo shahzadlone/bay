@@ -158,25 +158,31 @@ pub(crate) fn combine(args: &[String]) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn manifest(ws: &Path, cfg: &Config) -> Result<Value> {
-    inventory(ws, cfg, false, None)
+enum Inventory {
+    Workspace,
+    GroupBackup { skip_tool_check: bool },
 }
 
-pub(crate) fn backup_manifest(ws: &Path, cfg: &Config) -> Result<Value> {
-    inventory(ws, cfg, true, None)
+pub(crate) fn manifest(ws: &Path, cfg: &Config) -> Result<Value> {
+    inventory(ws, cfg, Inventory::Workspace, None)
+}
+
+pub(crate) fn backup_manifest(ws: &Path, cfg: &Config, skip_tool_check: bool) -> Result<Value> {
+    inventory(ws, cfg, Inventory::GroupBackup { skip_tool_check }, None)
 }
 
 fn inventory(
     ws: &Path,
     cfg: &Config,
-    verify: bool,
+    purpose: Inventory,
     inspect: Option<(&mut bay_history::SeedVisitor<'_>, &mut u64)>,
 ) -> Result<Value> {
     require!(
         cfg.workspace.original().is_none(),
         "a Live original must be exported as an inert backup"
     );
-    let history = bay_history::portable_history(ws, verify)?;
+    let history =
+        bay_history::portable_history(ws, matches!(purpose, Inventory::GroupBackup { .. }))?;
     let registry = ws
         .parent()
         .and_then(Path::parent)
@@ -199,10 +205,16 @@ fn inventory(
             bay_history::fingerprint(&home)?,
         ),
     };
+    let recipe = match purpose {
+        Inventory::GroupBackup {
+            skip_tool_check: true,
+        } => None,
+        _ => Some(crate::recipe::current(ws, cfg)?),
+    };
     Ok(json!({
         "schema":"bay.workspace.v1", "id":cfg.id, "generation":cfg.generation,
         "source":cfg.barrier, "mode":"copy", "platform":"linux/amd64",
-        "recipe":crate::recipe::current(ws,cfg)?,
+        "recipe":recipe,
         "roots":{"/work/repo":project,"/home/dev":home},
         "history":{"points":history.points,"digest":history.digest,
             "policy":cfg.checkpoints.effective(),"retention":history.retention},
@@ -299,7 +311,7 @@ pub(crate) fn migration_manifest(
     let manifest = inventory(
         ws,
         cfg,
-        false,
+        Inventory::Workspace,
         Some((
             &mut |path| match project_input(path) {
                 Some(true) if nested.len() < NESTED_LIMIT => {

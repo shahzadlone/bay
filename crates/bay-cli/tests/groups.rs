@@ -1661,6 +1661,78 @@ fn backup_review_lists_external_tools_and_rejects_changed_standalone_bytes() {
 }
 
 #[test]
+fn missing_tool_rescue_is_explicit_and_preserves_history_and_dirty_files() {
+    let h = Host::new();
+    let id = h.ok(&[
+        "enroll",
+        "rescue",
+        "--empty",
+        "--pi-binary",
+        "/usr/bin/true",
+        "--yes",
+    ]);
+    h.create(&id);
+    let ws = h.root.join("workspaces").join(&id);
+    fs::write(ws.join("project/file"), "saved").unwrap();
+    h.ok(&["checkpoint", "--id", &id]);
+    fs::write(ws.join("project/file"), "dirty").unwrap();
+    let base = h.dir.path();
+    let key = base.join("key");
+    let key = key.to_str().unwrap();
+    h.ok(&["keygen", key]);
+    let out = base.join("archive");
+    let archive = out.to_str().unwrap();
+    let normal = ["backup", "space", "--key", key, "--out", archive];
+    let rescue = [&normal[..], &["--skip-tool-check"]].concat();
+    let preview = |args: &[&str]| h.group(&[args, &["-n"]].concat());
+    let plan = preview(&normal);
+    let rescue_plan = preview(&rescue);
+    let approval = |plan: &Value| plan["plan_id"].as_str().unwrap().to_owned();
+    for (args, other) in [(&normal[..], &rescue_plan), (&rescue[..], &plan)] {
+        h.reject(&[&["group"][..], args, &["--confirm", &approval(other)]].concat());
+    }
+    fs::rename(h.root.join("tool-store"), base.join("lost")).unwrap();
+    h.reject(&[&["group"][..], &normal, &["-n"]].concat());
+    h.reject(&["manifest", "--id", &id]);
+    let review = preview(&rescue);
+    assert_eq!(review["review"]["skip_tool_check"], true);
+    assert_eq!(
+        review["review"]["members"][0].get("external_tools"),
+        Some(&Value::Null)
+    );
+    let token = approval(&review);
+    let args = [&rescue[..], &["--confirm", &token]].concat();
+    for name in ["transfer.hold", "history/capture"] {
+        let marker = ws.join(name);
+        fs::write(&marker, "pending").unwrap();
+        h.reject(&[&["group"][..], &args].concat());
+        assert!(!out.exists());
+        fs::remove_file(marker).unwrap();
+    }
+    let receipt = h.group(&args);
+    assert_eq!(receipt["skip_tool_check"], true);
+    let dest = base.join("restore");
+    h.ok(&[
+        "import",
+        "--key",
+        key,
+        "--sha256",
+        receipt["backup_sha256"].as_str().unwrap(),
+        "--out",
+        dest.to_str().unwrap(),
+        archive,
+    ]);
+    let restored = dest.join(id);
+    assert_eq!(fs::read(restored.join("project/file")).unwrap(), b"dirty");
+    assert!(!restored.join("tools").exists());
+    let points = bay_history::list(&restored).unwrap();
+    assert_eq!(points.len(), 2);
+    for point in points {
+        bay_history::verify(&restored, &point.id).unwrap();
+    }
+}
+
+#[test]
 fn inherited_drift_invalidates_the_entire_group_backup_without_installing_changes() {
     let host = Host::new();
     let base = host.dir.path();

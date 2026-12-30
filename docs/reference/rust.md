@@ -7200,6 +7200,17 @@ artifacts separately. Changing a measured tool requires a fresh preview.
 An empty map says nothing about system tools or dependencies inside a guest
 image. The measurements are not installation approval or proof of origin.
 
+**Lost the tool store?** You can still rescue stopped Drafts. Add
+`--skip-tool-check` to both `group backup` commands, preview again and
+confirm only the new plan. This skips executable measurements for the
+**whole group**, even for intact tools. Expect `skip_tool_check: true`
+in the review and publication receipt and `external_tools: null` on
+each review row. Tool changes alone no longer invalidate that review.
+The archive still excludes executables from the host tool store.
+Membership, custody, history, approved profile and file checks still
+apply. Use `bay import` for inert inspection; recover trusted tools
+separately. This option does not relax launch, recipe or migration checks.
+
 Keep both key and output outside every member's original and shortcut folders. Before publishing, Bay checks the reviewed members, key revision and output directory again. A changed review cancels publication. Store `backup_sha256` separately to distinguish this exact kit from a different valid backup of the same group. Use `--sha256` with `bay fork` as well when recovering a single member.
 
 **Is every current Draft still covered?** `group compare` uses absolute

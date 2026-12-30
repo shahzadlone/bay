@@ -491,6 +491,13 @@ custody.
 
 #### Additional local controls
 
+- **R1/W2 · Partial — rescue after tool-store loss.** Linux debug
+  `c0b8619bffab` (seven stopped CLI cases). Stopped Draft:
+  normal and rescue approvals were not interchangeable. Missing tools
+  blocked ordinary review and manifest inspection; a transfer hold or
+  pending capture blocked rescue. Imported dirty bytes and verified both
+  retained points. No guest, launched tool or independent-device claim.
+
 - **R1/W2 · Partial — recipe measurement.** Linux debug `42e571c41892`
   (one sandbox unit and nine stopped CLI cases). Offline artifact review
   refused an inconsistent shared pin even with matching metadata.

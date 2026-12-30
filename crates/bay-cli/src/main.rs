@@ -70,7 +70,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay group observations GROUP --max-age-ms MS [--at SEQUENCE | --at-ms UNIX_MS] [--defra]
   bay group observations GROUP --max-age-ms MS --sample git|recovery|profiles|barrier
   bay group writers GROUP [--closure]    inspect direct overlaps or count all reachable registered writers
-  bay group backup GROUP --key KEY --out NEW_ARCHIVE -n
+  bay group backup GROUP --key KEY --out NEW_ARCHIVE [--skip-tool-check] -n
   bay group compare GROUP --key KEY --sha256 DIGEST ARCHIVE   check current Drafts against a group kit
   bay group fork --key KEY --sha256 DIGEST --out NEW_REGISTRY ARCHIVE [--defer-images] [-n | --confirm PLAN]
   bay group receipt --plan-id PLAN --sha256 DIGEST [--compare ARCHIVE --key KEY]

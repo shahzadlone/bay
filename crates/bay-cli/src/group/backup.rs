@@ -15,6 +15,9 @@ pub(super) struct Backup {
     key: PathBuf,
     #[arg(long)]
     out: PathBuf,
+    /// Rescue data without inspecting excluded tool binaries. Does not establish launch readiness.
+    #[arg(long)]
+    skip_tool_check: bool,
     #[arg(
         short = 'n',
         long,
@@ -78,7 +81,7 @@ fn inspect(root: &Path, ws: &Path, options: &Backup) -> Result<Value> {
         "review pending defaults, profiles or workspace settings before group backup"
     );
     bay_profiles::verify_pins(ws, &cfg.pins)?;
-    let manifest = portable::backup_manifest(ws, &cfg)?;
+    let manifest = portable::backup_manifest(ws, &cfg, options.skip_tool_check)?;
     Ok(
         json!({"id":cfg.id,"generation":cfg.generation,"checkpoints":manifest["history"]["points"],
         "git_wip":manifest["git_wip"],"sealed":manifest["sealed"],
@@ -130,6 +133,7 @@ fn review_backup(
     }
     inventory::verify_locks(root, &group.members, locks)?;
     let review = json!({"action":"group_backup","group":group,"members":members,"output":options.out,
+        "skip_tool_check":options.skip_tool_check,
         "coverage":["project","private home with login exclusions","history","portable configuration"],
         "excluded":["originals","tool binaries","image layers","active grants","host bindings","external volumes","running sessions","sealed inputs","Git WIP shelves"],
         "same_filesystem":fs::metadata(root)?.dev()==parent.dev(),"writer_transfer":false});
@@ -225,7 +229,8 @@ pub(super) fn run(root: &Path, group: &Group, options: Backup, guard: fs::File) 
     drop(locks);
     drop(guard);
     actions::committed(
-        &json!({"plan_id":plan,"verified":verified,"backup_sha256":digest,"output":options.out,"writer_transfer":false}),
+        &json!({"plan_id":plan,"verified":verified,"backup_sha256":digest,"output":options.out,
+            "skip_tool_check":options.skip_tool_check,"writer_transfer":false}),
         "Group archive published but receipt output failed. Keep the key and use bay verify --receipt --key KEY ARCHIVE.",
     )
 }
