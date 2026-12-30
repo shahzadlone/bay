@@ -491,6 +491,12 @@ custody.
 
 #### Additional local controls
 
+- **D0 · Partial — registry backfill.** Linux debug `4d6fc7aa5ad3`:
+  one publication test and six stopped CLI tests passed. Backfill rejected
+  changed parent directories despite unchanged UUIDs, preserved both
+  empty and populated concurrent registration directories, and reported
+  lost confirmation output. No power-loss or independent-host trial.
+
 - **W4 · Partial — Git refresh after registry replacement.** Linux debug
   `91e6f4e32b54`: six library and refresh checks and three stopped CLI
   checks passed. Deferred samples and deferred inventories refused a

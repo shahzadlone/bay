@@ -638,10 +638,74 @@ pub(crate) fn check_inventory(root: &Path, paths: &[PathBuf]) -> Result<()> {
     Ok(())
 }
 
+fn backfill_records(
+    registry: &File,
+    records: &Path,
+    expected: &Option<DirectoryStamp>,
+) -> Result<File> {
+    use rustix::fs::{Mode, OFlags, RenameFlags, mkdirat, openat, renameat_with};
+    let open = |name: &str| {
+        openat(
+            registry,
+            name,
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+        .map(File::from)
+    };
+    let held = if expected.is_some() {
+        let held = open("registrations")?;
+        require!(
+            DirectoryStamp::read(records)? == *expected,
+            "registration storage changed"
+        );
+        held
+    } else {
+        // Keep a handle on the private stage through the no-replace
+        // publication. Never reopen a concurrent winner by its new name.
+        let stage = format!(".registrations-{}", Uuid::new_v4());
+        mkdirat(registry, &stage, Mode::RWXU)?;
+        let held = open(&stage)?;
+        held.sync_all()?;
+        renameat_with(
+            registry,
+            &stage,
+            registry,
+            "registrations",
+            RenameFlags::NOREPLACE,
+        )?;
+        held
+    };
+    // Also settle an earlier attempt interrupted just after publication.
+    registry.sync_all()?;
+    check_publication_dir(records, &held)?;
+    Ok(held)
+}
+
+#[test]
+fn backfill_records_never_adopts_a_concurrent_publication() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let records = temp.path().join("registrations");
+    let registry = File::open(temp.path())?;
+    let held = backfill_records(&registry, &records, &None)?;
+    assert!(backfill_records(&registry, &records, &None).is_err());
+    check_publication_dir(&records, &held)?;
+    fs::write(records.join("keep"), b"original")?;
+    assert!(backfill_records(&registry, &records, &None).is_err());
+    check_publication_dir(&records, &held)?;
+    assert_eq!(fs::read(records.join("keep"))?, b"original");
+    Ok(())
+}
+
 /// Upgrade only known, intact registrations. Discovery never writes a marker.
 pub(crate) fn backfill(root: &Path, owner: &str, args: &[String]) -> Result<()> {
-    let _registry = lock(root)?;
-    private(&root.join("workspaces"))?;
+    let registry = lock(root)?;
+    let identity = registry.metadata()?;
+    let base = root.join("workspaces");
+    let records = root.join("registrations");
+    private(&base)?;
+    let storage = DirectoryStamp::read(&base)?;
+    let markers = DirectoryStamp::read(&records)?;
     let mut missing = Vec::new();
     let mut revisions = Vec::new();
     let mut guards = Vec::new();
@@ -668,17 +732,44 @@ pub(crate) fn backfill(root: &Path, owner: &str, args: &[String]) -> Result<()> 
         revisions.push((
             directory.dev(),
             directory.ino(),
+            directory.created().ok(),
             crate::config::digest_source(&source),
             index.index_sha256,
         ));
         guards.push(guard);
         missing.push((cfg.id, cfg.name, cfg.generation));
     }
-    let plan = crate::config::digest(&("registry-backfill.v2", owner, &missing, &revisions))?;
+    let verify = || -> Result<()> {
+        check_publication_dir(root, &registry)?;
+        require!(
+            self::owner(root)? == owner && DirectoryStamp::read(&base)? == storage,
+            "registry storage changed; review again"
+        );
+        for ((id, _, _), guard) in missing.iter().zip(&guards) {
+            check_publication_dir(&base.join(id.to_string()), guard)?;
+        }
+        Ok(())
+    };
+    verify()?;
+    require!(
+        DirectoryStamp::read(&records)? == markers,
+        "registrations changed; review again"
+    );
+    let plan = crate::config::digest(&(
+        "registry-backfill.v3",
+        owner,
+        identity.dev(),
+        identity.ino(),
+        identity.created().ok(),
+        &storage,
+        &markers,
+        &missing,
+        &revisions,
+    ))?;
     match args {
         [flag] if flag == "-n" || flag == "--dry-run" => {
             drop(guards);
-            drop(_registry);
+            drop(registry);
             crate::actions::output(&serde_json::json!({
                 "plan_id":plan, "missing":missing,
                 "effect":"Record existing UUIDs only. Cannot recover already missing workspaces."
@@ -690,18 +781,25 @@ pub(crate) fn backfill(root: &Path, owner: &str, args: &[String]) -> Result<()> 
                 "inventory changed or already marked; review again"
             );
             let publish = || -> Result<()> {
-                for (id, _, _) in &missing {
-                    remember(root, *id)?;
+                use rustix::fs::{Mode, mkdirat};
+                let held = backfill_records(&registry, &records, &markers)?;
+                for ((id, _, _), guard) in missing.iter().zip(&guards) {
+                    let name = id.to_string();
+                    check_publication_dir(&base.join(&name), guard)?;
+                    mkdirat(&held, name, Mode::RWXU)?;
                 }
-                File::open(root.join("registrations"))?.sync_all()?;
-                File::open(root)?.sync_all()?;
-                Ok(())
+                held.sync_all()?;
+                check_publication_dir(&records, &held)?;
+                for (id, _, _) in &missing {
+                    private(&records.join(id.to_string()))?;
+                }
+                verify()
             };
             publish().map_err(|err|Error::Refused(format!(
                 "Registration may be partial: {err}. Check storage and run bay registry backfill -n before approving any remaining UUIDs."
             )))?;
             drop(guards);
-            drop(_registry);
+            drop(registry);
             let mut out = std::io::stdout().lock();
             let noun = if missing.len() == 1 {
                 "identity"
@@ -729,7 +827,7 @@ pub(crate) struct Library {
     registrations: Option<DirectoryStamp>,
 }
 
-#[derive(PartialEq)]
+#[derive(PartialEq, serde::Serialize)]
 struct DirectoryStamp(u64, u64, i64, i64);
 
 impl DirectoryStamp {

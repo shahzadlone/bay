@@ -19304,6 +19304,36 @@ fn backfill_refuses_unsettled_or_replaced_history_and_reports_lost_confirmation(
 }
 
 #[test]
+fn backfill_refuses_replaced_parents_even_with_the_same_unmarked_workspace() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let records = f.root.join("registrations");
+    let marker = records.join(ws.file_name().unwrap());
+    fs::remove_dir(&marker).unwrap();
+    let review = || {
+        f.json(&["registry", "backfill", "-n"])["plan_id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    for parent in [&records, ws.parent().unwrap(), &f.root] {
+        let pin = review();
+        let previous = parent.with_extension("previous");
+        fs::rename(parent, &previous).unwrap();
+        fs::create_dir(parent).unwrap();
+        fs::set_permissions(parent, fs::Permissions::from_mode(0o700)).unwrap();
+        for item in fs::read_dir(&previous).unwrap() {
+            let item = item.unwrap();
+            fs::rename(item.path(), parent.join(item.file_name())).unwrap();
+        }
+        f.bad(&["registry", "backfill", "--confirm", &pin]);
+        assert!(!marker.exists());
+    }
+    f.ok(&["registry", "backfill", "--confirm", &review()]);
+    assert!(marker.is_dir());
+}
+
+#[test]
 fn older_workspace_markers_need_explicit_inventory_bound_approval() {
     let f = Fixture::new();
     let ws = f.enroll();

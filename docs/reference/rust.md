@@ -980,9 +980,11 @@ finish controller recovery before previewing or confirming registration.
 Bay releases the registry and workspace locks before printing the review
 or receipt. Recheck the preview if another operator has made changes.
 
-Finish pending transfers and checkpoint recovery first. Moving an unmarked
-workspace to replacement storage, changing its approved settings or making
-a new checkpoint invalidates the review. Backfill records identities, not
+Finish pending transfers and checkpoint recovery first. Replacing the
+registry, workspace store or registration directory invalidates the review
+even if the missing UUIDs are unchanged. So does moving an unmarked
+workspace to replacement storage, changing its approved settings or
+making a new checkpoint. Backfill records identities, not
 working files. After interruption some markers may already exist. Check
 storage, run `bay registry backfill -n` again and review the remaining IDs.
 An empty `missing` list needs no confirmation.
