@@ -3340,7 +3340,11 @@ fingerprint. It is not an exported settings kit or a new global default.
 Check `settings_signer_sha256` in the review. When set, the selected
 Bay's Settings operator must sign `retain-defaults` on a private terminal.
 Adding, removing or replacing the effective signer invalidates the review.
-Repeat `-n` to check `retained` after a lost reply. No timer prunes it.
+Repeat `-n` to check `retained` after a lost reply; do not replay the
+approval. If Bay reports publication with unconfirmed storage or contents,
+check the registry mount and verify the retained revision before relying on
+it. A visible file alone does not prove the write survived a crash.
+No timer prunes it.
 Removing the copy removes this fallback for every matching Bay.
 
 Scoped profile and tracked-file updates and checkpoint override removal

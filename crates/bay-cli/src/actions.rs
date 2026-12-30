@@ -3699,9 +3699,17 @@ fn inspect_or_change(root: &Path, ws: &Path, args: &[String], generation: u64) -
             }
             [verb, options @ ..] if cmd == "config" && verb == "retain-defaults" => {
                 runtime::require_custody(ws)?;
-                let report = config::retain_defaults(root, ws, &cfg, options)?;
+                let report = config::retain_defaults(root, ws, &cfg, options, &_guard)?;
                 drop(_guard);
-                return output(&report);
+                return output(&report).map_err(|error| {
+                    if matches!(options, [flag, _] if flag == "--confirm") {
+                        Error::Refused(format!(
+                            "Defaults retained but output failed. Do not repeat. Check retained with bay config retain-defaults --id {} -n.", cfg.id
+                        ))
+                    } else {
+                        error
+                    }
+                });
             }
             [verb, options @ ..] if cmd == "config" && verb == "recover" => {
                 return workspace::adoption::recover(root, ws, &cfg, options, _guard);

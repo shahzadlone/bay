@@ -491,6 +491,8 @@ custody.
 
 #### Additional local controls
 
+- **W1/W2 · Partial** — `56a674898267`: two storage units and four stopped CLI cases passed, plus CLI Clippy and Dylint. Retaining defaults refused a displaced directory and occupied revision. Lost confirmation output distinguished a committed copy from a failed preview; the approved digest remained inspectable after removing the global file. Includes registry initialization and reused-marker repair, not a power-cut test.
+
 - **W1/W2 · Partial** — `ccfd3d14544a`: one intent-publication unit and nine stopped adoption cases, CLI Clippy and Dylint passed. Changed defaults, local preferences, active generation and transfer holds blocked publication before any `updating` marker; restoring the approved inputs allowed commit. Includes signed followers, individual retained revisions and interrupted recovery, not a live operator session.
 
 - **W1 · Partial** — `25bb90661f28`: four stopped list cases, CLI Clippy and Dylint passed. Defaults review distinguished absent, unrecorded, changed and removed revisions, including comments and readable invalid TOML. A dangling global link suppressed output; a damaged lock preserved other rows with a nonzero exit. No preferences were adopted.

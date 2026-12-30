@@ -1111,13 +1111,77 @@ fn retained_defaults(root: &Path, revision: &str) -> Result<Option<String>> {
     Ok(Some(text))
 }
 
+type DefaultsCheck<'review> = &'review dyn Fn() -> Result<()>;
+
+fn publish_defaults(
+    root: &Path,
+    registry: &std::fs::File,
+    revision: &str,
+    text: &str,
+    check: DefaultsCheck<'_>,
+) -> Result<()> {
+    use std::{io::Write, os::fd::AsRawFd};
+    let dir = root.join("defaults-history");
+    let parent = store::private_child(registry, "defaults-history")?;
+    require!(
+        store::same_directory(&dir, &parent)?,
+        "defaults storage changed; review again"
+    );
+    let stage = PathBuf::from(format!("/proc/self/fd/{}", parent.as_raw_fd()));
+    let mut staged = tempfile::NamedTempFile::new_in(&stage)?;
+    staged.write_all(text.as_bytes())?;
+    staged.as_file().sync_all()?;
+    check()?;
+    let current = || -> Result<bool> {
+        Ok(store::same_directory(root, registry)? && store::same_directory(&dir, &parent)?)
+    };
+    require!(current()?, "defaults storage changed; review again");
+    staged
+        .persist_noclobber(stage.join(revision))
+        .map_err(|e| e.error)?;
+    require!(
+        parent.sync_all().is_ok()
+            && current().unwrap_or(false)
+            && retained_defaults(root, revision).is_ok_and(|saved| saved.as_deref() == Some(text)),
+        "Defaults copy published but storage or contents unconfirmed. Inspect defaults-history and the registry mount before retrying."
+    );
+    Ok(())
+}
+
+#[test]
+fn retained_defaults_refuse_displaced_storage_and_preserve_an_occupied_revision() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path().join("registry");
+    let (_, registry) = store::init_held(&root)?;
+    let dir = root.join("defaults-history");
+    let moved = root.join("moved");
+    let text = "# private\n";
+    let revision = digest_source(text);
+    let displaced = publish_defaults(&root, &registry, &revision, text, &|| {
+        std::fs::rename(&dir, &moved)?;
+        store::dir(&dir)
+    });
+    assert!(displaced.is_err());
+    for path in [&dir, &moved] {
+        assert!(std::fs::read_dir(path)?.next().is_none());
+    }
+    let target = dir.join(&revision);
+    let occupied = publish_defaults(&root, &registry, &revision, text, &|| {
+        store::put(&target, b"other")
+    });
+    assert!(occupied.is_err());
+    assert_eq!(store::read(&target)?, "other");
+    Ok(())
+}
+
 pub(crate) fn retain_defaults(
     root: &Path,
     ws: &Path,
     cfg: &Config,
     args: &[String],
+    guard: &crate::runtime::Locks,
 ) -> Result<serde_json::Value> {
-    use std::io::Write;
+    guard.check_workspace(ws)?;
     let revision = cfg
         .defaults_sha256
         .as_deref()
@@ -1153,23 +1217,21 @@ pub(crate) fn retain_defaults(
                 "defaults already retained or review changed; preview again"
             );
             let approved = crate::operator::disclosure(ws, cfg, "retain-defaults", Some(&plan))?;
-            let _registry = store::lock(root)?;
-            require!(
-                approved == signer
-                    && crate::operator::disclosure(ws, cfg, "retain-defaults", None)? == signer
-                    && load(root, ws)? == *cfg
-                    && read_defaults(root)?.as_ref() == Some(&text),
-                "settings signer, workspace or global defaults changed; preview again"
-            );
-            let dir = root.join("defaults-history");
-            store::dir(&dir)?;
-            let mut staged = tempfile::NamedTempFile::new_in(&dir)?;
-            staged.write_all(text.as_bytes())?;
-            staged.as_file().sync_all()?;
-            staged
-                .persist_noclobber(dir.join(revision))
-                .map_err(|e| e.error)?;
-            std::fs::File::open(&dir)?.sync_all()?;
+            let registry = store::lock(root)?;
+            let check = || -> Result<()> {
+                guard.check_workspace(ws)?;
+                crate::runtime::require_custody(ws)?;
+                require!(
+                    approved == signer
+                        && crate::operator::disclosure(ws, cfg, "retain-defaults", None)? == signer
+                        && load(root, ws)? == *cfg
+                        && read_defaults(root)?.as_ref() == Some(&text),
+                    "settings signer, workspace or global defaults changed; preview again"
+                );
+                Ok(())
+            };
+            check()?;
+            publish_defaults(root, &registry, revision, &text, &check)?;
             report["retained"] = true.into();
         }
         _ => {

@@ -374,7 +374,7 @@ fn provision(path: &Path, guard: &File) -> Result<String> {
     workspaces(path)?;
     check_publication_dir(path, guard)?;
     for folder in ["locks", "images", "projects", "workspaces"] {
-        registration_child(guard, folder)?;
+        private_child(guard, folder)?;
     }
     check_publication_dir(path, guard)?;
     require!(
@@ -416,10 +416,14 @@ fn check_publication_dir(path: &Path, held: &File) -> Result<()> {
     Ok(())
 }
 
-// A registration is an identity fence, not proof that a workspace is
-// intact. Anchor it to the original registry even after a mount change.
-fn registration_child(parent: &File, name: &str) -> Result<File> {
+// Anchor the child to the held parent and sync even a reused entry:
+// an earlier publication may have been interrupted before directory sync.
+pub(crate) fn private_child(parent: &File, name: &str) -> Result<File> {
     use rustix::fs::{Mode, OFlags, mkdirat, openat};
+    require!(
+        Path::new(name).file_name() == Some(name.as_ref()),
+        "expected a single directory name"
+    );
     match mkdirat(parent, name, Mode::RWXU) {
         Ok(()) | Err(rustix::io::Errno::EXIST) => parent.sync_all()?,
         Err(e) => return Err(e.into()),
@@ -433,7 +437,7 @@ fn registration_child(parent: &File, name: &str) -> Result<File> {
     let meta = child.metadata()?;
     require!(
         meta.uid() == rustix::process::getuid().as_raw() && meta.mode() & 0o077 == 0,
-        "expected private registration directory"
+        "expected private child directory"
     );
     Ok(child)
 }
@@ -684,9 +688,9 @@ pub(crate) fn remember(root: &Path, registry: &File, id: Uuid) -> Result<()> {
     // Repair may follow a crash after either mkdir but before its parent
     // sync. Settle both entries even if neither needs creating.
     check_publication_dir(root, registry)?;
-    let parent = registration_child(registry, "registrations")?;
+    let parent = private_child(registry, "registrations")?;
     let name = id.to_string();
-    let marker = registration_child(&parent, &name)?;
+    let marker = private_child(&parent, &name)?;
     let records = root.join("registrations");
     check_publication_dir(root, registry)?;
     check_publication_dir(&records, &parent)?;

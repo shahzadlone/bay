@@ -7962,6 +7962,38 @@ fn signed_follower_accepts_only_the_current_release_even_by_exact_digest() {
 }
 
 #[test]
+fn retained_defaults_survive_lost_output_without_replaying_approval() {
+    let f = Fixture::new();
+    let defaults = f.root.join("defaults.toml");
+    fs::write(&defaults, "# private-input\n").unwrap();
+    fs::set_permissions(&defaults, fs::Permissions::from_mode(0o600)).unwrap();
+    let ws = f.enroll();
+    let id = ws.file_name().unwrap().to_str().unwrap();
+    let review = ["config", "retain-defaults", "--id", id, "-n"];
+    assert!(!f.lost_output(&review).contains("Defaults retained"));
+    assert!(!f.root.join("defaults-history").exists());
+    let before = f.json(&review);
+    let approve = [
+        "config",
+        "retain-defaults",
+        "--id",
+        id,
+        "--confirm",
+        before["plan_id"].as_str().unwrap(),
+    ];
+    let message = f.lost_output(&approve);
+    assert!(message.contains("Defaults retained but output failed"));
+    assert!(message.contains(&format!("bay config retain-defaults --id {id} -n")));
+    assert!(!message.contains("private-input"));
+    fs::remove_file(defaults).unwrap();
+    let after = f.json(&review);
+    assert_eq!(after["retained"], true);
+    assert_eq!(before["defaults_sha256"], after["defaults_sha256"]);
+    assert!(after.get("plan_id").is_none());
+    f.bad(&approve);
+}
+
+#[test]
 fn retaining_global_defaults_requires_the_reviewed_settings_signer() {
     use ed25519_dalek::{SigningKey, pkcs8::EncodePublicKey};
     let f = Fixture::new();
