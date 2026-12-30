@@ -419,6 +419,30 @@ pub fn profile_kit(ws: &Path, pins: &[String]) -> Result<ProfileKit> {
     approved(&Dir::open(ws)?, pins)
 }
 
+// Both snapshots have passed the closed settings schema. Never include
+// arguments, destinations, service names or values in this summary.
+fn setting_changes(before: &toml::Table, after: &toml::Table) -> BTreeMap<String, &'static str> {
+    let mut changes = BTreeMap::new();
+    for (section, table) in before {
+        for (key, old) in table.as_table().unwrap() {
+            let change = match after.get(section).and_then(|t| t.get(key)) {
+                Some(new) if new == old => continue,
+                Some(_) => "changed",
+                None => "removed",
+            };
+            changes.insert(format!("{section}.{key}"), change);
+        }
+    }
+    for (section, table) in after {
+        for key in table.as_table().unwrap().keys() {
+            if before.get(section).and_then(|t| t.get(key)).is_none() {
+                changes.insert(format!("{section}.{key}"), "added");
+            }
+        }
+    }
+    changes
+}
+
 /// Compare approved declarations, not private files or a mutable channel head.
 pub fn compare_revision(
     root: &Path,
@@ -458,9 +482,10 @@ pub fn compare_revision(
             "content_changed":both.map(|(a,b)| a.text != b.text),
         }));
     }
+    let settings = setting_changes(&before.bundle.settings, &after.bundle.settings);
     Ok(serde_json::json!({
         "channel":name, "approved":before.digest, "compared":hash,
-        "settings_changed":before.bundle.settings != after.bundle.settings,
+        "settings_changed":!settings.is_empty(), "setting_changes":settings,
         "files":changes,
     }))
 }

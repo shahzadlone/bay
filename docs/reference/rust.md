@@ -3477,7 +3477,11 @@ bay profile status --id demo --compare "daily@$digest"
 `before` and `after` are `managed`, `seed` or `null` (destination absent).
 For a destination present in both versions, check `content_changed` and
 `source_changed` separately. `settings_changed` compares this profile's
-declarations, not the effective settings after overrides. No file text,
+declarations, not the effective settings after overrides. `setting_changes`
+maps each affected field to `added`, `removed` or `changed`. For example,
+`"entry.argv": "changed"` means the argument list differs, not that the
+next Open will run a new command. An empty map means no declaration changed.
+Use the Absorb preview to check workspace overrides. No file text,
 source paths or setting values are shown. This does not inspect private
 edits (`--files` checks managed copies), create a candidate, publish,
 or change a pin. A digest alone or a moving channel name is refused.

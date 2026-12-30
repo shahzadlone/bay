@@ -7355,6 +7355,13 @@ fn retained_profile_restores_inheritance_without_replacing_workspace_override() 
         &["--confirm", plan["plan_id"].as_str().unwrap()],
     ]
     .concat());
+    let report = f.json(&["profile", "status", "--id", &id, "--compare", &old]);
+    assert_eq!(
+        report["comparison"]["setting_changes"],
+        serde_json::json!({
+            "checkpoints.interval_minutes":"changed","checkpoints.retain":"changed"
+        })
+    );
     let absorb = ["absorb", "--id", &id, "--profile", &old];
     let review = f.ok(&[&absorb[..], &["-n"]].concat());
     assert!(review.contains("not proof of a signed release"));

@@ -170,6 +170,7 @@ fn profile_kit_rebuilds_offline_without_heads_or_private_history() -> Result<()>
     let identical = compare_revision(r, fresh.path(), &pins, &pins[0])?;
     assert_eq!(identical["files"], serde_json::json!([]));
     assert_eq!(identical["settings_changed"], false);
+    assert_eq!(identical["setting_changes"], serde_json::json!({}));
     assert!(!r.join("profiles/daily/channel.json").exists());
     assert_eq!(review(r, "daily", Path::new(saved))?, saved);
     assert!(pin(r, "@daily").is_err());
@@ -198,11 +199,32 @@ fn profile_kit_rebuilds_offline_without_heads_or_private_history() -> Result<()>
         .replace("source = \"rc\"", "source = \"alternate\"")
         .replace("home:/.omp/agent/config.yml", "home:/.omp/agent/other.yml")
         .replace("mode = \"managed\"", "mode = \"seed\"")
-        .replace("retain = \"all\"", "retain = 9");
+        .replace("retain = \"all\"", "retain = 9")
+        .replace("--auto-approve", "--private-argument")
+        .replace("cwd = \"project:/subdir\"", "")
+        .replace(
+            "[settings.lifecycle]\non_empty = \"keep\"",
+            "[settings.updates]\napproval = \"individual\"",
+        );
     put(src.path(), "profile.toml", &changed);
     publish(r, "daily", &path)?;
     let delta = compare_revision(r, fresh.path(), &pins, &pin(r, "daily")?)?;
     assert_eq!(delta["settings_changed"], true);
+    assert_eq!(
+        delta["setting_changes"],
+        serde_json::json!({
+            "checkpoints.retain":"changed","entry.argv":"changed","entry.cwd":"removed",
+            "lifecycle.on_empty":"removed","updates.approval":"added"
+        })
+    );
+    for hidden in [
+        "--private-argument",
+        "--auto-approve",
+        "subdir",
+        "individual",
+    ] {
+        assert!(!delta.to_string().contains(hidden));
+    }
     let rows = &delta["files"];
     assert_eq!(rows[1]["before"], "seed");
     assert!(rows[1]["after"].is_null());

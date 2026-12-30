@@ -491,6 +491,12 @@ custody.
 
 #### Additional local controls
 
+- **W1 · Partial — retained setting names.** Linux debug `bf31c3d2d5da`,
+  one profile unit and two CLI cases. Offline comparisons reported
+  additions, changes and removals without returning either argument list.
+  A profile timer difference remained visible even when the workspace
+  override kept the effective interval unchanged.
+
 - **W1/W2 · Partial — retained profile rollback.** Linux debug `12c9c5bb6e07`,
   seven CLI cases and one generation check. Rolling back inherited retention
   kept the workspace timer override. One stopped Draft
