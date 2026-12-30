@@ -3497,7 +3497,7 @@ or change a pin. A digest alone or a moving channel name is refused.
 If the workspace is renamed or reconfigured between selection and
 inspection, run the comparison again against the intended UUID.
 
-**Roll back just this Bay.** If the Bay follows `daily`, select a retained
+**Roll back just this Bay.** If the Bay follows a local `daily` channel, select a retained
 revision by its full channel and digest. Verify its origin independently:
 availability in the catalog is not proof of a signed release. Inspect
 the settings and private file diff, especially startup files.
@@ -3516,6 +3516,14 @@ on a fixed revision, change the profile reference in preferences and
 review `bay config refresh -n` separately. Fixed profiles, `--file` and
 follower batches do not accept this one-Bay rollback. Preserve diverged
 managed files before retrying; this is not a project or home restore.
+
+**Signed follower?** `--profile NAME@SHA256` must match the currently
+verified signed release at preview and adoption. Re-signing the same
+bytes at a higher sequence also needs fresh approval. To roll back a signed
+channel, have the publisher sign the old bytes at a higher sequence and
+import that release. If a restored kit has retained bytes but no active
+channel, restore the channel separately or explicitly review a fixed pin
+in settings. An explicit fixed pin is content approval, not signer trust.
 
 **Lost a confirmation reply?** If Bay says **Profile change committed
 but output failed**, don't repeat the operation. After Publish, Sign,

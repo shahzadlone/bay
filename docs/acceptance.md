@@ -491,6 +491,12 @@ custody.
 
 #### Additional local controls
 
+- **W2 · Partial — signed follower selection.** Linux debug `dd9b348ff644`,
+  two profile units and three CLI cases. A newer signed release blocked
+  an earlier exact-head adoption, even after re-signing identical bytes.
+  The active digest was accepted; re-signing older bytes made them
+  selectable again. Explicit fixed pins remained distinct from following.
+
 - **W2 · Partial — channel signer evidence.** Local and restored-only
   catalogs reported no signer. A trusted empty channel reported its floor
   without a signed head. Publisher and recipient agreed after import;

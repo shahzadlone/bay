@@ -7309,6 +7309,75 @@ fn absorb_one_profile_preserves_sibling_pins_and_rejects_stale_or_mixed_reviews(
 }
 
 #[test]
+fn signed_follower_accepts_only_the_current_release_even_by_exact_digest() {
+    let f = Fixture::new();
+    let key = f._dir.path().join("signing");
+    let key = key.to_str().unwrap();
+    fs::set_permissions(f._dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    let public = f.ok(&["profile", "keygen", "--out", key]);
+    f.ok(&[
+        "profile",
+        "trust",
+        "--channel",
+        "team",
+        "--public-key",
+        &public,
+        "--min-seq",
+        "3",
+    ]);
+    let src = f._dir.path().join("settings.toml");
+    let sign = |count| {
+        fs::write(
+            &src,
+            format!("schema=1\n[settings.checkpoints]\nretain={count}\n"),
+        )
+        .unwrap();
+        let diff = f.ok(&[
+            "profile",
+            "diff",
+            "--channel",
+            "team",
+            src.to_str().unwrap(),
+        ]);
+        let pin = diff.split_whitespace().last().unwrap();
+        f.ok(&[
+            "profile",
+            "sign",
+            "--channel",
+            "team",
+            "--key-file",
+            key,
+            "--approve-scope",
+            pin,
+        ]);
+        format!("team@{pin}")
+    };
+    let first = sign(5);
+    let id = f.ok(&["enroll", "target", "--empty", "--profile", "@team", "--yes"]);
+    let old = sign(6);
+    let args = ["absorb", "--id", &id, "--profile", &old];
+    let preview = f.ok(&[&args[..], &["-n"]].concat());
+    let approval = preview.split_once("Review ID: ").unwrap().1.trim();
+    let head = sign(7);
+    f.bad(&[&args[..], &["--confirm", approval]].concat());
+    f.bad(&[&args[..], &["-n"]].concat());
+    assert_eq!(sign(6), old);
+    f.bad(&[&args[..], &["--confirm", approval]].concat());
+    assert_eq!(sign(7), head);
+    let lock = f.root.join("workspaces").join(&id).join("bay.lock");
+    assert!(read(&lock).contains(&first));
+    let current = ["absorb", "--id", &id, "--profile", &head];
+    let review = f.ok(&[&current[..], &["-n"]].concat());
+    let approved = review.split_once("Review ID: ").unwrap().1.trim();
+    f.ok(&[&current[..], &["--confirm", approved]].concat());
+    assert!(read(&lock).contains(&head));
+    let fixed = f.ok(&["enroll", "fixed", "--empty", "--profile", &old, "--yes"]);
+    assert!(read(&f.root.join("workspaces").join(fixed).join("bay.lock")).contains(&old));
+    assert_eq!(sign(6), old);
+    f.ok(&[&args[..], &["-n"]].concat());
+}
+
+#[test]
 fn retained_profile_restores_inheritance_without_replacing_workspace_override() {
     let f = Fixture::new();
     let path = f._dir.path().join("timers.toml");

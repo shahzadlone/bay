@@ -1213,6 +1213,10 @@ pub(crate) fn scoped_review(
     hash: String,
 ) -> Result<String> {
     match profile {
+        Some(Absorb::Profile(pin)) if pin.contains('@') => {
+            let signer = bay_profiles::SettingsReader::try_open(root)?.require_retained(pin)?;
+            config::digest(&("absorb-retained-v1", cfg, pin, signer, hash))
+        }
         Some(Absorb::Profile(name)) => config::digest(&("absorb-profile-v1", cfg, name, hash)),
         Some(Absorb::File(name) | Absorb::FollowerFile(name)) => {
             let (old, new) = cfg
@@ -1440,5 +1444,18 @@ fn adopt_from(
         }
     }
     let _registry = origin.recheck(root, ws, cfg)?;
+    // Keep the signer decision stable through the first durable adoption
+    // intent. No catalog lock is held while prompting for consent.
+    let _selection = match profile {
+        Some(Absorb::Profile(pin)) if pin.contains('@') => {
+            let catalog = bay_profiles::SettingsReader::try_open(root)?;
+            require!(
+                confirmation(root, ws, cfg, &next, profile)? == id,
+                "profile release changed; preview again"
+            );
+            Some(catalog)
+        }
+        _ => None,
+    };
     adoption::commit(root, ws, cfg, &next, id)
 }

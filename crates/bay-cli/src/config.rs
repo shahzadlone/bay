@@ -1156,7 +1156,12 @@ fn read_preferences(
                 Some(ProfileFocus {
                     selection: Some((slot, reference)),
                     ..
-                }) if *slot == index => *reference,
+                }) if *slot == index => {
+                    if *reference != name {
+                        catalog.require_retained(reference)?;
+                    }
+                    *reference
+                }
                 Some(focus) => &focus.active.pins[index],
                 None => name,
             };

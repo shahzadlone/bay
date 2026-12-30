@@ -162,6 +162,11 @@ fn profile_kit_rebuilds_offline_without_heads_or_private_history() -> Result<()>
     assert!(!fs::read_to_string(fresh.path().join("profiles.lock"))?.contains("old.yml"));
     assert!(pin(r, "@daily").is_err());
     assert_eq!(pin(r, &pins[0])?, pins[0]);
+    assert!(
+        SettingsReader::try_open(r)?
+            .require_retained(&pins[0])
+            .is_err()
+    );
     let page: serde_json::Value =
         serde_json::from_str(&command(r, &["revisions", "--channel", "daily"])?)?;
     assert!(page["current"].is_null());
