@@ -695,6 +695,10 @@ Before approving OMP or Pi, check the `Checkpoints` line for conversation, attac
 
 The `Enrollment review:` value on stderr binds the proposed UUID, registry storage, source root and digest, resolved settings, their displayed origins and imported executable paths and digests. Repeat the same arguments, replacing `-n --inventory` with `--confirm VALUE`. Even moving an unchanged setting from built-ins to registry defaults can require another review. Regenerate earlier preview tokens. After a lost reply, check the UUID before the colon with `bay status --id UUID`; the approval cannot recreate a quarantined or purged registration. `--yes` skips review and does **not** bind an earlier preview.
 
+Bay releases the registry and any Live folder lock before printing
+the new UUID. If output stalls, another terminal can inspect the
+registration. Don't repeat enrollment just because the receipt is late.
+
 **How long will a manual save last?** Check History in the enrollment
 review. New saves can displace manual ones, even if named. The protected
 point and pins do not consume rolling slots. If Open saves are enabled,

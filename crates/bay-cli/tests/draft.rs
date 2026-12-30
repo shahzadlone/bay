@@ -17425,6 +17425,69 @@ fn trial_marker_failure_recovers_only_the_original_promotion() {
 }
 
 #[test]
+fn stalled_enrollment_receipt_does_not_hold_registry_or_original() {
+    use rustix::fs::{FlockOperation, flock};
+    use std::io::{ErrorKind, Read, Write};
+    use std::os::{fd::OwnedFd, unix::net::UnixStream};
+    use std::time::{Duration, Instant};
+
+    let f = Fixture::new();
+    let args = ["enroll", "direct", "--from", ".", "--quiesced", "--live"];
+    let (token, _) = enrollment_review(&f, &args);
+    let id = token.split_once(':').unwrap().0;
+    let registered = f.root.join("registrations").join(id);
+    let (mut reader, mut writer) = UnixStream::pair().unwrap();
+    writer.set_nonblocking(true).unwrap();
+    let mut prefix = 0;
+    loop {
+        match writer.write(&[0; 4096]) {
+            Ok(n) if n > 0 => prefix += n,
+            Err(e) if e.kind() == ErrorKind::WouldBlock => break,
+            result => panic!("filling output: {result:?}"),
+        }
+    }
+    writer.set_nonblocking(false).unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_bay"))
+        .env_clear()
+        .env("BAY_HOME", &f.root)
+        .current_dir(&f.src)
+        .args(args)
+        .args(["--confirm", &token])
+        .stdout(OwnedFd::from(writer))
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let registry = fs::File::open(&f.root).unwrap();
+    let until = Instant::now() + Duration::from_secs(10);
+    let mut released = false;
+    while Instant::now() < until && child.try_wait().unwrap().is_none() {
+        if registered.is_dir() && flock(&registry, FlockOperation::NonBlockingLockExclusive).is_ok()
+        {
+            released = flock(
+                fs::File::open(&f.src).unwrap(),
+                FlockOperation::NonBlockingLockExclusive,
+            )
+            .is_ok();
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    drop(registry);
+    let second = released.then(|| f.run(&["enroll", "other", "--empty", "--yes"]));
+    let still_waiting = child.try_wait().unwrap().is_none();
+    reader
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    let mut bytes = Vec::new();
+    reader.read_to_end(&mut bytes).unwrap();
+    let result = child.wait_with_output().unwrap();
+    assert!(result.status.success(), "{result:?}");
+    assert!(still_waiting && released && second.unwrap().status.success());
+    assert_eq!(&bytes[prefix..], format!("{id}\n").as_bytes());
+    assert_eq!(f.json(&["plan", "direct"])["id"], id);
+}
+
+#[test]
 fn published_workspace_id_survives_failed_enrollment_output() {
     let f = Fixture::new();
     let result = Command::new(env!("CARGO_BIN_EXE_bay"))

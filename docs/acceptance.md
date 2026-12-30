@@ -491,6 +491,13 @@ custody.
 
 #### Additional local controls
 
+- **D0 · Partial — stalled enrollment reply.** Linux stopped
+  `stalled_enrollment_receipt_does_not_hold_registry_or_original` fills
+  the receipt socket before confirming Live registration. With the first
+  client still waiting, take exclusive registry and original locks and
+  enroll an unrelated empty Draft. Drain and compare the first UUID to
+  the review and registered plan. No guest or workspace entry launched.
+
 - **W2 · Partial — retained profile discovery.** Offline
   `retained_profile_pages_verify_only_the_selected_channel_and_page`
   covers 18 retained versions, ordered continuation, a malformed

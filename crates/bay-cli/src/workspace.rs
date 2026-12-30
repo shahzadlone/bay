@@ -908,7 +908,7 @@ fn create(
         toml::to_string_pretty(&locked)?.as_bytes(),
     )?;
     check_overlap(root, &workspace, None)?;
-    let _original_lock = workspace
+    let original_lock = workspace
         .original()
         .map(store::lock_directory)
         .transpose()?;
@@ -941,6 +941,7 @@ fn create(
         bay_profiles::install(root, &ws, &locked.pins, false)?;
     }
     store::publish_workspace(root, &ws, &storage, id)?;
+    drop((original_lock, registry, staging));
     store::report_workspace(id)?;
     Ok(Some(id))
 }
