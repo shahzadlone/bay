@@ -288,9 +288,20 @@ const PROJECT_INPUTS: &[&str] = &[
     ".cargo/config.toml",
     ".omp",
     ".pi",
+    ".agent",
     ".agents",
+    ".claude",
+    ".codex",
+    ".cursor",
+    ".gemini",
+    ".gents",
     ".vscode",
     "AGENTS.md",
+    "AGENTS.override.md",
+    "CLAUDE.md",
+    "CLAUDE.local.md",
+    "GEMINI.md",
+    "SKILL.md",
     "build.rs",
     "package.json",
     ".mcp.json",
@@ -381,6 +392,13 @@ pub(crate) fn migration_manifest(
                 ".gitconfig",
                 ".omp",
                 ".pi",
+                ".agent",
+                ".agents",
+                ".claude",
+                ".codex",
+                ".cursor",
+                ".gemini",
+                ".gents",
                 ".local/bin",
                 ".vimrc",
                 ".cargo/config",
@@ -485,6 +503,13 @@ fn migration_reviews_nested_inputs_without_replacing_root_hints() -> Result<()> 
     );
     assert!(!expanded.to_string().contains("private payload"));
     assert_ne!(expanded["review_id"], next["review_id"]);
+    fs::create_dir(ws.join("home/.agent"))?;
+    fs::write(project.join("CLAUDE.md"), "private instruction")?;
+    let agents = review()?.1.unwrap();
+    let paths = agents["inspect"].as_array().unwrap();
+    assert!(paths.contains(&json!("home/.agent")));
+    assert!(paths.contains(&json!("project/CLAUDE.md")));
+    assert!(!agents.to_string().contains("private instruction"));
     Ok(())
 }
 

@@ -615,7 +615,7 @@ fn enrollment_review(
         .map(|tool| (tool.name, &tool.path, &tool.digest))
         .collect();
     let hash = config::digest(&(
-        "enroll-v8",
+        "enroll-v9",
         storage,
         locked,
         seed,

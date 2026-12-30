@@ -20393,6 +20393,47 @@ fn enrollment_confirmation_rejects_a_replaced_seed_even_with_matching_bytes() {
 }
 
 #[test]
+fn agent_instructions_and_skills_keep_separate_enrollment_warnings() {
+    let f = Fixture::new();
+    for name in [
+        ".agent", ".claude", ".codex", ".cursor", ".gemini", ".gents",
+    ] {
+        fs::create_dir(f.src.join(name)).unwrap();
+    }
+    for path in [
+        "AGENTS.override.md",
+        "CLAUDE.md",
+        "CLAUDE.local.md",
+        "GEMINI.md",
+        ".agent/SKILL.md",
+        "skill.MD",
+        "NotCLAUDE.md",
+    ] {
+        fs::write(f.src.join(path), "private instruction").unwrap();
+    }
+    let result = f.run(&["enroll", "demo", "--from", ".", "--quiesced", "-n"]);
+    assert!(result.status.success());
+    let report = String::from_utf8(result.stderr).unwrap();
+    for path in [
+        ".agent",
+        ".claude",
+        ".codex",
+        ".cursor",
+        ".gemini",
+        ".gents",
+        "AGENTS.override.md",
+        "CLAUDE.md",
+        "CLAUDE.local.md",
+        "GEMINI.md",
+        ".agent/SKILL.md",
+    ] {
+        assert!(report.contains(&format!("Inspect project input: {path} (")));
+    }
+    assert!(report.contains("Inspect project automation: skill.MD"));
+    assert!(!report.contains("NotCLAUDE.md") && !report.contains("private instruction"));
+}
+
+#[test]
 fn nested_startup_warnings_preserve_root_hints_and_escape_untrusted_paths() {
     let f = Fixture::new();
     let nested = f.src.join("child\nfolder");

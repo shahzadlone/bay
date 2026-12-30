@@ -491,6 +491,8 @@ custody.
 
 #### Additional local controls
 
+- **D0/D5/X1 · Partial** — `e4ab6b075f74`: ten offline checks passed, plus Clippy and Dylint for CLI, reconciliation and peers. Enrollment and migration flagged agent directories and instructions without printing private text. Apply and Absorb required exact file selection; peer acceptance rejected old warning-free approvals and preserved previously committed imports. No harness or live service launched. Use fresh v9 enrollment reviews.
+
 - **W1/W2 · Partial** — `56a674898267`: two storage units and four stopped CLI cases passed, plus CLI Clippy and Dylint. Retaining defaults refused a displaced directory and occupied revision. Lost confirmation output distinguished a committed copy from a failed preview; the approved digest remained inspectable after removing the global file. Includes registry initialization and reused-marker repair, not a power-cut test.
 
 - **W1/W2 · Partial** — `ccfd3d14544a`: one intent-publication unit and nine stopped adoption cases, CLI Clippy and Dylint passed. Changed defaults, local preferences, active generation and transfer holds blocked publication before any `updating` marker; restoring the approved inputs allowed commit. Includes signed followers, individual retained revisions and interrupted recovery, not a live operator session.
@@ -7011,7 +7013,9 @@ controls. Keep the D5 disk, R3 guest and D6 model holds in force.
   1. **Enroll (`cd31aae`, `68a641b`).** Review an ordinary text file with
      no recognizable secret name and a separate ignored `.ENV.Test` with
      synthetic text. Require the general warning in both cases, a name
-     hint for the second, and no file contents. Take a fresh v8 review
+     hint for the second, and no file contents. Check a separate `CLAUDE.md`
+     and `.agent/SKILL.md` fixture for path-only startup warnings. Discard
+     earlier enrollment previews, including v8. Take a fresh v9 review
      with a registration directory already present. Replace just that
      directory in a stopped fixture, keeping the original intact.
      Confirmation must refuse without publishing. Restore it, preview

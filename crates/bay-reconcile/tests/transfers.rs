@@ -128,6 +128,11 @@ fn automation_replacements_require_exact_selection_in_both_directions() -> Resul
     for path in [
         "src/justfile",
         "src/AGENTS.md",
+        "src/AGENTS.override.md",
+        "src/CLAUDE.md",
+        "src/claude.LOCAL.md",
+        "src/GEMINI.md",
+        "src/SKILL.md",
         "src/bay.toml",
         "src/GNUmakefile",
         "src/Makefile.local",

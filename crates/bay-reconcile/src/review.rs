@@ -140,6 +140,11 @@ fn sensitive(path: &str, source: &Option<Image>, dest: &Option<Image>) -> bool {
 pub fn automation_name(name: &str) -> bool {
     const NAMES: &[&str] = &[
         "AGENTS.md",
+        "AGENTS.override.md",
+        "CLAUDE.md",
+        "CLAUDE.local.md",
+        "GEMINI.md",
+        "SKILL.md",
         "bay.toml",
         "build.rs",
         "Cargo.toml",

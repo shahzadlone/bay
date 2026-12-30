@@ -689,8 +689,11 @@ do not displace the hook warnings. Migration reports any excess in
 `omitted_automation_inputs`. Names are hints, not script contents or
 proof of safety. Regenerate enrollment and startup approvals after an
 upgrade. Apply and Absorb also require exact review of agent instructions
-in `AGENTS.md` and project `bay.toml` even though neither configures
-the host controller.
+in `AGENTS.md`, `AGENTS.override.md`, `CLAUDE.md`, `CLAUDE.local.md`,
+`GEMINI.md`, `SKILL.md` and project `bay.toml`. These files do not
+configure Bay. Review them before switching agents: another harness
+may read instructions the previous one ignored. Enrollment and migration
+also flag common agent directories such as `.agent`, `.claude` and `.codex`.
 
 Before approving OMP or Pi, check the `Checkpoints` line for conversation, attachment and private-note inclusion. Each choice and the encryption requirement has its own `Policy sources` entry, even when no profile sets it.
 

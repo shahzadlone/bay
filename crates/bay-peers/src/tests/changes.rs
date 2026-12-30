@@ -18,10 +18,16 @@ fn pair() -> Result<Pair> {
 
 #[test]
 fn file_automation_requires_new_consent_but_acknowledges_a_legacy_import() -> Result<()> {
+    for path in ["share/Makefile", "share/CLAUDE.md", "share/SKILL.md"] {
+        check_automation_consent(path)?;
+    }
+    Ok(())
+}
+
+fn check_automation_consent(path: &str) -> Result<()> {
     let p = pair()?;
     let ws = p.ws(p.b);
     let project = ws.join("project");
-    let path = "share/Makefile";
     let endpoint = Endpoint::load(&ws, p.b, OWNER)?;
     let id = Uuid::new_v4();
     let offer = files::Offer {
