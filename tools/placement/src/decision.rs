@@ -24,10 +24,9 @@ fn commit(root: &Path, job: Job, grade: Grade) -> Result<()> {
     let temp = tempfile::NamedTempFile::new_in(root)?;
     serde_json::to_writer(temp.as_file(), &grade)?;
     temp.as_file().sync_all()?;
-    temp.persist_noclobber(root.join("decision"))
-        .map_err(|err| err.error)?;
-    File::open(root)?.sync_all()?;
-    Ok(())
+    let path = root.join("decision");
+    let published = temp.persist_noclobber(&path).map_err(|err| err.error)?;
+    crate::journal::confirm(&path, published, &File::open(root)?)
 }
 
 fn recover(root: &Path, job: Job) -> Result<Grade> {

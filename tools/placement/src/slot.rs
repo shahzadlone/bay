@@ -114,8 +114,9 @@ impl<'a> Slot<'a> {
         let file = tempfile::NamedTempFile::new_in(self.root)?;
         serde_json::to_writer(file.as_file(), &(self.job, state))?;
         file.as_file().sync_all()?;
-        file.persist(self.root.join("slot")).map_err(|e| e.error)?;
-        self.lock.file.sync_all()?;
+        let path = self.root.join("slot");
+        let published = file.persist(&path).map_err(|e| e.error)?;
+        crate::journal::confirm(&path, published, &self.lock.file)?;
         self.state = state;
         Ok(())
     }

@@ -10060,8 +10060,10 @@ compares the journal with its in-memory state. A missing or contradictory
 record ends the exchange without reporting a cached result or advancing
 the epoch. The first free slot requires an absent record; a persisted free
 slot must reflect explicit retirement. Both sides limit local evidence to
-512 bytes and require a private, single-link regular file. Recovery checks
-the record's identity and metadata again after syncing the directory.
+512 bytes and require a private, single-link regular file. Writers keep
+the published file open until directory sync and a final identity and
+metadata check. A failed check withholds acknowledgment and leaves the
+evidence for review. Recovery also checks the record after directory sync.
 A replacement during that step invalidates the read, even if its contents
 match. This assumes a single writer. It does not detect rollback to an
 older valid record across a restart.

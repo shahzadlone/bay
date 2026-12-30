@@ -492,6 +492,12 @@ custody.
 #### Additional local controls
 
 - **X4 · Partial** — Linux `tools/placement`, nightly 2026-08-20,
+  `--features vm-lab`: sixteen in-process slot, decision and journal tests
+  plus Clippy and Dylint passed. A displaced writer could not acknowledge
+  an identical replacement; the replacement remained readable. No child
+  interruption or physical-device durability claim.
+
+- **X4 · Partial** — Linux `tools/placement`, nightly 2026-08-20,
   `--features vm-lab`: fifteen in-process journal, decision and slot tests,
   Clippy and Dylint passed. Injected identical-byte replacement and an
   added hard link at the sync boundary each withheld the decoded record.

@@ -31,6 +31,20 @@ where
 {
     let flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK;
     let mut file = File::from(open(path, flags, Mode::empty()).map_err(io::Error::from)?);
+    let meta = record(&file)?;
+    let mut buf = [0; MAX_FRAME];
+    let bytes = &mut buf[..meta.len() as usize];
+    file.read_exact(bytes)?;
+    if file.read(&mut [0])? != 0 {
+        return Err(Error::Protocol);
+    }
+    let value = serde_json::from_slice(bytes)?;
+    before_return()?;
+    check_named(path, &meta)?;
+    Ok(value)
+}
+
+fn record(file: &File) -> Result<std::fs::Metadata> {
     let meta = file.metadata()?;
     if !meta.is_file()
         || meta.nlink() != 1
@@ -40,14 +54,18 @@ where
     {
         return Err(Error::Protocol);
     }
-    let mut buf = [0; MAX_FRAME];
-    let bytes = &mut buf[..meta.len() as usize];
-    file.read_exact(bytes)?;
-    if file.read(&mut [0])? != 0 {
-        return Err(Error::Protocol);
-    }
-    let value = serde_json::from_slice(bytes)?;
-    before_return()?;
+    Ok(meta)
+}
+
+// A rename can succeed even when acknowledgement must be withheld. Leave
+// uncertain evidence in place for a fresh reader, never retry publication.
+pub(super) fn confirm(path: &Path, published: File, directory: &File) -> Result<()> {
+    let meta = record(&published)?;
+    directory.sync_all()?;
+    check_named(path, &meta)
+}
+
+fn check_named(path: &Path, meta: &std::fs::Metadata) -> Result<()> {
     // Keep the descriptor alive across sync so a replacement cannot reuse
     // its inode. Check the name, not just the still-open description.
     let current = path.symlink_metadata()?;
@@ -65,10 +83,10 @@ where
             m.mtime_nsec(),
         )
     };
-    if stamp(&meta) != stamp(&current) {
+    if stamp(meta) != stamp(&current) {
         return Err(Error::Protocol);
     }
-    Ok(value)
+    Ok(())
 }
 
 #[cfg(test)]
@@ -76,6 +94,24 @@ mod tests {
     use super::*;
     use std::fs;
     use std::os::unix::fs::{PermissionsExt, symlink};
+
+    #[test]
+    fn a_replaced_publication_is_not_acknowledged_or_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let directory = File::open(dir.path()).unwrap();
+        let path = dir.path().join("slot");
+        let publish = || {
+            let file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+            fs::write(file.path(), b"9").unwrap();
+            file.persist(&path).unwrap()
+        };
+        let displaced = publish();
+        fs::rename(&path, dir.path().join("previous")).unwrap();
+        let replacement = publish();
+        assert!(confirm(&path, displaced, &directory).is_err());
+        confirm(&path, replacement, &directory).unwrap();
+        assert_eq!(read::<u8>(&path, Some(&directory)).unwrap(), 9);
+    }
 
     #[test]
     fn replay_withholds_a_decoded_decision_if_its_record_changes_during_sync() {
