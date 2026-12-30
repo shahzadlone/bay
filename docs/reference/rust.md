@@ -7455,6 +7455,8 @@ set -- "$disk/demo.kit" --key "$keys/settings.key" --signer "$public" \
 bay kit verify "$@"
 # On the destination, check any pinned image without starting it:
 bay kit verify "$@" --check-image
+# To reuse installed tools, check the local store before restoring:
+bay kit verify "$@" --check-store
 # If the kit lists standalone tools, check its companion recipe bundle:
 bay kit verify "$@" --bundle "$disk/toolkit"
 bay kit verify "$@" --show-profiles
@@ -7487,6 +7489,14 @@ even if the boot files match. This does not boot a guest, check staged
 workload tools or prove the provider can run here.
 
 For staged tools, add `--artifacts "$disk/toolkit"` to both restore commands. Restore refuses missing or changed dependencies. Review the new name, proposed UUID, storage warning and changes. Do not reuse the export approval.
+
+`--check-store` inspects only the executable digests in the signed kit.
+`store_check.tools` maps slots to digests. `verified_artifacts` and
+`artifact_bytes` count each distinct executable once. `not_required`
+means no host tools were requested, not that guest tools were checked.
+Missing or changed tools fail verification without printing the inventory.
+You can also check the external bundle and image in the same command.
+This does not create pins, reserve space or authorize a restore.
 
 **Restoring another Bay on the same host?** If all approved tool digests
 are already in the destination registry, use `--from-store` instead of

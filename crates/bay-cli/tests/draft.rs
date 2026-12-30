@@ -11270,6 +11270,8 @@ fn kit_entries_stay_private_and_inert_across_registry_loss() {
     assert_eq!(preset["on_exit"], "hold-output");
     assert!(!detail.to_string().contains("profile-default"));
     assert_eq!(fresh.json(&["plan", &new])["phase"], "stopped");
+    let store = fresh.json(&[&verify[..], &["--check-store"]].concat());
+    assert_eq!(store["store_check"]["status"], "not_required");
     let fragment_args = [&verify[..], &["--entries-toml"]].concat();
     for flags in [
         &["--show-profiles"][..],
@@ -11277,6 +11279,7 @@ fn kit_entries_stay_private_and_inert_across_registry_loss() {
         &["--records", &new],
         &["--bundle", "."],
         &["--check-image"],
+        &["--check-store"],
     ] {
         let result = fresh.run(&[&fragment_args[..], flags].concat());
         assert!(!result.status.success() && result.stdout.is_empty());
@@ -11352,6 +11355,8 @@ fn configuration_kit_rebuilds_only_approved_settings_on_a_clean_host() {
         "--profile",
         "daily",
         "--pi-binary",
+        "/usr/bin/true",
+        "--gents-binary",
         "/usr/bin/true",
         "--yes",
     ]);
@@ -11543,6 +11548,10 @@ fn configuration_kit_rebuilds_only_approved_settings_on_a_clean_host() {
     assert!(!inventory.to_string().contains("approved-vimrc"));
     assert!(inventory.get("verified_bundle").is_none());
     assert!(inventory.get("image_check").is_none());
+    let local = [&verify[..], &["--check-store"]].concat();
+    let absent = fresh.run(&local);
+    assert!(!absent.status.success() && absent.stdout.is_empty());
+    assert!(!fresh.root.join("tool-store").exists());
     let paired = [&verify[..], &["--bundle", tools, "--check-image"]].concat();
     let matched = fresh.json(&paired);
     assert_eq!(matched["image_check"]["status"], "not_required");
@@ -11638,7 +11647,7 @@ fn configuration_kit_rebuilds_only_approved_settings_on_a_clean_host() {
     let install = [&verify[..], &["--records", &new_id, "--check-installed"]].concat();
     let report = fresh.json(&install);
     assert_eq!(report["verified_installation"]["workspace"], new_id);
-    assert_eq!(report["verified_installation"]["tools"], 1);
+    assert_eq!(report["verified_installation"]["tools"], 2);
     assert_eq!(report["verified_installation"]["profiles"], 1);
     assert!(!report.to_string().contains("approved-vimrc"));
     for path in ["home/.vimrc", "bay.toml", "tools/pi"] {
@@ -11701,6 +11710,16 @@ fn configuration_kit_rebuilds_only_approved_settings_on_a_clean_host() {
         1
     );
 
+    let unrelated = fresh.root.join("tool-store").join("a".repeat(64));
+    std::os::unix::fs::symlink("private-unrelated", &unrelated).unwrap();
+    let inspected = fresh.json(&[&paired[..], &["--check-store"]].concat());
+    let store = &inspected["store_check"];
+    assert_eq!(store["status"], "verified");
+    for key in ["verified_artifacts", "artifact_bytes", "tools"] {
+        assert_eq!(store[key], matched["verified_bundle"][key]);
+    }
+    assert!(!inspected.to_string().contains("private-unrelated"));
+    fs::remove_file(unrelated).unwrap();
     let plan = fresh.json(&[&reuse[..], &["-n"]].concat());
     assert_eq!(plan["review"]["from_store"], true);
     let confirm = ["--confirm", plan["plan_id"].as_str().unwrap()];
@@ -11717,6 +11736,9 @@ fn configuration_kit_rebuilds_only_approved_settings_on_a_clean_host() {
     fs::copy("/usr/bin/false", &object).unwrap();
     fs::set_permissions(&object, fs::Permissions::from_mode(0o500)).unwrap();
     fresh.bad(&from_store);
+    let corrupted = fresh.run(&[&local[..], &["--show-profiles"]].concat());
+    assert!(!corrupted.status.success() && corrupted.stdout.is_empty());
+    assert!(!String::from_utf8_lossy(&corrupted.stderr).contains("approved-vimrc"));
     fs::rename(&held, &object).unwrap();
     let second = fresh.ok(&from_store);
     assert_eq!(second, plan["review"]["new_id"].as_str().unwrap());

@@ -100,10 +100,21 @@ pub(super) fn artifact(path: &Path, name: &str, pin: &str) -> Result<File> {
     Ok(input)
 }
 
-pub(super) fn verify_stored(objects: &Path, name: &str, pin: &str) -> Result<()> {
-    bay_sandbox::tools::verify_object(objects, pin)
-        .map(drop)
-        .map_err(|e| artifact_error(name, pin, e.into()))
+fn verify_stored(objects: &Path, name: &str, pin: &str) -> Result<u64> {
+    bay_sandbox::tools::verify_object(objects, pin).map_err(|e| artifact_error(name, pin, e.into()))
+}
+
+impl Recipe {
+    pub(super) fn verify_store(&self, objects: &Path) -> Result<(usize, u64)> {
+        let mut seen = std::collections::BTreeSet::new();
+        let mut bytes = 0;
+        for (name, pin) in &self.tools {
+            if seen.insert(pin) {
+                bytes += verify_stored(objects, name, pin)?;
+            }
+        }
+        Ok((seen.len(), bytes))
+    }
 }
 
 fn artifact_error(name: &str, pin: &str, error: crate::Error) -> crate::Error {

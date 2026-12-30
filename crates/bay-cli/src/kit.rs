@@ -95,6 +95,9 @@ enum Operation {
         point: Option<String>,
         #[arg(long)]
         check_image: bool,
+        /// Verify the kit's exact tool digests against this registry, without installing them.
+        #[arg(long, conflicts_with = "entries_toml")]
+        check_store: bool,
     },
     Rekey {
         #[command(flatten)]
@@ -595,6 +598,7 @@ fn prepare(root: &Path, opts: Options) -> Result<Reply> {
             ancestry,
             point,
             check_image,
+            check_store,
             ..
         } => {
             // Compare the original restore review before adding optional reports.
@@ -670,6 +674,14 @@ fn prepare(root: &Path, opts: Options) -> Result<Reply> {
                     "status": if cfg.barrier.image.is_some() { "verified" } else { "not_required" },
                     "image": cfg.barrier.image,
                     "scope": "Restore image pins, including the Q35 launcher for Full VM. No launch, runtime readiness or account checks."
+                });
+            }
+            if check_store {
+                let recipe = &opened.kit.inventory.recipe;
+                let (count, bytes) = recipe.verify_store(&root.join("tool-store"))?;
+                opened.review["store_check"] = json!({
+                    "status": if count == 0 { "not_required" } else { "verified" },
+                    "verified_artifacts":count,"artifact_bytes":bytes,"tools":recipe.tools,
                 });
             }
             if let Some(dir) = bundle {

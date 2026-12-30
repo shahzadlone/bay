@@ -115,9 +115,7 @@ impl Manifest {
             return Ok(Vec::new());
         }
         if from_store {
-            for (name, pin) in tools {
-                recipe::verify_stored(objects, name, pin)?;
-            }
+            self.recipe.verify_store(objects)?;
             return Ok(Vec::new());
         }
         let dir = dir.ok_or_else(|| crate::Error::Refused(

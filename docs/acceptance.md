@@ -491,6 +491,12 @@ custody.
 
 #### Additional local controls
 
+- **W2/R1 · Partial — destination tool check.** Linux debug `66f963ef61f6`
+  (four stopped CLI cases). Two slots shared one verified object.
+  Offline kit inspection compared the local store with the signed selection and bundle, ignored
+  an unrelated invalid object and withheld private output on mismatch.
+  No install, provider or network action during the check.
+
 - **W2/R1 · Partial — local kit tool reuse.** Linux debug `1065aa5e5e49`
   (four stopped CLI cases). A second stopped restore
   reused one shared executable. Missing and changed objects, switched

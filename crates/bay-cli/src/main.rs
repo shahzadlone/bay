@@ -304,7 +304,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay config refresh [-n | --confirm PLAN] review or adopt settings
   bay config recover [-n | --confirm PLAN] settle interrupted settings adoption
   bay kit export --key KEY --sign-key PEM --out FILE [--sealed UUID | --sealed-history [--point ID]] [--include-entries] [--include-tags] [-n | --confirm PLAN]
-  bay kit verify FILE --key KEY --signer HEX [--inventory-sha256 PIN] [--check-image] [--bundle DIR] [--records UUID] [--sealed-history UUID [--ancestry] [--point ID]] [--show-profiles] [--show-entries]
+  bay kit verify FILE --key KEY --signer HEX [--inventory-sha256 PIN] [--check-image] [--check-store] [--bundle DIR] [--records UUID] [--sealed-history UUID [--ancestry] [--point ID]] [--show-profiles] [--show-entries]
   bay kit verify FILE --key KEY --signer HEX [--inventory-sha256 PIN] --entries-toml   private launch settings only
   bay kit verify FILE --key KEY --signer HEX --records UUID --check-installed   compare fresh restore settings and tools
   bay kit restore NAME FILE --key KEY --signer HEX [--inventory-sha256 PIN] [--artifacts DIR | --from-store] [-n | --confirm PLAN]
