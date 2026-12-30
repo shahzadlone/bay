@@ -491,6 +491,12 @@ custody.
 
 #### Additional local controls
 
+- **R1 · Partial · Linux debug `96f73950c22c`.** A stopped copy
+  with stdout directed to `/dev/full` retained a pinned inspection
+  command on stderr. Replaying it after the first lost reply, publication
+  or cancellation copied zero bytes. Two scoped journal tests also passed.
+  This does not cover loss of both streams or independent recovery.
+
 - **D0/D5 · Partial · Linux debug `d0dda8c17c8b`.** Five stopped
   controls passed. A legacy Live root under `.git` reported the block
   for automatic and manual startup. Git and WIP sampling, preset directory

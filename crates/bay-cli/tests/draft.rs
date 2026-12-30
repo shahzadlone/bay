@@ -14460,9 +14460,22 @@ fn lost_transfer_replies_allow_inspection_without_authorizing_more_work() {
                 "{err}"
             );
             assert!(!err.contains(pin) && !err.contains("../archive"));
+            result.stderr
         };
-        lose(&["--begin", &id, "--through-chunk", "1"]);
-        let inspect = || f.json(&[&args[..], &["--resume", &id, "--inspect"]].concat());
+        let lost = lose(&["--begin", &id, "--through-chunk", "1"]);
+        let text = std::str::from_utf8(&lost).unwrap();
+        let hint = text
+            .lines()
+            .find_map(|line| line.strip_prefix("bay transfer: "))
+            .unwrap();
+        let flags: Vec<_> = hint.split_ascii_whitespace().collect();
+        let journal = f.json(&[&args[..], &["--resume", &id, "--journal-id"]].concat());
+        let expected = journal["journal_id"].as_str().unwrap();
+        assert_eq!(
+            flags,
+            ["--resume", &id, "--inspect", "--expect-journal", expected]
+        );
+        let inspect = || f.json(&[&args[..], &flags].concat());
         let paused = inspect();
         assert_eq!(paused["phase"], "paused");
         assert_eq!(paused["verified_bytes"], 1 << 20);

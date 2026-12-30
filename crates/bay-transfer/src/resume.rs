@@ -720,16 +720,23 @@ impl Stage {
             }
             Ok(())
         })?;
-        // A disconnect before the final JSON must not strand an unknown ID.
-        writeln!(io::stderr().lock(), "bay transfer: --resume {}", plan.id)?;
-        Ok(Self {
+        let stage = Self {
             dir,
             payload,
             manifest,
             chunks,
             published: false,
             cancelled: false,
-        })
+        };
+        // Keep a lost first reply recoverable without trusting a later lookup
+        // of the UUID. The hint itself must not authorize another write.
+        writeln!(
+            io::stderr().lock(),
+            "bay transfer: --resume {} --inspect --expect-journal {}",
+            plan.id,
+            hex::encode(stage.identity(plan))
+        )?;
+        Ok(stage)
     }
 
     fn review_identity(plan: &Plan, args: &Args, key: &[u8; 32]) -> Result<Hash> {

@@ -4471,7 +4471,13 @@ bay verify --key "$lab/key" "$lab/second.bay"
 
 **Keep the same copy across shells and host clients.** A transfer UUID
 alone can identify two different copies in different directories.
-On a trusted first connection, record `journal_id` separately:
+When creating a journal, Bay prints `--resume ID --inspect --expect-journal DIGEST`
+on standard error before copying payload bytes. Save that line. If the
+first JSON reply is lost, repeat the original paths, key and archive pin
+with those flags **instead of** the write options. This checks the original
+journal without advancing it. If you have no saved digest, the following
+lookup establishes trust in the journal **currently** at that location;
+it cannot prove that a previous journal was never replaced:
 
 ```sh
 bay transfer --key "$key" --out "$dest" --resume "$transfer_id" --journal-id "$archive"
