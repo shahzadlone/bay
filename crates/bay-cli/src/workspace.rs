@@ -502,24 +502,66 @@ pub(crate) fn enrollment_id(confirmation: Option<&str>) -> Result<Uuid> {
     Ok(id)
 }
 
+#[derive(PartialEq, Serialize)]
+struct EnrollmentDirectory(u64, u64, Option<std::time::SystemTime>);
+
+impl EnrollmentDirectory {
+    fn read(path: &Path) -> Result<Self> {
+        store::private(path)?;
+        let meta = path.symlink_metadata()?;
+        require!(meta.is_dir(), "enrollment storage unavailable");
+        Ok(Self(meta.dev(), meta.ino(), meta.created().ok()))
+    }
+}
+
+#[derive(PartialEq, Serialize)]
+struct EnrollmentStorage {
+    registry: EnrollmentDirectory,
+    workspaces: EnrollmentDirectory,
+    registrations: Option<EnrollmentDirectory>,
+}
+
+impl EnrollmentStorage {
+    fn read(root: &Path) -> Result<Self> {
+        let records = root.join("registrations");
+        Ok(Self {
+            registry: EnrollmentDirectory::read(root)?,
+            workspaces: EnrollmentDirectory::read(&root.join("workspaces"))?,
+            registrations: present(&records)?
+                .then(|| EnrollmentDirectory::read(&records))
+                .transpose()?,
+        })
+    }
+
+    fn check(&self, root: &Path, id: Uuid) -> Result<()> {
+        require!(
+            *self == Self::read(root)?,
+            "workspace storage changed during enrollment; review again"
+        );
+        require!(
+            !present(&root.join("registrations").join(id.to_string()))?,
+            "enrollment already used; inspect the original UUID"
+        );
+        Ok(())
+    }
+}
+
 fn enrollment_review(
     locked: &Config,
     releases: &[(&str, serde_json::Value)],
-    storage: &File,
+    storage: &EnrollmentStorage,
     seed: Option<&bay_history::SeedReview>,
     shortcut: Option<&crate::portable::RemapTarget<'_>>,
     tools: &[ReviewedTool],
     low: bool,
 ) -> Result<String> {
-    let meta = storage.metadata()?;
     let binaries: Vec<_> = tools
         .iter()
         .map(|tool| (tool.name, &tool.path, &tool.digest))
         .collect();
     let hash = config::digest(&(
-        "enroll-v7",
-        meta.dev(),
-        meta.ino(),
+        "enroll-v8",
+        storage,
         locked,
         seed,
         shortcut
@@ -590,8 +632,14 @@ fn create(
     ui: Option<picker::Picker>,
 ) -> Result<Option<Uuid>> {
     let base = root.join("workspaces");
-    store::private(&base)?;
+    let reviewed_storage = EnrollmentStorage::read(root)?;
     let storage = File::open(&base)?;
+    let endpoint = storage.metadata()?;
+    require!(
+        (endpoint.dev(), endpoint.ino())
+            == (reviewed_storage.workspaces.0, reviewed_storage.workspaces.1),
+        "workspace storage changed during enrollment; review again"
+    );
     let source = opt.from.as_ref().map(|p| path(root, p)).transpose()?;
     if source.is_some() && !opt.live {
         check_copy_tool()?;
@@ -875,7 +923,7 @@ fn create(
         enrollment_review(
             &locked,
             &releases,
-            &storage,
+            &reviewed_storage,
             seed.as_ref(),
             shortcut.as_ref(),
             &tools,
@@ -904,11 +952,8 @@ fn create(
         return Ok(None);
     }
     let registry = store::lock(root)?;
-    store::private(&base)?;
-    let prior = storage.metadata()?;
-    let current = base.metadata()?;
     require!(
-        prior.dev() == current.dev() && prior.ino() == current.ino(),
+        reviewed_storage.workspaces == EnrollmentDirectory::read(&base)?,
         "workspace storage changed during enrollment; review again"
     );
     let available = bay_history::capacity(&base)?;
@@ -937,12 +982,9 @@ fn create(
             "binding changed during setup; reopen Bay to select the workspace"
         );
     }
+    reviewed_storage.check(root, id)?;
     unique(root, &locked.name, None)?;
     crate::trial::available_identity(root, id)?;
-    require!(
-        !present(&root.join("registrations").join(id.to_string()))?,
-        "enrollment already used; inspect the original UUID"
-    );
     let staging = tempfile::Builder::new()
         .prefix(".enroll-")
         .tempdir_in(root)?;
@@ -1008,7 +1050,7 @@ fn create(
             require!(path(root, src)? == src, "source moved during enrollment");
             approved.verify_root(src)?;
         }
-        Ok(())
+        reviewed_storage.check(root, id)
     })?;
     drop((selection, original_lock, registry, staging));
     store::report_workspace(id)?;

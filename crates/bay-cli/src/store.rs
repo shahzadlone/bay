@@ -434,23 +434,56 @@ fn registration_child(parent: &File, name: &str) -> Result<File> {
     Ok(child)
 }
 
+fn registration_parent(registry: &File) -> Result<Option<File>> {
+    use rustix::fs::{Mode, OFlags, openat};
+    match openat(
+        registry,
+        "registrations",
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    ) {
+        Ok(fd) => Ok(Some(File::from(fd))),
+        Err(rustix::io::Errno::NOENT) => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
 fn register_published(
     root: &Path,
     registry: &File,
     storage: &File,
     workspace: &File,
     id: Uuid,
+    parent: Option<File>,
 ) -> Result<()> {
     let name = id.to_string();
-    let records = registration_child(registry, "registrations")
-        .and_then(|dir| registration_child(&dir, &name))
-        .map_err(|_| Error::WorkspacePublished {
-            id,
-            issue: "registration unconfirmed",
-        })?;
+    let install = || -> Result<_> {
+        use rustix::fs::{Mode, OFlags, mkdirat, openat};
+        let records = match parent {
+            Some(held) => {
+                registry.sync_all()?;
+                held
+            }
+            None => backfill_records(registry, &root.join("registrations"), &None)?,
+        };
+        mkdirat(&records, name.as_str(), Mode::RWXU)?;
+        let marker = File::from(openat(
+            &records,
+            name.as_str(),
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        )?);
+        records.sync_all()?;
+        Ok((records, marker))
+    };
+    let (records, marker) = install().map_err(|_| Error::WorkspacePublished {
+        id,
+        issue: "registration unconfirmed",
+    })?;
     let base = root.join("workspaces");
     check_publication_dir(root, registry)
-        .and_then(|()| check_publication_dir(&root.join("registrations").join(&name), &records))
+        .and_then(|()| check_publication_dir(&root.join("registrations"), &records))
+        .and_then(|()| check_publication_dir(&root.join("registrations").join(&name), &marker))
         .and_then(|()| check_publication_dir(&base, storage))
         .and_then(|()| check_publication_dir(&base.join(name), workspace))
         .map_err(|_| Error::WorkspacePublished {
@@ -487,6 +520,10 @@ pub(crate) fn publish_workspace_checked(
     check_publication_dir(root, &registry)?;
     check_publication_dir(&base, storage)?;
     check_publication_dir(stage, &workspace)?;
+    let records = registration_parent(&registry)?;
+    if let Some(held) = &records {
+        check_publication_dir(&root.join("registrations"), held)?;
+    }
     check()?;
     renameat_with(
         &source,
@@ -496,7 +533,7 @@ pub(crate) fn publish_workspace_checked(
         RenameFlags::NOREPLACE,
     )?;
     let durability = storage.sync_all().and_then(|()| source.sync_all());
-    let registration = register_published(root, &registry, storage, &workspace, id);
+    let registration = register_published(root, &registry, storage, &workspace, id, records);
     durability.map_err(|_| Error::WorkspacePublished {
         id,
         issue: "durability uncertain",
@@ -555,7 +592,7 @@ fn displaced_workspace_storage_never_receives_a_success_receipt() -> Result<()> 
     let marker = root.join("registrations").join(id.to_string());
     fs::remove_dir(&marker)?;
     assert!(matches!(
-        register_published(root, &registry, &storage, &workspace, id),
+        register_published(root, &registry, &storage, &workspace, id, registration_parent(&registry)?),
         Err(Error::WorkspacePublished {id: actual, ..}) if actual == id
     ));
     assert!(marker.is_dir());
@@ -566,7 +603,7 @@ fn displaced_workspace_storage_never_receives_a_success_receipt() -> Result<()> 
     fs::rename(root, &moved)?;
     dir(root)?;
     assert!(matches!(
-        register_published(root, &registry, &storage, &workspace, id),
+        register_published(root, &registry, &storage, &workspace, id, registration_parent(&registry)?),
         Err(Error::WorkspacePublished {id: actual, ..}) if actual == id
     ));
     assert!(moved.join("registrations").join(id.to_string()).is_dir());
@@ -584,7 +621,6 @@ fn published_workspace_survives_sync_and_registration_errors() -> Result<()> {
     let base = root.join("workspaces");
     dir(&base)?;
     let stage = root.join("stage");
-    fs::write(root.join("registrations"), "keep")?;
     for (flags, expected) in [
         (OFlags::PATH, "durability uncertain"),
         (OFlags::RDONLY, "registration unconfirmed"),
@@ -594,8 +630,13 @@ fn published_workspace_survives_sync_and_registration_errors() -> Result<()> {
         dir(&stage)?;
         fs::write(stage.join("note"), "saved")?;
         assert!(
-            matches!(publish_workspace(root,&stage,&storage,id),Err(Error::WorkspacePublished{id:actual,issue}) if actual == id && issue == expected)
+            matches!(publish_workspace_checked(root,&stage,&storage,id,&|| {
+                fs::write(root.join("registrations"), "keep")?;
+                Ok(())
+            }),Err(Error::WorkspacePublished{id:actual,issue}) if actual == id && issue == expected)
         );
+        assert_eq!(fs::read(root.join("registrations"))?, b"keep");
+        fs::remove_file(root.join("registrations"))?;
         dir(&stage)?;
         assert!(matches!(
             publish_workspace(root, &stage, &storage, id),
@@ -604,7 +645,32 @@ fn published_workspace_survives_sync_and_registration_errors() -> Result<()> {
         fs::remove_dir(&stage)?;
         assert_eq!(fs::read(base.join(id.to_string()).join("note"))?, b"saved");
     }
-    assert_eq!(fs::read(root.join("registrations"))?, b"keep");
+    Ok(())
+}
+
+#[test]
+fn registry_marker_install_never_follows_replaced_parent() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path().join("registry");
+    let root = root.as_path();
+    dir(root)?;
+    let base = root.join("workspaces");
+    let stage = root.join("stage");
+    let records = root.join("registrations");
+    let old = root.join("prior");
+    for path in [&base, &stage, &records] {
+        dir(path)?;
+    }
+    let id = Uuid::new_v4();
+    let result = publish_workspace_checked(root, &stage, &File::open(&base)?, id, &|| {
+        fs::rename(&records, &old)?;
+        dir(&records)?;
+        Ok(())
+    });
+    assert!(matches!(result, Err(Error::WorkspacePublished {id:actual,..}) if actual == id));
+    assert!(base.join(id.to_string()).is_dir());
+    assert!(old.join(id.to_string()).is_dir());
+    assert!(fs::read_dir(&records)?.next().is_none());
     Ok(())
 }
 

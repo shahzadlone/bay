@@ -20004,6 +20004,42 @@ fn enrollment_checks_inherited_directory_but_explicit_shell_replaces_it() {
     f.ok(&["enroll", "empty", "--empty", "--entry", "shell", "--yes"]);
 }
 #[test]
+fn enrollment_review_follows_registry_and_marker_storage_not_sibling_activity() {
+    let f = Fixture::new();
+    let args = ["enroll", "fresh", "--empty"];
+    f.ok(&["enroll", "other", "--empty", "--yes"]);
+    let (token, _) = enrollment_review(&f, &args);
+    let confirm = [&args[..], &["--confirm", &token]].concat();
+    let markers = f.root.join("registrations");
+    let held = f.root.join("held-markers");
+    fs::rename(&markers, &held).unwrap();
+    f.bad(&confirm);
+    fs::create_dir(&markers).unwrap();
+    fs::set_permissions(&markers, fs::Permissions::from_mode(0o700)).unwrap();
+    f.bad(&confirm);
+    fs::remove_dir(&markers).unwrap();
+    fs::rename(&held, &markers).unwrap();
+
+    let old = f.root.with_extension("previous");
+    fs::rename(&f.root, &old).unwrap();
+    fs::create_dir(&f.root).unwrap();
+    fs::set_permissions(&f.root, fs::Permissions::from_mode(0o700)).unwrap();
+    let move_children = |from: &Path, to: &Path| {
+        for entry in fs::read_dir(from).unwrap() {
+            let entry = entry.unwrap();
+            fs::rename(entry.path(), to.join(entry.file_name())).unwrap();
+        }
+    };
+    move_children(&old, &f.root);
+    f.bad(&confirm);
+    move_children(&f.root, &old);
+    fs::remove_dir(&f.root).unwrap();
+    fs::rename(old, &f.root).unwrap();
+    f.ok(&["enroll", "sibling", "--empty", "--yes"]);
+    assert_eq!(f.ok(&confirm), token.split_once(':').unwrap().0);
+}
+
+#[test]
 fn enrollment_confirmation_fences_configuration_storage_tools_and_retired_ids() {
     let f = Fixture::new();
     let args = ["enroll", "demo", "--from", ".", "--quiesced"];

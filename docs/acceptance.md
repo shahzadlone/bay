@@ -491,6 +491,16 @@ custody.
 
 #### Additional local controls
 
+- **D0 · Partial — enrollment storage handoff.** Linux debug `0efd25d2dcac`:
+  four store and ten stopped CLI checks passed. Replace the registry
+  while moving its children intact, remove or replace `registrations`,
+  or replace the workspace store: a v8 enrollment review was refused.
+  Adding an unrelated sibling in stable storage still allowed creation.
+  A cut at publication wrote the UUID only under the held registration
+  parent and returned a published-but-unverified error. Sync errors,
+  lost output, backup fork and settings recovery exercised separately.
+  No competing first-use PTY or power-loss claim; re-preview old tokens.
+
 - **D0 · Partial — source privacy warning.** Linux debug `13c7fb226be4`:
   seven stopped enrollment tests passed. Draft, exchange and Live dry
   runs warned even with no name matches. Mixed-case agent login, key
