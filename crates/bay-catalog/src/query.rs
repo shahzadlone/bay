@@ -17,6 +17,9 @@ pub(crate) struct Options {
     /// Return only events containing this sample, including explicit unknowns.
     #[arg(long, requires = "timeline", value_enum)]
     sample: Option<journal::Sample>,
+    /// Last signed observation containing this evidence, even after unrelated samples.
+    #[arg(long, value_enum, requires = "id", conflicts_with_all = ["timeline", "sample", "limit", "after", "since", "unapplied", "git_review", "recovery_review", "profile_review"])]
+    latest_sample: Option<journal::Sample>,
     /// Number of events per timeline page (1..100, default 20).
     #[arg(long, requires = "timeline", value_parser = clap::value_parser!(u8).range(1..=100))]
     limit: Option<u8>,
@@ -94,6 +97,8 @@ struct Report {
     as_of_ms: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     more: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    latest_sample: Option<journal::Sample>,
     unknown: usize,
     observations: Vec<Row>,
     continuation: Option<String>,
@@ -226,6 +231,7 @@ fn report(snapshot: Snapshot, options: &Options, after: u64, now: u64) -> Report
         as_of_ms: options.at_ms,
         continuation: snapshot.continuation,
         more: options.timeline.then_some(snapshot.more),
+        latest_sample: options.latest_sample,
         unknown,
         observations,
     }
@@ -751,7 +757,7 @@ fn query(root: &Path, options: &Options) -> Result<Report> {
             since,
             anchor: false,
             lookup: None,
-            sample: options.sample,
+            sample: options.sample.or(options.latest_sample),
             timeline_limit: options
                 .timeline
                 .then(|| usize::from(options.limit.unwrap_or(20))),
@@ -778,10 +784,27 @@ fn query(root: &Path, options: &Options) -> Result<Report> {
 }
 
 pub(crate) fn run(root: &Path, options: Options) -> Result<()> {
+    // Clap can waive `requires` when another flag conflicts with the
+    // required mode. Never reinterpret a page selector as a latest query.
+    if !options.timeline && (options.limit.is_some() || options.sample.is_some()) {
+        return Err(Error::Usage);
+    }
     let result = query(root, &options)?;
     if options.json {
         println!("{}", serde_json::to_string(&result)?);
     } else {
+        if let Some(sample) = result.latest_sample {
+            use clap::ValueEnum;
+            println!(
+                "Last explicit {} sample · {}",
+                sample.to_possible_value().unwrap().get_name(),
+                if result.observations.is_empty() {
+                    "not observed"
+                } else {
+                    "whole event, not current state"
+                }
+            );
+        }
         if let Some(ms) = result.as_of_ms {
             println!("Time cutoff: {ms} Unix ms (inclusive)");
         }
@@ -802,7 +825,7 @@ pub(crate) fn run(root: &Path, options: Options) -> Result<()> {
             );
         }
         for row in result.observations {
-            if options.timeline {
+            if options.timeline || options.latest_sample.is_some() {
                 print!("#{} ", row.sequence);
             }
             let dirty = row
@@ -1674,6 +1697,42 @@ mod tests {
         assert!(
             matches!(report.observations.as_slice(), [row] if row.id == id && matches!(row.git, Some(journal::Git::Unknown {})))
         );
+        Ok(())
+    }
+
+    #[test]
+    fn latest_sample_keeps_event_age_and_verifies_unrelated_tail() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        let id = Uuid::new_v4().to_string();
+        let mut opts = Options {
+            id: Some(id.clone()),
+            latest_sample: Some(journal::Sample::Git),
+            ..Default::default()
+        };
+        observe(root, &id, "stopped", Some(8))?;
+        assert!(query(root, &opts)?.observations.is_empty());
+        opts.max_age_ms = Some(u64::MAX);
+        assert!(matches!(query(root, &opts), Err(Error::Freshness)));
+        crate::observe_git(root, &id, Some(4), journal::Git::Unknown {})?;
+        observe(root, &id, "running", Some(2))?;
+        let result = query(root, &opts)?;
+        assert_eq!(result.cursor, 3);
+        assert!(result.continuation.is_none());
+        assert!(
+            matches!(&result.observations[..],[row] if row.sequence==2 && row.dirty==Some(4) && matches!(row.git,Some(journal::Git::Unknown {})))
+        );
+        let timestamp = result.observations[0].observed_at_ms;
+        crate::observe_git(root, &id, Some(0), journal::Git::NotGit {})?;
+        assert_eq!(query(root, &opts)?.observations[0].sequence, 4);
+        opts.max_age_ms = None;
+        opts.at_ms = Some(timestamp - 1);
+        assert!(query(root, &opts)?.observations.is_empty());
+        opts.at_ms = None;
+        opts.at = Some(3);
+        assert_eq!(query(root, &opts)?.observations[0].sequence, 2);
+        std::fs::write(root.join("catalog/00000000000000000004"), b"damaged")?;
+        assert!(matches!(query(root, &opts), Err(Error::Integrity)));
         Ok(())
     }
 

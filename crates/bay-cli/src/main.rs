@@ -378,6 +378,8 @@ const HELP: &str = "Bay · Rust Linux preview
   bay catalog query (--at SEQUENCE | --at-ms UNIX_MS) [--id UUID]   historical observations through this point
   bay catalog query --timeline --id UUID [--sample git|barrier|recovery|profiles|checkpoint|restore-receipt|policy|staged|peer-identity]
       [--limit 1..100] [--since TOKEN] [--defra] [--json]
+  bay catalog query --latest-sample KIND --id UUID   last whole event containing that sample, not live
+      [--at SEQUENCE | --at-ms UNIX_MS | --max-age-ms MS] [--defra] [--json]
   bay catalog anchor [--at SEQUENCE | --at-ms UNIX_MS | --check] [--defra]   save a signed head or compare one from stdin
   bay catalog profile APPROVED_SHA256 --id UUID [--at SEQUENCE | --at-ms UNIX_MS] [--defra]   last observed profile head
   bay catalog identity GENERATION --id WORKSPACE_UUID [--at SEQUENCE | --at-ms UNIX_MS] [--defra]   historical peer fingerprint

@@ -7203,6 +7203,51 @@ fn enrollment_explains_rolling_loss_for_effective_triggers_and_unlimited_history
 }
 
 #[test]
+fn latest_sample_selects_the_whole_signed_observation_without_cursor_reuse() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let id = ws.file_name().unwrap().to_str().unwrap();
+    f.ok(&["observe", "--profiles"]);
+    f.ok(&["observe", "--barrier"]);
+    let args = [
+        "catalog",
+        "query",
+        "--id",
+        id,
+        "--latest-sample",
+        "profiles",
+    ];
+    let sample = f.json(&[&args[..], &["--json"]].concat());
+    assert_eq!(sample["latest_sample"], "profiles");
+    assert_eq!(sample["observations"][0]["sequence"], 1);
+    assert!(sample["observations"][0].get("barrier").is_none());
+    assert_eq!(sample["cursor"], 2);
+    assert!(sample["continuation"].is_null());
+    assert!(f.ok(&args).contains("Last explicit profiles sample"));
+    f.bad(&["catalog", "query", "--latest-sample", "profiles"]);
+    f.bad(&["catalog", "query", "--id", id, "--at", "1", "--limit", "1"]);
+    f.bad(&[
+        "catalog",
+        "query",
+        "--id",
+        id,
+        "--profile-review",
+        "--sample",
+        "profiles",
+    ]);
+    for flags in [
+        &["--timeline"][..],
+        &["--since", "2:invalid"],
+        &["--after", "1"],
+        &["--profile-review"],
+        &["--sample", "profiles"],
+        &["--limit", "1"],
+    ] {
+        f.bad(&[&args[..], flags].concat());
+    }
+}
+
+#[test]
 fn observation_requires_a_unique_approved_profile_digest() {
     let f = Fixture::new();
     let path = f._dir.path().join("common.toml");

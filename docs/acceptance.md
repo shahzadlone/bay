@@ -491,6 +491,12 @@ custody.
 
 #### Additional local controls
 
+- **X2 · Partial · Linux debug `ccc7ba0368de`.** Five signed journal
+  checks and two stopped CLI checks passed. `query --latest-sample`
+  retained the selected event rather than merging later fields, refused
+  missing freshness evidence and a corrupted tail, and rejected mixed
+  page selectors. No private DefraDB service was started for this check.
+
 - **W3 · Partial · Linux debug `72972fde2654`.** Six scoped checks
   passed. Exclusive registry changes withheld account, route, boot and
   deadline results. Replacement storage invalidated the shared inventory

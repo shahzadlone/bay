@@ -10260,6 +10260,22 @@ Do not combine with review filters, age limits, `--after` or cutoffs.
 Gaps between sequence numbers can be other Bays. A sample records what
 was observed then, not everything that happened or what is true now.
 
+**When was one thing last checked?** A later observation may omit Git
+or profiles. To retrieve the last event that actually included the
+evidence, use the same sample names as the timeline:
+
+```sh
+bay catalog query --id "$id" --latest-sample profiles --json
+bay catalog query --id "$id" --latest-sample git --at 42
+```
+
+This returns one whole event or no rows, never a mix of newer and older
+fields. Explicit unknowns count. `--max-age-ms` without a historical
+cutoff checks that event's own age and refuses missing evidence.
+Use `--at` or `--at-ms` to look back. Later signatures and the optional
+private `--defra` projection still have to verify. No continuation, paging
+or review filters apply. This is not a live readiness check.
+
 **Reconnect without skipping a replaced journal.** Save `continuation`
 from a successful JSON response, including one with no matching rows.
 Keep the same `--id`, `--defra` selection and optional filter

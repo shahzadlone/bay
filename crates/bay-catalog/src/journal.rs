@@ -663,7 +663,8 @@ pub(crate) fn read(root: &Path, project: bool, id: Option<Uuid>) -> Result<Snaps
 }
 
 // Stable continuation tags; 0..5 belong to existing queries.
-#[derive(Clone, Copy, clap::ValueEnum)]
+#[derive(Clone, Copy, clap::ValueEnum, serde::Serialize)]
+#[serde(rename_all = "kebab-case")]
 #[repr(u8)]
 pub(crate) enum Sample {
     Git = 6,

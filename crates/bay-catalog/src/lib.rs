@@ -199,6 +199,7 @@ pub enum Error {
     #[error(
         "usage: catalog query [--id UUID] [--unapplied | --git-review | --recovery-review | --profile-review] [--at SEQUENCE | --at-ms UNIX_MS | --after SEQUENCE | --since TOKEN] [--max-age-ms MS] [--defra] [--json] \
         | catalog query --timeline --id UUID [--sample git|barrier|recovery|profiles|checkpoint|restore-receipt|policy|staged|peer-identity] [--limit 1..100] [--since TOKEN] [--defra] [--json] \
+        | catalog query --latest-sample KIND --id UUID [--at SEQUENCE | --at-ms UNIX_MS | --max-age-ms MS] [--defra] [--json] \
         | catalog profile APPROVED_SHA256 --id UUID [--at SEQUENCE | --at-ms UNIX_MS] [--defra] \
         | catalog identity GENERATION --id WORKSPACE_UUID [--at SEQUENCE | --at-ms UNIX_MS] [--defra] \
         | catalog policy GENERATION --id WORKSPACE_UUID [--at SEQUENCE | --at-ms UNIX_MS] [--defra] \
