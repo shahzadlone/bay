@@ -22,6 +22,14 @@ const MANIFEST: &str = "manifest";
 const CANCELLED: &str = "cancelled";
 type Hash = [u8; 32];
 
+fn journal_pin(value: &str) -> std::result::Result<Hash, &'static str> {
+    let mut pin = [0; 32];
+    if !bay_core::valid_digest(value) || hex::decode_to_slice(value, &mut pin).is_err() {
+        return Err("expected a 64-character lowercase journal ID");
+    }
+    Ok(pin)
+}
+
 #[derive(clap::Args)]
 pub(super) struct Args {
     #[arg(long)]
@@ -58,6 +66,12 @@ pub(super) struct Args {
     /// Continue or reverify a completed copy with the same source and destination.
     #[arg(long, value_name = "ID")]
     resume: Option<Uuid>,
+    /// Authenticate just the immutable journal identity, not copy progress.
+    #[arg(long, requires="resume", conflicts_with_all=["begin","dry_run","inspect","repair","cancel","stage_only","publish_only","max_chunks","through_chunk","bytes_per_second","expect_resume","expect_repair","expect_cancel","after_chunk"])]
+    journal_id: bool,
+    /// Require the same authenticated journal as a previous connection.
+    #[arg(long,requires="resume",conflicts_with="begin",value_name="DIGEST",value_parser=journal_pin)]
+    expect_journal: Option<Hash>,
     /// Match the staged generation and copy options of a Resume preview.
     #[arg(long, value_name = "DIGEST", requires = "resume", conflicts_with_all = ["begin", "inspect", "cancel", "repair", "after_chunk", "expect_cancel", "expect_repair"])]
     expect_resume: Option<String>,
@@ -167,6 +181,8 @@ impl TransferObserver {
                 out: host.out,
                 archive: host.archive,
                 resume: Some(host.resume),
+                journal_id: false,
+                expect_journal: None,
                 expect_resume: None,
                 sha256: host.sha256,
                 dry_run: false,
@@ -200,11 +216,8 @@ impl TransferObserver {
         let args = &self.0;
         let key = storage::key(&args.key)?;
         let plan = Plan::new(root, args)?;
-        let stage = Stage::resume(&plan, &key, true)?;
-        stage.recheck(&plan, args, &key)?;
-        stage.check_name(&stage.payload.metadata()?, &plan)?;
-        let identity = stage.identity(&plan);
-        let digest = format!("{:x}", sha2::digest::Output::<Sha256>::from(identity));
+        let identity = Stage::review_identity(&plan, args, &key)?;
+        let digest = hex::encode(identity);
         if expected.is_some_and(|pin| pin != digest) || self.1.get_or_init(|| identity) != &identity
         {
             return Err(Error::ResumeChanged);
@@ -542,6 +555,7 @@ struct Plan<'a> {
     source: File,
     size: u64,
     binding: Hash,
+    expected_journal: Option<Hash>,
     out: storage::Output,
     stage: PathBuf,
 }
@@ -571,6 +585,7 @@ impl<'a> Plan<'a> {
             source,
             size: meta.len(),
             binding,
+            expected_journal: args.expect_journal,
             out,
             stage,
         })
@@ -717,6 +732,13 @@ impl Stage {
         })
     }
 
+    fn review_identity(plan: &Plan, args: &Args, key: &[u8; 32]) -> Result<Hash> {
+        let stage = Self::resume(plan, key, true)?;
+        stage.recheck(plan, args, key)?;
+        stage.check_name(&stage.payload.metadata()?, plan)?;
+        Ok(stage.identity(plan))
+    }
+
     fn resume(plan: &Plan, key: &[u8; 32], inspect: bool) -> Result<Self> {
         let dir = lock(&plan.stage)?;
         // The rename is the commit point. Never accept an occupied target
@@ -748,14 +770,21 @@ impl Stage {
             // syncing its directory entry. Fence every continuation first.
             File::open(plan.stage.parent().ok_or(Error::Output)?)?.sync_all()?;
         }
-        Ok(Self {
+        let stage = Self {
             dir,
             payload,
             manifest,
             chunks,
             published,
             cancelled,
-        })
+        };
+        if plan
+            .expected_journal
+            .is_some_and(|pin| pin != stage.identity(plan))
+        {
+            return Err(Error::JournalChanged);
+        }
+        Ok(stage)
     }
 
     fn recheck(&self, plan: &Plan, args: &Args, key: &[u8; 32]) -> Result<()> {
@@ -1317,6 +1346,10 @@ fn sync_publication(parent: &File, journal: &File, id: Uuid) -> Result<()> {
 #[serde(untagged)]
 pub(super) enum Outcome {
     Progress(Progress),
+    Journal {
+        transfer_id: Uuid,
+        journal_id: String,
+    },
     CancelPreview {
         phase: &'static str,
         cancel_id: String,
@@ -1592,6 +1625,13 @@ pub(super) fn report(root: &Path, args: &Args) -> Result<()> {
 pub(super) fn transfer(root: &Path, args: &Args) -> Result<Outcome> {
     let key = storage::key(&args.key)?;
     let plan = Plan::new(root, args)?;
+    if args.journal_id {
+        let journal_id = hex::encode(Stage::review_identity(&plan, args, &key)?);
+        return Ok(Outcome::Journal {
+            transfer_id: plan.id,
+            journal_id,
+        });
+    }
     if args.dry_run {
         if args.resume.is_some() {
             return preview_resume(&plan, args, &key);

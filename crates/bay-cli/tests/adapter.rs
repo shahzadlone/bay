@@ -2626,6 +2626,29 @@ fn reconnect_binds_the_exact_journal_not_just_owner_uuid_and_progress() {
         Err(Error::Transfer(State::PolicyDenied))
     ));
     let pin = a.client.bind_transfer_journal(&owner, uid, None).unwrap();
+    let receipt: serde_json::Value = serde_json::from_str(
+        &h.cli(
+            &[
+                &[
+                    "transfer",
+                    "--out",
+                    "a/copy",
+                    "--resume",
+                    &id,
+                    "--journal-id",
+                    "--expect-journal",
+                    &pin,
+                ][..],
+                &common,
+            ]
+            .concat(),
+        ),
+    )
+    .unwrap();
+    assert_eq!(
+        receipt,
+        serde_json::json!({"transfer_id":uid,"journal_id":pin})
+    );
     let reader = |mode: &str, feature: &str, dest: &str| {
         h.negotiated(
             &[&[mode, "--resume", &id, "--out", dest][..], &common].concat(),

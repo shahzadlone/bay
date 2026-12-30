@@ -491,6 +491,12 @@ custody.
 
 #### Additional local controls
 
+- **R1/W7 · Partial · Linux debug `a368a7648747`.** Scoped CLI and
+  adapter checks matched the same journal ID, refused replacement
+  before inspection, preview, repair, cancellation or publication,
+  and preserved the original ID through staging and publication.
+  These checks do not establish independent media or custody.
+
 - **R1/W7 · Partial · Linux debug `8465b06a1e45`.** Four stopped
   adapter, 30 transfer and three client tests passed. Read-only
   progress and repair clients negotiated `transfer_journal_v1` and

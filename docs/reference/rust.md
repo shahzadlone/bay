@@ -4464,6 +4464,23 @@ bay transfer --key "$lab/key" --out "$lab/second.bay" --resume TRANSFER_ID "$lab
 bay verify --key "$lab/key" "$lab/second.bay"
 ```
 
+**Keep the same copy across shells and host clients.** A transfer UUID
+alone can identify two different copies in different directories.
+On a trusted first connection, record `journal_id` separately:
+
+```sh
+bay transfer --key "$key" --out "$dest" --resume "$transfer_id" --journal-id "$archive"
+bay transfer --key "$key" --out "$dest" --resume "$transfer_id" --expect-journal "$journal_id" --inspect "$archive"
+```
+
+Repeat the original `--sha256` if used. `--journal-id` reads the sealed
+manifest without verifying payload progress or publishing. It returns
+the same ID as `Client::bind_transfer_journal`. Keep `--expect-journal`
+on later Resume, Repair, Cancel, preview and publication commands. It
+checks identity under the transfer lock, not progress, damaged ranges
+or write limits. Keep any operation-specific review pin too. If the ID
+changes, check the original location rather than accepting the new ID.
+
 **Preview a new encrypted copy** with `--dry-run` (`-n`). Bay authenticates
 the entire archive, checks the new output path and reports `backup_sha256`,
 `total_bytes`, `total_chunks` and the first invocation's `invocation_bytes`.

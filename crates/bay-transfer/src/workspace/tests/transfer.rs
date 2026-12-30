@@ -276,7 +276,9 @@ fn cancellation_is_terminal_even_across_a_cut_before_space_reclamation() -> Resu
         let started = f.copy(None, "1")?;
         let id = started["transfer_id"].as_str().unwrap();
         let stage = f.stage(id);
-        let cancel = ["--resume", id, "--cancel"];
+        let identity = f.options(&["--resume", id, "--journal-id"])?;
+        let journal = identity["journal_id"].as_str().unwrap();
+        let cancel = ["--resume", id, "--cancel", "--expect-journal", journal];
         let payload = stage.join("payload");
         let retired = stage.join("cancelled");
         let lock = File::open(&stage)?;
@@ -300,6 +302,10 @@ fn cancellation_is_terminal_even_across_a_cut_before_space_reclamation() -> Resu
         if cut {
             fs::rename(&payload, &retired)?;
             assert_eq!(f.inspect(id)?["phase"], "cancelling");
+            assert_eq!(
+                f.options(&["--resume", id, "--journal-id", "--expect-journal", journal])?,
+                identity
+            );
             assert_eq!(f.options(&["--resume", id, "-n"])?, f.inspect(id)?);
             assert_eq!(
                 f.options(&["--resume", id, "--repair", "-n"])?,
@@ -325,6 +331,11 @@ fn cancellation_is_terminal_even_across_a_cut_before_space_reclamation() -> Resu
         assert_eq!(receipt["phase"], "cancelled");
         assert_eq!(receipt["missing_bytes"], started["total_bytes"]);
         assert_eq!(retired.metadata()?.len(), 0);
+        assert_eq!(f.options(&["--resume", id, "--journal-id"])?, identity);
+        assert_eq!(
+            f.options(&["--resume", id, "--inspect", "--expect-journal", journal])?,
+            receipt
+        );
         assert_eq!(f.options(&cancel)?, receipt);
         let done = f.options(&preview)?;
         assert_eq!(done["staged_bytes"], 0);
@@ -864,6 +875,70 @@ fn begin_refuses_resume_only_modes_before_creating_a_journal() -> Result<()> {
     ));
     assert!(!f.stage(&id).exists());
     assert!(!f.out.exists());
+    Ok(())
+}
+
+#[test]
+fn journal_pin_survives_progress_but_never_retargets_a_replacement() -> Result<()> {
+    let f = Fixture::new(MIB)?;
+    let id = uuid::Uuid::new_v4().to_string();
+    let begin = ["--begin", &id, "--max-chunks", "1"];
+    let digest = "a".repeat(64);
+    for option in [&["--journal-id"][..], &["--expect-journal", &digest]] {
+        assert!(matches!(
+            f.options(&[&begin[..], option].concat()),
+            Err(Error::Usage(_))
+        ));
+        assert!(matches!(f.options(option), Err(Error::Usage(_))));
+    }
+    assert!(!f.stage(&id).exists() && !f.out.exists());
+    f.options(&begin)?;
+    let resume = ["--resume", &id];
+    let journal = || f.options(&["--resume", &id, "--journal-id"]);
+    let report = journal()?;
+    assert_eq!(report["transfer_id"], id);
+    assert!(matches!(
+        f.options(&["--resume", &id, "--expect-journal", "short"]),
+        Err(Error::Usage(_))
+    ));
+    let pin = report["journal_id"].as_str().unwrap();
+    assert!(bay_core::valid_digest(pin));
+    let reviewed =
+        |flags: &[&str]| f.options(&[&resume[..], &["--expect-journal", pin], flags].concat());
+    assert_eq!(reviewed(&["--inspect"])?["phase"], "paused");
+    assert_eq!(reviewed(&["--stage-only"])?["phase"], "staged");
+    assert_eq!(reviewed(&["--journal-id"])?, report);
+    let prior = f.dir.path().join("previous");
+    fs::rename(f.stage(&id), &prior)?;
+    f.options(&begin)?;
+    assert_ne!(journal()?, report);
+    let payload = f.stage(&id).join("payload");
+    let saved = fs::read(&payload)?;
+    for flags in [
+        &[][..],
+        &["--inspect"],
+        &["--journal-id"],
+        &["--stage-only"],
+        &["--publish-only"],
+        &["--repair"],
+        &["--cancel"],
+        &["-n"],
+        &["--repair", "-n"],
+        &["--cancel", "-n"],
+    ] {
+        assert!(
+            matches!(reviewed(flags), Err(Error::JournalChanged)),
+            "{flags:?}"
+        );
+        assert_eq!(fs::read(&payload)?, saved);
+        assert!(!f.out.exists());
+    }
+    fs::rename(f.stage(&id), f.dir.path().join("other"))?;
+    fs::rename(prior, f.stage(&id))?;
+    assert_eq!(reviewed(&["--publish-only"])?["phase"], "complete");
+    assert_eq!(journal()?, report);
+    assert_eq!(reviewed(&["--cancel"])?["phase"], "complete");
+    assert_eq!(fs::read(&f.out)?, fs::read(&f.source)?);
     Ok(())
 }
 
