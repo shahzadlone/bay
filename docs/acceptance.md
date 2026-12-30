@@ -491,6 +491,14 @@ custody.
 
 #### Additional local controls
 
+- **R1 · Partial — whole-group preview.** Linux debug `d4703e91aa93`:
+  four group recovery units and three offline CLI tests passed.
+  The final check rejected a replaced parent, an occupied registry
+  destination and a byte-identical replacement key. Verified group
+  publication after source loss, selected-member recovery and lost
+  reply lookup in disposable registries. Obtain new approval after
+  upgrade. No independent machine or power-loss evidence.
+
 - **R1/D0 · Partial — recovery destination.** Linux debug `e4cce2c51d74`:
   eight stopped CLI checks passed. Single-workspace Fork and Kit Restore
   both refused a changed registration parent without installing a workspace.

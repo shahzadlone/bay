@@ -55,12 +55,27 @@ fn binding(root: &Path, opts: &Options, parent: &Path) -> Result<String> {
         &opts.out,
         dir.dev(),
         dir.ino(),
+        dir.created().ok(),
         &opts.key,
         key.dev(),
         key.ino(),
         key.ctime(),
         key.ctime_nsec(),
     ))
+}
+
+fn verify_destination(
+    root: &Path,
+    opts: &Options,
+    parent: &Path,
+    target: &File,
+    bound: &str,
+) -> Result<()> {
+    require!(
+        same_registry(target, parent) && binding(root, opts, parent)? == bound,
+        "group recovery destination or key changed"
+    );
+    Ok(())
 }
 
 pub(super) fn recover(root: &Path, opts: Options) -> Result<()> {
@@ -118,6 +133,7 @@ pub(super) fn recover(root: &Path, opts: Options) -> Result<()> {
         // retain decrypted staging while waiting on the client's pipe.
         drop(scratch);
         media.check()?;
+        verify_destination(root, &opts, parent, &target, &bound)?;
         drop(media);
         return actions::output(&json!({"plan_id":plan,"review":review}));
     };
@@ -147,16 +163,9 @@ pub(super) fn recover(root: &Path, opts: Options) -> Result<()> {
     )?;
     File::open(registry.join("workspaces"))?.sync_all()?;
     prepared.sync_all()?;
-    let held = target.metadata()?;
-    let current = parent.metadata()?;
-    require!(
-        held.dev() == current.dev()
-            && held.ino() == current.ino()
-            && binding(root, &opts, parent)? == bound,
-        "group recovery destination or key changed"
-    );
     scratch.check()?;
     media.check()?;
+    verify_destination(root, &opts, parent, &target, &bound)?;
     publish(&scratch.tree, &prepared, &target, &opts.out)?;
     drop(media);
     drop(scratch);
@@ -204,6 +213,42 @@ fn publish(source: &File, prepared: &File, target: &File, dest: &Path) -> Result
         saved.is_ok() && removed.is_ok() && same_registry(prepared, dest),
         "Group registry published but path or durability uncertain. Keep the archive and key; check bay group receipt at the destination before retrying."
     );
+    Ok(())
+}
+
+#[test]
+fn group_recovery_preview_rechecks_parent_leaf_and_key_before_delivery() -> Result<()> {
+    let lab = tempfile::tempdir()?;
+    let root = lab.path().join("unavailable");
+    let parent = lab.path().join("review");
+    store::dir(&parent)?;
+    let target = File::open(&parent)?;
+    let opts = Options {
+        key: lab.path().join("key"),
+        out: parent.join("new"),
+        sha256: "0".repeat(64),
+        archive: lab.path().join("kit"),
+        dry_run: true,
+        confirm: None,
+        defer_images: false,
+    };
+    std::fs::write(&opts.key, b"fixture")?;
+    let bound = binding(&root, &opts, &parent)?;
+    let check = || verify_destination(&root, &opts, &parent, &target, &bound);
+    let prior = lab.path().join("prior");
+    std::fs::rename(&parent, &prior)?;
+    store::dir(&parent)?;
+    assert!(check().is_err());
+    std::fs::remove_dir(&parent)?;
+    std::fs::rename(&prior, &parent)?;
+    store::dir(&opts.out)?;
+    assert!(check().is_err());
+    std::fs::remove_dir(&opts.out)?;
+    check()?;
+    std::fs::rename(&opts.key, &prior)?;
+    std::fs::copy(&prior, &opts.key)?;
+    assert!(check().is_err());
+    assert!(!opts.out.exists() && !root.exists());
     Ok(())
 }
 

@@ -7865,6 +7865,11 @@ A whole-group fork creates a **new directory**, not a mounted vault. Use trusted
 
 The preview authenticates and privately extracts the whole kit. Confirmation prepares all members before publishing the registry in one no-replace rename. Budget failures, unsupported barriers and collisions cannot publish a subset. Allow room for extracted files and each new Beginning. The group keeps its name and membership under new UUIDs. Each Bay starts offline with a shell, private files and separate ancestry. Reinstall tools and approve settings before use. If the reply is lost, inspect `group-fork.json` in the new registry for the old-to-new ID mapping. Never assume a failed reply means the output is absent.
 
+Before returning the review and again before publication, Bay checks
+that the destination still has its reviewed parent, the new registry
+name is still vacant and the selected key has not changed. If storage
+moves during preparation, inspect the destination and preview again.
+
 Bay attempts to remove temporary plaintext before sending the preview or
 receipt, even when the client is slow. A cleanup warning or interruption
 during extraction can leave a private `.bay-group-*` directory beside the
