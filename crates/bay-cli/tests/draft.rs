@@ -7224,6 +7224,18 @@ fn latest_sample_selects_the_whole_signed_observation_without_cursor_reuse() {
     assert_eq!(sample["cursor"], 2);
     assert!(sample["continuation"].is_null());
     assert!(f.ok(&args).contains("Last explicit profiles sample"));
+    for request in [
+        args.to_vec(),
+        [&args[..], &["--json"]].concat(),
+        vec!["catalog", "query", "--timeline", "--id", id, "--limit", "1"],
+    ] {
+        let diagnostic = f.lost_output(&request);
+        assert!(
+            !diagnostic.is_empty() && !diagnostic.contains("panicked") && !diagnostic.contains(id),
+            "{diagnostic}"
+        );
+    }
+    assert_eq!(f.json(&[&args[..], &["--json"]].concat())["cursor"], 2);
     f.bad(&["catalog", "query", "--latest-sample", "profiles"]);
     f.bad(&["catalog", "query", "--id", id, "--at", "1", "--limit", "1"]);
     f.bad(&[

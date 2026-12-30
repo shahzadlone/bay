@@ -491,6 +491,11 @@ custody.
 
 #### Additional local controls
 
+- **X2 · Partial · Linux debug `9f4d3919559b`.** Seven journal and
+  stopped CLI checks passed. Text, JSON and paged reads to `/dev/full`
+  failed without panic or workspace UUID in diagnostics. Reading again
+  returned the same cursor. No remote projection was needed.
+
 - **X2 · Partial · Linux debug `ccc7ba0368de`.** Five signed journal
   checks and two stopped CLI checks passed. `query --latest-sample`
   retained the selected event rather than merging later fields, refused

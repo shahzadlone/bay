@@ -791,193 +791,213 @@ pub(crate) fn run(root: &Path, options: Options) -> Result<()> {
     }
     let result = query(root, &options)?;
     if options.json {
-        println!("{}", serde_json::to_string(&result)?);
+        return crate::print_record(&result);
+    }
+    use std::io::Write;
+    let mut out = std::io::stdout().lock();
+    macro_rules! line {
+        ($($arg:tt)*) => { writeln!(out, $($arg)*)? };
+    }
+    if let Some(sample) = result.latest_sample {
+        use clap::ValueEnum;
+        line!(
+            "Last explicit {} sample · {}",
+            sample.to_possible_value().unwrap().get_name(),
+            if result.observations.is_empty() {
+                "not observed"
+            } else {
+                "whole event, not current state"
+            }
+        );
+    }
+    if let Some(ms) = result.as_of_ms {
+        line!("Time cutoff: {ms} Unix ms (inclusive)");
+    }
+    if let Some(more) = result.more {
+        line!(
+            "{} | timeline · verified through {} | more: {more} | not live",
+            result.source,
+            result.cursor
+        );
+    } else if let Some(at) = result.as_of_sequence {
+        line!(
+            "{} | historical through sequence {at} | verified cursor {} | unknown {} | not live",
+            result.source,
+            result.cursor,
+            result.unknown
+        );
     } else {
-        if let Some(sample) = result.latest_sample {
-            use clap::ValueEnum;
-            println!(
-                "Last explicit {} sample · {}",
-                sample.to_possible_value().unwrap().get_name(),
-                if result.observations.is_empty() {
-                    "not observed"
-                } else {
-                    "whole event, not current state"
-                }
+        line!(
+            "{} | cursor {} | unknown {} | last observed, not live",
+            result.source,
+            result.cursor,
+            result.unknown
+        );
+    }
+    for row in result.observations {
+        if options.timeline || options.latest_sample.is_some() {
+            write!(out, "#{} ", row.sequence)?;
+        }
+        let dirty = row
+            .dirty
+            .map_or_else(|| "unknown".to_owned(), |n| n.to_string());
+        let age = row
+            .age_ms
+            .map_or_else(|| "unknown".to_owned(), |n| format!("{n}ms"));
+        line!(
+            "{} {:?} unapplied paths: {dirty} | observed {} (Unix ms), age {age}",
+            row.id,
+            row.phase,
+            row.observed_at_ms
+        );
+        if let Some(binding) = row.peer_identity {
+            line!(
+                "  Peer key SHA-256 {} · settings generation {} · not proof of pairing",
+                binding.peer_key_sha256,
+                binding.generation
             );
         }
-        if let Some(ms) = result.as_of_ms {
-            println!("Time cutoff: {ms} Unix ms (inclusive)");
+        if let Some(exchange) = row.staged {
+            line!("  Outgoing exchange {exchange} · staging verified, recipient decision private");
         }
-        if let Some(more) = result.more {
-            println!(
-                "{} | timeline · verified through {} | more: {more} | not live",
-                result.source, result.cursor
-            );
-        } else if let Some(at) = result.as_of_sequence {
-            println!(
-                "{} | historical through sequence {at} | verified cursor {} | unknown {} | not live",
-                result.source, result.cursor, result.unknown
-            );
-        } else {
-            println!(
-                "{} | cursor {} | unknown {} | last observed, not live",
-                result.source, result.cursor, result.unknown
+        if let Some(policy) = row.policy {
+            line!(
+                "  Approved generation {} · lock SHA-256 {}",
+                policy.generation,
+                policy.lock_sha256
             );
         }
-        for row in result.observations {
-            if options.timeline || options.latest_sample.is_some() {
-                print!("#{} ", row.sequence);
-            }
-            let dirty = row
-                .dirty
-                .map_or_else(|| "unknown".to_owned(), |n| n.to_string());
-            let age = row
-                .age_ms
-                .map_or_else(|| "unknown".to_owned(), |n| format!("{n}ms"));
-            println!(
-                "{} {:?} unapplied paths: {dirty} | observed {} (Unix ms), age {age}",
-                row.id, row.phase, row.observed_at_ms
+        if let Some(receipt) = row.verified_receipt {
+            use journal::ReceiptSource;
+            line!(
+                "  Undo preimage verified at observation: {} · history {}",
+                receipt.id,
+                receipt.history_id
             );
-            if let Some(binding) = row.peer_identity {
-                println!(
-                    "  Peer key SHA-256 {} · settings generation {} · not proof of pairing",
-                    binding.peer_key_sha256, binding.generation
-                );
-            }
-            if let Some(exchange) = row.staged {
-                println!(
-                    "  Outgoing exchange {exchange} · staging verified, recipient decision private"
-                );
-            }
-            if let Some(policy) = row.policy {
-                println!(
-                    "  Approved generation {} · lock SHA-256 {}",
-                    policy.generation, policy.lock_sha256
-                );
-            }
-            if let Some(receipt) = row.verified_receipt {
-                use journal::ReceiptSource;
-                println!(
-                    "  Undo preimage verified at observation: {} · history {}",
-                    receipt.id, receipt.history_id
-                );
-                let kind = match &receipt.source {
-                    ReceiptSource::Restore { point } => format!("Restore {point}"),
-                    ReceiptSource::Selected { point } => format!("Selected restore {point}"),
-                    ReceiptSource::Undo {} => "Undo".into(),
-                    ReceiptSource::Trial {} => "Trial import".into(),
-                    ReceiptSource::Peer {} => "Peer import".into(),
-                };
-                println!(
-                    "    {kind} · created {} Unix seconds · applicability not checked",
-                    receipt.created_at
-                );
-            }
-            if let Some(point) = row.verified_point {
-                println!(
-                    "  Checkpoint verified at observation: {} · history {}",
-                    point.id, point.history_id
-                );
-                println!(
-                    "    {} · {} · created {} Unix seconds · pinned {} · protected {}",
-                    point.cause, point.coverage, point.created_at, point.pinned, point.protected
-                );
-            }
-            if let Some(p) = row.profiles {
-                println!(
-                    "  Profiles: {} pinned; followed heads: {} current, {} changed, {} unavailable",
-                    p.pinned, p.current, p.changed, p.unavailable
-                );
-                if let Some(revision) = p.revision {
-                    println!("    Approved SHA-256: {}", revision.approved);
-                    match revision.head {
-                        journal::ProfileHead::Published { sha256 } => {
-                            println!("    Published SHA-256: {sha256}")
-                        }
-                        journal::ProfileHead::Pinned {} => {
-                            println!("    Fixed revision; no head followed")
-                        }
-                        journal::ProfileHead::Unavailable {} => {
-                            println!("    Published head unavailable")
-                        }
+            let kind = match &receipt.source {
+                ReceiptSource::Restore { point } => format!("Restore {point}"),
+                ReceiptSource::Selected { point } => format!("Selected restore {point}"),
+                ReceiptSource::Undo {} => "Undo".into(),
+                ReceiptSource::Trial {} => "Trial import".into(),
+                ReceiptSource::Peer {} => "Peer import".into(),
+            };
+            line!(
+                "    {kind} · created {} Unix seconds · applicability not checked",
+                receipt.created_at
+            );
+        }
+        if let Some(point) = row.verified_point {
+            line!(
+                "  Checkpoint verified at observation: {} · history {}",
+                point.id,
+                point.history_id
+            );
+            line!(
+                "    {} · {} · created {} Unix seconds · pinned {} · protected {}",
+                point.cause,
+                point.coverage,
+                point.created_at,
+                point.pinned,
+                point.protected
+            );
+        }
+        if let Some(p) = row.profiles {
+            line!(
+                "  Profiles: {} pinned; followed heads: {} current, {} changed, {} unavailable",
+                p.pinned,
+                p.current,
+                p.changed,
+                p.unavailable
+            );
+            if let Some(revision) = p.revision {
+                line!("    Approved SHA-256: {}", revision.approved);
+                match revision.head {
+                    journal::ProfileHead::Published { sha256 } => {
+                        line!("    Published SHA-256: {sha256}")
+                    }
+                    journal::ProfileHead::Pinned {} => {
+                        line!("    Fixed revision; no head followed")
+                    }
+                    journal::ProfileHead::Unavailable {} => {
+                        line!("    Published head unavailable")
                     }
                 }
-            } else if options.profile_review {
-                println!("  Profiles not sampled");
             }
-            if let Some(recovery) = row.recovery {
-                use journal::Export;
-                let export = match recovery.export {
-                    Export::NotRecorded {} => "not recorded",
-                    Export::Unavailable {} => "receipt unavailable",
-                    Export::Recorded {
-                        index_matches_export: None,
-                        ..
-                    } => "index comparison unavailable",
-                    Export::Recorded {
-                        index_matches_export: Some(false),
-                        ..
-                    } => "index changed",
-                    Export::Recorded {
-                        index_matches_export: Some(true),
-                        ..
-                    } => "index matches",
-                };
-                println!(
-                    "  Retained {} · latest {} · protected {}",
-                    recovery.retained, recovery.latest, recovery.protected
-                );
-                println!("  Full export: {export}; archive and working files not checked");
-                if let Export::Recorded {
-                    verified_unix_seconds,
-                    generation_matches_export,
+        } else if options.profile_review {
+            line!("  Profiles not sampled");
+        }
+        if let Some(recovery) = row.recovery {
+            use journal::Export;
+            let export = match recovery.export {
+                Export::NotRecorded {} => "not recorded",
+                Export::Unavailable {} => "receipt unavailable",
+                Export::Recorded {
+                    index_matches_export: None,
                     ..
-                } = recovery.export
-                {
-                    let settings = if generation_matches_export {
-                        "matches"
-                    } else {
-                        "changed"
-                    };
-                    println!(
-                        "  Verified at {verified_unix_seconds} Unix seconds · generation {settings}"
-                    );
-                }
-            } else if options.recovery_review {
-                println!("  Recovery not sampled");
+                } => "index comparison unavailable",
+                Export::Recorded {
+                    index_matches_export: Some(false),
+                    ..
+                } => "index changed",
+                Export::Recorded {
+                    index_matches_export: Some(true),
+                    ..
+                } => "index matches",
+            };
+            line!(
+                "  Retained {} · latest {} · protected {}",
+                recovery.retained,
+                recovery.latest,
+                recovery.protected
+            );
+            line!("  Full export: {export}; archive and working files not checked");
+            if let Export::Recorded {
+                verified_unix_seconds,
+                generation_matches_export,
+                ..
+            } = recovery.export
+            {
+                let settings = if generation_matches_export {
+                    "matches"
+                } else {
+                    "changed"
+                };
+                line!("  Verified at {verified_unix_seconds} Unix seconds · generation {settings}");
             }
-            if let Some(barrier) = row.barrier {
-                println!("  Approved Draft barrier: {barrier:?}");
-            }
-            if let Some(git) = row.git {
-                use journal::Git;
-                match git {
-                    Git::Unknown {} => println!("  Git unknown"),
-                    Git::NotGit {} => println!("  Not Git"),
-                    Git::Repo {
-                        dirty_paths,
-                        tracking,
-                    } => {
-                        print!("  Git: {dirty_paths} dirty");
-                        match tracking {
-                            Some(t) => {
-                                println!(", {} ahead, {} behind (local ref)", t.ahead, t.behind)
-                            }
-                            None => println!(", no local comparison"),
+        } else if options.recovery_review {
+            line!("  Recovery not sampled");
+        }
+        if let Some(barrier) = row.barrier {
+            line!("  Approved Draft barrier: {barrier:?}");
+        }
+        if let Some(git) = row.git {
+            use journal::Git;
+            match git {
+                Git::Unknown {} => line!("  Git unknown"),
+                Git::NotGit {} => line!("  Not Git"),
+                Git::Repo {
+                    dirty_paths,
+                    tracking,
+                } => {
+                    write!(out, "  Git: {dirty_paths} dirty")?;
+                    match tracking {
+                        Some(t) => {
+                            line!(", {} ahead, {} behind (local ref)", t.ahead, t.behind)
                         }
+                        None => line!(", no local comparison"),
                     }
                 }
-            } else if options.git_review {
-                println!("  Git not sampled");
             }
-        }
-        if options.timeline {
-            if let Some(token) = result.continuation {
-                println!("Continue: --since {token}");
-            }
+        } else if options.git_review {
+            line!("  Git not sampled");
         }
     }
-    Ok(())
+    if options.timeline {
+        if let Some(token) = result.continuation {
+            line!("Continue: --since {token}");
+        }
+    }
+    Ok(out.flush()?)
 }
 
 #[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]

@@ -10251,6 +10251,9 @@ You get the entire matching observation, not a redacted subset. Keep the
 same `--sample` when resuming. This filter never limits verification.
 
 When `more` is true, resume with `continuation`, **not** `cursor`.
+If the output pipe closes early, discard the partial response. Repeat
+the read from the last fully received token, not a token from a failed
+command. Querying does not append an observation.
 The cursor is the verified end of the journal, including other Bays.
 A page returns 1–100 events (default 20), or none when caught up.
 Save the final token to see later events. Keep the same UUID and
