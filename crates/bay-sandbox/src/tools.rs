@@ -298,6 +298,24 @@ impl GroupReview {
     pub fn digest(&mut self, ws: &Path, name: &str) -> Result<Option<String>> {
         measure(ws, name, Some(self))
     }
+
+    /// Reopen the selected object on every lookup. Only an unchanged file
+    /// identity may reuse a hash measured in this pass.
+    pub fn verify_object(&mut self, store: &Path, digest: &str) -> Result<u64> {
+        if !valid(digest) {
+            return Err(Error::StagedTool);
+        }
+        let dir = private_store(store)?;
+        let input = below(&dir, Path::new(digest), READ)?;
+        let current = object(&input)?;
+        if self.measured.get(digest) != Some(&current) {
+            let stamp = verify_bytes(input, digest)?;
+            let len = stamp.len;
+            self.measured.insert(digest.to_owned(), stamp);
+            return Ok(len);
+        }
+        Ok(current.len)
+    }
 }
 
 fn measure(ws: &Path, name: &str, review: Option<&mut GroupReview>) -> Result<Option<String>> {
@@ -310,12 +328,7 @@ fn measure(ws: &Path, name: &str, review: Option<&mut GroupReview>) -> Result<Op
     if let Some(pin) = pin {
         let store = store_path(ws)?;
         if let Some(review) = review {
-            let dir = private_store(&store)?;
-            let input = below(&dir, Path::new(&pin.sha256), READ)?;
-            if review.measured.get(&pin.sha256) != Some(&object(&input)?) {
-                let stamp = verify_bytes(input, &pin.sha256)?;
-                review.measured.insert(pin.sha256.clone(), stamp);
-            }
+            review.verify_object(&store, &pin.sha256)?;
         } else {
             verify_object(&store, &pin.sha256)?;
         }

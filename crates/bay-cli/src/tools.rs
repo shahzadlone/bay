@@ -299,7 +299,18 @@ struct SharedObject {
     references: usize,
 }
 
-fn object_state(objects: &Path, store: &Result<bool>, digest: &str) -> SharedObject {
+#[derive(Default)]
+struct Inspection {
+    review: bay_sandbox::tools::GroupReview,
+    objects: BTreeMap<String, SharedObject>,
+}
+
+fn object_state(
+    objects: &Path,
+    store: &Result<bool>,
+    digest: &str,
+    review: Option<&mut bay_sandbox::tools::GroupReview>,
+) -> SharedObject {
     let (state, verified_bytes) = match store {
         Err(_) => ("unverified", None),
         Ok(false) => ("missing", None),
@@ -311,7 +322,10 @@ fn object_state(objects: &Path, store: &Result<bool>, digest: &str) -> SharedObj
         {
             ("missing", None)
         }
-        Ok(true) => match bay_sandbox::tools::verify_object(objects, digest) {
+        Ok(true) => match review.map_or_else(
+            || bay_sandbox::tools::verify_object(objects, digest),
+            |review| review.verify_object(objects, digest),
+        ) {
             Ok(bytes) => ("verified", Some(bytes)),
             Err(_) => ("unverified", None),
         },
@@ -348,7 +362,7 @@ impl Slot {
 fn staged(
     root: &Path,
     ws: &Path,
-    checked: &mut BTreeMap<String, SharedObject>,
+    checked: &mut Inspection,
 ) -> Result<BTreeMap<&'static str, Slot>> {
     use bay_sandbox::tools;
     let dir = ws.join("tools");
@@ -379,34 +393,66 @@ fn staged(
     let mut store = None;
     for slot in slots.values_mut() {
         if let Slot::Shared { sha256, state } = slot {
-            let observed = match checked.get_mut(sha256) {
-                Some(observed) => observed,
-                None => {
-                    let status = store.get_or_insert_with(|| present(&objects));
-                    checked
-                        .entry(sha256.clone())
-                        .or_insert_with(|| object_state(&objects, status, sha256))
+            let status = store.get_or_insert_with(|| present(&objects));
+            let current = object_state(&objects, status, sha256, Some(&mut checked.review));
+            *state = current.state;
+            match checked.objects.get_mut(sha256) {
+                Some(previous) if previous.state != current.state => {
+                    previous.state = "unverified";
+                    previous.verified_bytes = None;
                 }
-            };
-            *state = observed.state;
+                Some(_) => {}
+                None => {
+                    checked.objects.insert(sha256.clone(), current);
+                }
+            }
         }
     }
     Ok(slots)
 }
 
-/// One observation per shared object, not a simultaneous snapshot or
-/// admission decision. Release each Bay before inspecting the next.
+// Release each Bay before inspecting the next. Reconcile all consumers
+// before returning rows so a disputed object never contributes credit.
+fn group_inspection(
+    root: &Path,
+    owner: &str,
+    members: &[uuid::Uuid],
+) -> (Vec<GroupSlots>, BTreeMap<String, SharedObject>) {
+    let mut checked = Inspection::default();
+    let mut rows: Vec<_> = members
+        .iter()
+        .map(|&id| group_slots(root, owner, id, &mut checked).ok())
+        .collect();
+    reconcile_shared(&mut rows, &mut checked.objects);
+    (rows, checked.objects)
+}
+
+fn reconcile_shared(rows: &mut [GroupSlots], objects: &mut BTreeMap<String, SharedObject>) {
+    for (_, slots) in rows.iter_mut().flatten() {
+        let Some(slots) = slots else { continue };
+        for slot in slots.values_mut() {
+            if let Slot::Shared { sha256, state } = slot {
+                let object = objects.get_mut(sha256).expect("staged shared object");
+                *state = object.state;
+                object.references += 1;
+            }
+        }
+    }
+}
+
+type GroupSlots = Option<(u64, Option<StagedSlots>)>;
+
 pub(crate) fn group_staged(
     root: &Path,
     owner: &str,
     members: &[uuid::Uuid],
 ) -> (Vec<serde_json::Value>, serde_json::Value) {
-    let mut checked = BTreeMap::new();
-    let rows = members.iter().map(|&id| match group_slots(root, owner, id, &mut checked) {
-        Ok((cfg, Some(slots))) => json!({"id":id,"generation":cfg.generation,"state":"observed","staged":slots,
+    let (observations, checked) = group_inspection(root, owner, members);
+    let rows = members.iter().zip(observations).map(|(&id, row)| match row {
+        Some((generation, Some(slots))) => json!({"id":id,"generation":generation,"state":"observed","staged":slots,
             "complete":slots.values().all(Slot::inspected)}),
-        Ok((cfg, None)) => json!({"id":id,"generation":cfg.generation,"state":"guest_image","staged":null,"complete":false}),
-        Err(_) => json!({"id":id,"state":"unavailable","staged":null,"complete":false}),
+        Some((generation, None)) => json!({"id":id,"generation":generation,"state":"guest_image","staged":null,"complete":false}),
+        None => json!({"id":id,"state":"unavailable","staged":null,"complete":false}),
     }).collect();
     (rows, shared_totals(checked))
 }
@@ -432,6 +478,48 @@ fn shared_totals(mut checked: BTreeMap<String, SharedObject>) -> serde_json::Val
         "logical_verified_bytes":logical,
         "unresolved_references":unresolved,
     })
+}
+
+#[test]
+fn shared_tool_drift_withholds_every_consumers_verification() -> Result<()> {
+    use sha2::{Digest, Sha256};
+    use std::os::unix::fs::PermissionsExt;
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let store = root.join("tool-store");
+    store::dir(&store)?;
+    let digest = format!("{:x}", Sha256::digest(fs::read("/usr/bin/true")?));
+    let a = root.join("a");
+    let b = root.join("b");
+    for ws in [&a, &b] {
+        store::dir(ws)?;
+        let dir = ws.join("tools");
+        store::dir(&dir)?;
+        bay_sandbox::tools::stage(&store, &dir, "pi", File::open("/usr/bin/true")?, &digest)?;
+    }
+    let mut checked = Inspection::default();
+    let first = staged(root, &a, &mut checked)?;
+    assert!(first["pi"].inspected());
+    let artifact = store.join(&digest);
+    fs::rename(&artifact, root.join("previous"))?;
+    fs::copy("/usr/bin/false", &artifact)?;
+    fs::set_permissions(&artifact, fs::Permissions::from_mode(0o500))?;
+    let second = staged(root, &b, &mut checked)?;
+    assert!(!second["pi"].inspected());
+    let mut rows = [Some((1, Some(first))), Some((2, Some(second)))];
+    reconcile_shared(&mut rows, &mut checked.objects);
+    for row in rows {
+        let (generation, slots) = row.unwrap();
+        let slots = slots.unwrap();
+        assert!(!slots["pi"].inspected());
+        let counts = slot_counts(uuid::Uuid::new_v4(), generation, 0, &slots);
+        assert_eq!((counts.verified, counts.unverified), (0, 1));
+    }
+    let totals = shared_totals(checked.objects);
+    assert_eq!(totals["unresolved_references"], 2);
+    assert_eq!(totals["unique_verified_bytes"], 0);
+    assert_eq!(totals["logical_verified_bytes"], 0);
+    Ok(())
 }
 
 #[test]
@@ -480,9 +568,9 @@ pub(crate) fn counts(
         !cfg.barrier.private_kernel() && config::load(root, ws)? == *cfg,
         "Cannot inspect staged tools"
     );
-    let slots = staged(root, ws, &mut BTreeMap::new())?;
+    let slots = staged(root, ws, &mut Inspection::default())?;
     guard.check_workspace(ws)?;
-    Ok(slot_counts(cfg, monotonic_ms, &slots))
+    Ok(slot_counts(cfg.id, cfg.generation, monotonic_ms, &slots))
 }
 
 pub(crate) fn group_counts(
@@ -491,20 +579,21 @@ pub(crate) fn group_counts(
     members: &[uuid::Uuid],
 ) -> Vec<bay_execution::MemberTools> {
     use bay_execution::MemberTools;
-    let mut checked = BTreeMap::new();
     let start = bay_execution::resources::now_ms();
+    let (observations, _) = group_inspection(root, owner, members);
     members
         .iter()
-        .map(
-            |&workspace| match group_slots(root, owner, workspace, &mut checked) {
-                Ok((cfg, Some(slots))) => MemberTools::Observed(slot_counts(&cfg, start, &slots)),
-                Ok((cfg, None)) => MemberTools::GuestImage {
-                    workspace,
-                    generation: cfg.generation,
-                },
-                Err(_) => MemberTools::Unavailable { workspace },
+        .zip(observations)
+        .map(|(&workspace, row)| match row {
+            Some((generation, Some(slots))) => {
+                MemberTools::Observed(slot_counts(workspace, generation, start, &slots))
+            }
+            Some((generation, None)) => MemberTools::GuestImage {
+                workspace,
+                generation,
             },
-        )
+            None => MemberTools::Unavailable { workspace },
+        })
         .collect()
 }
 
@@ -514,8 +603,8 @@ fn group_slots(
     root: &Path,
     owner: &str,
     id: uuid::Uuid,
-    checked: &mut BTreeMap<String, SharedObject>,
-) -> Result<(config::Config, Option<StagedSlots>)> {
+    checked: &mut Inspection,
+) -> Result<(u64, Option<StagedSlots>)> {
     let base = root.join("workspaces");
     store::private(&base)?;
     let ws = base.join(id.to_string());
@@ -527,27 +616,18 @@ fn group_slots(
         .then(|| staged(root, &ws, checked))
         .transpose()?;
     guard.check_workspace(&ws)?;
-    if let Some(slots) = &slots {
-        for slot in slots.values() {
-            if let Slot::Shared { sha256, .. } = slot {
-                checked
-                    .get_mut(sha256)
-                    .expect("staged shared object")
-                    .references += 1;
-            }
-        }
-    }
-    Ok((cfg, slots))
+    Ok((cfg.generation, slots))
 }
 
 fn slot_counts(
-    cfg: &config::Config,
+    workspace: uuid::Uuid,
+    generation: u64,
     monotonic_ms: u64,
     slots: &StagedSlots,
 ) -> bay_execution::tools::Observation {
     let mut sample = bay_execution::tools::Observation {
-        workspace: cfg.id,
-        generation: cfg.generation,
+        workspace,
+        generation,
         monotonic_ms,
         total: slots.len() as u8,
         verified: 0,
@@ -582,7 +662,7 @@ fn verify_selected(root: &Path, owner: &str, id: &str) -> Result<()> {
         !cfg.barrier.private_kernel(),
         "guest tools belong to the image; not inspected"
     );
-    let slots = staged(root, &ws, &mut BTreeMap::new())?;
+    let slots = staged(root, &ws, &mut Inspection::default())?;
     guard.check_workspace(&ws)?;
     let complete = slots.values().all(Slot::inspected);
     drop(guard);
@@ -598,7 +678,7 @@ fn verify_selected(root: &Path, owner: &str, id: &str) -> Result<()> {
 
 pub(super) fn staged_summary(root: &Path, ws: &Path, summary: &mut String) -> Result<()> {
     use std::fmt::Write;
-    let slots = staged(root, ws, &mut BTreeMap::new())?;
+    let slots = staged(root, ws, &mut Inspection::default())?;
     if slots.is_empty() {
         summary.push_str("\nNo staged executables. System tools not inspected.");
         return Ok(());
@@ -652,7 +732,7 @@ fn verify(root: &Path, all: bool) -> Result<()> {
     }
     for (digest, mut pins) in inventory.pins {
         pins.sort_unstable();
-        let state = object_state(&objects, &store, &digest).state;
+        let state = object_state(&objects, &store, &digest, None).state;
         complete &= state == "verified";
         rows.insert(digest, json!({"state":state,"pins":pins}));
     }

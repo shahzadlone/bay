@@ -7609,8 +7609,11 @@ Inspect a flagged Bay privately with `bay profile status --files --id UUID`.
 
 **Are this group’s staged tools intact?** Run `bay group tools backend`
 or `bay group tools UUID --revision N` for the exact membership. Bay
-inspects stopped members individually and checks each shared digest
-once. A `standalone` hash is a measurement, not a trusted pin. An empty
+inspects stopped members individually. Bay reopens shared executables for
+each reference, reusing a hash only for an unchanged file identity in the
+same pass. If observations disagree about availability or verification,
+every reference to that digest reports `unverified` and the totals exclude
+its bytes. A `standalone` hash is a measurement, not a trusted pin. An empty
 `staged` map covers no system tools. Busy or missing members report
 `unavailable`; `guest_image` means tools in the guest were not checked.
 Incomplete checks print the other results and exit nonzero. A changed
