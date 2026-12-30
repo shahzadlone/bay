@@ -1081,6 +1081,7 @@ pub(crate) fn legacy_proposal(root: &Path, ws: &Path, cfg: &Config) -> Result<Co
 #[derive(Clone, Copy)]
 pub(crate) enum Absorb<'a> {
     Profile(&'a str),
+    FollowerProfile(&'a str),
     File(&'a str),
     FollowerFile(&'a str),
 }
@@ -1107,7 +1108,8 @@ pub(crate) fn proposal(
             config::profile_candidate(root, ws, cfg, name, retained)?
         }
         Some(Absorb::File(name)) => config::profile_candidate(root, ws, cfg, name, None)?,
-        None => config::refresh_candidate(root, ws, cfg)?,
+        // A batch may not silently ignore pending sibling revisions.
+        Some(Absorb::FollowerProfile(_)) | None => config::refresh_candidate(root, ws, cfg)?,
     };
     checked_proposal(cfg, next)
 }
@@ -1213,7 +1215,7 @@ pub(crate) fn scoped_review(
     hash: String,
 ) -> Result<String> {
     match profile {
-        Some(Absorb::Profile(reference)) => {
+        Some(Absorb::Profile(reference) | Absorb::FollowerProfile(reference)) => {
             let (name, retained) = reference
                 .split_once('@')
                 .map_or((reference, false), |(n, _)| (n, true));
@@ -1228,10 +1230,10 @@ pub(crate) fn scoped_review(
             );
             let signer =
                 bay_profiles::SettingsReader::try_open(root)?.check_selection(pin, retained)?;
-            let purpose = if retained {
-                "absorb-retained-v1"
-            } else {
-                "absorb-profile-v2"
+            let purpose = match profile {
+                Some(Absorb::FollowerProfile(_)) => "absorb-follower-profile-v1",
+                _ if retained => "absorb-retained-v1",
+                _ => "absorb-profile-v2",
             };
             config::digest(&(purpose, cfg, reference, signer, hash))
         }
@@ -1281,7 +1283,7 @@ pub(crate) fn preview(
     let mut report = Vec::new();
     if let Some(scope) = profile {
         let (kind, name) = match scope {
-            Absorb::Profile(name) => ("profile", name),
+            Absorb::Profile(name) | Absorb::FollowerProfile(name) => ("profile", name),
             Absorb::File(name) | Absorb::FollowerFile(name) => ("tracked file", name),
         };
         writeln!(
@@ -1464,7 +1466,7 @@ fn adopt_from(
     // Keep the signer decision stable through the first durable adoption
     // intent. No catalog lock is held while prompting for consent.
     let _selection = match profile {
-        Some(Absorb::Profile(_)) => {
+        Some(Absorb::Profile(_) | Absorb::FollowerProfile(_)) => {
             let catalog = bay_profiles::SettingsReader::try_open(root)?;
             require!(
                 confirmation(root, ws, cfg, &next, profile)? == id,

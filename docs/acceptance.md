@@ -491,6 +491,11 @@ custody.
 
 #### Additional local controls
 
+- **W2 · Partial — signed follower batches.** Linux debug `9d4868f3071b`,
+  six stopped CLI cases. Two opted-in recipients
+  kept their old managed files after a stale same-digest confirmation;
+  a fresh batch review updated both. Full preferences checks still apply.
+
 - **W2 · Partial — named profile review.** Linux debug `c79236135d03`,
   two profile units and four CLI cases. After a release changed away
   and back, the same content digest could not revive an earlier named

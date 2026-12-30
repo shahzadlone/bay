@@ -142,7 +142,7 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
         [cmd, verb, group, name, rest @ ..]
             if cmd == "profile" && verb == "refresh" && group == "--followers" =>
         {
-            (name, rest, None)
+            (name, rest, Some(workspace::Absorb::FollowerProfile(name)))
         }
         _ => return Err(Error::Refused("expected a follower channel name".into())),
     };
@@ -204,7 +204,7 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
             }
         }
     }
-    let purpose = if scope.is_some() {
+    let purpose = if matches!(scope, Some(workspace::Absorb::FollowerFile(_))) {
         writeln!(
             out,
             "Tracked file · opted-in followers only. No project files exchanged."

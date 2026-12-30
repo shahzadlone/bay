@@ -7309,6 +7309,86 @@ fn absorb_one_profile_preserves_sibling_pins_and_rejects_stale_or_mixed_reviews(
 }
 
 #[test]
+fn signed_batch_expires_on_resigning_identical_managed_data() {
+    let f = Fixture::new();
+    let dir = f._dir.path();
+    fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).unwrap();
+    let key = dir.join("signer");
+    let key = key.to_str().unwrap();
+    let public = f.ok(&["profile", "keygen", "--out", key]);
+    f.ok(&[
+        "profile",
+        "trust",
+        "--channel",
+        "team",
+        "--public-key",
+        &public,
+        "--min-seq",
+        "1",
+    ]);
+    let data = dir.join("notes");
+    let sign = |text: &str| {
+        fs::write(&data, text).unwrap();
+        let review = f.ok(&[
+            "profile",
+            "diff-file",
+            "--channel",
+            "team",
+            "--mode",
+            "managed",
+            "--to",
+            "info.txt",
+            data.to_str().unwrap(),
+        ]);
+        let pin = review.split_whitespace().last().unwrap();
+        f.ok(&[
+            "profile",
+            "sign",
+            "--channel",
+            "team",
+            "--key-file",
+            key,
+            "--approve-scope",
+            pin,
+        ]);
+        pin.to_owned()
+    };
+    sign("original");
+    let mut copies = Vec::new();
+    for name in ["left", "right"] {
+        let id = f.ok(&["enroll", name, "--empty", "--yes", "--profile", "team"]);
+        let ws = f.root.join("workspaces").join(&id);
+        let source = ws.join("bay.toml");
+        fs::write(
+            &source,
+            format!("{}\n[updates]\napproval='followers'\n", read(&source)),
+        )
+        .unwrap();
+        let review = f.ok(&["config", "refresh", "--id", &id, "-n"]);
+        let approval = review.split_once("Review ID: ").unwrap().1.trim();
+        f.ok(&["config", "refresh", "--id", &id, "--confirm", approval]);
+        copies.push(ws.join("home/info.txt"));
+    }
+    let pin = sign("reviewed");
+    let batch = ["profile", "refresh", "--followers", "team"];
+    let review = || {
+        f.ok(&[&batch[..], &["-n"]].concat())
+            .split_once("Review ID: ")
+            .unwrap()
+            .1
+            .trim()
+            .to_owned()
+    };
+    let stale = review();
+    sign("intervening");
+    assert_eq!(sign("reviewed"), pin);
+    f.bad(&[&batch[..], &["--confirm", &stale]].concat());
+    assert!(copies.iter().all(|path| read(path) == "original"));
+    f.ok(&[&batch[..], &["--confirm", &review()]].concat());
+    assert!(copies.iter().all(|path| read(path) == "reviewed"));
+}
+
+#[test]
 fn signed_follower_accepts_only_the_current_release_even_by_exact_digest() {
     let f = Fixture::new();
     let key = f._dir.path().join("signing");

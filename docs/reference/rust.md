@@ -3390,6 +3390,13 @@ bay profile refresh --followers team --dry-run
 bay profile refresh --followers team --confirm REVIEW_ID
 ```
 
+For signed profiles the review binds each recipient to the verified
+release sequence, not just the file digest. A new signature at a higher
+sequence requires a new review even if the bytes are identical. Bay
+rechecks each recipient before updating it. If a release changes midway,
+inspect the reported recipients before retrying: earlier updates can
+already be committed.
+
 For just one published tracked data file, use its channel ID instead:
 
 ```sh
