@@ -790,6 +790,16 @@ pub fn review_seed(
 }
 
 impl SeedReview {
+    /// The captured tree must still belong to the approved source directory
+    /// at registration, including when the Draft has its own independent copy.
+    pub fn verify_root(&self, path: &Path) -> Result<()> {
+        let meta = path.symlink_metadata()?;
+        check(
+            meta.is_dir() && tree::Identity::of(&meta) == self.root,
+            "source directory replaced during enrollment; review again",
+        )
+    }
+
     /// Check the sealed host component of a Draft, or the original in Live
     /// mode. Capture already requires both components of a copy to agree.
     pub fn verify_beginning(&self, ws: &Path) -> Result<()> {

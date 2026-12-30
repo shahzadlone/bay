@@ -18260,6 +18260,128 @@ fn paired_capture_requires_an_approved_host_pair() {
 }
 
 #[test]
+fn git_admin_is_not_a_source_or_private_extraction_destination() {
+    let f = Fixture::new();
+    let base = f._dir.path();
+    for path in [base, &f.src] {
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let git = f.src.join(".git");
+    fs::create_dir(&git).unwrap();
+    fs::write(git.join("config"), "saved").unwrap();
+    let area = base.join("private");
+    fs::create_dir(&area).unwrap();
+    fs::set_permissions(&area, fs::Permissions::from_mode(0o700)).unwrap();
+    let admin = area.join(".gIT");
+    let nested = admin.join("hooks");
+    let reject = |args: &[&str]| {
+        let r = f.run(args);
+        assert!(
+            !r.status.success()
+                && String::from_utf8_lossy(&r.stderr).contains("Git administration"),
+            "{r:?}"
+        );
+    };
+    f.enroll();
+    let extract = |out: &Path| {
+        let args = [
+            "checkpoint",
+            "extract",
+            "origin",
+            "--out",
+            out.to_str().unwrap(),
+        ];
+        reject(&[&args[..], &["-n"]].concat());
+        reject(&args);
+        assert!(!out.exists());
+    };
+    extract(&admin);
+    fs::create_dir_all(&nested).unwrap();
+    extract(&nested.join("review"));
+    let alias = base.join("alias");
+    std::os::unix::fs::symlink(&nested, &alias).unwrap();
+    for path in [&admin, &nested, &alias] {
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+        for mode in ["--live", "--allow-exchange"] {
+            let args = [
+                "enroll",
+                "new",
+                "--from",
+                path.to_str().unwrap(),
+                "--quiesced",
+                mode,
+            ];
+            for flag in ["-n", "--yes"] {
+                reject(&[&args[..], &[flag]].concat());
+            }
+        }
+    }
+    let out = area.join("ordinary");
+    f.ok(&[
+        "checkpoint",
+        "extract",
+        "origin",
+        "--out",
+        out.to_str().unwrap(),
+    ]);
+    assert_eq!(read(&out.join(".git/config")), "saved");
+    assert_eq!(f.json(&["list", "--json"]).as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn older_live_git_root_keeps_saved_history_and_export_access() {
+    let mut f = Fixture::new();
+    let base = f._dir.path();
+    for path in [base, &f.src] {
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let id = f.ok(&[
+        "enroll",
+        "old",
+        "--from",
+        ".",
+        "--quiesced",
+        "--live",
+        "--yes",
+    ]);
+    let ws = f.root.join("workspaces").join(&id);
+    let moved = base.join(".git");
+    fs::rename(&f.src, &moved).unwrap();
+    for name in ["original.json", "bay.lock"] {
+        let file = ws.join(name);
+        let text = read(&file).replace(f.src.to_str().unwrap(), moved.to_str().unwrap());
+        let perms = file.metadata().unwrap().permissions();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+        fs::write(&file, text).unwrap();
+        fs::set_permissions(&file, perms).unwrap();
+    }
+    f.src = moved;
+    f.ok(&["checkpoint", "verify", "origin", "--id", &id]);
+    let out = base.join("private");
+    f.ok(&[
+        "checkpoint",
+        "extract",
+        "origin",
+        "--out",
+        out.to_str().unwrap(),
+        "--id",
+        &id,
+    ]);
+    assert_eq!(read(&out.join("hello")), "original");
+    f.ok(&["keygen", "../key"]);
+    let receipt = f.json(&[
+        "export", "--key", "../key", "--out", "../saved", "--verify", "--id", &id,
+    ]);
+    assert_eq!(
+        receipt["backup_sha256"],
+        f.json(&["verify", "--receipt", "--key", "../key", "../saved"])["backup_sha256"]
+    );
+    fs::write(f.src.join("hello"), "current").unwrap();
+    f.bad(&["restore", "origin", "-n", "--id", &id]);
+    assert_eq!(read(&f.src.join("hello")), "current");
+}
+
+#[test]
 fn extraction_publishes_only_new_review_trees_outside_the_source() {
     let f = Fixture::new();
     let ws = f.enroll();
@@ -19148,6 +19270,27 @@ fn enrollment_confirmation_fences_configuration_storage_tools_and_retired_ids() 
             review["plan_id"].as_str().unwrap(),
         ]);
         f.bad(&create);
+    }
+}
+
+#[test]
+fn enrollment_confirmation_rejects_a_replaced_independent_shortcut() {
+    for args in [vec!["--empty"], vec!["--from", ".", "--quiesced"]] {
+        let f = Fixture::new();
+        let dest = f._dir.path().join("shortcut");
+        fs::create_dir(&dest).unwrap();
+        let args = [
+            &["enroll", "new", "--bind", dest.to_str().unwrap()][..],
+            &args,
+        ]
+        .concat();
+        let (token, _) = enrollment_review(&f, &args);
+        fs::rename(&dest, f._dir.path().join(".git")).unwrap();
+        fs::create_dir(&dest).unwrap();
+        f.bad(&[&args[..], &["--confirm", &token]].concat());
+        assert!(f.json(&["list", "--json"]).as_array().unwrap().is_empty());
+        let (fresh, _) = enrollment_review(&f, &args);
+        f.ok(&[&args[..], &["--confirm", &fresh]].concat());
     }
 }
 

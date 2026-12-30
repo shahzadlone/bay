@@ -6,6 +6,35 @@ use crate::tree::open_root;
 use crate::{Error, Pair, Result, ensure_ready, seed, transaction};
 
 #[test]
+fn old_exchange_root_inside_git_cannot_resume_transfers() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path().canonicalize()?;
+    let ws = root.join("ws");
+    let host = root.join("host");
+    let draft = ws.join("project");
+    for dir in [&host, &draft] {
+        fs::create_dir_all(dir)?;
+        fs::write(dir.join("note"), "before")?;
+    }
+    seed(&ws, &host)?;
+    let (store, mut state) = Store::load(&ws)?;
+    state.host = root.join(".git/hooks");
+    fs::create_dir(root.join(".git"))?;
+    fs::rename(host, &state.host)?;
+    store.save(&state)?;
+    fs::write(draft.join("note"), "after")?;
+    for cmd in ["apply", "absorb"] {
+        let args = [cmd.into(), "--path".into(), "note".into(), "-n".into()];
+        assert!(
+            matches!(crate::run(&ws,&state.host,&args),Err(Error::Unsafe(text)) if text.contains("Git administration"))
+        );
+    }
+    assert_eq!(fs::read(state.host.join("note"))?, b"before");
+    assert_eq!(fs::read(draft.join("note"))?, b"after");
+    Ok(())
+}
+
+#[test]
 fn reopening_a_review_does_not_renew_expired_or_future_authority() -> Result<()> {
     let tmp = tempfile::tempdir()?;
     let root = tmp.path().canonicalize()?;
@@ -87,7 +116,7 @@ fn older_automation_receipts_require_fresh_undo_and_recovery_approval() -> Resul
             transaction::prepare(&store, &old, &pair, &dir)?;
             state.pending = Some(id.clone());
             store.save(&state)?;
-            transaction::install(&dir, "0", &pair.host, &old.entries[0])?;
+            transaction::install(&dir, "0", &pair.host, &old.entries[0], &pair, &state)?;
         } else {
             transaction::execute(&pair, &mut state, &store, &id, &old)?;
         }
@@ -145,7 +174,7 @@ fn interrupted_deletion_waits_for_an_unambiguous_recovery_name() -> Result<()> {
     transaction::prepare(&store, &apply, &pair, &dir)?;
     state.pending = Some(id.clone());
     store.save(&state)?;
-    transaction::install(&dir, "0", &pair.host, &apply.entries[0])?;
+    transaction::install(&dir, "0", &pair.host, &apply.entries[0], &pair, &state)?;
     drop(pair);
     let recovery = Request {
         undo: Some(id),
@@ -206,8 +235,15 @@ fn interruption_rolls_back_only_known_postimages_and_blocks_on_a_third_value() -
     transaction::prepare(&store, &apply, &pair, &dir)?;
     state.pending = Some(id.clone());
     store.save(&state)?;
-    transaction::install(&dir, "0", &pair.host, &apply.entries[0])?;
+    transaction::install(&dir, "0", &pair.host, &apply.entries[0], &pair, &state)?;
     assert!(matches!(ensure_ready(&ws), Err(Error::Pending(_))));
+    let moved = root.join(".Git");
+    fs::rename(&host, &moved)?;
+    fs::create_dir(&host)?;
+    assert!(transaction::install(&dir, "1", &pair.host, &apply.entries[1], &pair, &state).is_err());
+    assert_eq!(fs::read(moved.join("second"))?, b"before");
+    fs::remove_dir(&host)?;
+    fs::rename(moved, &host)?;
     let pending = crate::receipts(&ws, Some(&id))?;
     assert!(pending[0].pending);
     assert_eq!(pending[0].writes, 2);

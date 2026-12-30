@@ -491,6 +491,18 @@ custody.
 
 #### Additional local controls
 
+- **D0/D5 · Partial · Linux debug `133cae162d4e`.** 49 scoped offline
+  checks passed across enrollment, extraction, exchange and recovery.
+  Operator handoff: use a fresh enrollment preview and keep `.git` and
+  its descendants out of source, binding and extraction paths. An
+  ordinary worktree containing `.git` still enrolled and extracted;
+  a synthetic older Live registration under `.git` retained history
+  verification, private extraction and verified backup. Replacing the
+  source, independent shortcut, extraction parent or host between file
+  installs invalidated the affected operation. No detection of bare or
+  arbitrarily named external Git directories. No startup, field, frozen
+  kit or release claim.
+
 - **D5/W5 · Partial — Live Git recovery restriction.** Linux debug
   `1f5b5de8e216`, 20 history and nine stopped CLI tests. Whole Restore,
   combined conversation recovery and Undo refused Git administration

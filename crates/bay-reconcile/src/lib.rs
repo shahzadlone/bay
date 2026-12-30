@@ -79,6 +79,20 @@ struct Saved {
     digest: String,
 }
 
+/// Check the absolute destination as well as project-relative selections.
+/// Callers must also verify canonical spelling and directory identity.
+pub fn check_host_path(path: &Path) -> Result<()> {
+    if path
+        .iter()
+        .any(|part| part.as_encoded_bytes().eq_ignore_ascii_case(b".git"))
+    {
+        return Err(Error::Unsafe(
+            "choose a location outside Git administration (.git)",
+        ));
+    }
+    Ok(())
+}
+
 /// Exclusive custody of this root, with shared ancestor locks so a nested
 /// exchange cannot race its parent. Sibling roots may proceed independently.
 pub struct HostGuard {
@@ -159,6 +173,7 @@ struct Pair {
 
 impl Pair {
     fn open(ws: &Path, host: &Path) -> Result<Self> {
+        check_host_path(host)?;
         let workspace = open_root(ws)?;
         let draft = open_dir(&workspace, "project")?;
         let root = HostGuard::acquire(ws, host)?;
@@ -201,6 +216,7 @@ impl Pair {
     }
 
     fn revalidate(&self, state: &State) -> Result<()> {
+        check_host_path(&state.host)?;
         if identity(&open_root(self.project.parent().unwrap())?)? != state.workspace
             || identity(&self.host)? != state.host_identity
             || identity(&open_root(&state.host)?)? != state.host_identity
@@ -225,6 +241,7 @@ pub fn seed(ws: &Path, host: &Path) -> Result<()> {
 /// Prepare an inactive comparison base for a Live → Draft cutover. The
 /// supervisor holds the original and registry locks until journal publication.
 pub fn stage_seed(ws: &Path, stage: &Path, host: &Path) -> Result<()> {
+    check_host_path(host)?;
     let target = open_root(stage)?;
     let state = initial(ws, host, &open_dir(&target, "project")?, &open_root(host)?)?;
     Store::create(&target, &state)

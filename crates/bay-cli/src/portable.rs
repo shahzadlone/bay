@@ -500,6 +500,12 @@ impl<'a> RemapTarget<'a> {
         })
     }
 
+    pub(crate) fn identity(&self) -> Result<(u64, u64, Option<std::time::SystemTime>)> {
+        use std::os::unix::fs::MetadataExt;
+        let meta = self.held.metadata()?;
+        Ok((meta.dev(), meta.ino(), meta.created().ok()))
+    }
+
     pub(crate) fn check(&self) -> Result<()> {
         use std::os::unix::fs::MetadataExt;
         let prior = self.held.metadata()?;

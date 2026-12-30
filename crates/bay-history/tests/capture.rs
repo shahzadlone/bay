@@ -6,6 +6,20 @@ use std::time::{Duration, UNIX_EPOCH};
 use tempfile::TempDir;
 use uuid::Uuid;
 
+#[test]
+fn registration_rechecks_seed_identity_after_capture() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path().canonicalize()?;
+    let seed = root.join("project");
+    fs::create_dir(&seed)?;
+    let review = bay_history::review_seed(&seed, None, &mut |_| {})?;
+    review.verify_root(&seed)?;
+    fs::rename(&seed, root.join(".git"))?;
+    fs::create_dir(&seed)?;
+    assert!(review.verify_root(&seed).is_err());
+    Ok(())
+}
+
 fn workspace() -> Result<(TempDir, PathBuf)> {
     let tmp = tempfile::tempdir()?;
     let ws = tmp.path().join(Uuid::new_v4().to_string());

@@ -654,6 +654,7 @@ pub(crate) fn extraction_parent(ws: &Path, cfg: &Config, dest: &Path) -> Result<
 }
 
 fn review_parent(ws: &Path, cfg: &Config, dest: &Path) -> Result<std::fs::File> {
+    bay_reconcile::check_host_path(dest)?;
     runtime::check_binding(ws, cfg)?;
     let parent = dest
         .parent()
@@ -858,6 +859,19 @@ impl<'a> ExtractionStage<'a> {
             (actual.st_dev, actual.st_ino) == self.identity,
             "extraction staging replaced"
         );
+        use std::os::unix::fs::MetadataExt;
+        bay_reconcile::check_host_path(dest)?;
+        let parent = dest
+            .parent()
+            .ok_or_else(|| Error::Refused("expected extraction parent".into()))?;
+        let pinned = self.parent.metadata()?;
+        let named = parent.symlink_metadata()?;
+        require!(
+            parent.canonicalize()? == parent
+                && named.is_dir()
+                && (named.dev(), named.ino()) == (pinned.dev(), pinned.ino()),
+            "extraction parent changed; review again"
+        );
         renameat_with(
             self.parent,
             name,
@@ -910,6 +924,23 @@ fn unpublished_pair_removes_read_only_first_side_after_parent_moves() -> Result<
     drop(staging);
     assert!(std::fs::read_dir(moved)?.next().is_none());
     assert_eq!(std::fs::read(keep)?, b"other");
+    Ok(())
+}
+
+#[test]
+fn extraction_refuses_parent_moved_into_git_after_review() -> Result<()> {
+    let base = tempfile::tempdir()?;
+    let parent = base.path().join("review");
+    store::dir(&parent)?;
+    let dir = std::fs::File::open(&parent)?;
+    let stage = ExtractionStage::new(&dir, tempfile::tempdir_in(&parent)?)?;
+    std::fs::write(stage.path().join("config"), "saved")?;
+    let moved = base.path().join(".Git");
+    std::fs::rename(&parent, &moved)?;
+    store::dir(&parent)?;
+    assert!(stage.publish(&parent.join("private")).is_err());
+    assert!(std::fs::read_dir(&moved)?.next().is_none());
+    assert!(std::fs::read_dir(&parent)?.next().is_none());
     Ok(())
 }
 

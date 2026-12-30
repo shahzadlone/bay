@@ -1936,6 +1936,24 @@ additional checkpoint.
 
 For a stopped workspace, `bay checkpoint extract POINT --out NEW_DIRECTORY` writes a separate verified project tree without changing your current work. Append `--host` for a point that captured a host component. Use an absolute new path under a private directory outside the registry and original workspace. Never execute extracted code without review. This is not an export of the private home or conversation history.
 
+Choose a normal directory, not `.git` or a path under it (any ASCII
+capitalization). The same restriction applies to inherited extractions,
+new sources and bindings, Live startup and host exchanges. A normal
+worktree **containing** `.git` is fine. A private copy may contain saved
+Git files. For older registrations rooted inside `.git`, inspect saved
+points or export them to a safe location instead of resuming work there.
+
+This is a path check, not Git discovery. A bare repository or an external
+Git directory with another name is not reliably identifiable. Never use
+either as a source, workspace or recovery destination. Keep other writers
+stopped and don't move parent directories during publication.
+
+Run a fresh enrollment preview after upgrading. Enrollment checks both
+the source and any independent `--bind` directory before registering a
+Bay. Replacing either invalidates approval, even for an empty Bay with
+only a shortcut. After registration the shortcut follows the path; it
+never moves exchange authority to a replacement directory.
+
 **Preview recovery without writing the output.** Append `--dry-run`
 or `-n` after the component option to verify the saved data and check
 the destination without creating any directories. For example:

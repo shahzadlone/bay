@@ -68,10 +68,24 @@ fn prepare(store: &Store, plan: &Plan, pair: &Pair, stage: &File) -> Result<()> 
     Ok(())
 }
 
-fn install(stage: &File, slot: &str, dest: &File, entry: &Entry) -> Result<()> {
-    let parent = parent(dest, &entry.path)?;
+fn install(
+    stage: &File,
+    slot: &str,
+    dest: &File,
+    entry: &Entry,
+    pair: &Pair,
+    state: &State,
+) -> Result<()> {
+    let held = parent(dest, &entry.path)?;
     let name = split(&entry.path).1;
-    if identity(&parent)? != entry.parent || image(&parent, name)? != entry.before {
+    if identity(&held)? != entry.parent || image(&held, name)? != entry.before {
+        return Err(Error::Stale);
+    }
+    // Hashing an old file, writing the journal or installing earlier entries
+    // may take time. Check both named roots and this parent at the rename.
+    pair.revalidate(state)?;
+    let parent = parent(dest, &entry.path)?;
+    if identity(&parent)? != entry.parent {
         return Err(Error::Stale);
     }
     // Never clobber a concurrent create. For replacement/deletion keep the
@@ -172,7 +186,7 @@ pub(crate) fn execute(
     let scratch = temp.keep();
     let result = (|| -> Result<()> {
         for (index, entry) in plan.entries.iter().enumerate().filter(|(_, e)| e.writes()) {
-            install(&stage, &index.to_string(), dest, entry)?;
+            install(&stage, &index.to_string(), dest, entry, pair, state)?;
         }
         verify(pair, plan)?;
         pair.revalidate(state)?;

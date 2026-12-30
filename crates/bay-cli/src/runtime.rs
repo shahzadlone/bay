@@ -555,6 +555,9 @@ fn settle_offline(ws: &Path, lock: File, saved_only: bool, reconcile: Reconcile)
     })
 }
 pub(crate) fn preflight(cfg: &Config, usr: Option<&Path>) -> Result<()> {
+    if let Some(original) = cfg.workspace.original() {
+        bay_reconcile::check_host_path(original)?;
+    }
     if cfg.barrier.kind == "gvisor" {
         bay_sandbox::gvisor::preflight(
             usr.ok_or_else(|| Error::Refused("missing gVisor image".into()))?,

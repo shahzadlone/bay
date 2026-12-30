@@ -75,6 +75,7 @@ struct Enroll {
 
 pub(crate) fn path(root: &Path, p: &Path) -> Result<PathBuf> {
     let abs = p.canonicalize()?;
+    bay_reconcile::check_host_path(&abs)?;
     require!(
         abs.is_dir()
             && !abs.starts_with(root)
@@ -480,6 +481,7 @@ fn enrollment_review(
     releases: &[(&str, serde_json::Value)],
     storage: &File,
     seed: Option<&bay_history::SeedReview>,
+    shortcut: Option<&crate::portable::RemapTarget<'_>>,
     tools: &[ReviewedTool],
     low: bool,
 ) -> Result<String> {
@@ -489,11 +491,14 @@ fn enrollment_review(
         .map(|tool| (tool.name, &tool.path, &tool.digest))
         .collect();
     let hash = config::digest(&(
-        "enroll-v6",
+        "enroll-v7",
         meta.dev(),
         meta.ino(),
         locked,
         seed,
+        shortcut
+            .map(crate::portable::RemapTarget::identity)
+            .transpose()?,
         binaries,
         low,
     ))?;
@@ -585,6 +590,12 @@ fn create(
         binding,
         exchange: opt.allow_exchange,
     };
+    let shortcut = workspace
+        .binding
+        .as_deref()
+        .filter(|binding| Some(*binding) != workspace.source.as_deref())
+        .map(crate::portable::RemapTarget::open)
+        .transpose()?;
     let barrier = opt
         .barrier
         .or_else(|| opt.oci.as_ref().map(|_| "container".into()));
@@ -834,11 +845,19 @@ fn create(
             });
         }
     }
+    let review = || {
+        enrollment_review(
+            &locked,
+            &releases,
+            &storage,
+            seed.as_ref(),
+            shortcut.as_ref(),
+            &tools,
+            low,
+        )
+    };
     if opt.dry_run {
-        eprintln!(
-            "Enrollment review: {}",
-            enrollment_review(&locked, &releases, &storage, seed.as_ref(), &tools, low)?
-        );
+        eprintln!("Enrollment review: {}", review()?);
         return Ok(None);
     }
     if let Some(mut picker) = ui {
@@ -852,7 +871,7 @@ fn create(
         }
     } else if let Some(token) = &opt.confirm {
         require!(
-            *token == enrollment_review(&locked, &releases, &storage, seed.as_ref(), &tools, low)?,
+            *token == review()?,
             "enrollment changed; run -n and review again"
         );
     } else if !opt.yes && !approve_source(workspace.source.as_deref().zip(seed.as_ref()))? {
@@ -929,7 +948,7 @@ fn create(
     } else {
         bay_history::save(&ws, "origin", None, locked.checkpoints.limit())?;
     }
-    if let Some(seed) = seed {
+    if let Some(seed) = &seed {
         seed.verify_beginning(&ws)?;
     } else {
         bay_history::verify_protected(&ws)?;
@@ -955,7 +974,16 @@ fn create(
         bay_profiles::install(root, &ws, &locked.pins, false)?;
         Some(catalog)
     };
-    store::publish_workspace(root, &ws, &storage, id)?;
+    store::publish_workspace_checked(root, &ws, &storage, id, &|| {
+        if let Some(target) = &shortcut {
+            target.check()?;
+        }
+        if let Some((src, approved)) = workspace.source.as_deref().zip(seed.as_ref()) {
+            require!(path(root, src)? == src, "source moved during enrollment");
+            approved.verify_root(src)?;
+        }
+        Ok(())
+    })?;
     drop((selection, original_lock, registry, staging));
     store::report_workspace(id)?;
     Ok(Some(id))

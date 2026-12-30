@@ -83,6 +83,26 @@ impl BeforeWrite for Project {
 }
 
 #[test]
+fn exchange_rejects_git_admin_roots_but_not_the_worktree() -> Result<()> {
+    let p = Project::new()?;
+    let admin = p.host.join(".GiT");
+    let nested = admin.join("hooks");
+    fs::create_dir_all(&nested)?;
+    fs::write(nested.join("pre-commit"), "keep")?;
+    for host in [&admin, &nested] {
+        assert!(
+            matches!(seed(&p.ws,host),Err(Error::Unsafe(text)) if text.contains("Git administration"))
+        );
+    }
+    fs::write(p.draft.join("src/a"), "edited")?;
+    let plan = p.preview(&["apply", "--path", "src/a", "-n"])?;
+    p.command(&["apply", "--confirm", &plan])?;
+    assert_eq!(fs::read(p.host.join("src/a"))?, b"edited");
+    assert_eq!(fs::read(nested.join("pre-commit"))?, b"keep");
+    Ok(())
+}
+
+#[test]
 fn picker_finds_exact_paths_in_git_without_exposing_protected_files_or_links() -> Result<()> {
     let p = Project::new()?;
     fs::create_dir(p.draft.join(".git"))?;
