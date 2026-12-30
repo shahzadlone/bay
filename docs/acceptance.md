@@ -491,6 +491,13 @@ custody.
 
 #### Additional local controls
 
+- **W5/R1 · Partial — backup-bound Reset.** Linux debug `460b6f535123`,
+  six stopped CLI cases. Stopped Live and Draft
+  refused missing, substituted or stale full archives, changed files and
+  approval downgrade. Guarded Reset with an explicit session used a
+  separate archive key and verified the new encrypted Beginning.
+  No interactive or independent restore qualification.
+
 - **W5 · Partial — inherited history cost.** Linux debug `ff3537454f3c`,
   five history cases and three stopped CLI cases. Compared the source and
   recovered pinned floor, Undo-only bytes and receipts separately from

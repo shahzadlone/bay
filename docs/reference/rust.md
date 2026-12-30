@@ -2987,6 +2987,27 @@ saved checkpoint itself, not an external copy.
 
 Use `bay export` first to keep a backup. `bay checkpoint reset` in a terminal asks you to type `reset`; Enter cancels. Without a terminal it only previews. `bay checkpoint reset --confirm REVIEW_ID` executes the reviewed replacement. Bay protects current files, not the last checkpoint. Host and Draft may differ: neither overwrites the other. Changed history or changed contents on either side invalidate approval.
 
+**Require a matching backup before Reset.** On the host CLI, supply
+all three backup options on both calls. Use a full single-workspace
+export, not a group archive, incremental delta or local receipt.
+
+```sh
+bay checkpoint reset --backup "$disk/project.bay" --backup-key "$backup_key" \
+  --backup-sha256 "$archive_pin" -n
+bay checkpoint reset --backup "$disk/project.bay" --backup-key "$backup_key" \
+  --backup-sha256 "$archive_pin" --confirm "$review_id"
+```
+
+Bay authenticates and compares the archive against the stopped source
+again before starting the replacement. The review cannot be reused
+without those options or for a different backup. With `--include-session`,
+`--key` still selects the conversation key. The comparison covers the
+full export's project, included home files, settings and local history.
+It does **not** verify independent storage, conversation keys, separate
+ancestry or later edits in a paired host folder. Keep the media safe
+throughout Reset. The console and unguarded CLI still allow ordinary
+Reset without a backup check.
+
 Read **Stage before retiring** separately from the retiring bytes. The new Beginning must fit **before** old data can be collected. Check the available bytes and inodes. Reset asks for a fresh review if the projected low-space warning changes. Neither `--confirm` nor typing `reset` overrides the reserve. The estimate covers file objects, not metadata or encrypted conversations.
 
 **Reset from History.** In `bay -i`, stop the Bay and press **h → Z**. This covers **all** checkpoints, not just the highlighted point or visible filter. For an original folder, confirm external writers have stopped before reading it. Page through the retiring timeline, current changes, receipt limitations and replacement conversation coverage. **Y** on the last page opens a separate prompt. Only typing `reset` and pressing Enter replaces history. Esc cancels. If another terminal saved work or edited a reviewed file, reopen the review. After an interrupted response, reload History and verify the protected Beginning before taking further action.

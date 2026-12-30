@@ -78,6 +78,8 @@ struct Create {
 #[derive(Parser)]
 #[command(name = "bay checkpoint reset")]
 struct Reset {
+    #[command(flatten)]
+    media: Option<actions::ResetBackup>,
     #[arg(long, required = true)]
     include_session: bool,
     #[arg(long)]
@@ -404,6 +406,7 @@ impl Operation {
                     None,
                     true,
                     &opts.sealed,
+                    opts.media.as_ref(),
                 )
             }
             Self::Create => {
@@ -423,6 +426,7 @@ impl Operation {
                     opts.name.as_deref(),
                     false,
                     &opts.sealed,
+                    None,
                 )
             }
             Self::Restore => unreachable!("parsed before locking"),
@@ -718,6 +722,7 @@ impl<'a> Custody<'a> {
         name: Option<&str>,
         reset: bool,
         sealed: &[uuid::Uuid],
+        backup: Option<&actions::ResetBackup>,
     ) -> Result<CaptureReply> {
         let cfg = self.cfg;
         let ws = self.ws;
@@ -785,6 +790,9 @@ impl<'a> Custody<'a> {
             )
         };
         actions::bind_inputs(ws, cfg, &mut review, sealed)?;
+        if let Some(media) = backup {
+            media.check(ws, cfg)?;
+        }
         let folder = ws.join("history");
         let space = bay_history::capacity(&folder)?;
         space.check_write(data.len() as u64)?;
@@ -809,6 +817,10 @@ impl<'a> Custody<'a> {
                 low,
             ),
         )?;
+        let hash = match backup {
+            Some(media) => media.bind(cfg, hash)?,
+            None => hash,
+        };
         self.check()?;
         let Some(approval) = &request.confirm else {
             let scope = if paired { "paired" } else { "workspace" };
@@ -817,6 +829,10 @@ impl<'a> Custody<'a> {
             } else {
                 "Save project files plus the selected private conversation. Transcripts can contain secrets. Only the conversation component is encrypted. Keep the key separately. Confirming accepts any low-space warning."
             };
+            let mut retiring = retiring;
+            if let (Some(report), Some(media)) = (&mut retiring, backup) {
+                report["matched_full_backup_sha256"] = json!(media.pin()?);
+            }
             return Ok(CaptureReply::Preview(
                 json!({"plan_id":hash,"workspace":cfg.id,"scope":scope,"name":name,"host":host,"comparison":base,"capture":review,"retention":retention,"reset":retiring,
                 "session":{"adapter":kind,"id":id,"bytes":data.len(),"cwd":cwd,"inventory":bay_entry::snapshot_summary(&data)?},

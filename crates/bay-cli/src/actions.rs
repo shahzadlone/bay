@@ -1416,9 +1416,56 @@ pub(crate) fn manual_save(
     Ok(())
 }
 
+#[derive(clap::Args, Serialize)]
+pub(crate) struct ResetBackup {
+    #[arg(long,requires_all=["backup_key","backup_sha256"])]
+    backup: Option<std::path::PathBuf>,
+    #[arg(long, requires = "backup")]
+    backup_key: Option<std::path::PathBuf>,
+    #[arg(long, requires = "backup")]
+    backup_sha256: Option<String>,
+}
+
+impl ResetBackup {
+    pub(crate) fn pin(&self) -> Result<&str> {
+        self.backup_sha256
+            .as_deref()
+            .filter(|value| bay_core::valid_digest(value))
+            .ok_or_else(|| Error::Refused("Expected a full backup SHA-256".into()))
+    }
+
+    pub(crate) fn check(&self, ws: &Path, cfg: &Config) -> Result<()> {
+        let (Some(archive), Some(key)) = (&self.backup, &self.backup_key) else {
+            return Err(Error::Refused(
+                "Expected --backup, --backup-key and --backup-sha256".into(),
+            ));
+        };
+        let pin = self.pin()?;
+        runtime::check_binding(ws, cfg)?;
+        let live = cfg.workspace.original();
+        let original = live
+            .map(|path| bay_history::original_directory(ws, path).map(|dir| (path, dir)))
+            .transpose()?;
+        bay_history::verify_settled(ws)?;
+        bay_profiles::verify_pins(ws, &cfg.pins)?;
+        bay_transfer::compare_export(ws,key,archive,pin,original)
+            .map_err(|_|Error::Refused("Reset refused: full backup does not match. Check the key, pin, archive and current files; use bay export --compare.".into()))?;
+        if let Some(path) = live {
+            bay_history::original_directory(ws, path)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn bind(&self, cfg: &Config, id: String) -> Result<String> {
+        review_id(cfg, "reset-with-backup-v1", (id, self))
+    }
+}
+
 #[derive(clap::Parser)]
 #[command(name = "bay checkpoint reset", disable_help_flag = true)]
 struct ResetOptions {
+    #[command(flatten)]
+    media: Option<ResetBackup>,
     #[arg(long)]
     sealed: Vec<uuid::Uuid>,
     #[arg(short = 'n', long, conflicts_with = "confirm")]
@@ -1442,7 +1489,7 @@ fn reset_history(
     let (id, guard) = if let Some(id) = opts.confirm {
         (id, guard)
     } else {
-        let (id, lines) = reset_preview(ws, cfg, &opts.sealed)?;
+        let (id, lines) = reset_preview(ws, cfg, &opts.sealed, opts.media.as_ref())?;
         drop(guard);
         {
             use std::io::Write;
@@ -1471,7 +1518,7 @@ fn reset_history(
         }
         (id, guard)
     };
-    let result = reset_commit(ws, cfg, &id, &opts.sealed)?;
+    let result = reset_commit(ws, cfg, &id, &opts.sealed, opts.media.as_ref())?;
     drop(guard);
     after_save(&ws.join("history"));
     history_result(
@@ -1524,13 +1571,25 @@ pub(crate) fn reset_preview(
     ws: &Path,
     cfg: &Config,
     selected: &[uuid::Uuid],
+    backup: Option<&ResetBackup>,
 ) -> Result<(String, Vec<String>)> {
     let (source, _host) = reset_source(ws, cfg)?;
     let session = automatic::snapshot(ws, cfg)?;
     let mut impact = bay_history::reset_impact(ws, source)?;
     bind_inputs(ws, cfg, &mut impact.review, selected)?;
+    if let Some(media) = backup {
+        media.check(ws, cfg)?;
+    }
     let (id, space, low) = reset_decision(ws, cfg, source, &impact.review, session.as_deref())?;
     let mut lines = reset_summary(ws, cfg, source, &impact);
+    let id = if let Some(media) = backup {
+        let matched = media.bind(cfg, id)?;
+        lines.push(format!("Full backup matched: {}. Rechecked before Reset. Separate storage, conversation keys and inherited history not verified.",media.pin()?));
+        matched
+    } else {
+        lines.push("Independent backup not verified. Cancel and use bay export first to keep this history.".into());
+        id
+    };
     let files = impact.review.files;
     let inodes = space
         .available_inodes
@@ -1580,13 +1639,21 @@ pub(crate) fn reset_commit(
     cfg: &Config,
     id: &str,
     selected: &[uuid::Uuid],
+    backup: Option<&ResetBackup>,
 ) -> Result<bay_history::ResetResult> {
     let (source, _host) = reset_source(ws, cfg)?;
     // Re-read managed journals after interactive approval, not just on --confirm.
     let session = automatic::snapshot(ws, cfg)?;
     let mut review = bay_history::review_reset(ws, source)?;
     bind_inputs(ws, cfg, &mut review, selected)?;
+    if let Some(media) = backup {
+        media.check(ws, cfg)?;
+    }
     let (current, _, _) = reset_decision(ws, cfg, source, &review, session.as_deref())?;
+    let current = match backup {
+        Some(media) => media.bind(cfg, current)?,
+        None => current,
+    };
     require!(
         current == id,
         "invalid or stale review; run --dry-run first"
@@ -1670,10 +1737,6 @@ fn reset_summary(
         "Retiring {} encoded bytes before new data; actual space freed may differ. Keeping {} restore receipt{} for extraction only, not in-place Undo.",
         impact.retiring_bytes, impact.receipts, if impact.receipts==1{""}else{"s"}
     ));
-    lines.push(
-        "Independent backup not verified. Cancel and use bay export first to keep this history."
-            .into(),
-    );
     lines
 }
 

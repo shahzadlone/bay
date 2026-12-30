@@ -1925,6 +1925,39 @@ fn strict_guest_reset_replaces_a_source_free_beginning_with_the_reviewed_omp_ses
     assert_eq!(f.json(&pinned)["id"], a);
     let plan = f.json(&reset);
     assert_eq!(plan["session"]["id"], a);
+    f.ok(&["keygen", "../backup-key"]);
+    f.ok(&[
+        "export",
+        "--id",
+        &uuid,
+        "--key",
+        "../backup-key",
+        "--out",
+        "../saved",
+    ]);
+    let media = f.json(&["verify", "--receipt", "--key", "../backup-key", "../saved"]);
+    let pin = media["backup_sha256"].as_str().unwrap();
+    let guarded = [
+        &reset[..],
+        &[
+            "--backup",
+            "../saved",
+            "--backup-key",
+            "../backup-key",
+            "--backup-sha256",
+            pin,
+        ],
+    ]
+    .concat();
+    let reviewed = f.json(&guarded);
+    assert_eq!(reviewed["reset"]["matched_full_backup_sha256"], pin);
+    f.bad(
+        &[
+            &reset[..],
+            &["--confirm", reviewed["plan_id"].as_str().unwrap()],
+        ]
+        .concat(),
+    );
     let confirm = [
         &reset[..],
         &["--confirm", plan["plan_id"].as_str().unwrap()],
@@ -1945,6 +1978,56 @@ fn strict_guest_reset_replaces_a_source_free_beginning_with_the_reviewed_omp_ses
         &uuid,
     ]);
     assert_eq!(verified["verified_sessions"], 1);
+    f.bad(&guarded);
+    f.ok(&[
+        "export",
+        "--id",
+        &uuid,
+        "--key",
+        "../backup-key",
+        "--out",
+        "../updated",
+    ]);
+    let receipt = f.json(&[
+        "verify",
+        "--receipt",
+        "--key",
+        "../backup-key",
+        "../updated",
+    ]);
+    let fresh = [
+        &reset[..],
+        &[
+            "--backup",
+            "../updated",
+            "--backup-key",
+            "../backup-key",
+            "--backup-sha256",
+            receipt["backup_sha256"].as_str().unwrap(),
+        ],
+    ]
+    .concat();
+    let preview = f.json(&fresh);
+    assert_eq!(
+        f.ok(&[
+            &fresh[..],
+            &["--confirm", preview["plan_id"].as_str().unwrap()]
+        ]
+        .concat()),
+        "origin"
+    );
+    assert_eq!(
+        f.json(&[
+            "checkpoint",
+            "verify",
+            "origin",
+            "--key",
+            key,
+            "--id",
+            &uuid
+        ])["verified_sessions"],
+        1
+    );
 }
 
 #[test]
@@ -10736,6 +10819,92 @@ fn protection_moves_without_relabeling_beginning_or_reusing_restore_consent() {
     }
     f.bad(&["checkpoint", "lookup", epoch]);
     f.bad(&["checkpoint", "lookup", epoch, "origin", "--latest"]);
+}
+
+#[test]
+fn resetting_with_backup_requires_a_fresh_match_on_both_calls() {
+    for live in [true, false] {
+        let f = Fixture::new();
+        fs::set_permissions(f._dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+        let root = if live {
+            f.ok(&[
+                "enroll",
+                "live",
+                "--from",
+                ".",
+                "--quiesced",
+                "--live",
+                "--yes",
+            ]);
+            f.src.clone()
+        } else {
+            f.enroll().join("project")
+        };
+        f.ok(&["keygen", "../key"]);
+        f.ok(&["keygen", "../wrong"]);
+        let point = f.ok(&["checkpoint"]);
+        let verify = |file: &str| f.json(&["export", "--key", "../key", "--out", file, "--verify"]);
+        let archive = verify("../first");
+        let other = verify("../second");
+        let pin = archive["backup_sha256"].as_str().unwrap();
+        let args = [
+            "checkpoint",
+            "reset",
+            "--backup",
+            "../first",
+            "--backup-key",
+            "../key",
+            "--backup-sha256",
+            pin,
+        ];
+        let dry = [&args[..], &["-n"]].concat();
+        let preview = f.ok(&dry);
+        assert!(
+            preview.contains(&format!("Full backup matched: {pin}"))
+                && !preview.contains("Independent backup not verified")
+        );
+        let id = preview.split_once("Review ID: ").unwrap().1.trim();
+        let confirm = [&args[..], &["--confirm", id]].concat();
+        f.bad(&["checkpoint", "reset", "--confirm", id]);
+        let ordinary = f.ok(&["checkpoint", "reset", "-n"]);
+        f.bad(
+            &[
+                &args[..],
+                &[
+                    "--confirm",
+                    ordinary.split_once("Review ID: ").unwrap().1.trim(),
+                ],
+            ]
+            .concat(),
+        );
+        let mut other_media = args;
+        other_media[3] = "../second";
+        other_media[7] = other["backup_sha256"].as_str().unwrap();
+        f.bad(&[&other_media[..], &["--confirm", id]].concat());
+        for (index, bad) in [(3, "../missing"), (5, "../wrong"), (7, other_media[7])] {
+            let mut invalid = args;
+            invalid[index] = bad;
+            f.bad(&[&invalid[..], &["-n"]].concat());
+        }
+        f.bad(&args[..6]);
+        let dir = f._dir.path();
+        fs::rename(dir.join("first"), dir.join("elsewhere")).unwrap();
+        f.bad(&confirm);
+        fs::rename(dir.join("elsewhere"), dir.join("first")).unwrap();
+        let changed = root.join("hello");
+        let prior = fs::read(&changed).unwrap();
+        let handle = fs::File::open(&changed).unwrap();
+        let time = handle.metadata().unwrap().modified().unwrap();
+        fs::write(&changed, "late edit").unwrap();
+        f.bad(&confirm);
+        f.bad(&dry);
+        fs::write(&changed, prior).unwrap();
+        handle.set_modified(time).unwrap();
+        f.ok(&["checkpoint", "verify", &point]);
+        f.ok(&confirm);
+        f.bad(&["checkpoint", "verify", &point]);
+        f.bad(&confirm);
+    }
 }
 
 #[test]

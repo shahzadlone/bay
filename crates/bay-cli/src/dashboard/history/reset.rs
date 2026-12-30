@@ -53,7 +53,7 @@ pub(super) fn review(root: &Path, row: &Value, ws: &Path) -> Result<Outcome> {
     };
     let (id, mut lines) = {
         let _guard = locked()?;
-        actions::reset_preview(ws, &cfg, &[])?
+        actions::reset_preview(ws, &cfg, &[], None)?
     };
     for line in &mut lines {
         if !line.is_ascii() {
@@ -79,7 +79,7 @@ pub(super) fn review(root: &Path, row: &Value, ws: &Path) -> Result<Outcome> {
         return Ok(Outcome::Unchanged(" Cancelled"));
     }
     let _guard = locked()?;
-    match actions::reset_commit(ws, &cfg, &id, &[]) {
+    match actions::reset_commit(ws, &cfg, &id, &[], None) {
         Ok(result) => Ok(Outcome::Replaced {
             allocation_change: result.allocation_change(),
             low: bay_history::capacity(&ws.join("history"))

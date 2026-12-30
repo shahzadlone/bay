@@ -211,6 +211,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay checkpoint key recover --from FILE [--adapter omp|pi --cwd project:/PATH] [-n | --confirm PLAN]
   bay checkpoint key rotate --previous FILE --next FILE [-n | --confirm PLAN]
   bay checkpoint reset [--include-session --key KEY --quiesced] [--sealed REVISION] [-n | --confirm PLAN]
+    optional full backup check: --backup ARCHIVE --backup-key KEY --backup-sha256 PIN
   bay checkpoint retain N|all [-n | --confirm PLAN]  change rolling count at the next save
   bay checkpoint frequency PRESET [-n | --confirm PLAN]  manual, minimal, balanced or frequent
   bay checkpoint interval MINUTES [-n | --confirm PLAN]  0 disables timed saves; event triggers remain
