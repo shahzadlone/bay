@@ -492,6 +492,12 @@ custody.
 #### Additional local controls
 
 - **X4 · Partial** — Linux `tools/placement`, nightly 2026-08-20,
+  `--features vm-lab`: fifteen in-process journal, decision and slot tests,
+  Clippy and Dylint passed. Injected identical-byte replacement and an
+  added hard link at the sync boundary each withheld the decoded record.
+  No actual power loss, child-kill case or network exchange.
+
+- **X4 · Partial** — Linux `tools/placement`, nightly 2026-08-20,
   `--features vm-lab`: eleven in-process slot and journal tests plus Clippy
   and Dylint passed. An unexpected initial record, missing revocation or
   conflicting saved decision stopped the request without overwriting

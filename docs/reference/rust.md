@@ -10060,9 +10060,11 @@ compares the journal with its in-memory state. A missing or contradictory
 record ends the exchange without reporting a cached result or advancing
 the epoch. The first free slot requires an absent record; a persisted free
 slot must reflect explicit retirement. Both sides limit local evidence to
-512 bytes and require a private, single-link regular file. This assumes a
-single writer. It does not detect rollback to an older valid record across
-a restart.
+512 bytes and require a private, single-link regular file. Recovery checks
+the record's identity and metadata again after syncing the directory.
+A replacement during that step invalidates the read, even if its contents
+match. This assumes a single writer. It does not detect rollback to an
+older valid record across a restart.
 
 Leases and grades must carry named fields on both the wire and disk.
 Positional substitutes cannot reserve a slot or confirm an earlier

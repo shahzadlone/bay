@@ -89,12 +89,10 @@ impl<'a> Slot<'a> {
         };
         let record = root.join("slot");
         let state = if resume {
-            let (saved, state): (Job, State) = crate::journal::read(&record)?;
+            let (saved, state): (Job, State) = crate::journal::read(&record, Some(&lock.file))?;
             if saved != job || !state.valid(job) {
                 return Err(Error::Protocol);
             }
-            // A previous owner may have died after rename but before fsync.
-            lock.file.sync_all()?;
             state
         } else {
             if !matches!(record.symlink_metadata(), Err(err) if err.kind() == io::ErrorKind::NotFound)
@@ -211,7 +209,7 @@ impl<'a> Slot<'a> {
             if matches!(path.symlink_metadata(), Err(e) if e.kind() == io::ErrorKind::NotFound) {
                 return Ok(());
             }
-        } else if crate::journal::read::<(Job, State)>(&path)? == (self.job, self.state) {
+        } else if crate::journal::read::<(Job, State)>(&path, None)? == (self.job, self.state) {
             return Ok(());
         }
         Err(Error::Protocol)

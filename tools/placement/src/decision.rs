@@ -31,12 +31,11 @@ fn commit(root: &Path, job: Job, grade: Grade) -> Result<()> {
 }
 
 fn recover(root: &Path, job: Job) -> Result<Grade> {
-    let Decision(recorded) = crate::journal::read(&root.join("decision"))?;
+    let directory = File::open(root)?;
+    let Decision(recorded) = crate::journal::read(&root.join("decision"), Some(&directory))?;
     if !valid(recorded, job) {
         return Err(Error::Protocol);
     }
-    // Never acknowledge a visible but not yet durable directory entry.
-    File::open(root)?.sync_all()?;
     Ok(recorded)
 }
 

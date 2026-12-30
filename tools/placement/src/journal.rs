@@ -10,7 +10,22 @@ use serde::de::DeserializeOwned;
 
 use crate::{Error, MAX_FRAME, Result};
 
-pub(super) fn read<T>(path: &Path) -> Result<T>
+pub(super) fn read<T>(path: &Path, directory: Option<&File>) -> Result<T>
+where
+    T: DeserializeOwned,
+{
+    replay(path, &|| {
+        if let Some(dir) = directory {
+            // A previous writer may have died after rename but before sync.
+            dir.sync_all()?;
+        }
+        Ok(())
+    })
+}
+
+type SyncDirectory<'directory> = dyn Fn() -> Result<()> + 'directory;
+
+fn replay<T>(path: &Path, before_return: &SyncDirectory<'_>) -> Result<T>
 where
     T: DeserializeOwned,
 {
@@ -31,7 +46,29 @@ where
     if file.read(&mut [0])? != 0 {
         return Err(Error::Protocol);
     }
-    Ok(serde_json::from_slice(bytes)?)
+    let value = serde_json::from_slice(bytes)?;
+    before_return()?;
+    // Keep the descriptor alive across sync so a replacement cannot reuse
+    // its inode. Check the name, not just the still-open description.
+    let current = path.symlink_metadata()?;
+    let stamp = |m: &std::fs::Metadata| {
+        (
+            m.dev(),
+            m.ino(),
+            m.len(),
+            m.mode(),
+            m.uid(),
+            m.nlink(),
+            m.ctime(),
+            m.ctime_nsec(),
+            m.mtime(),
+            m.mtime_nsec(),
+        )
+    };
+    if stamp(&meta) != stamp(&current) {
+        return Err(Error::Protocol);
+    }
+    Ok(value)
 }
 
 #[cfg(test)]
@@ -39,6 +76,34 @@ mod tests {
     use super::*;
     use std::fs;
     use std::os::unix::fs::{PermissionsExt, symlink};
+
+    #[test]
+    fn replay_withholds_a_decoded_decision_if_its_record_changes_during_sync() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("decision");
+        let publish = || {
+            let file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+            fs::write(file.path(), b"9").unwrap();
+            file.persist(&path).unwrap();
+        };
+        publish();
+        assert!(
+            replay::<u8>(&path, &|| {
+                publish();
+                Ok(())
+            })
+            .is_err()
+        );
+        assert_eq!(read::<u8>(&path, None).unwrap(), 9);
+        assert!(
+            replay::<u8>(&path, &|| {
+                fs::hard_link(&path, dir.path().join("alias"))?;
+                Ok(())
+            })
+            .is_err()
+        );
+        assert!(read::<u8>(&path, None).is_err());
+    }
 
     #[test]
     fn only_bounded_private_independent_records_can_be_replayed() {
@@ -49,16 +114,16 @@ mod tests {
         data[0] = b'9';
         fs::write(&path, data).unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
-        assert!(read::<u8>(&path).is_err());
+        assert!(read::<u8>(&path, None).is_err());
         fs::write(&path, &data[..MAX_FRAME]).unwrap();
-        assert_eq!(read::<u8>(&path).unwrap(), 9);
+        assert_eq!(read::<u8>(&path, None).unwrap(), 9);
         symlink(&path, &alias).unwrap();
-        assert!(read::<u8>(&alias).is_err());
+        assert!(read::<u8>(&alias, None).is_err());
         fs::remove_file(&alias).unwrap();
         fs::hard_link(&path, &alias).unwrap();
-        assert!(read::<u8>(&path).is_err());
+        assert!(read::<u8>(&path, None).is_err());
         fs::remove_file(&alias).unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
-        assert!(read::<u8>(&path).is_err());
+        assert!(read::<u8>(&path, None).is_err());
     }
 }
