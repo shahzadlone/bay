@@ -491,6 +491,11 @@ custody.
 
 #### Additional local controls
 
+- **R1 · Partial — recovery input continuity.** Linux debug `fa73326a1464`,
+  16 transfer and 12 CLI publication and recovery tests. Offline recovery refused
+  a linked archive, a changed key after extraction and an identical copy
+  replacing the open source. No independent machine or device-loss test.
+
 - **R1 · Partial — group archive sizing.** Linux debug `88fa342036ff`,
   five transfer and eight stopped CLI cases. Two stopped Drafts including
   Git, excluded home entries and a multi-frame file. No archive on preview;

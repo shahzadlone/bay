@@ -71,7 +71,7 @@ pub(super) fn recover(root: &Path, opts: Options) -> Result<()> {
     let bound = binding(root, &opts, parent)?;
     let scratch = fork::Scratch::new(parent, ".bay-group-")?;
     let restored = scratch.path().join("source");
-    let kit = bay_transfer::import_group(
+    let (kit, media) = bay_transfer::import_group(
         root,
         &opts.key,
         &opts.archive,
@@ -116,6 +116,8 @@ pub(super) fn recover(root: &Path, opts: Options) -> Result<()> {
         // The preview can contain a large membership inventory. Never
         // retain decrypted staging while waiting on the client's pipe.
         drop(scratch);
+        media.check()?;
+        drop(media);
         return actions::output(&json!({"plan_id":plan,"review":review}));
     };
     require!(approval == &plan, "group fork review expired");
@@ -154,7 +156,9 @@ pub(super) fn recover(root: &Path, opts: Options) -> Result<()> {
         "group recovery destination or key changed"
     );
     scratch.check()?;
+    media.check()?;
     publish(&scratch.tree, &prepared, &target, &opts.out)?;
+    drop(media);
     drop(scratch);
     actions::committed(
         &receipt,

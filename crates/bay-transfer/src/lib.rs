@@ -392,12 +392,40 @@ impl PublishedBackup {
     }
 }
 
+/// Keep the authenticated input inode alive through final publication.
+/// This is a local continuity check, not authority to start a workspace.
+pub struct RecoverySource<'a> {
+    archive: &'a Path,
+    key: &'a Path,
+    recovery: zeroize::Zeroizing<[u8; 32]>,
+    input: PublishedBackup,
+}
+
+impl<'a> RecoverySource<'a> {
+    fn open(key: &'a Path, archive: &'a Path) -> Result<Self> {
+        let file = storage::archive(archive)?;
+        let revision = file.metadata()?;
+        PublishedBackup::check_revision(&revision, archive)
+            .map_err(|_| Error::VerificationChanged)?;
+        Ok(Self {
+            archive,
+            key,
+            recovery: storage::key(key)?,
+            input: PublishedBackup { file, revision },
+        })
+    }
+
+    pub fn check(&self) -> Result<()> {
+        check_verified_input(self.key, &self.recovery, self.archive, &self.input.revision)
+    }
+}
+
 /// Recover only to a fresh private directory. Never install a registry entry.
 pub fn import(root: &Path, key: &Path, archive: &Path, dest: &Path) -> Result<()> {
-    let mut file = storage::archive(archive)?;
-    let reader = Reader::new(&mut file, &*storage::key(key)?)?;
+    let mut source = RecoverySource::open(key, archive)?;
+    let reader = Reader::new(&mut source.input.file, &source.recovery)?;
     let (output, stage, _) = stage_archive(root, reader, dest)?;
-    output.install(stage)
+    output.install(stage, &|| source.check())
 }
 
 // Hash exactly the ciphertext consumed by the authenticated reader, including EOF.
@@ -435,17 +463,18 @@ where
 /// Authenticate the entire backup but stage only the requested workspace.
 /// Keep plaintext and the final publication on the registry filesystem, even
 /// when the registry is a separate encrypted mount. The caller owns cleanup.
-pub fn import_fork(
+pub fn import_fork<'a>(
     scratch: (&Path, &File),
-    key: &Path,
-    archive: &Path,
+    key: &'a Path,
+    archive: &'a Path,
     member: Option<Uuid>,
-) -> Result<(Inventory, String)> {
+) -> Result<(Inventory, String, RecoverySource<'a>)> {
+    let mut media = RecoverySource::open(key, archive)?;
     let mut wire = Wire {
-        file: storage::archive(archive)?,
+        file: &mut media.input.file,
         hash: Sha256::new(),
     };
-    let reader = Reader::new(&mut wire, &*storage::key(key)?)?;
+    let reader = Reader::new(&mut wire, &media.recovery)?;
     match (reader.version, member) {
         (Version::Group, None) => return Err(Error::MissingMember),
         (Version::Group, Some(_)) | (_, None) => {}
@@ -457,21 +486,30 @@ pub fn import_fork(
         return Err(Error::Inventory);
     };
     let id = Uuid::parse_str(source).map_err(|_| Error::Inventory)?;
+    let digest = format!("{:x}", wire.hash.finalize());
+    media.check()?;
     stage.relocate(scratch.0, id, member.is_some())?;
-    Ok((inventory, format!("{:x}", wire.hash.finalize())))
+    Ok((inventory, digest, media))
 }
 
 /// Authenticate the entire group and the operator's receipt before exposing
 /// any member. The caller still owns installation into a new registry.
-pub fn import_group(
+pub fn import_group<'a>(
     root: &Path,
-    key: &Path,
-    archive: &Path,
+    key: &'a Path,
+    archive: &'a Path,
     destination: (&Path, &File),
     expected: &str,
-) -> Result<GroupKit> {
-    let mut wire = pinned_wire(archive, expected)?;
-    let reader = Reader::new(&mut wire, &*storage::key(key)?)?;
+) -> Result<(GroupKit, RecoverySource<'a>)> {
+    if !bay_core::valid_digest(expected) {
+        return Err(Error::WrongDigest);
+    }
+    let mut media = RecoverySource::open(key, archive)?;
+    let mut wire = Wire {
+        file: &mut media.input.file,
+        hash: Sha256::new(),
+    };
+    let reader = Reader::new(&mut wire, &media.recovery)?;
     if reader.version != Version::Group {
         return Err(Error::Unsupported);
     }
@@ -482,8 +520,8 @@ pub fn import_group(
     let inventory = receive_archive(reader, &mut stage, None)?;
     wire.check_digest(expected)?;
     let group = inventory.group.ok_or(Error::Inventory)?;
-    output.install(stage)?;
-    Ok(group)
+    output.install(stage, &|| media.check())?;
+    Ok((group, media))
 }
 
 fn stage_archive(
@@ -527,7 +565,7 @@ fn pinned_wire(archive: &Path, expected: &str) -> Result<Wire> {
     })
 }
 
-impl Wire {
+impl<T> Wire<T> {
     fn check_digest(self, expected: &str) -> Result<()> {
         if format!("{:x}", self.hash.finalize()) != expected {
             return Err(Error::WrongDigest);
@@ -904,18 +942,23 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
             }
             // Never reopen a path between digest comparison and extraction.
             // The private stage becomes visible only after both checks.
-            let mut wire = sha256
+            if sha256
                 .as_deref()
-                .map(|expected| pinned_wire(&archive, expected))
-                .transpose()?;
-            let mut file;
-            let input: &mut dyn Read = if let Some(reader) = &mut wire {
-                reader
-            } else {
-                file = storage::archive(&archive)?;
-                &mut file
+                .is_some_and(|pin| !bay_core::valid_digest(pin))
+            {
+                return Err(Error::WrongDigest);
+            }
+            let mut source = RecoverySource::open(&key, &archive)?;
+            let mut wire = Wire {
+                file: &mut source.input.file,
+                hash: Sha256::new(),
             };
-            let reader = Reader::new(input, &*storage::key(&key)?)?;
+            let input: &mut dyn Read = if sha256.is_some() {
+                &mut wire
+            } else {
+                &mut wire.file
+            };
+            let reader = Reader::new(input, &source.recovery)?;
             let (output, stage) = if vm {
                 if reader.version != Version::Legacy {
                     return Err(Error::Unsupported);
@@ -928,10 +971,10 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
                 let (output, stage, _) = stage_archive(root, reader, &out)?;
                 (output, stage)
             };
-            if let Some((wire, expected)) = wire.zip(sha256) {
+            if let Some(expected) = sha256 {
                 wire.check_digest(&expected)?;
             }
-            output.install(stage)
+            output.install(stage, &|| source.check())
         }
     }
 }

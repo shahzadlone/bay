@@ -487,7 +487,10 @@ fn recovery_uses_the_open_stage_and_preserves_replacements() -> Result<()> {
     std::fs::create_dir(&name)?;
     std::fs::write(name.join("unrelated"), b"keep")?;
     std::fs::write(stage.path().join("work"), b"restored")?;
-    assert!(matches!(output.install(stage), Err(Error::Output)));
+    assert!(matches!(
+        output.install(stage, &|| Ok(())),
+        Err(Error::Output)
+    ));
     assert_eq!(std::fs::read(moved.join("work"))?, b"restored");
     assert_eq!(std::fs::read(name.join("unrelated"))?, b"keep");
     assert!(!name.join("work").exists() && !dest.exists());
@@ -515,7 +518,10 @@ fn recovery_uses_the_open_stage_and_preserves_replacements() -> Result<()> {
     let other = parent.join(stage.dir.path().file_name().unwrap());
     std::fs::create_dir(&other)?;
     std::fs::write(other.join("untouched"), b"keep")?;
-    assert!(matches!(output.install(stage), Err(Error::Output)));
+    assert!(matches!(
+        output.install(stage, &|| Ok(())),
+        Err(Error::Output)
+    ));
     assert_eq!(std::fs::read(other.join("untouched"))?, b"keep");
     assert_eq!(std::fs::read_dir(old)?.count(), 1);
     assert!(!dest.exists());
@@ -631,10 +637,11 @@ impl Stage {
 }
 
 impl Output {
-    pub(crate) fn install(self, mut stage: Stage) -> Result<()> {
+    pub(crate) fn install(self, mut stage: Stage, check: &InputCheck<'_>) -> Result<()> {
         stage.tree.sync_all()?;
         self.check_parent(&stage.parent)?;
         stage.check_name(stage.dir.path())?;
+        check()?;
         renameat_with(
             &stage.parent,
             stage.dir.path().file_name().ok_or(Error::Output)?,

@@ -179,7 +179,7 @@ fn execute(root: &Path, opts: Args) -> Result<Outcome> {
     let generation = store::review_marker(&marker)?;
     workspace::unique(root, &opts.name, None)?;
     let scratch = Scratch::new(root, ".bay-fork-")?;
-    let (inventory, archive_sha256) = bay_transfer::import_fork(
+    let (inventory, archive_sha256, media) = bay_transfer::import_fork(
         (scratch.path(), &scratch.tree),
         &opts.key,
         &opts.archive,
@@ -247,6 +247,7 @@ fn execute(root: &Path, opts: Args) -> Result<Outcome> {
         "fork review expired"
     );
     let Some(approval) = opts.confirm else {
+        media.check()?;
         drop(_guard);
         return Ok(Outcome::Review { plan, receipt });
     };
@@ -269,7 +270,9 @@ fn execute(root: &Path, opts: Args) -> Result<Outcome> {
     scratch.check()?;
     // A failed or interrupted publication must require another review too.
     store::put(&marker, new.to_string().as_bytes())?;
-    store::publish_workspace(root, &stage, &storage, new)?;
+    store::publish_workspace_checked(root, &stage, &storage, new, &|| {
+        media.check().map_err(Error::from)
+    })?;
     Ok(Outcome::Created(new))
 }
 

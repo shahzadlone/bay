@@ -631,7 +631,14 @@ impl Stage {
         let mut file = member(&dir, MANIFEST, create | OFlags::WRONLY)?;
         manifest::seal(&mut file, key, plan.binding, &payload, &chunks)?;
         let manifest = file.metadata()?;
-        journal.install(temp)?;
+        journal.install(temp, &|| {
+            plan.recheck(args)?;
+            plan.out.require_new()?;
+            if !storage::key(&args.key).is_ok_and(|current| *current == *key) {
+                return Err(Error::RecoveryKeyChanged);
+            }
+            Ok(())
+        })?;
         // A disconnect before the final JSON must not strand an unknown ID.
         writeln!(io::stderr().lock(), "bay transfer: --resume {}", plan.id)?;
         Ok(Self {

@@ -419,6 +419,16 @@ fn register_published(
 /// After the no-replace rename, even a failed sync must identify the new
 /// workspace. Never roll it back or report an ordinary creation failure.
 pub(crate) fn publish_workspace(root: &Path, stage: &Path, storage: &File, id: Uuid) -> Result<()> {
+    publish_workspace_checked(root, stage, storage, id, &|| Ok(()))
+}
+
+pub(crate) fn publish_workspace_checked(
+    root: &Path,
+    stage: &Path,
+    storage: &File,
+    id: Uuid,
+    check: PublicationCheck<'_>,
+) -> Result<()> {
     use rustix::fs::{Mode, OFlags, RenameFlags, openat, renameat_with};
     let base = root.join("workspaces");
     let registry = File::open(root)?;
@@ -434,6 +444,7 @@ pub(crate) fn publish_workspace(root: &Path, stage: &Path, storage: &File, id: U
     check_publication_dir(root, &registry)?;
     check_publication_dir(&base, storage)?;
     check_publication_dir(stage, &workspace)?;
+    check()?;
     renameat_with(
         &source,
         leaf,
@@ -486,6 +497,13 @@ fn displaced_workspace_storage_never_receives_a_success_receipt() -> Result<()> 
     assert!(fs::read_dir(&base)?.next().is_none());
     fs::remove_dir(&base)?;
     fs::rename(&prior, &base)?;
+    let refused = publish_workspace_checked(root, &stage, &storage, id, &|| {
+        Err(bay_transfer::Error::VerificationChanged.into())
+    });
+    assert!(refused.is_err());
+    assert!(!root.join("registrations").exists());
+    assert!(fs::read_dir(&base)?.next().is_none());
+    assert_eq!(fs::read(stage.join("note"))?, b"reviewed");
     publish_workspace(root, &stage, &storage, id)?;
     let visible = base.join(id.to_string());
     fs::rename(&visible, &prior)?;

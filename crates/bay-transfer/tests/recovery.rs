@@ -168,6 +168,31 @@ fn group_stage_is_private_cancellable_and_never_clobbers() -> Result<()> {
 }
 
 #[test]
+fn recovery_media_must_remain_stable_after_authenticated_extraction() -> Result<()> {
+    let f = Fixture::new()?;
+    f.backup()?;
+    let second = f._temp.path().join("second-name");
+    fs::hard_link(&f.archive, &second)?;
+    assert!(matches!(f.recover(), Err(Error::VerificationChanged)));
+    assert!(!f.dest.exists());
+    fs::remove_file(&second)?;
+    let scratch = private()?;
+    let dir = File::open(scratch.path())?;
+    let (_, _, media) =
+        bay_transfer::import_fork((scratch.path(), &dir), &f.key, &f.archive, None)?;
+    media.check()?;
+    let original = fs::read(&f.key)?;
+    fs::write(&f.key, [0; 32])?;
+    assert!(matches!(media.check(), Err(Error::VerificationChanged)));
+    fs::write(&f.key, original)?;
+    media.check()?;
+    fs::rename(&f.archive, &second)?;
+    fs::copy(&second, &f.archive)?;
+    assert!(matches!(media.check(), Err(Error::VerificationChanged)));
+    Ok(())
+}
+
+#[test]
 fn receipt_pins_authenticated_input_before_recovery_publication() -> Result<()> {
     use sha2::{Digest, Sha256};
     let f = Fixture::new()?;

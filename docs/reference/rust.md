@@ -4247,6 +4247,13 @@ stable, single-link file. If the archive has multiple hard links, make a
 separate regular copy and verify that copy against your independent pin.
 Do not remove the original to make a check pass.
 
+Keep the recovery key and single-link archive in place until `import`,
+`fork` or `group fork` finishes. Bay rechecks key bytes and archive
+identity before releasing staged files, and again when preparing to
+publish a fork. Even an identical replacement archive is a different
+input. If the media changed, verify the intended copy against your
+independent digest and preview again.
+
 **Rotate a recovery key without restoring the project.** Work offline with a full workspace or group backup. Generate a separate recovery key, then write a new archive:
 
 ```sh
