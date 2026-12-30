@@ -2558,6 +2558,9 @@ pub(crate) fn preset_reports<'a>(
     check: PresetCheck,
 ) -> Result<std::collections::BTreeMap<&'a str, PresetReport>> {
     let _guard = inspect_presets(root, ws, cfg)?;
+    if !matches!(check, PresetCheck::Tools) {
+        runtime::check_live_root(cfg)?;
+    }
     let mounts = (!matches!(check, PresetCheck::Directories)
         && cfg.entries.values().any(|e| e.kind != "none"))
     .then(|| crate::tools::LaunchTools::inspect(ws).ok())

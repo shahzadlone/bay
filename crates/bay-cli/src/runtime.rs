@@ -96,11 +96,12 @@ fn message(s: &mut UnixStream) -> Result<String> {
     String::from_utf8(line).map_err(|_| Error::Refused("invalid control message".into()))
 }
 pub(crate) fn check_entry_directory(ws: &Path, cfg: &Config, entry: &config::Entry) -> Result<()> {
-    let original = cfg
-        .workspace
-        .original()
-        .map(|path| bay_history::original_directory(ws, path))
-        .transpose()?;
+    let original = if let Some(path) = cfg.workspace.original() {
+        bay_reconcile::check_host_path(path)?;
+        Some(bay_history::original_directory(ws, path)?)
+    } else {
+        None
+    };
     bay_sandbox::check_entry_cwd(ws, original, &entry.path()?)?;
     Ok(())
 }
@@ -554,10 +555,15 @@ fn settle_offline(ws: &Path, lock: File, saved_only: bool, reconcile: Reconcile)
         _original: host,
     })
 }
-pub(crate) fn preflight(cfg: &Config, usr: Option<&Path>) -> Result<()> {
+pub(crate) fn check_live_root(cfg: &Config) -> Result<()> {
     if let Some(original) = cfg.workspace.original() {
         bay_reconcile::check_host_path(original)?;
     }
+    Ok(())
+}
+
+pub(crate) fn preflight(cfg: &Config, usr: Option<&Path>) -> Result<()> {
+    check_live_root(cfg)?;
     if cfg.barrier.kind == "gvisor" {
         bay_sandbox::gvisor::preflight(
             usr.ok_or_else(|| Error::Refused("missing gVisor image".into()))?,

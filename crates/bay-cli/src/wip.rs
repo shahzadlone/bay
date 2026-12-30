@@ -118,12 +118,7 @@ fn observer(ws: &Path, cfg: &Config, operation: &[&str]) -> Result<Command> {
         .map(str::to_owned),
     );
     words.extend(operation.iter().map(|s| s.to_string()));
-    let mut cmd = match cfg.workspace.original() {
-        Some(path) => {
-            bay_sandbox::live_observe(ws, bay_history::original_directory(ws, path)?, &words)?
-        }
-        None => bay_sandbox::observe(ws, &words)?,
-    };
+    let mut cmd = crate::git::observer(ws, cfg.workspace.original(), &words)?;
     cmd.stdin(Stdio::null()).stderr(Stdio::null());
     Ok(cmd)
 }

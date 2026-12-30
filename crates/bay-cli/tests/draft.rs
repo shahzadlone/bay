@@ -18356,6 +18356,45 @@ fn older_live_git_root_keeps_saved_history_and_export_access() {
         fs::set_permissions(&file, perms).unwrap();
     }
     f.src = moved;
+    let plan = f.json(&["plan", "--id", &id, "--git"]);
+    assert_eq!(plan["entry_directory"], "git_administration");
+    assert_eq!(plan["decision"], "inspect_directory_before_open");
+    assert!(plan["git_report"].is_null());
+    let status = f.ok(&["status", "--id", &id]);
+    assert!(
+        status.contains("Live root is inside Git administration")
+            && status.contains("bay checkpoint extract"),
+        "{status}"
+    );
+    let refused = f.run(&["wip", "save", "--id", &id]);
+    assert!(!refused.status.success());
+    let reason = String::from_utf8_lossy(&refused.stderr);
+    assert!(reason.contains("outside Git administration"), "{reason}");
+    let lock = ws.join("bay.lock");
+    let prior = fs::read(&lock).unwrap();
+    let mut manual: toml::Table = toml::from_str(&read(&lock)).unwrap();
+    manual["entry"] = toml::toml! { kind = "none" }.into();
+    manual.insert(
+        "entries".into(),
+        toml::toml! {
+            [manual]
+            kind = "none"
+            [terminal]
+            kind = "shell"
+        }
+        .into(),
+    );
+    fs::write(&lock, toml::to_string(&manual).unwrap()).unwrap();
+    let manual_plan = f.json(&["plan", "--id", &id]);
+    assert_eq!(manual_plan["entry_directory"], "git_administration");
+    assert_eq!(manual_plan["decision"], "inspect_directory_before_open");
+    for flag in ["--directories", "--check"] {
+        let check = f.run(&["entry", "list", flag, "--id", &id]);
+        assert!(!check.status.success());
+        assert!(String::from_utf8_lossy(&check.stderr).contains("outside Git administration"));
+    }
+    f.ok(&["entry", "list", "--receipts", "--id", &id]);
+    fs::write(&lock, prior).unwrap();
     f.ok(&["checkpoint", "verify", "origin", "--id", &id]);
     let out = base.join("private");
     f.ok(&[

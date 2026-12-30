@@ -1621,6 +1621,11 @@ different entry. The check does not predict journal recovery. A separate
 Warm runs, guests in VM custody, default root-only VM shells, Full VM
 and host-managed entries with no automatic command report `not_checked`.
 For named preset folders use `bay entry list --directories` separately.
+An older stopped Live registration rooted inside `.git` instead reports
+`entry_directory: git_administration`, even for manual startup. Open,
+preset launch reviews, preset directory checks, Git status sampling and
+WIP sampling are unavailable. Saved command receipts remain readable. Use
+`bay checkpoint extract` outside `.git` or export saved work.
 
 Before taking an Open checkpoint or claiming a new command, host-managed
 barriers also check the staged tools, including explicit tool paths in

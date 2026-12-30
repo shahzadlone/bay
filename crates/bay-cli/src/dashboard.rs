@@ -524,6 +524,11 @@ fn cold_entry(
     {
         preview.warm = warm_selection(ws, cfg, phase);
     }
+    // A manual entry still needs a legal project root, even without a cwd.
+    if phase == "stopped" && runtime::check_live_root(cfg).is_err() {
+        preview.directory = "git_administration";
+        return Ok(preview);
+    }
     let guest = crate::machine::uses_guest_directory(cfg);
     if phase != "stopped" || (!guest && (cfg.barrier.private_kernel() || cfg.entry.kind == "none"))
     {
@@ -597,8 +602,11 @@ fn tool_guidance(cfg: &Config) -> String {
     )
 }
 
+const GIT_ROOT_GUIDANCE: &str = "Live root is inside Git administration. Open blocked. Use bay checkpoint extract or export saved work to a location outside .git.";
+
 fn directory_guidance(cwd: &str) -> Option<&'static str> {
     match cwd {
+        "git_administration" => Some(GIT_ROOT_GUIDANCE),
         "unavailable" => Some(
             "Entry directory unavailable. Check the project root and entry.cwd for missing directories, links or mount changes.",
         ),

@@ -2,7 +2,7 @@ use crate::{Error, Result};
 use std::{
     io::Read,
     path::Path,
-    process::Stdio,
+    process::{Command, Stdio},
     thread,
     time::{Duration, Instant},
 };
@@ -20,18 +20,22 @@ pub(crate) fn remote_status(ws: &Path) -> bay_peers::Status {
     }
 }
 
+pub(crate) fn observer(ws: &Path, original: Option<&Path>, words: &[String]) -> Result<Command> {
+    if let Some(path) = original {
+        bay_reconcile::check_host_path(path)?;
+        let directory = bay_history::original_directory(ws, path)?;
+        Ok(bay_sandbox::live_observe(ws, directory, words)?)
+    } else {
+        Ok(bay_sandbox::observe(ws, words)?)
+    }
+}
+
 pub(crate) fn observe(ws: &Path, original: Option<&Path>) -> Result<bay_core::git::Report> {
     let words: Vec<_> = bay_core::git::COMMAND
         .iter()
         .map(|s| s.to_string())
         .collect();
-    let mut command = match original {
-        Some(path) => {
-            bay_sandbox::live_observe(ws, bay_history::original_directory(ws, path)?, &words)?
-        }
-        None => bay_sandbox::observe(ws, &words)?,
-    };
-    let mut child = command
+    let mut child = observer(ws, original, &words)?
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .stdout(Stdio::piped())

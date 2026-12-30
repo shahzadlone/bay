@@ -491,6 +491,13 @@ custody.
 
 #### Additional local controls
 
+- **D0/D5 · Partial · Linux debug `d0dda8c17c8b`.** Five stopped
+  controls passed. A legacy Live root under `.git` reported the block
+  for automatic and manual startup. Git and WIP sampling, preset directory
+  and combined checks refused. Receipt inspection, saved extraction
+  and verified export remained available. The interactive preset picker
+  was reviewed statically, not exercised in a live terminal.
+
 - **R1/W7 · Partial · Linux debug `a368a7648747`.** Scoped CLI and
   adapter checks matched the same journal ID, refused replacement
   before inspection, preview, repair, cancellation or publication,

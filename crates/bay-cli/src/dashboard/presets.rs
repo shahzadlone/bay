@@ -235,6 +235,9 @@ fn review(
 ) -> Result<Option<Review>> {
     let entry = cfg.named(name)?;
     let _guard = crate::actions::inspect_presets(root, ws, cfg)?;
+    if runtime::check_live_root(cfg).is_err() {
+        return Ok(Some(Review::Blocked(super::GIT_ROOT_GUIDANCE.into())));
+    }
     let receipt = if entry.kind == "exec" {
         let check = crate::actions::CommandReceipt::inspect(ws, entry)?;
         if check.blocked() {
