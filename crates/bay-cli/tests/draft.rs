@@ -5364,6 +5364,26 @@ fn route_review_binds_session_scope_and_survives_no_intervening_policy_change() 
 }
 
 #[test]
+fn grant_inventories_withhold_results_during_exclusive_registry_changes() {
+    let f = Fixture::new();
+    f.enroll();
+    let file = fs::File::open(&f.root).unwrap();
+    rustix::fs::flock(&file, rustix::fs::FlockOperation::NonBlockingLockExclusive).unwrap();
+    for flags in [
+        &["--boot"][..],
+        &["--route", "chat"],
+        &["--account", "work"],
+        &["--expires-within", "900"],
+    ] {
+        let result = f.run(&[&["policy", "inventory"][..], flags].concat());
+        assert!(!result.status.success());
+        assert!(result.stdout.is_empty());
+    }
+    drop(file);
+    assert_eq!(f.json(&["policy", "inventory", "--boot"])["examined"], 1);
+}
+
+#[test]
 fn reviewed_route_withdrawal_does_not_follow_replacements_or_widen_selection() {
     let f = Fixture::new();
     let ws = f.enroll();

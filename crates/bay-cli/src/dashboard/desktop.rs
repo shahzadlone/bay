@@ -6,8 +6,8 @@ use crate::{Error, Result, config, resource_view, resources::State, runtime, sto
 use bay_inspector_model::{MAX_ROWS, Row, Snapshot};
 use std::{
     io::{self, Write},
-    os::{fd::AsRawFd, unix::fs::MetadataExt},
-    path::{Path, PathBuf},
+    os::fd::AsRawFd,
+    path::Path,
     time::{Duration, Instant},
 };
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
@@ -199,15 +199,7 @@ fn project(root: &Path, ws: &Path, owner: &str, observation: Observation) -> Res
     Ok(row)
 }
 
-// Only enumerate under the registry lease. A slow Git check, supervisor or
-// output pipe must not keep unrelated enrollment or retirement from running.
-#[derive(PartialEq)]
-struct Inventory {
-    registry: (u64, u64),
-    owner: String,
-    directory: (u64, u64, i64, i64),
-    paths: Vec<PathBuf>,
-}
+use store::Inventory;
 
 impl Inventory {
     fn read(root: &Path) -> Result<Self> {
@@ -217,26 +209,6 @@ impl Inventory {
             "too many registrations for one desktop view"
         );
         Ok(inventory)
-    }
-
-    fn registry(root: &Path) -> Result<Self> {
-        let registry = store::DirectoryLock::Shared.acquire(root)?;
-        let identity = registry.metadata()?;
-        let owner = store::owner(root)?;
-        let directory = root.join("workspaces").symlink_metadata()?;
-        require!(directory.is_dir(), "workspace storage unavailable");
-        let paths = store::workspaces(root)?;
-        Ok(Self {
-            registry: (identity.dev(), identity.ino()),
-            owner,
-            directory: (
-                directory.dev(),
-                directory.ino(),
-                directory.ctime(),
-                directory.ctime_nsec(),
-            ),
-            paths,
-        })
     }
 }
 
@@ -288,10 +260,7 @@ pub(super) fn profile_review(root: &Path, json: bool) -> Result<()> {
             }
         }
     }
-    require!(
-        Inventory::registry(root)? == inventory,
-        "registry changed; inspect again"
-    );
+    inventory.recheck(root)?;
     if json {
         crate::actions::output(&reviews)?;
     } else {

@@ -90,7 +90,7 @@ pub(crate) fn deadline_counts(
     })
 }
 
-pub(crate) fn boot_inventory(root: &Path) -> Result<()> {
+pub(crate) fn boot_inventory(root: &Path, owner: &str) -> Result<()> {
     use crate::store;
     #[derive(Serialize)]
     struct Binding<'a> {
@@ -101,7 +101,8 @@ pub(crate) fn boot_inventory(root: &Path) -> Result<()> {
         expired: bool,
     }
     let now = wall_seconds()?;
-    let workspaces = store::workspaces(root)?;
+    let inventory = store::Inventory::for_owner(root, owner)?;
+    let workspaces = &inventory.paths;
     #[derive(Serialize)]
     struct Report<'a> {
         as_of: u64,
@@ -112,7 +113,7 @@ pub(crate) fn boot_inventory(root: &Path) -> Result<()> {
     }
     let mut unavailable = Vec::new();
     let mut matches = Vec::new();
-    for ws in &workspaces {
+    for ws in workspaces {
         let id = ws.file_name().unwrap().to_str().unwrap();
         match config::load(root, ws).and_then(|_| Ok(bay_broker::boot_inventory(ws)?)) {
             Ok(rows) => {
@@ -130,10 +131,7 @@ pub(crate) fn boot_inventory(root: &Path) -> Result<()> {
             Err(_) => unavailable.push(id),
         }
     }
-    require!(
-        store::workspaces(root)? == workspaces,
-        "workspace inventory changed; retry"
-    );
+    inventory.recheck(root)?;
     matches.sort_unstable_by_key(|row| (row.boot_scope, row.id, row.operation, row.expires));
     let report = Report {
         as_of: now,
@@ -150,7 +148,7 @@ pub(crate) fn boot_inventory(root: &Path) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn deadlines(root: &Path, args: &[String]) -> Result<()> {
+pub(crate) fn deadlines(root: &Path, owner: &str, args: &[String]) -> Result<()> {
     use crate::store;
     use bay_profiles::DesktopAlert;
     use std::io::Write;
@@ -210,10 +208,11 @@ pub(crate) fn deadlines(root: &Path, args: &[String]) -> Result<()> {
         .ok_or_else(|| Error::Refused("Use a deadline window of 0 to 86400 seconds".into()))?;
     let now = wall_seconds()?;
     let through = now + seconds;
-    let workspaces = store::workspaces(root)?;
+    let inventory = store::Inventory::for_owner(root, owner)?;
+    let workspaces = &inventory.paths;
     let mut unavailable = Vec::new();
     let mut deadlines = Vec::new();
-    for ws in &workspaces {
+    for ws in workspaces {
         let id = ws.file_name().unwrap().to_str().unwrap();
         match config::load(root, ws)
             .and_then(|_| Ok(bay_broker::expiring(ws, through, filter.as_ref())?))
@@ -231,10 +230,7 @@ pub(crate) fn deadlines(root: &Path, args: &[String]) -> Result<()> {
             Err(_) => unavailable.push(id),
         }
     }
-    require!(
-        store::workspaces(root)? == workspaces,
-        "workspace inventory changed; retry"
-    );
+    inventory.recheck(root)?;
     deadlines.sort_unstable_by_key(|row| (row.expires, row.id, row.operation));
     let report = Report {
         as_of: now,

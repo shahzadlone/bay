@@ -651,13 +651,13 @@ fn run(mut args: Vec<String>) -> Result<()> {
         }
         "policy" if args.get(1).is_some_and(|verb| verb == "inventory") => match &args[2..] {
             [flag, alias] if flag == "--account" => {
-                runtime::grant_inventory(&root, runtime::InventoryTarget::Account(alias))
+                runtime::grant_inventory(&root, &owner, runtime::InventoryTarget::Account(alias))
             }
             [flag, name] if flag == "--route" => {
-                runtime::grant_inventory(&root, runtime::InventoryTarget::Route(name))
+                runtime::grant_inventory(&root, &owner, runtime::InventoryTarget::Route(name))
             }
-            [flag] if flag == "--boot" => runtime::routes::boot_inventory(&root),
-            rest => runtime::routes::deadlines(&root, rest),
+            [flag] if flag == "--boot" => runtime::routes::boot_inventory(&root, &owner),
+            rest => runtime::routes::deadlines(&root, &owner, rest),
         },
         "registry" if args[1..] == ["storage"] => actions::output(&serde_json::json!({
             "owner": owner,

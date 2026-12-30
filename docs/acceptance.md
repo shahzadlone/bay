@@ -491,6 +491,12 @@ custody.
 
 #### Additional local controls
 
+- **W3 · Partial · Linux debug `72972fde2654`.** Six scoped checks
+  passed. Exclusive registry changes withheld account, route, boot and
+  deadline results. Replacement storage invalidated the shared inventory
+  despite identical workspace names. Stopped grant and profile reports
+  retained their partial-result behavior. No live broker or provider test.
+
 - **D2/W5 · Partial · Linux debug `6133b3ca7357`.** Six stopped
   extraction checks passed. Destination-bound confirmation rejected
   a replaced parent, different leaf or side, a reset Beginning, conflicting

@@ -707,6 +707,52 @@ pub(crate) fn backfill(root: &Path, owner: &str, args: &[String]) -> Result<()> 
     }
 }
 
+/// Compare before and after a registry-wide scan. The shared lease covers
+/// enumeration only, never member probes, notification or terminal output.
+#[derive(PartialEq)]
+pub(crate) struct Inventory {
+    pub registry: (u64, u64),
+    pub owner: String,
+    pub directory: (u64, u64, i64, i64),
+    pub paths: Vec<PathBuf>,
+}
+
+impl Inventory {
+    pub(crate) fn registry(root: &Path) -> Result<Self> {
+        let registry = DirectoryLock::Shared.acquire(root)?;
+        let identity = registry.metadata()?;
+        let owner = owner(root)?;
+        let directory = root.join("workspaces").symlink_metadata()?;
+        require!(directory.is_dir(), "workspace storage unavailable");
+        let paths = workspaces(root)?;
+        Ok(Self {
+            registry: (identity.dev(), identity.ino()),
+            owner,
+            directory: (
+                directory.dev(),
+                directory.ino(),
+                directory.ctime(),
+                directory.ctime_nsec(),
+            ),
+            paths,
+        })
+    }
+
+    pub(crate) fn for_owner(root: &Path, expected: &str) -> Result<Self> {
+        let snapshot = Self::registry(root)?;
+        require!(snapshot.owner == expected, "registry changed; retry");
+        Ok(snapshot)
+    }
+
+    pub(crate) fn recheck(&self, root: &Path) -> Result<()> {
+        require!(
+            Self::registry(root)? == *self,
+            "workspace inventory changed; retry"
+        );
+        Ok(())
+    }
+}
+
 pub(crate) fn workspaces(root: &Path) -> Result<Vec<PathBuf>> {
     let paths = available(root)?;
     check_inventory(root, &paths)?;

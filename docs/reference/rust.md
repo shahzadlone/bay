@@ -5791,7 +5791,10 @@ whether it has passed. More than one grant may have the same values.
 This reads no account files or credentials. It includes withheld grants,
 not running leases, independent WIP schedules, Trials or trash.
 A nonzero exit with `unavailable` UUIDs means the report is partial.
-The scan is not atomic; check `bay policy list --id UUID` before acting.
+Account, route, boot and deadline inventories withhold the whole report
+when registry ownership, workspace storage or membership changes between
+the two inventory checks. Individual grants can still change during a
+scan; check `bay policy list --id UUID` before acting.
 
 To check one account slot, route or operation, use one exact, case-sensitive
 selector. A direct grant named `work` is not an account reference to `work`.

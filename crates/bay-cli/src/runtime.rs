@@ -969,17 +969,18 @@ pub(crate) enum InventoryTarget<'a> {
     Route(&'a str),
 }
 
-pub(crate) fn grant_inventory(root: &Path, target: InventoryTarget<'_>) -> Result<()> {
+pub(crate) fn grant_inventory(root: &Path, owner: &str, target: InventoryTarget<'_>) -> Result<()> {
     let filter = match target {
         InventoryTarget::Account(alias) => bay_broker::GrantFilter::account(alias)?,
         InventoryTarget::Route(name) => bay_broker::GrantFilter::route(name)?,
     };
-    let paths = store::workspaces(root)?;
+    let inventory = store::Inventory::for_owner(root, owner)?;
+    let paths = &inventory.paths;
     let mut matches = Vec::new();
     let mut unavailable = Vec::new();
     let mut wip_schedules = Vec::new();
     let mut wip_unavailable = Vec::new();
-    for ws in &paths {
+    for ws in paths {
         let id = ws.file_name().unwrap().to_str().unwrap();
         if let InventoryTarget::Account(alias) = target {
             // A damaged broker policy must not hide a separate host authorization.
@@ -1000,10 +1001,7 @@ pub(crate) fn grant_inventory(root: &Path, target: InventoryTarget<'_>) -> Resul
             Err(_) => unavailable.push(id),
         }
     }
-    require!(
-        store::workspaces(root)? == paths,
-        "workspace inventory changed; retry"
-    );
+    inventory.recheck(root)?;
     if let InventoryTarget::Route(_) = target {
         crate::actions::output(&serde_json::json!({
             "examined":paths.len(), "matches":matches, "unavailable":unavailable,
