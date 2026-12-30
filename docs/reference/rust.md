@@ -857,6 +857,10 @@ unchecked, unavailable and legacy rows. A previous clean result can
 miss subsequent edits: press **R** to recheck the library. As checks
 finish, the selection stays put until you navigate again. **D** never
 opens a terminal or fetches from a remote.
+If registry storage or membership changes, the next inventory drops
+cached Git labels. A pending sample that fails this check triggers an
+inventory refresh. Select an unchecked row to check just that project
+or press **R** for a full sweep.
 
 For a custom report restricted to native workspaces:
 

@@ -759,9 +759,9 @@ impl Library {
         })
     }
 
-    pub(crate) fn recheck(self, root: &Path) -> Result<()> {
+    pub(crate) fn recheck(&self, root: &Path) -> Result<()> {
         require!(
-            self == Self::read(root)?,
+            *self == Self::read(root)?,
             "registered projects changed during inspection; refresh"
         );
         Ok(())

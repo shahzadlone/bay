@@ -491,6 +491,12 @@ custody.
 
 #### Additional local controls
 
+- **W4 · Partial — Git refresh after registry replacement.** Linux debug
+  `91e6f4e32b54`: six library and refresh checks and three stopped CLI
+  checks passed. Deferred samples and deferred inventories refused a
+  replacement registry; a clean cached result survived an unchanged
+  refresh but not a replacement with the same owner. No live PTY run.
+
 - **W1/R3 · Partial — visible original-folder aliases.** Linux debug
   `d8736371574a`: two graph tests and eight stopped CLI/adapter tests
   covered both Live enrollment orders, Draft warnings, sibling independence,

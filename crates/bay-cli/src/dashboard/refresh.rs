@@ -12,6 +12,7 @@ use std::{
 const INTERVAL: Duration = Duration::from_secs(5);
 
 pub(super) struct Inventory {
+    library: crate::store::Library,
     pub items: Arc<Vec<Value>>,
     pub trials: Option<Vec<crate::trial::Summary>>,
     git: Vec<Option<GitObservation>>,
@@ -56,6 +57,7 @@ impl Inventory {
         library.recheck(root)?;
         items.sort_unstable_by(order);
         Ok(Self {
+            library,
             git: (0..items.len()).map(|_| None).collect(),
             items: Arc::new(items),
             trials,
@@ -75,7 +77,7 @@ impl Inventory {
                 key(row) == key(old) && row["owner"] == old["owner"] && selection.matches(row)
             })
         });
-        if !sweep {
+        if !sweep && self.library == next.library {
             for (index, row) in next.items.iter().enumerate() {
                 if row["version"] != 2 || Some(index) == selection.index {
                     continue;
@@ -230,7 +232,17 @@ impl<'scope, 'env> Monitor<'scope, 'env> {
             self.defer_observer()?;
         }
         if let Some(update) = self.deferred.take() {
+            // A modal can defer either kind of observation long after
+            // the worker finished. Check the stamp at delivery as well.
+            let stamp = match &update {
+                Update::Git(..) => Some(&inventory.library),
+                Update::Inventory(result) => result.as_ref().ok().map(|next| &next.library),
+            };
             match update {
+                _ if stamp.is_some_and(|library| library.recheck(self.root).is_err()) => {
+                    inventory.failed = true;
+                    self.next = Some(Instant::now());
+                }
                 Update::Git(i, git) => inventory.git[i] = Some(git),
                 Update::Inventory(result) => {
                     // A read started before losing focus can't satisfy the return.
@@ -374,6 +386,72 @@ fn stopped_review_joins_its_observer_but_respects_another_writer() -> Result<()>
     })
 }
 
+#[test]
+fn replaced_library_invalidates_cached_and_deferred_clean_git() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path().join("state");
+    let owner = crate::store::init(&root)?;
+    let snapshot = || -> Result<Inventory> {
+        let mut inventory = Inventory::read(&root)?;
+        inventory.items = Arc::new(vec![serde_json::json!({
+            "owner":owner,"version":2,"id":"alpha","name":"alpha","phase":"stopped","generation":1
+        })]);
+        inventory.git.push(None);
+        Ok(inventory)
+    };
+    let clean = || GitObservation {
+        label: "clean".into(),
+        at: None,
+        previous: false,
+        review: false,
+    };
+    let mut inventory = snapshot()?;
+    let mut selection = Selection::default();
+    inventory.git[0] = Some(clean());
+    inventory.replace(snapshot(), &mut selection, false);
+    assert_eq!(inventory.label(0), "last: clean");
+    assert!(!inventory.git_review(0));
+    std::thread::scope(|scope| {
+        let mut monitor = Monitor::new(scope, &root);
+        monitor.sweep = None;
+        monitor.deferred = Some(Update::Git(0, clean()));
+        std::fs::rename(&root, temp.path().join("old"))?;
+        crate::store::init(&root)?;
+        std::fs::copy(temp.path().join("old/owner"), root.join("owner"))?;
+        monitor.advance(&mut inventory, &mut selection)?;
+        assert!(inventory.warning().is_some());
+        assert_eq!(inventory.label(0), "last: clean");
+        assert!(monitor.defer_observer()?);
+        inventory.replace(snapshot(), &mut selection, false);
+        assert!(inventory.git_review(0));
+        assert_eq!(inventory.label(0), "checking Git…");
+        Ok(())
+    })
+}
+
+#[cfg(test)]
+#[test]
+fn replaced_deferred_inventory_is_not_delivered_after_modal() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path().join("state");
+    crate::store::init(&root)?;
+    let mut inventory = Inventory::read(&root)?;
+    let mut selection = Selection::default();
+    std::thread::scope(|scope| {
+        let mut monitor = Monitor::new(scope, &root);
+        monitor.next = None;
+        monitor.deferred = Some(Update::Inventory(Inventory::read(&root)));
+        std::fs::rename(&root, temp.path().join("old"))?;
+        crate::store::init(&root)?;
+        monitor.advance(&mut inventory, &mut selection)?;
+        assert!(inventory.warning().is_some());
+        assert!(monitor.defer_observer()?);
+        monitor.advance(&mut inventory, &mut selection)?;
+        assert!(inventory.warning().is_none());
+        inventory.library.recheck(&root)
+    })
+}
+
 #[cfg(test)]
 #[test]
 fn cancelled_review_applies_deferred_inventory_failure_before_polling() -> Result<()> {
@@ -382,13 +460,9 @@ fn cancelled_review_applies_deferred_inventory_failure_before_polling() -> Resul
     std::thread::scope(|scope| {
         let mut monitor = Monitor::new(scope, &root);
         let mut selection = Selection::default();
-        let mut inventory = Inventory {
-            items: Arc::default(),
-            trials: None,
-            git: Vec::new(),
-            observed: Instant::now(),
-            failed: false,
-        };
+        let state = temp.path().join("state");
+        crate::store::init(&state)?;
+        let mut inventory = Inventory::read(&state)?;
         monitor.next = Some(Instant::now());
         monitor.advance(&mut inventory, &mut selection)?;
         assert!(monitor.defer_observer()?);
