@@ -131,6 +131,14 @@ fn artifact_error(name: &str, pin: &str, error: crate::Error) -> crate::Error {
 }
 
 pub(crate) fn current(ws: &Path, cfg: &Config) -> Result<Recipe> {
+    measured(ws, cfg, None)
+}
+
+pub(crate) fn measured(
+    ws: &Path,
+    cfg: &Config,
+    mut review: Option<&mut bay_sandbox::tools::GroupReview>,
+) -> Result<Recipe> {
     let mut recipe = Recipe {
         version: 1,
         platform: "linux/amd64".into(),
@@ -141,7 +149,11 @@ pub(crate) fn current(ws: &Path, cfg: &Config) -> Result<Recipe> {
     if !cfg.barrier.private_kernel() && crate::workspace::present(&dir)? {
         store::private(&dir)?;
         for name in bay_sandbox::tools::NAMES {
-            if let Some(pin) = bay_sandbox::tools::installed_digest(ws, name)? {
+            let pin = match review.as_deref_mut() {
+                Some(group) => group.digest(ws, name)?,
+                None => bay_sandbox::tools::installed_digest(ws, name)?,
+            };
+            if let Some(pin) = pin {
                 recipe.tools.insert(name.into(), pin);
             }
         }

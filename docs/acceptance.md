@@ -491,6 +491,12 @@ custody.
 
 #### Additional local controls
 
+- **W2 · Partial — shared executable measurements.** Linux debug `9021777ceecf`,
+  two sandbox units and eight offline CLI cases. One locked group
+  pass reuses a digest only for the same observed private object. Missing
+  bytes, different content at the same path and replacement with a standalone
+  slot were tested separately. No cross-command cache or launch claim.
+
 - **W2 · Partial — signed kit and shared media.** Linux debug `77092c2eb3f9`,
   four CLI cases including incompatible pin flags. A fresh registry checked
   the original kit against a two-member export. Independently valid indexes

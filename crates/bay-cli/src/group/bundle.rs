@@ -203,6 +203,7 @@ impl Contents {
             installations: Vec::new(),
             bytes: 0,
         };
+        let mut tools = bay_sandbox::tools::GroupReview::default();
         for &source in &group.members {
             let ws = root.join("workspaces").join(source.to_string());
             backup::stopped(&ws)?;
@@ -212,7 +213,7 @@ impl Contents {
                 bundle.index.record(&cfg, None)?;
             } else {
                 bundle.installations.push(recipe::installation(&ws)?);
-                bundle.collect_member(&ws, &cfg)?;
+                bundle.collect_member(&ws, &cfg, &mut tools)?;
             }
         }
         require!(
@@ -222,8 +223,13 @@ impl Contents {
         Ok(bundle)
     }
 
-    fn collect_member(&mut self, ws: &Path, cfg: &config::Config) -> Result<()> {
-        let approved = recipe::current(ws, cfg)?;
+    fn collect_member(
+        &mut self,
+        ws: &Path,
+        cfg: &config::Config,
+        tools: &mut bay_sandbox::tools::GroupReview,
+    ) -> Result<()> {
+        let approved = recipe::measured(ws, cfg, Some(tools))?;
         if crate::workspace::present(&ws.join("tools"))? {
             for item in fs::read_dir(ws.join("tools"))? {
                 require!(

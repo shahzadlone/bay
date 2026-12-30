@@ -67,6 +67,7 @@ fn inspect(
     ws: &Path,
     options: &Backup,
     index: &mut super::bundle::Index,
+    tools: &mut bay_sandbox::tools::GroupReview,
 ) -> Result<Value> {
     stopped(ws)?;
     let cfg = config::load(root, ws)?;
@@ -87,7 +88,7 @@ fn inspect(
     );
     bay_profiles::verify_pins(ws, &cfg.pins)?;
     let recipe = (!options.skip_tool_check)
-        .then(|| crate::recipe::current(ws, &cfg))
+        .then(|| crate::recipe::measured(ws, &cfg, Some(tools)))
         .transpose()?;
     index.record(&cfg, recipe.as_ref())?;
     let manifest = portable::backup_manifest(ws, &cfg, recipe.as_ref())?;
@@ -136,10 +137,11 @@ fn review_backup(
     );
     let mut members = Vec::with_capacity(group.members.len());
     let mut index = super::bundle::Index::new(group);
+    let mut tools = bay_sandbox::tools::GroupReview::default();
     for (id, lock) in group.members.iter().zip(locks) {
         let ws = root.join("workspaces").join(id.to_string());
         inventory::check_member(&ws, lock)?;
-        members.push(inspect(root, &ws, options, &mut index)?);
+        members.push(inspect(root, &ws, options, &mut index, &mut tools)?);
     }
     inventory::verify_locks(root, &group.members, locks)?;
     let review = json!({"action":"group_backup","group":group,"members":members,"output":options.out,

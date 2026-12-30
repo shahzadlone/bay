@@ -284,6 +284,23 @@ fn store_path(ws: &Path) -> Result<std::path::PathBuf> {
 
 /// Rehash the artifact for an explicit recipe or migration review.
 pub fn installed_digest(ws: &Path, name: &str) -> Result<Option<String>> {
+    measure(ws, name, None)
+}
+
+/// One locked group pass only. Never reuse across preview and confirmation.
+/// Pin records are not measurement evidence.
+#[derive(Default)]
+pub struct GroupReview {
+    measured: std::collections::BTreeMap<String, Stamp>,
+}
+
+impl GroupReview {
+    pub fn digest(&mut self, ws: &Path, name: &str) -> Result<Option<String>> {
+        measure(ws, name, Some(self))
+    }
+}
+
+fn measure(ws: &Path, name: &str, review: Option<&mut GroupReview>) -> Result<Option<String>> {
     if !NAMES.contains(&name) {
         return Err(Error::StagedTool);
     }
@@ -291,7 +308,17 @@ pub fn installed_digest(ws: &Path, name: &str) -> Result<Option<String>> {
         return Ok(None);
     };
     if let Some(pin) = pin {
-        verify_object(&store_path(ws)?, &pin.sha256)?;
+        let store = store_path(ws)?;
+        if let Some(review) = review {
+            let dir = private_store(&store)?;
+            let input = below(&dir, Path::new(&pin.sha256), READ)?;
+            if review.measured.get(&pin.sha256) != Some(&object(&input)?) {
+                let stamp = verify_bytes(input, &pin.sha256)?;
+                review.measured.insert(pin.sha256.clone(), stamp);
+            }
+        } else {
+            verify_object(&store, &pin.sha256)?;
+        }
         return Ok(Some(pin.sha256));
     }
     let before = object(&file)?;
@@ -300,6 +327,44 @@ pub fn installed_digest(ws: &Path, name: &str) -> Result<Option<String>> {
         return Err(Error::StagedTool);
     }
     Ok(Some(digest))
+}
+
+#[test]
+fn group_review_rechecks_shared_objects_and_independent_slots() -> Result<()> {
+    use std::fs;
+    let dir = tempfile::tempdir()?;
+    let store = dir.path().join("tool-store");
+    fs::create_dir(&store)?;
+    fs::set_permissions(&store, Permissions::from_mode(0o700))?;
+    let a = dir.path().join("workspaces/a");
+    let b = dir.path().join("workspaces/b");
+    let digest = hash(&mut File::open("/usr/bin/true")?)?;
+    for (ws, name) in [(&a, "pi"), (&b, "omp")] {
+        let slots = ws.join("tools");
+        fs::create_dir_all(&slots)?;
+        stage(&store, &slots, name, File::open("/usr/bin/true")?, &digest)?;
+    }
+    let mut review = GroupReview::default();
+    assert_eq!(review.digest(&a, "pi")?.as_ref(), Some(&digest));
+    assert_eq!(review.digest(&b, "omp")?.as_ref(), Some(&digest));
+    let target = store.join(&digest);
+    let saved = dir.path().join("saved");
+    fs::rename(&target, &saved)?;
+    assert!(review.digest(&b, "omp").is_err());
+    fs::copy("/usr/bin/false", &target)?;
+    fs::set_permissions(&target, Permissions::from_mode(0o500))?;
+    assert!(review.digest(&a, "pi").is_err());
+    fs::rename(&saved, &target)?;
+    assert_eq!(review.digest(&b, "omp")?.as_ref(), Some(&digest));
+    let standalone = b.join("tools/omp");
+    fs::remove_file(&standalone)?;
+    fs::copy("/usr/bin/false", &standalone)?;
+    fs::set_permissions(&standalone, Permissions::from_mode(0o500))?;
+    assert_eq!(
+        review.digest(&b, "omp")?,
+        Some(hash(&mut File::open(&standalone)?)?)
+    );
+    Ok(())
 }
 
 #[test]

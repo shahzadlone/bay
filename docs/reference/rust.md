@@ -7268,6 +7268,11 @@ bay recipe --id "$new" --install "$disk/tools/$source.toml" --artifacts "$disk/t
   --manifest-sha256 "$member_pin" --confirm "$install_plan"
 ```
 
+Each backup or export review measures shared objects once per unchanged
+object identity, checking each slot separately. Preview never supplies
+cached measurements to confirmation. Standalone files are always hashed
+individually, even if another member uses identical bytes.
+
 Installation is per workspace, not a group-wide change. If export output
 was lost, verify the destination with the original index pin instead of
 repeating confirmation. Don't trust a replacement pin stored beside the copy.
