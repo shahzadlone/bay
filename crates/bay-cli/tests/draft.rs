@@ -7524,6 +7524,38 @@ fn signed_follower_accepts_only_the_current_release_even_by_exact_digest() {
 }
 
 #[test]
+fn retaining_global_defaults_requires_the_reviewed_settings_signer() {
+    use ed25519_dalek::{SigningKey, pkcs8::EncodePublicKey};
+    let f = Fixture::new();
+    let defaults = f.root.join("defaults.toml");
+    fs::write(&defaults, "schema=1\n").unwrap();
+    fs::set_permissions(&defaults, fs::Permissions::from_mode(0o600)).unwrap();
+    let ws = f.enroll();
+    let id = ws.file_name().unwrap().to_str().unwrap();
+    let args = ["config", "retain-defaults", "--id", id];
+    let review = || f.json(&[&args[..], &["-n"]].concat());
+    let approve = |plan: &Value| {
+        f.run(&[&args[..], &["--confirm", plan["plan_id"].as_str().unwrap()]].concat())
+    };
+    let unsigned = review();
+    let path = f.root.join(format!("{id}.operator-settings.pem"));
+    let public = SigningKey::from_bytes(&[11; 32]).verifying_key();
+    let pem = public.to_public_key_pem(Default::default()).unwrap();
+    fs::write(&path, pem).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    assert!(!approve(&unsigned).status.success());
+    let signed = review();
+    assert_ne!(signed["plan_id"], unsigned["plan_id"]);
+    assert!(signed["settings_signer_sha256"].is_string());
+    let denied = approve(&signed);
+    assert!(!denied.status.success());
+    assert!(String::from_utf8_lossy(&denied.stderr).contains("Operator approval required"));
+    fs::remove_file(path).unwrap();
+    assert!(!approve(&signed).status.success());
+    assert!(!f.root.join("defaults-history").exists());
+}
+
+#[test]
 fn retained_profile_restores_inheritance_without_replacing_workspace_override() {
     let f = Fixture::new();
     let defaults = f.root.join("defaults.toml");

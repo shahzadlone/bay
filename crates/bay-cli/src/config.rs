@@ -1113,6 +1113,7 @@ fn retained_defaults(root: &Path, revision: &str) -> Result<Option<String>> {
 
 pub(crate) fn retain_defaults(
     root: &Path,
+    ws: &Path,
     cfg: &Config,
     args: &[String],
 ) -> Result<serde_json::Value> {
@@ -1133,10 +1134,11 @@ pub(crate) fn retain_defaults(
                 )
             })?,
     };
-    let plan = digest(&("retain-defaults-v1", cfg, revision))?;
+    let signer = crate::operator::disclosure(ws, cfg, "retain-defaults", None)?;
+    let plan = digest(&("retain-defaults-v2", cfg, revision, &signer))?;
     let mut report = serde_json::json!({
         "workspace":cfg.id,"generation":cfg.generation,"defaults_sha256":revision,
-        "bytes":text.len(),"retained":retained,
+        "bytes":text.len(),"retained":retained,"settings_signer_sha256":signer,
         "scope":"Registry-wide private plaintext, including comments and overridden commands. Keeps this exact revision for scoped updates. Does not adopt settings or grant access."
     });
     match args {
@@ -1149,6 +1151,15 @@ pub(crate) fn retain_defaults(
             require!(
                 hash == &plan && !retained,
                 "defaults already retained or review changed; preview again"
+            );
+            let approved = crate::operator::disclosure(ws, cfg, "retain-defaults", Some(&plan))?;
+            let _registry = store::lock(root)?;
+            require!(
+                approved == signer
+                    && crate::operator::disclosure(ws, cfg, "retain-defaults", None)? == signer
+                    && load(root, ws)? == *cfg
+                    && read_defaults(root)?.as_ref() == Some(&text),
+                "settings signer, workspace or global defaults changed; preview again"
             );
             let dir = root.join("defaults-history");
             store::dir(&dir)?;

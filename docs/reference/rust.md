@@ -3188,6 +3188,9 @@ This is opt-in. It stores the **entire plaintext file**, including comments
 and shadowed commands, privately at `$BAY_HOME/defaults-history/SHA256`.
 Do not put secrets there. The copy is shared by all Bays with that exact
 fingerprint. It is not an exported settings kit or a new global default.
+Check `settings_signer_sha256` in the review. When set, the selected
+Bay's Settings operator must sign `retain-defaults` on a private terminal.
+Adding, removing or replacing the effective signer invalidates the review.
 Repeat `-n` to check `retained` after a lost reply. No timer prunes it.
 Removing the copy removes this fallback for every matching Bay.
 

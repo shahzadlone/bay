@@ -3324,7 +3324,7 @@ fn inspect_or_change(root: &Path, ws: &Path, args: &[String], generation: u64) -
             }
             [verb, options @ ..] if cmd == "config" && verb == "retain-defaults" => {
                 runtime::require_custody(ws)?;
-                let report = config::retain_defaults(root, &cfg, options)?;
+                let report = config::retain_defaults(root, ws, &cfg, options)?;
                 drop(_guard);
                 return output(&report);
             }

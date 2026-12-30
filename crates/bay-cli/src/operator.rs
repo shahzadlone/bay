@@ -355,6 +355,7 @@ fn authenticate_settings(
                     | "key-recover"
                     | "key-rotate"
                     | "profile-repair"
+                    | "retain-defaults"
                     | "entry-reset"
                     | "entry-select"
                     | "peer-release"

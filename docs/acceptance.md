@@ -491,6 +491,12 @@ custody.
 
 #### Additional local controls
 
+- **W1/X1 · Partial — private defaults approval.** Linux debug
+  `92be3f63e19d`, three stopped CLI cases and one unit. A workspace Settings
+  key invalidated an unsigned plan. A noninteractive confirmation and
+  a signed plan after key removal both refused without retaining data.
+  No live signing terminal exercised here.
+
 - **W1 · Partial — retained defaults.** Linux debug `54c604dd7ae7`,
   eight stopped CLI cases and two units. Reviewed private defaults
   survived source deletion and later replacement for single-profile
