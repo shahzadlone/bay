@@ -9031,6 +9031,9 @@ fn tracked_tree_observes_exact_managed_files_and_publishes_them_together() {
         "--yes",
     ]);
     let home = f.root.join("workspaces").join(&id).join("home/config");
+    let head = f.root.join("profiles/daily/channel.json");
+    fs::write(&head, serde_json::json!({"local":pin}).to_string()).unwrap();
+    assert_eq!(f.ok(&["profile", "resolve", "@daily"]), pin);
     let track = [
         "profile",
         "track-tree",
@@ -9328,6 +9331,28 @@ fn tracked_file_is_host_only_reviewed_and_never_follows_replacements() {
     f.bad(&[&update[..], &["-n"]].concat());
     fs::write(&path, "old").unwrap();
     approve(&track, &review(&track));
+    approve(&untrack, &review(&untrack));
+    let head = f.root.join("profiles/daily/channel.json");
+    fs::remove_file(&head).unwrap();
+    f.bad(&[&track[..], &["--confirm", &before]].concat());
+    f.ok(&[
+        "profile",
+        "diff",
+        "--channel",
+        "daily",
+        &format!("daily@{pin}"),
+    ]);
+    f.ok(&[
+        "profile",
+        "publish",
+        "--channel",
+        "daily",
+        "--approve-scope",
+        pin,
+    ]);
+    f.bad(&[&track[..], &["--confirm", &before]].concat());
+    assert_eq!(f.ok(&watch), "@daily not tracked");
+    approve(&track, &review(&track));
     f.bad(&[&track[..], &["-n"]].concat());
     assert_eq!(f.ok(&both), "@daily current\n@alternate not tracked");
     fs::write(&path, "new").unwrap();
@@ -9366,6 +9391,24 @@ fn tracked_file_is_host_only_reviewed_and_never_follows_replacements() {
         "active",
         "-n",
     ]);
+    let old_adoption = review(&single);
+    let old_removal = review(&untrack);
+    fs::write(&path, "another version").unwrap();
+    let old_update = review(&update);
+    fs::write(&path, "second revision").unwrap();
+    approve(&untrack, &old_removal);
+    let old_grant = review(&track);
+    approve(&track, &old_grant);
+    f.bad(&[&single[..], &["--confirm", &old_adoption]].concat());
+    f.bad(&[&untrack[..], &["--confirm", &old_removal]].concat());
+    fs::write(&path, "another version").unwrap();
+    f.bad(&[&update[..], &["--confirm", &old_update]].concat());
+    fs::write(&path, "second revision").unwrap();
+    approve(&untrack, &review(&untrack));
+    f.bad(&[&track[..], &["--confirm", &old_grant]].concat());
+    assert_eq!(f.ok(&watch), "@daily not tracked");
+    assert_eq!(read(&target), "old");
+    approve(&track, &review(&track));
     let selected = review(&single);
     let confirm = [&single[..], &["--confirm", &selected]].concat();
     f.bad(&[

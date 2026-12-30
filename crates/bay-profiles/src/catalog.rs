@@ -129,7 +129,7 @@ impl SettingsReader {
             .ok_or(Error::Invalid("expected NAME@SHA256"))?;
         let channel = self.0.channel(name, false)?;
         match &channel.state {
-            Head::Local(Some(current)) => {
+            Head::Local(Some(current)) | Head::Revised { id: current, .. } => {
                 require(retained || current == pin, "profile changed; preview again")?;
                 Ok(None)
             }
@@ -300,13 +300,36 @@ fn published(dir: &Dir, id: &str) -> Result<Bundle> {
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Head {
     Local(Option<String>),
+    Revised { id: String, epoch: [u8; 32] },
     Signed(Trust),
 }
 
 impl Head {
+    pub(crate) fn revised(id: String) -> Result<Self> {
+        use rand_core::{OsRng, RngCore};
+        let mut epoch = [0; 32];
+        OsRng
+            .try_fill_bytes(&mut epoch)
+            .map_err(|_| Error::Invalid("OS randomness unavailable"))?;
+        Ok(Self::Revised { id, epoch })
+    }
+
+    pub(crate) fn set_local(&mut self, digest: String) -> Result<()> {
+        match self {
+            // A missing head may be a reconstructed channel. Never
+            // resurrect reviews from before loss of the original head.
+            Self::Local(None) => *self = Self::revised(digest)?,
+            Self::Local(Some(id)) => *id = digest,
+            Self::Revised { id, .. } => *id = digest,
+            Self::Signed(_) => return Err(Error::Invalid("signed channel requires profile sign")),
+        }
+        Ok(())
+    }
+
     pub fn current(&self, name: &str) -> Result<Option<&str>> {
         match self {
             Self::Local(id) => Ok(id.as_deref()),
+            Self::Revised { id, .. } => Ok(Some(id)),
             Self::Signed(trust) => trust.checked(name),
         }
     }
@@ -359,7 +382,7 @@ impl Channel {
         )?;
         let current = self.state.current(name)?;
         let signer = match &self.state {
-            Head::Local(_) => None,
+            Head::Local(_) | Head::Revised { .. } => None,
             Head::Signed(trust) => Some(trust.signer_status()),
         };
         let mut page = std::collections::BTreeSet::<String>::new();

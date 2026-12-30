@@ -3514,6 +3514,16 @@ bay config refresh --id demo --confirm "$adoption_review"
 
 To stop monitoring, run `bay profile untrack --channel editor -n` and repeat with `--confirm REVIEW_ID` instead of `-n`. This works even after the source disappears. It preserves published revisions and private copies. To move the source, untrack first, then review the new binding.
 
+New or reconstructed local channels and existing ones upgraded by
+Track use a head format older controllers cannot read. Bay still reads
+existing local and signed heads. Track leaves the published digest unchanged;
+a pending publication review needs a fresh diff. Track approvals are
+single-use. After untracking, review again even
+for the same file or tree at the same path. Rebinding also retires prior
+Update, Untrack and tracked-file Absorb reviews, even for identical bytes.
+If installation was interrupted, check `bay profile watch --channel editor --once`
+before requesting another review.
+
 **Choose an update interactively.** In `bay -i`, inspect Settings with
 **i** (`settings` in plain mode). A changed followed revision can show a
 single-profile preview command next to the approved and proposed digests.

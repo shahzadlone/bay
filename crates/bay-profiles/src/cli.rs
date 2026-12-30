@@ -402,12 +402,9 @@ fn publish(
     let next = channel.reviewed(&input.digest)?;
     scope(&channel.bundle, &next, input.approve_scope)?;
     match (&mut channel.state, key) {
-        (Head::Local(id), None) => *id = Some(input.digest.clone()),
+        (head, None) => head.set_local(input.digest.clone())?,
         (Head::Signed(trust), Some(path)) => trust.sign(root, path, input.digest.clone())?,
-        (Head::Local(_), Some(_)) => return Err(trust_required()),
-        (Head::Signed(_), None) => {
-            return Err(Error::Invalid("signed channel requires profile sign"));
-        }
+        (_, Some(_)) => return Err(trust_required()),
     }
     channel.publish(&input.digest, &next)?;
     drop(catalog);

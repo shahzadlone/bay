@@ -491,6 +491,15 @@ custody.
 
 #### Additional local controls
 
+- **W1/W2 · Partial — tracking permission cycles.** Linux debug
+  `300d19ef9dbb`: eight catalog and seven stopped CLI checks passed.
+  Rebinding the same source rejected old Track, Update, Untrack and
+  single-file Absorb confirmations. Reconstructing a lost channel head
+  with the same digest did not revive Track. Legacy local tree tracking,
+  signed release checks and group adoption passed. Older controllers
+  cannot read newly created or upgraded local heads. No mixed-controller
+  rollback or live adoption qualification.
+
 - **W4 · Partial — same-tick library changes.** Linux debug `2c242896fe6c`:
   seven inventory/refresh checks and six stopped CLI checks passed.
   The fixture equalized directory stamps after changing entries in

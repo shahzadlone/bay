@@ -68,7 +68,7 @@ impl Binding {
             self.owner == owner(root)?
                 && self.channel == name
                 && self.source.is_absolute()
-                && matches!(channel.state, Head::Local(Some(_))),
+                && matches!(channel.state, Head::Local(Some(_)) | Head::Revised { .. }),
             "tracking requires the original local registry and channel",
         )?;
         if self.version == 2 {
@@ -139,7 +139,11 @@ pub fn file_review(root: &Path, previous: &str, next: &str) -> Result<String> {
             && previous != next,
         "other profile changes require full profile review",
     )?;
-    Ok(digest(&canonical(&binding)?))
+    Ok(digest(&canonical(&(
+        "file-review-v2",
+        &channel.state,
+        &binding,
+    ))?))
 }
 
 pub(super) enum Action {
@@ -198,12 +202,12 @@ pub(super) fn change(
     };
     let next = candidate.as_ref().map(Bundle::id).transpose()?;
     let plan = digest(&canonical(&(
-        "tracking-v1",
+        "tracking-v2",
+        &channel.state,
         owner(root)?,
         &name,
         verb,
         &binding,
-        current,
         &next,
     ))?);
     let Some(approval) = review.confirm else {
@@ -254,9 +258,13 @@ pub(super) fn change(
     };
     require(approval == plan, "tracking review expired; preview again")?;
     if let (Some(bundle), Some(id)) = (candidate, &next) {
-        channel.state = Head::Local(Some(id.clone()));
+        channel.state.set_local(id.clone())?;
         channel.publish(id, &bundle)?;
     } else if verb == "track" {
+        // Retire the review before installing access. Interruption may
+        // require a new preview but cannot reuse the consumed confirmation.
+        channel.state = Head::revised(current.to_owned())?;
+        channel.save()?;
         channel
             .dir
             .write(RECORD, &canonical(&binding)?, 0o600, false)?;

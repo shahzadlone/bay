@@ -1578,11 +1578,7 @@ fn adopt_from(
         && next.profiles.iter().zip(&next.pins).any(|(name, pin)| {
             bay_profiles::revision(name, pin).is_some_and(|(_, _, follows)| follows)
         });
-    let _selection = if full_selection
-        || matches!(
-            profile,
-            Some(Absorb::Profile(_) | Absorb::FollowerProfile(_))
-        ) {
+    let _selection = if full_selection || profile.is_some() {
         let catalog = bay_profiles::SettingsReader::try_open(root)?;
         require!(
             confirmation(root, ws, cfg, &next, profile)? == id,
