@@ -491,6 +491,8 @@ custody.
 
 #### Additional local controls
 
+- **D0/W1 · Partial** — `c7e1313bb87c`: one publication test rejected added, removed or comment-edited defaults and a changed owner without publishing a UUID or marker, then succeeded after restoration. Seven stopped enrollment regressions, CLI Clippy and Dylint passed. The publication test injects changes at the callback boundary, not during a timed copy. No fresh pilot.
+
 - **W3 · Partial — selected grant deadlines.** Linux debug
   `960a4a74a38e`: six group cases and one adapter case passed.
   Covered 0, 900 and 86400 seconds, refused 86401 and stale selection,

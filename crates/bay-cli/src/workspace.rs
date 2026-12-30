@@ -551,6 +551,56 @@ impl EnrollmentStorage {
     }
 }
 
+// Copying Beginning and staging executables can take much longer than the
+// initial settings review. The registry lock does not prevent host edits.
+fn check_enrollment_policy(root: &Path, owner: &str, defaults: Option<&str>) -> Result<()> {
+    let current = config::read_defaults(root)?;
+    require!(
+        current.as_deref().map(config::digest_source).as_deref() == defaults
+            && store::owner(root)? == owner,
+        "registry owner or defaults changed during enrollment; review again"
+    );
+    Ok(())
+}
+
+#[test]
+fn late_enrollment_policy_changes_leave_the_workspace_unpublished() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path().join("registry");
+    let (owner, _lock) = store::init_held(&root)?;
+    let base = root.join("workspaces");
+    let storage = File::open(&base)?;
+    let stage = root.join("stage");
+    store::dir(&stage)?;
+    let id = Uuid::new_v4();
+    let defaults = root.join("defaults.toml");
+    let text = "[network]\nmode='off'\n";
+    let digest = config::digest_source(text);
+    let publish = |revision: Option<&str>| {
+        store::publish_workspace_checked(&root, &stage, &storage, id, &|| {
+            check_enrollment_policy(&root, &owner, revision)
+        })
+    };
+    store::put(&defaults, text.as_bytes())?;
+    assert!(publish(None).is_err());
+    store::put(&defaults, format!("{text}# edited\n").as_bytes())?;
+    assert!(publish(Some(&digest)).is_err());
+    std::fs::remove_file(&defaults)?;
+    assert!(publish(Some(&digest)).is_err());
+    store::put(&defaults, text.as_bytes())?;
+    store::put(
+        &root.join("owner"),
+        Uuid::new_v4().simple().to_string().as_bytes(),
+    )?;
+    assert!(publish(Some(&digest)).is_err());
+    assert!(stage.is_dir() && !base.join(id.to_string()).exists());
+    assert!(!root.join("registrations").join(id.to_string()).exists());
+    store::put(&root.join("owner"), owner.as_bytes())?;
+    publish(Some(&digest))?;
+    assert!(base.join(id.to_string()).is_dir());
+    Ok(())
+}
+
 fn enrollment_review(
     locked: &Config,
     releases: &[(&str, serde_json::Value)],
@@ -1055,6 +1105,7 @@ fn create(
             require!(path(root, src)? == src, "source moved during enrollment");
             approved.verify_root(src)?;
         }
+        check_enrollment_policy(root, &locked.owner, locked.defaults_sha256.as_deref())?;
         reviewed_storage.check(root, id)
     })?;
     drop((selection, original_lock, registry, staging));
