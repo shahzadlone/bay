@@ -68,6 +68,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay group show UUID --revision N       also for check, profiles, managed, tools, exports, observations, writers, backup and compare
   bay group profiles GROUP [--revision N]  count approved profile updates per stopped Bay
   bay group managed GROUP [--revision N]   check private managed copies in selected Bays
+  bay group deadlines GROUP --expires-within SECONDS [--revision N]   count saved grant expiries
   bay group tools GROUP [--revision N]   check staged tools; use UUID for pinned selection
   bay group bundle GROUP [--revision N] --out DIR {-n | --confirm PLAN}   copy shared executables once
   bay group exports GROUP --max-age-seconds N   compare historical export receipts, not archives

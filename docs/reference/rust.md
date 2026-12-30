@@ -7647,6 +7647,17 @@ receipt before retrying. Neither group check nor group backup repairs
 these conditions. A busy history can also leave `verified_points` null;
 retry when its writer finishes.
 
+**Which saved grants need attention?** `bay group deadlines backend --expires-within 900`
+reports counts per member without opening credentials or contacting a
+provider. Use a group UUID and `--revision N` to pin the selection.
+Choose 0–86400 seconds. `expired` includes the `as_of` Unix second;
+`expiring` covers later deadlines up to and including `through`. Both
+include optional and withheld grants. A missing or damaged member has
+null counts; the command preserves other results and exits nonzero.
+`needs_review` counts affected members, not grants. Zero is not proof
+of service availability: this checks saved wall-clock deadlines only,
+not boot validity, required routes, active leases or Git WIP schedules.
+
 **Will required services last long enough?** Add `--min-remaining 1800`
 to `bay group check GROUP_UUID --revision 3` for a 30-minute check.
 An explicit 0–86400 seconds selects `bay.group.check-window.v1` and

@@ -246,6 +246,51 @@ fn final_group_window_excludes_expiry_at_boundary_and_preserves_other_failures()
     assert_eq!(members[1]["blocked"], "required_route_unavailable");
 }
 
+// Saved policy metadata is available independently of the live controller.
+pub(super) fn deadlines(
+    root: &Path,
+    owner: &str,
+    group: &Group,
+    now: u64,
+    through: u64,
+) -> Vec<Value> {
+    let base = root.join("workspaces");
+    let read = |id: Uuid| -> Result<Value> {
+        store::private(&base)?;
+        let ws = base.join(id.to_string());
+        store::private(&ws)?;
+        use rustix::fs::{Mode, OFlags, open};
+        let held = std::fs::File::from(open(
+            &ws,
+            OFlags::PATH | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        )?);
+        let cfg = config::load(root, &ws)?;
+        require!(cfg.owner == owner, "registry changed");
+        let (expired, expiring) = bay_broker::deadline_counts(&ws, now, through)?;
+        require!(
+            store::same_directory(&ws, &held)? && config::load(root, &ws)? == cfg,
+            "workspace changed"
+        );
+        Ok(
+            json!({"id":id,"generation":cfg.generation,"expired":expired,"expiring":expiring,
+            "complete":true,"needs_review":expired!=0 || expiring!=0}),
+        )
+    };
+    group
+        .members
+        .iter()
+        .map(|&id| {
+            read(id).unwrap_or_else(|_| {
+                json!({
+                    "id":id,"generation":null,"expired":null,"expiring":null,
+                    "complete":false,"needs_review":true
+                })
+            })
+        })
+        .collect()
+}
+
 pub(super) fn exports(root: &Path, group: &Group, limit: u64) -> Result<Value> {
     let now = crate::resource_view::recovery::unix_seconds()?;
     let members = sample(root, group, Inspect::Exports { now, limit })?;

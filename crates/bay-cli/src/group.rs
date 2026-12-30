@@ -68,6 +68,14 @@ enum Command {
     Profiles(Target),
     /// Count private managed file conflicts, not published profile changes.
     Managed(Target),
+    /// Count saved grant deadlines, including optional and withheld grants.
+    Deadlines {
+        #[command(flatten)]
+        target: Target,
+        /// Include expiries up to this many seconds from the observation.
+        #[arg(long, value_parser = clap::value_parser!(u64).range(0..=86400))]
+        expires_within: u64,
+    },
     /// Inspect staged executables in selected stopped Bays without running them.
     Tools(Target),
     /// Copy approved host executables once, with one recipe per source UUID.
@@ -201,6 +209,7 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
             | Command::Git(_)
             | Command::Profiles(_)
             | Command::Managed(_)
+            | Command::Deadlines { .. }
             | Command::Tools(_)
     ) {
         store::DirectoryLock::Shared.acquire(root)?
@@ -254,6 +263,7 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
         Command::Git(ref target)
         | Command::Profiles(ref target)
         | Command::Managed(ref target)
+        | Command::Deadlines { ref target, .. }
         | Command::Tools(ref target)
         | Command::Observations { ref target, .. } => {
             let selected = target.select(&registry)?;
@@ -277,6 +287,19 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
                     cutoff,
                     sample,
                 )?)?;
+            } else if let Command::Deadlines { expires_within, .. } = command {
+                let now = crate::resource_view::recovery::unix_seconds()?;
+                let through = now + expires_within;
+                let rows = check::deadlines(root, &registry.owner, selected, now, through);
+                response["as_of"] = now.into();
+                response["through"] = through.into();
+                response["complete"] = rows.iter().all(|row| row["complete"] == true).into();
+                response["needs_review"] = rows
+                    .iter()
+                    .filter(|row| row["needs_review"] == true)
+                    .count()
+                    .into();
+                response["members"] = rows.into();
             } else if matches!(command, Command::Tools(_)) {
                 let (members, shared) =
                     crate::tools::group_staged(root, &registry.owner, &selected.members);
@@ -317,7 +340,12 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
                 "group changed during observation; retry"
             );
             report(&response, guard)?;
-            if matches!(command, Command::Managed(_)) {
+            if matches!(command, Command::Deadlines { .. }) {
+                require!(
+                    response["complete"] != false,
+                    "group deadline inspection incomplete; check unavailable Bays and saved policies"
+                );
+            } else if matches!(command, Command::Managed(_)) {
                 require!(
                     response["complete"] != false,
                     "group managed file inspection incomplete; check unavailable Bays and private copies"

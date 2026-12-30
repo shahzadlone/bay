@@ -286,6 +286,7 @@ fn reviewed_group_reports_and_backup_refuse_replacement_membership_before_member
         ("writers", vec![]),
         ("profiles", vec![]),
         ("managed", vec![]),
+        ("deadlines", vec!["--expires-within", "900"]),
         ("exports", vec!["--max-age-seconds", "300"]),
         ("observations", vec!["--max-age-ms", "30000"]),
         ("backup", vec!["--key", key, "--out", file, "-n"]),
@@ -1204,6 +1205,95 @@ fn group_bundle_deduplicates_and_restores_pinned_recipes_without_source() {
     fs::write(&artifact, data).unwrap();
     fs::copy(out.join(format!("{b}.toml")), path).unwrap();
     h.reject(&verify);
+}
+
+#[test]
+fn group_deadlines_cover_optional_grants_without_disclosing_sibling_policies() {
+    let h = Host::new();
+    let a = h.ok(&[
+        "enroll",
+        "alpha",
+        "--empty",
+        "--network",
+        "balanced",
+        "--yes",
+    ]);
+    let b = h.enroll("beta");
+    let other = h.enroll("sibling");
+    let policy = |id: &str| h.root.join("workspaces").join(id).join("broker.json");
+    fs::write(policy(&other), "broken").unwrap();
+    let review = h.group(&["create", "team", &a, &b, "-n"]);
+    h.group(&[
+        "create",
+        "team",
+        &a,
+        &b,
+        "--confirm",
+        review["plan_id"].as_str().unwrap(),
+    ]);
+    let sample = |seconds| h.group(&["deadlines", "team", "--expires-within", seconds]);
+    assert_eq!(sample("86400")["needs_review"], 0);
+    for (name, ttl) in [("private", "5m"), ("second", "3h")] {
+        h.ok(&[
+            "policy",
+            "grant-model",
+            name,
+            "--model",
+            "hidden-model",
+            "--url",
+            "http://127.0.0.1:8000/v1/chat/completions",
+            "--ttl",
+            ttl,
+            "--id",
+            &a,
+        ]);
+    }
+    let expiration = bay_broker::expiring(&h.root.join("workspaces").join(&a), u64::MAX, None)
+        .unwrap()
+        .into_iter()
+        .map(|(_, expires)| expires)
+        .min()
+        .unwrap();
+    let selected = h.root.join("workspaces").join(&a);
+    assert_eq!(
+        bay_broker::deadline_counts(&selected, expiration - 1, expiration).unwrap(),
+        (0, 1)
+    );
+    assert_eq!(
+        bay_broker::deadline_counts(&selected, expiration, expiration).unwrap(),
+        (1, 0)
+    );
+    let report = sample("900");
+    let first = usize::from(a > b);
+    assert_eq!(report["complete"], true);
+    assert_eq!(report["needs_review"], 1);
+    assert_eq!(report["members"][first]["expiring"], 1);
+    assert_eq!(report["members"][first]["expired"], 0);
+    assert_eq!(
+        report["through"].as_u64().unwrap() - report["as_of"].as_u64().unwrap(),
+        900
+    );
+    assert_eq!(sample("0")["needs_review"], 0);
+    assert_eq!(sample("86400")["members"][first]["expiring"], 2);
+    h.reject(&["group", "deadlines", "team", "--expires-within", "86401"]);
+    fs::write(policy(&b), "broken").unwrap();
+    let failed = h.run(&["group", "deadlines", "team", "--expires-within", "900"]);
+    assert!(!failed.status.success());
+    let partial: Value = serde_json::from_slice(&failed.stdout).unwrap();
+    assert_eq!(partial["complete"], false);
+    assert_eq!(partial["needs_review"], 2);
+    assert_eq!(partial["members"][first], report["members"][first]);
+    assert!(partial["members"][1 - first]["expired"].is_null());
+    for secret in [
+        &*other,
+        "private",
+        "second",
+        "hidden-model",
+        "127.0.0.1",
+        "model.chat",
+    ] {
+        assert!(!partial.to_string().contains(secret));
+    }
 }
 
 #[test]

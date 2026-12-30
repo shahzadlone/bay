@@ -491,6 +491,13 @@ custody.
 
 #### Additional local controls
 
+- **W3 · Partial — selected grant deadlines.** Linux debug
+  `960a4a74a38e`: six group cases and one adapter case passed.
+  Covered 0, 900 and 86400 seconds, refused 86401 and stale selection,
+  checked inclusive cutoffs, optional grants, private output and
+  partial results with a damaged policy. No credential, provider call
+  or running supervisor was used. Not a grant eligibility check.
+
 - **R1/W2 · Partial — private repair exclusions.** Linux debug
   `bf0fb6054b76`: three profile and five CLI checks passed. Full,
   incremental and group previews counted a preserved private edit.
