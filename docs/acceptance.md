@@ -491,6 +491,13 @@ custody.
 
 #### Additional local controls
 
+- **X4 · Partial** — Linux `tools/placement`, nightly 2026-08-20,
+  `--features vm-lab`: eleven in-process slot and journal tests plus Clippy
+  and Dylint passed. An unexpected initial record, missing revocation or
+  conflicting saved decision stopped the request without overwriting
+  evidence or returning cached grades. Reopening recovered revocation.
+  Excludes the child-kill test, VM pair and independently powered workers.
+
 - **W1/W7 · Partial** — `57bc85b82ad8`: four group tests and one list test plus CLI Clippy and Dylint passed. `group defaults` distinguished absent, changed, removed and unrecorded defaults, ignored malformed pending preferences and an unrelated broken lock, preserved results for a held member’s peers and rejected a stale group revision and unreadable defaults. No adoption, live writer or independent-machine test.
 
 - **R1 · Partial** — `838371088509`: three stopped transition/media CLI tests, CLI Clippy and Dylint passed. `migrate verify` and `identify` rejected a byte-identical rollback archive in the original folder and a second key link. Identification succeeded again after unlinking. No rollback execution or independent-host test.

@@ -10054,7 +10054,15 @@ Assign cannot reopen that epoch. The coordinator must retire it explicitly.
 If recording the start takes the rest of the lease, the worker reports
 interruption without producing a grade.
 
-A restarted worker checks the saved job, epoch and fixed result before returning a cached answer. The first free slot exists only in memory; a persisted free slot must reflect an explicit retirement. Corrupt records do not reset the worker. Both sides limit local evidence to 512 bytes and require a private, single-link regular file. These checks reject impossible records, not a rollback to an older valid record.
+A restarted worker checks the saved job, epoch and fixed result before
+returning a cached answer. Before each request the running worker also
+compares the journal with its in-memory state. A missing or contradictory
+record ends the exchange without reporting a cached result or advancing
+the epoch. The first free slot requires an absent record; a persisted free
+slot must reflect explicit retirement. Both sides limit local evidence to
+512 bytes and require a private, single-link regular file. This assumes a
+single writer. It does not detect rollback to an older valid record across
+a restart.
 
 Leases and grades must carry named fields on both the wire and disk.
 Positional substitutes cannot reserve a slot or confirm an earlier

@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{CASES, Error, Grade, Job, LEASE, Lease, MAX_FRAME, Reply, Request, Result, link};
 
-#[derive(Clone, Copy, Serialize, Deserialize)]
+#[derive(Clone, Copy, Eq, PartialEq, Serialize, Deserialize)]
 enum State {
     Free(u8),
     Reserved(#[serde(deserialize_with = "crate::named")] Lease),
@@ -203,9 +203,24 @@ impl<'a> Slot<'a> {
         }
     }
 
+    // Do not attest to a cached grade or overwrite a journal that no longer
+    // supports our last reply. Only the initial free slot has no record.
+    fn check_evidence(&self) -> Result<()> {
+        let path = self.root.join("slot");
+        if matches!(self.state, State::Free(1)) {
+            if matches!(path.symlink_metadata(), Err(e) if e.kind() == io::ErrorKind::NotFound) {
+                return Ok(());
+            }
+        } else if crate::journal::read::<(Job, State)>(&path)? == (self.job, self.state) {
+            return Ok(());
+        }
+        Err(Error::Protocol)
+    }
+
     fn handle(&mut self, request: Request) -> Result<Reply> {
         use Request::*;
         use State::*;
+        self.check_evidence()?;
         match (self.state, request) {
             (Revoked(lease), Reconcile(id) | Revoke(id)) if id == lease => {
                 Ok(Reply::Revoked(lease))
@@ -479,6 +494,58 @@ mod tests {
         assert_eq!(slot.handle(inspect).unwrap(), Reply::Interrupted(lease));
         slot.handle(Request::Revoke(lease)).unwrap();
         assert_eq!(slot.handle(inspect).unwrap(), Reply::Denied);
+    }
+
+    #[test]
+    fn inconsistent_evidence_stops_replies_without_replacing_the_record() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let job = [7; 32];
+        let lease = Lease { job, epoch: 1 };
+        let path = root.join("slot");
+        let mut slot = Slot::open(root, job, false).unwrap();
+        let revoked = serde_json::to_vec(&(job, State::Revoked(lease))).unwrap();
+        let save = || {
+            let file = tempfile::NamedTempFile::new_in(root).unwrap();
+            file.as_file().write_all(&revoked).unwrap();
+            file.persist(&path).unwrap();
+        };
+        save();
+        assert!(slot.handle(Request::Reserve(lease)).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), revoked);
+        drop(slot);
+
+        let mut worker = Slot::open(root, job, true).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert!(worker.handle(Request::Reconcile(lease)).is_err());
+        assert!(!path.exists());
+        drop(worker);
+
+        let mut worker = Slot::open(root, job, false).unwrap();
+        let grade = Grade {
+            lease,
+            passed: CASES.map(|(value, estimate)| value.isqrt() == estimate),
+        };
+        worker.store(State::Ready(grade)).unwrap();
+        assert_eq!(
+            worker.handle(Request::Inspect(lease)).unwrap(),
+            Reply::Cached(grade)
+        );
+        save();
+        for request in [
+            Request::Inspect(lease),
+            Request::Assign(lease),
+            Request::Retire(lease),
+        ] {
+            assert!(worker.handle(request).is_err());
+            assert_eq!(std::fs::read(&path).unwrap(), revoked);
+        }
+        drop(worker);
+        let mut resumed = Slot::open(root, job, true).unwrap();
+        assert_eq!(
+            resumed.handle(Request::Reconcile(lease)).unwrap(),
+            Reply::Revoked(lease)
+        );
     }
 
     #[test]
