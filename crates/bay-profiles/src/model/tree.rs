@@ -60,13 +60,7 @@ fn read_selected(dir: &Dir, name: &str, limit: usize) -> Result<Vec<u8>> {
 
 // Never enumerate a tracked folder. Bind each name to a published managed
 // mapping before opening it, including after a channel rollback.
-pub(crate) fn tracked(
-    root: &Path,
-    path: &Path,
-    prefix: &str,
-    names: &[String],
-    old: &Bundle,
-) -> Result<Bundle> {
+pub(crate) fn check_selection(prefix: &str, names: &[String]) -> Result<()> {
     require(
         !names.is_empty() && names.len() <= COUNT && names.windows(2).all(|w| w[0] < w[1]),
         "select distinct managed files in the curated directory",
@@ -74,12 +68,24 @@ pub(crate) fn tracked(
     if !prefix.is_empty() {
         safe_path(prefix)?;
     }
+    for name in names {
+        safe_path(name)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn tracked(
+    root: &Path,
+    path: &Path,
+    prefix: &str,
+    names: &[String],
+    old: &Bundle,
+) -> Result<Bundle> {
     let dir = curated(root, path)?;
     let before = dir.tree_stamp()?;
     let mut next = old.clone();
     let mut remaining = TOTAL;
     for name in names {
-        safe_path(name)?;
         let to = if prefix.is_empty() {
             name.clone()
         } else {

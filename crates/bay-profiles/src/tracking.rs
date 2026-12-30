@@ -65,26 +65,36 @@ impl Binding {
             .transpose()
     }
 
-    fn capture(&self, root: &Path, name: &str, channel: &Channel) -> Result<Bundle> {
+    fn check_grant(&self, owner: &str, name: &str, head: &Head) -> Result<()> {
         // Legacy versions predate grants. Removing or nulling the
         // grant in a newer record must not revive host reads.
         require(
             match (self.version, self.grant) {
                 (1 | 2, None) => true,
                 (3 | 4, Some(grant)) => {
-                    matches!(&channel.state,Head::Revised {epoch,..} if *epoch == grant)
+                    matches!(head,Head::Revised {epoch,..} if *epoch == grant)
                 }
                 _ => false,
             },
             "tracking grant changed; untrack and review the source again",
         )?;
         require(
-            self.owner == owner(root)?
+            self.owner == owner
                 && self.channel == name
                 && self.source.is_absolute()
-                && matches!(channel.state, Head::Local(Some(_)) | Head::Revised { .. }),
+                && matches!(head, Head::Local(Some(_)) | Head::Revised { .. }),
             "tracking requires the original local registry and channel",
         )?;
+        if matches!(self.version, 2 | 4) {
+            crate::model::tree::check_selection(&self.to, &self.files)
+        } else {
+            require(self.files.is_empty(), "invalid tracking record")?;
+            safe_path(&self.to)
+        }
+    }
+
+    fn capture(&self, root: &Path, name: &str, channel: &Channel) -> Result<Bundle> {
+        self.check_grant(&owner(root)?, name, &channel.state)?;
         if matches!(self.version, 2 | 4) {
             return crate::model::tree::tracked(
                 root,
@@ -94,11 +104,6 @@ impl Binding {
                 &channel.bundle,
             );
         }
-        require(
-            matches!(self.version, 1 | 3) && self.files.is_empty(),
-            "invalid tracking record",
-        )?;
-        safe_path(&self.to)?;
         let entry = channel
             .bundle
             .files
@@ -158,6 +163,46 @@ pub fn file_review(root: &Path, previous: &str, next: &str) -> Result<String> {
         &channel.state,
         &binding,
     ))?))
+}
+
+pub(super) fn inventory(root: &Path, channel: Option<String>, out: &mut dyn Write) -> Result<()> {
+    let catalog = Catalog::try_read(root)?;
+    let owner = owner(root)?;
+    let scoped = channel.is_some();
+    let names = match channel {
+        Some(name) => {
+            require(is_name(&name), "expected a lowercase profile name")?;
+            vec![name]
+        }
+        None => catalog.tracking_names()?,
+    };
+    let mut rows = Vec::new();
+    for name in names {
+        let inspect = || -> Result<_> {
+            let dir = catalog.directory(&name, false)?;
+            let Some(binding) = Binding::read(&dir)? else {
+                return Ok("untracked");
+            };
+            let head = Head::read(&dir)?;
+            binding.check_grant(&owner, &name, &head)?;
+            require(
+                head.current(&name)?.is_some_and(crate::model::is_digest),
+                "invalid head",
+            )?;
+            Ok(if binding.grant.is_some() {
+                "bound"
+            } else {
+                "legacy"
+            })
+        };
+        let status = inspect().unwrap_or("unavailable");
+        if scoped || status != "untracked" {
+            rows.push(serde_json::json!({"channel":name,"grant":status}));
+        }
+    }
+    drop(catalog);
+    writeln!(out, "{}", serde_json::to_string(&rows)?)?;
+    Ok(())
 }
 
 pub(super) enum Action {

@@ -9159,6 +9159,21 @@ fn tracked_tree_observes_exact_managed_files_and_publishes_them_together() {
     assert!(f.ok(&["plan", &id]).contains("source changed"));
     fs::remove_file(b).unwrap();
     assert!(f.ok(&["plan", &id]).contains("unavailable"));
+    let grants = ["profile", "tracking", "--channel", "daily"];
+    let record = f.root.join("profiles/daily/tracked.json");
+    let original = read(&record);
+    assert_eq!(f.json(&grants)[0]["grant"], "bound");
+    for files in [
+        serde_json::json!([]),
+        serde_json::json!(["a", "a"]),
+        serde_json::json!(["../other"]),
+    ] {
+        let mut malformed: Value = serde_json::from_str(&original).unwrap();
+        malformed["files"] = files;
+        fs::write(&record, malformed.to_string()).unwrap();
+        assert_eq!(f.json(&grants)[0]["grant"], "unavailable");
+    }
+    fs::write(&record, original).unwrap();
     fs::write(&head, b"corrupt").unwrap();
     approve(&["profile", "untrack", "--channel", "daily"]);
     assert_eq!(read(&head), "corrupt");
@@ -9335,6 +9350,10 @@ fn tracked_file_is_host_only_reviewed_and_never_follows_replacements() {
     approve(&track, &review(&track));
     approve(&untrack, &review(&untrack));
     let head = f.root.join("profiles/daily/channel.json");
+    let inventory = ["profile", "tracking"];
+    let grant = ["profile", "tracking", "--channel", "daily"];
+    assert_eq!(f.json(&inventory), serde_json::json!([]));
+    assert_eq!(f.json(&grant)[0]["grant"], "untracked");
     fs::remove_file(&head).unwrap();
     f.bad(&[&track[..], &["--confirm", &before]].concat());
     f.ok(&[
@@ -9393,8 +9412,21 @@ fn tracked_file_is_host_only_reviewed_and_never_follows_replacements() {
         "active",
         "-n",
     ]);
+    let record = f.root.join("profiles/daily/tracked.json");
+    let saved = read(&record);
+    let mut damaged: Value = serde_json::from_str(&saved).unwrap();
+    assert_eq!(f.json(&grant)[0]["grant"], "bound");
+    let mut malformed = damaged.clone();
+    malformed["files"] = serde_json::json!(["unexpected"]);
+    fs::write(&record, malformed.to_string()).unwrap();
+    assert_eq!(f.json(&grant)[0]["grant"], "unavailable");
+    fs::write(&record, &saved).unwrap();
     let saved_digest = f.ok(&["profile", "resolve", "@daily"]);
     fs::remove_file(&head).unwrap();
+    assert_eq!(
+        f.json(&inventory),
+        serde_json::json!([{"channel":"daily","grant":"unavailable"}])
+    );
     let removal = review(&untrack);
     f.ok(&[
         "profile",
@@ -9413,9 +9445,11 @@ fn tracked_file_is_host_only_reviewed_and_never_follows_replacements() {
     ]);
     f.bad(&watch);
     f.bad(&[&single[..], &["-n"]].concat());
-    let record = f.root.join("profiles/daily/tracked.json");
-    let saved = read(&record);
-    let mut damaged: Value = serde_json::from_str(&saved).unwrap();
+    let mut legacy = damaged.clone();
+    legacy["version"] = 1.into();
+    legacy.as_object_mut().unwrap().remove("grant");
+    fs::write(&record, legacy.to_string()).unwrap();
+    assert_eq!(f.json(&grant)[0]["grant"], "legacy");
     damaged["grant"] = Value::Null;
     fs::write(&record, damaged.to_string()).unwrap();
     f.bad(&watch);
@@ -9507,6 +9541,10 @@ fn tracked_file_is_host_only_reviewed_and_never_follows_replacements() {
     assert_eq!(read(&target), "second revision");
     assert!(!target.with_file_name("guide.txt").exists());
     fs::remove_file(&path).unwrap();
+    assert_eq!(
+        f.json(&inventory),
+        serde_json::json!([{"channel":"daily","grant":"bound"}])
+    );
     let outside = f._dir.path().join("unapproved");
     fs::write(&outside, "not for publication").unwrap();
     symlink(&outside, &path).unwrap();

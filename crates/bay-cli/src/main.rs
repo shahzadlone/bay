@@ -326,6 +326,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay profile track --channel NAME --to DEST ABSOLUTE_FILE {-n | --confirm REVIEW_ID}
   bay profile track-tree --channel NAME [--to PREFIX] --file RELATIVE... ABSOLUTE_DIR {-n | --confirm REVIEW_ID}
   bay profile update|untrack --channel NAME {-n | --confirm REVIEW_ID}
+  bay profile tracking [--channel NAME]  inspect source grants without reading host files
   bay profile watch --channel NAME [--channel NAME]... [--once [--files] | --desktop]
   bay profile refresh --followers NAME [UUID...] {-n | --confirm REVIEW_ID}
   bay profile status --updates            compare approved pins with published heads without adoption

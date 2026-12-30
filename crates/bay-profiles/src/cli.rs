@@ -97,6 +97,11 @@ enum Command {
         #[arg(long)]
         desktop: bool,
     },
+    /// Inspect tracking grants without opening host sources or published files.
+    Tracking {
+        #[arg(long)]
+        channel: Option<String>,
+    },
     /// Stop reading a source; leave the installed copies untouched.
     Untrack(tracking::Review),
     /// Publish only the captured bytes of a matching review.
@@ -199,6 +204,7 @@ pub(super) fn execute(root: &Path, args: &[String], out: &mut dyn Write) -> Resu
         } => {
             return tracking::watch(root, &channels, desktop, once, files, out);
         }
+        Command::Tracking { channel } => return tracking::inventory(root, channel, out),
         Command::Untrack(review) => {
             return tracking::untrack(root, review, out);
         }
@@ -344,6 +350,7 @@ pub(super) fn execute(root: &Path, args: &[String], out: &mut dyn Write) -> Resu
         | Command::TrackTree { .. }
         | Command::Update(_)
         | Command::Untrack(_)
+        | Command::Tracking { .. }
         | Command::Watch { .. } => unreachable!(),
     }
     Ok(())

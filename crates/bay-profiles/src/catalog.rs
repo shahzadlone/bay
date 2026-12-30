@@ -214,13 +214,15 @@ impl Catalog {
         Ok(published)
     }
 
+    pub(crate) fn tracking_names(&self) -> Result<Vec<String>> {
+        let mut names = self.0.names()?;
+        names.retain(|name| is_name(name));
+        Ok(names)
+    }
+
     pub fn channel(&self, name: &str, create: bool) -> Result<Channel> {
         let dir = self.directory(name, create)?;
-        let state = match dir.read("channel.json", 4096)? {
-            None => Head::Local(None),
-            Some(raw) => serde_json::from_slice(&raw)
-                .map_err(|_| Error::Invalid("invalid channel record"))?,
-        };
+        let state = Head::read(&dir)?;
         let id = state.current(name)?;
         let bundle = match id {
             Some(id) => published(&dir, id)?,
@@ -305,6 +307,15 @@ pub(crate) enum Head {
 }
 
 impl Head {
+    pub(crate) fn read(dir: &Dir) -> Result<Self> {
+        match dir.read("channel.json", 4096)? {
+            None => Ok(Self::Local(None)),
+            Some(raw) => {
+                serde_json::from_slice(&raw).map_err(|_| Error::Invalid("invalid channel record"))
+            }
+        }
+    }
+
     pub(crate) fn revised(id: String) -> Result<Self> {
         use rand_core::{OsRng, RngCore};
         let mut epoch = [0; 32];

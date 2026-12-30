@@ -491,6 +491,12 @@ custody.
 
 #### Additional local controls
 
+- **W2 · Partial — source grant inventory.** Linux debug `ebf2d4aabbfb`:
+  eight catalog and seven stopped CLI checks passed. `profile tracking`
+  distinguished legacy and current grants, an absent head, malformed file
+  and tree selections and withdrawn access. Removing the source did not
+  change the grant report. This is not proof that Watch can read it.
+
 - **W2 · Partial — independent Untrack.** Linux debug `e917a770c244`:
   eight profile checks and seven stopped CLI checks passed. Withdrawal
   succeeded across missing and corrupted heads. A reconstructed head

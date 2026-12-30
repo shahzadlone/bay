@@ -3530,6 +3530,16 @@ unavailable. A publication does not cancel a pending withdrawal, but
 a replacement grant does. For new grants, reconstructing the channel
 head does not restart source checks: untrack and review tracking again.
 
+**Which grants need upgrading?** `bay profile tracking` lists channel
+names and grant states as JSON without opening host sources or published
+bundles. `bound` means the grant matches the channel's current tracking
+identity. `legacy` lacks that protection: Untrack and review Track again.
+`unavailable` means the grant or head could not be verified, not that
+permission was withdrawn. The list omits untracked channels. Use
+`bay profile tracking --channel editor` to check one channel, including
+an explicit `untracked` result. Inspect the returned states even on exit
+zero. This checks permissions only; use Watch for actual source changes.
+
 **Choose an update interactively.** In `bay -i`, inspect Settings with
 **i** (`settings` in plain mode). A changed followed revision can show a
 single-profile preview command next to the approved and proposed digests.
