@@ -15426,6 +15426,13 @@ fn fork_recovers_both_paired_components_without_a_host_binding() {
     f.bad(&[&no_pair[..], &["-n"]].concat());
     let forecast = f.json(&[&paired[..], &["--dry-run"]].concat());
     assert_eq!(forecast["inherited"], true);
+    f.bad(
+        &[
+            &paired[..paired.len() - 1],
+            &["--confirm", forecast["plan_id"].as_str().unwrap()],
+        ]
+        .concat(),
+    );
     let source_pin = [
         "--expect-source",
         forecast["source_sha256"].as_str().unwrap(),
@@ -15482,6 +15489,17 @@ fn fork_recovers_both_paired_components_without_a_host_binding() {
         assert_eq!(read(&marker), "held");
         fs::remove_file(marker).unwrap();
     }
+    let confirmed = both.with_file_name("confirmed-inherited-pair");
+    let mut copy = paired;
+    copy[6] = confirmed.to_str().unwrap();
+    let preview = f.json(&[&copy[..], &["-n"]].concat());
+    f.ok(&[
+        &copy[..],
+        &["--confirm", preview["plan_id"].as_str().unwrap()],
+    ]
+    .concat());
+    assert_eq!(read(&confirmed.join("workspace/hello")), "old draft");
+    assert_eq!(read(&confirmed.join("host/hello")), "old host");
     let inherited = current.join("ancestry").join(source).join("history");
     let review = base.join("pending-review");
     fs::create_dir(&review).unwrap();
@@ -18719,6 +18737,53 @@ fn extraction_publishes_only_new_review_trees_outside_the_source() {
 }
 
 #[test]
+fn extraction_confirmation_pins_the_private_parent_leaf_and_exact_side() {
+    let f = Fixture::new();
+    f.enroll();
+    let parent = f._dir.path().join("private");
+    let create = || {
+        fs::create_dir(&parent).unwrap();
+        fs::set_permissions(&parent, fs::Permissions::from_mode(0o700)).unwrap();
+    };
+    create();
+    let dest = parent.join("saved");
+    let args = [
+        "checkpoint",
+        "extract",
+        "origin",
+        "--out",
+        dest.to_str().unwrap(),
+    ];
+    let review = || f.json(&[&args[..], &["-n"]].concat());
+    let first = review();
+    let consent = ["--confirm", first["plan_id"].as_str().unwrap()];
+    let other = parent.join("other");
+    f.bad(&[&args[..4], &[other.to_str().unwrap()], &consent].concat());
+    f.bad(&[&args[..], &["--host"], &consent].concat());
+    f.bad(
+        &[
+            &args[..],
+            &["--expect-source", first["source_sha256"].as_str().unwrap()],
+            &consent,
+        ]
+        .concat(),
+    );
+    assert!(fs::read_dir(&parent).unwrap().next().is_none());
+    fs::rename(&parent, f._dir.path().join("previous")).unwrap();
+    create();
+    f.bad(&[&args[..], &consent].concat());
+    assert!(fs::read_dir(&parent).unwrap().next().is_none());
+    let next = review();
+    assert_eq!(next["source_sha256"], first["source_sha256"]);
+    assert_ne!(next["plan_id"], first["plan_id"]);
+    let execute = [&args[..], &["--confirm", next["plan_id"].as_str().unwrap()]].concat();
+    f.ok(&execute);
+    f.bad(&execute);
+    assert_eq!(read(&dest.join("hello")), "original");
+    f.bad(&[&args[..3], &["--verify", dest.to_str().unwrap()], &consent].concat());
+}
+
+#[test]
 fn pinned_extraction_detects_even_an_identical_replacement_beginning() {
     let f = Fixture::new();
     f.enroll();
@@ -18746,6 +18811,13 @@ fn pinned_extraction_detects_even_an_identical_replacement_beginning() {
         "--confirm",
         reset.split_once("Review ID: ").unwrap().1,
     ]);
+    f.bad(
+        &[
+            &out[..],
+            &["--confirm", forecast["plan_id"].as_str().unwrap()],
+        ]
+        .concat(),
+    );
     let changed = f.run(&[&out[..], &pin].concat());
     assert!(
         !changed.status.success()

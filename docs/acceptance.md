@@ -491,6 +491,12 @@ custody.
 
 #### Additional local controls
 
+- **D2/W5 · Partial · Linux debug `6133b3ca7357`.** Six stopped
+  extraction checks passed. Destination-bound confirmation rejected
+  a replaced parent, different leaf or side, a reset Beginning, conflicting
+  flags and an occupied path. A fresh inherited paired confirmation
+  recovered distinct host and workspace bytes. No physical disk loss test.
+
 - **D2/W5 · Partial · Linux debug `85cb2c18a09e`.** Four publication
   checks and six stopped extraction cases passed, including paired fork
   recovery, missing Live source, Reset and retired receipts. Replaced

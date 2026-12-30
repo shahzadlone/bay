@@ -197,7 +197,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay checkpoint create --include-session --key KEY [--scope workspace|paired] [--quiesced] [--sealed REVISION] [-n | --confirm PLAN]
   bay checkpoint browse ID [--host] [--text FILE]   list saved paths or show escaped text
   bay checkpoint browse ID --conversation [--compare-import UUID] [--key KEY] [--adapter omp|pi --cwd project:/PATH]
-  bay checkpoint extract ID --out NEW_DIRECTORY [--host | --paired | --receipt] [-n | --expect-source SHA256]
+  bay checkpoint extract ID --out NEW_DIRECTORY [--host | --paired | --receipt] [-n | --expect-source SHA256 | --confirm PLAN]
   bay checkpoint extract ID --verify DIRECTORY [--host | --paired | --receipt] [--expect-source SHA256]
   bay checkpoint list [--point ID | --latest | --cause CAUSE | --protected | --pinned | --automatic | --sessions | --session-issues | --sealed [REVISION]]
   bay checkpoint list --scope workspace|host|paired   match the saved file trees exactly
@@ -402,7 +402,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay ancestry --scope workspace|host|paired --id NAME   match inherited file coverage
   bay ancestry lookup HISTORY_UUID POINT --id NAME   check retention in the fork's inherited index
   bay ancestry compare ARCHIVE --key KEY --sha256 DIGEST --id NAME
-  bay ancestry extract ID --out NEW_DIRECTORY [--host | --paired | --receipt] [-n | --expect-source SHA256]
+  bay ancestry extract ID --out NEW_DIRECTORY [--host | --paired | --receipt] [-n | --expect-source SHA256 | --confirm PLAN]
   bay ancestry extract ID --verify DIRECTORY [--host | --paired | --receipt] [--expect-source SHA256]
   bay ancestry browse ID [--host] [--text FILE]   inspect inherited files only
   bay ancestry browse ID --conversation [--compare-import UUID] [--key KEY] [--adapter omp|pi --cwd project:/PATH]

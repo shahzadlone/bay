@@ -1069,20 +1069,15 @@ fn extraction_source(
     ))
 }
 
-/// Reject a stale source before creating staging or reading a recovered
-/// directory. Hold workspace custody through the subsequent file checks.
-pub fn require_extraction_source(
+/// Identify the source before staging or reading a recovered directory.
+/// Hold workspace custody through the subsequent file checks.
+pub fn extraction_source_digest(
     ws: &Path,
     inherited: bool,
     id: &str,
     component: &Component,
-    expected: &str,
-) -> Result<()> {
-    let store = cold_history(ws)?;
-    check(
-        extraction_source(&store, inherited, id, component)? == expected,
-        "extraction source changed; preview again",
-    )
+) -> Result<String> {
+    extraction_source(&cold_history(ws)?, inherited, id, component)
 }
 
 #[derive(serde::Serialize)]

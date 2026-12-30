@@ -2007,6 +2007,23 @@ reserve space, grant access or bind an output path. New unrelated
 checkpoints do not invalidate it. If the source changes, inspect a
 new preview rather than automatically accepting the new Beginning.
 
+**Bind the output location too.** Use the preview's `plan_id` instead of
+the source-only pin when a script needs to copy to the exact reviewed
+destination. For example:
+
+```sh
+bay checkpoint extract origin --out "$private/start" -n
+bay checkpoint extract origin --out "$private/start" --confirm "$plan_id"
+```
+
+This checks the saved source and side, registry owner, selected Bay and
+settings generation, absolute output path and parent directory identity.
+On filesystems without creation timestamps, a parent metadata change can
+require a new preview. This also works with `bay ancestry extract`. It
+never overwrites a destination. It is not a one-time token: if the copy
+is removed, review again before repeating. Use `--expect-source` rather
+than `--confirm` with `--verify`.
+
 Before extracting a checkpoint tree, Bay checks free space at the
 destination. Each independent file counts in whole filesystem blocks.
 Hard-link aliases share one allocation; directories and symlinks need

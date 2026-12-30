@@ -812,6 +812,30 @@ fn review_parent(ws: &Path, cfg: &Config, dest: &Path) -> Result<std::fs::File> 
     Ok(std::fs::File::open(parent)?)
 }
 
+fn extraction_plan(
+    cfg: &Config,
+    source: &str,
+    path: &str,
+    parent: &std::fs::File,
+) -> Result<String> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = parent.metadata()?;
+    let birth = meta.created().ok();
+    let fallback = birth.is_none().then(|| (meta.ctime(), meta.ctime_nsec()));
+    config::digest(&(
+        "extract-to.v1",
+        &cfg.owner,
+        cfg.id,
+        cfg.generation,
+        source,
+        path,
+        meta.dev(),
+        meta.ino(),
+        birth,
+        fallback,
+    ))
+}
+
 fn extract_command(
     ws: &Path,
     cfg: &Config,
@@ -821,7 +845,7 @@ fn extract_command(
 ) -> Result<()> {
     let usage = || {
         Error::Refused(format!(
-            "{} extract ID (--out NEW_DIRECTORY | --verify EXISTING_DIRECTORY) [--host | --paired | --receipt] [--expect-source SHA256 | --dry-run with --out only]",
+            "{} extract ID (--out NEW_DIRECTORY | --verify EXISTING_DIRECTORY) [--host | --paired | --receipt] [--expect-source SHA256 | --dry-run or --confirm PLAN with --out only]",
             if ancestry { "ancestry" } else { "checkpoint" }
         ))
     };
@@ -831,12 +855,17 @@ fn extract_command(
     if !matches!(flag.as_str(), "--out" | "--verify") {
         return Err(usage());
     }
-    let (options, dry_run, expected) = match options {
+    let (options, dry_run, expected, confirm) = match options {
         [options @ .., last] if matches!(last.as_str(), "-n" | "--dry-run") => {
-            (options, true, None)
+            (options, true, None, None)
         }
-        [options @ .., pin, digest] if pin == "--expect-source" => (options, false, Some(digest)),
-        _ => (options, false, None),
+        [options @ .., pin, digest] if pin == "--expect-source" => {
+            (options, false, Some(digest), None)
+        }
+        [options @ .., option, plan] if option == "--confirm" && flag == "--out" => {
+            (options, false, None, Some(plan))
+        }
+        _ => (options, false, None, None),
     };
     let component = match options {
         [] => bay_history::Component::Workspace,
@@ -845,15 +874,34 @@ fn extract_command(
         [flag] if flag == "--receipt" => bay_history::Component::Receipt,
         _ => return Err(usage()),
     };
-    if let Some(pin) = expected {
+    if expected.is_some() || confirm.is_some() {
         let source = ancestry.then(|| crate::fork::ancestor(ws)).transpose()?;
-        bay_history::require_extraction_source(
+        let digest = bay_history::extraction_source_digest(
             source.as_deref().unwrap_or(ws),
             ancestry,
             id,
             &component,
-            pin,
         )?;
+        if let Some(plan) = confirm {
+            let parent = extraction_parent(ws, cfg, Path::new(path))?;
+            require!(
+                extraction_plan(cfg, &digest, path, &parent)? == *plan,
+                "extraction source or destination changed; preview again"
+            );
+            return extract(
+                ws,
+                cfg,
+                id,
+                Path::new(path),
+                component,
+                ancestry,
+                Some(&parent),
+            );
+        }
+        require!(
+            expected == Some(&digest),
+            "extraction source changed; preview again"
+        );
     }
     if flag == "--verify" {
         if dry_run {
@@ -878,7 +926,20 @@ fn extract_command(
             &component,
             &parent,
         )?;
-        return snapshot(&report, guard);
+        #[derive(Serialize)]
+        struct Review<'a> {
+            #[serde(flatten)]
+            forecast: bay_history::ExtractionPreview<'a>,
+            plan_id: String,
+        }
+        let plan_id = extraction_plan(cfg, &report.source_sha256, path, &parent)?;
+        return snapshot(
+            &Review {
+                forecast: report,
+                plan_id,
+            },
+            guard,
+        );
     }
     extract(ws, cfg, id, Path::new(path), component, ancestry, None)
 }
@@ -3260,7 +3321,7 @@ fn inspect_or_change(root: &Path, ws: &Path, args: &[String], generation: u64) -
     let inspecting = !changing_entry && args.first().is_some_and(|cmd| cmd == "entry");
     let saved_only = matches!(args,[cmd,sub,..] if cmd=="checkpoint" && matches!(sub.as_str(),"list"|"receipts"|"extract"));
     let preview_extract = matches!(args,[cmd,sub,rest @ ..] if cmd=="checkpoint" && sub=="extract"
-        && rest.iter().any(|arg| matches!(arg.as_str(), "-n" | "--dry-run" | "--verify" | "--expect-source")));
+        && rest.iter().any(|arg| matches!(arg.as_str(), "-n" | "--dry-run" | "--verify" | "--expect-source" | "--confirm")));
     let migration_review = matches!(args, [cmd, op, ..] if cmd == "migrate" && matches!(op.as_str(), "verify" | "identify" | "check"));
     let preview_export = args[0] == "export"
         && args
