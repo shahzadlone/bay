@@ -26,6 +26,7 @@ mod fork;
 mod history;
 mod launch;
 mod managed;
+pub(crate) use desktop::group_defaults;
 pub(crate) use managed::group_managed;
 mod palette;
 mod pending;

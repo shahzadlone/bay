@@ -7671,6 +7671,17 @@ approved lock changes during inspection, retry rather than relying on
 a partial count. These checks do not pause active writers.
 No membership changes, locks on outside writers or permission to move.
 
+**Which members still use older registry defaults?** Run
+`bay group defaults backend` or `bay group defaults UUID --revision N`.
+Each stopped member reports `current` (including both absent), `changed`,
+`unrecorded` (no saved revision for today's file), `removed` or `unavailable`.
+`needs_review` counts all but `current`. Even a comment changes the revision.
+This does not read pending workspace preferences, compare effective settings
+or approve anything. A busy or damaged member preserves the other results
+but makes the command exit nonzero. Unreadable defaults or a different
+revision at the end invalidate the report. No profile contents or digests
+are shown. Use `bay list --defaults-review` for registry-wide triage.
+
 **Which Bays need profile review?** Run `bay group profiles backend`
 or `bay group profiles UUID --revision N`. Each stopped member reports
 counts of fixed pins and current, changed or unavailable followed heads.

@@ -67,6 +67,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay group git GROUP                    local dirty and tracking counts for members only
   bay group git UUID --revision N        pin membership by UUID, never name
   bay group show UUID --revision N       also for check, profiles, managed, tools, exports, observations, writers, backup and compare
+  bay group defaults GROUP [--revision N]  review registry defaults drift per stopped Bay
   bay group profiles GROUP [--revision N]  count approved profile updates per stopped Bay
   bay group managed GROUP [--revision N]   check private managed copies in selected Bays
   bay group deadlines GROUP --expires-within SECONDS [--revision N]   count saved grant expiries

@@ -491,6 +491,8 @@ custody.
 
 #### Additional local controls
 
+- **W1/W7 · Partial** — `57bc85b82ad8`: four group tests and one list test plus CLI Clippy and Dylint passed. `group defaults` distinguished absent, changed, removed and unrecorded defaults, ignored malformed pending preferences and an unrelated broken lock, preserved results for a held member’s peers and rejected a stale group revision and unreadable defaults. No adoption, live writer or independent-machine test.
+
 - **R1 · Partial** — `838371088509`: three stopped transition/media CLI tests, CLI Clippy and Dylint passed. `migrate verify` and `identify` rejected a byte-identical rollback archive in the original folder and a second key link. Identification succeeded again after unlinking. No rollback execution or independent-host test.
 
 - **R1/W5 · Partial** — `2fc032706107`: eleven stopped CLI cases and CLI Clippy and Dylint passed. Single-project backup, comparison, Reset evidence and mode changes exercised external media. Draft rejected keys, archives and bases under the source or shortcut, a redirected parent, and hard-linked keys and archives. Comparison matched after removing the extra links. No hostile concurrent mount changes or independent recovery exercised.

@@ -66,6 +66,8 @@ enum Command {
     Git(Target),
     /// Report counts for approved profile channels only, never their names.
     Profiles(Target),
+    /// Compare approved registry defaults without reading local proposals.
+    Defaults(Target),
     /// Count private managed file conflicts, not published profile changes.
     Managed(Target),
     /// Count saved grant deadlines, including optional and withheld grants.
@@ -208,6 +210,7 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
             | Command::Exports { .. }
             | Command::Git(_)
             | Command::Profiles(_)
+            | Command::Defaults(_)
             | Command::Managed(_)
             | Command::Deadlines { .. }
             | Command::Tools(_)
@@ -262,6 +265,7 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
         ),
         Command::Git(ref target)
         | Command::Profiles(ref target)
+        | Command::Defaults(ref target)
         | Command::Managed(ref target)
         | Command::Deadlines { ref target, .. }
         | Command::Tools(ref target)
@@ -307,21 +311,20 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
                 response["complete"] = members.iter().all(|row| row["complete"] == true).into();
                 response["members"] = members.into();
             } else {
-                let rows = if matches!(command, Command::Profiles(_) | Command::Managed(_)) {
-                    let rows = if matches!(command, Command::Managed(_)) {
-                        crate::dashboard::group_managed(root, &registry.owner, &selected.members)
-                    } else {
-                        actions::group_profiles(root, &registry.owner, &selected.members)
-                    };
-                    response["complete"] = rows.iter().all(|row| row["complete"] == true).into();
-                    rows
-                } else {
-                    selected.members.iter().map(|&id| {
+                let rows = match command {
+                    Command::Defaults(_) => crate::dashboard::group_defaults(root, &registry.owner, &selected.members)?,
+                    Command::Managed(_) => crate::dashboard::group_managed(root, &registry.owner, &selected.members),
+                    Command::Profiles(_) => actions::group_profiles(root, &registry.owner, &selected.members),
+                    Command::Git(_) => selected.members.iter().map(|&id| {
                         crate::dashboard::group_git(root, &registry.owner, id).unwrap_or_else(|_| {
                             serde_json::json!({"id":id, "git_state":"unavailable","git":null,"needs_review":true})
                         })
-                    }).collect()
+                    }).collect(),
+                    _ => unreachable!(),
                 };
+                if !matches!(command, Command::Git(_)) {
+                    response["complete"] = rows.iter().all(|row| row["complete"] == true).into();
+                }
                 response["needs_review"] = rows
                     .iter()
                     .filter(|row| row["needs_review"] == true)
@@ -344,6 +347,11 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
                 require!(
                     response["complete"] != false,
                     "group deadline inspection incomplete; check unavailable Bays and saved policies"
+                );
+            } else if matches!(command, Command::Defaults(_)) {
+                require!(
+                    response["complete"] != false,
+                    "group defaults inspection incomplete; check unavailable members"
                 );
             } else if matches!(command, Command::Managed(_)) {
                 require!(

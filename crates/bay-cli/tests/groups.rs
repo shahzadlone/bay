@@ -285,6 +285,7 @@ fn reviewed_group_reports_and_backup_refuse_replacement_membership_before_member
         ("check", vec![]),
         ("writers", vec![]),
         ("profiles", vec![]),
+        ("defaults", vec![]),
         ("managed", vec![]),
         ("deadlines", vec!["--expires-within", "900"]),
         ("exports", vec!["--max-age-seconds", "300"]),
@@ -1390,6 +1391,66 @@ fn group_managed_counts_only_selected_private_copies_without_following_updates()
     }
     assert!(path(&b).is_symlink() && !path(&a).exists());
     assert_eq!(fs::read_to_string(pending).unwrap(), "pending");
+}
+
+#[test]
+fn group_defaults_distinguish_exact_revisions_and_preserve_partial_results() {
+    let h = Host::new();
+    let first = h.enroll("first");
+    let defaults = h.root.join("defaults.toml");
+    let original = "[network]\nmode='off'\n# private-default\n";
+    fs::write(&defaults, original).unwrap();
+    fs::set_permissions(&defaults, fs::Permissions::from_mode(0o600)).unwrap();
+    let second = h.enroll("second");
+    let outside = h.enroll("outside");
+    let plan = h.group(&["create", "space", &first, &second, "-n"]);
+    h.group(&[
+        "create",
+        "space",
+        &first,
+        &second,
+        "--confirm",
+        plan["plan_id"].as_str().unwrap(),
+    ]);
+    let ws = |id: &str| h.root.join("workspaces").join(id);
+    fs::write(ws(&outside).join("bay.lock"), "broken").unwrap();
+    fs::write(ws(&second).join("bay.toml"), "unparsed-private").unwrap();
+    let state = |report: &Value, id: &str| {
+        report["members"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == id)
+            .unwrap()["state"]
+            .clone()
+    };
+    let review = || h.group(&["defaults", "space"]);
+    let initial = review();
+    assert_eq!(initial["needs_review"], 1);
+    assert_eq!(state(&initial, &first), "unrecorded");
+    assert_eq!(state(&initial, &second), "current");
+    for secret in [outside.as_str(), "private", "sha256", "network"] {
+        assert!(!initial.to_string().contains(secret));
+    }
+    fs::write(&defaults, format!("{original}# comment\n")).unwrap();
+    assert_eq!(state(&review(), &second), "changed");
+    fs::remove_file(&defaults).unwrap();
+    let removed = review();
+    assert_eq!(state(&removed, &first), "current");
+    assert_eq!(state(&removed, &second), "removed");
+    let marker = ws(&first).join("transfer.hold");
+    fs::write(&marker, "pending").unwrap();
+    let partial = h.run(&["group", "defaults", "space"]);
+    assert!(!partial.status.success());
+    let partial: Value = serde_json::from_slice(&partial.stdout).unwrap();
+    assert_eq!(partial["complete"], false);
+    assert_eq!(partial["needs_review"], 2);
+    assert_eq!(state(&partial, &first), "unavailable");
+    assert_eq!(state(&partial, &second), "removed");
+    assert_eq!(fs::read_to_string(marker).unwrap(), "pending");
+    std::os::unix::fs::symlink("missing", defaults).unwrap();
+    let failed = h.run(&["group", "defaults", "space"]);
+    assert!(!failed.status.success() && failed.stdout.is_empty());
 }
 
 #[test]

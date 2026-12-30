@@ -221,26 +221,69 @@ struct DefaultsReview<'a> {
 
 // Compare recorded bytes only. Resolving candidates would read unrelated
 // preferences, profiles and images and hide masked or comment-only edits.
+fn defaults_revision(root: &Path) -> Result<Option<String>> {
+    Ok(config::read_defaults(root)?
+        .as_deref()
+        .map(config::digest_source))
+}
+
+fn defaults_state(saved: Option<&str>, current: Option<&str>) -> &'static str {
+    match (saved, current) {
+        (a, b) if a == b => "current",
+        (None, Some(_)) => "unrecorded",
+        (Some(_), None) => "removed",
+        _ => "changed",
+    }
+}
+
+pub(crate) fn group_defaults(
+    root: &Path,
+    owner: &str,
+    members: &[uuid::Uuid],
+) -> Result<Vec<serde_json::Value>> {
+    use serde_json::json;
+    let current = defaults_revision(root)?;
+    let base = root.join("workspaces");
+    let inspect = |id: &uuid::Uuid| -> Result<_> {
+        store::private(&base)?;
+        let ws = base.join(id.to_string());
+        store::private(&ws)?;
+        let guard = runtime::inspect_returned(&ws)?;
+        let cfg = config::load(root, &ws)?;
+        require!(cfg.owner == owner, "Workspace unavailable");
+        let state = defaults_state(cfg.defaults_sha256.as_deref(), current.as_deref());
+        guard.check_workspace(&ws)?;
+        Ok(json!({"id":id, "generation":cfg.generation, "state":state,
+            "complete":true, "needs_review":state != "current"}))
+    };
+    let rows = members
+        .iter()
+        .map(|id| {
+            inspect(id).unwrap_or_else(|_| json!({
+        "id":id, "generation":null, "state":"unavailable", "complete":false, "needs_review":true
+    }))
+        })
+        .collect();
+    require!(
+        current == defaults_revision(root)?,
+        "registry defaults changed during inspection; retry"
+    );
+    Ok(rows)
+}
+
 pub(super) fn defaults_review(root: &Path, json: bool) -> Result<()> {
     let inventory = Inventory::registry(root)?;
-    let revision = || -> Result<_> {
-        Ok(config::read_defaults(root)?
-            .as_deref()
-            .map(config::digest_source))
-    };
-    let current = revision()?;
+    let current = defaults_revision(root)?;
     let mut reviews = Vec::new();
     let mut incomplete = false;
     for ws in &inventory.paths {
         let id = ws.file_name().unwrap().to_str().unwrap();
         let (generation, state) = match store::private(ws).and_then(|()| config::load(root, ws)) {
             Ok(cfg) if cfg.owner == inventory.owner => {
-                let state = match (&cfg.defaults_sha256, &current) {
-                    (a, b) if a == b => continue,
-                    (None, Some(_)) => "unrecorded",
-                    (Some(_), None) => "removed",
-                    _ => "changed",
-                };
+                let state = defaults_state(cfg.defaults_sha256.as_deref(), current.as_deref());
+                if state == "current" {
+                    continue;
+                }
                 (Some(cfg.generation), state)
             }
             _ => {
@@ -256,7 +299,7 @@ pub(super) fn defaults_review(root: &Path, json: bool) -> Result<()> {
     }
     inventory.recheck(root)?;
     require!(
-        current == revision()?,
+        current == defaults_revision(root)?,
         "registry defaults changed during inspection; retry"
     );
     if json {
