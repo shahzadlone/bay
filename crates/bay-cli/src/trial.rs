@@ -1246,7 +1246,7 @@ fn promote(
     let published = dest.join(id.to_string());
     available_identity(root, id)?;
     if workspace::present(&published)? {
-        store::private(&published)?;
+        let destination = promotion_guard(&published, id)?;
         let proof = store::read(&published.join("trial-source"))?;
         require!(
             proof == config::digest(&(trial, &name, &request.confirm))?,
@@ -1266,6 +1266,7 @@ fn promote(
             issue: "registration unconfirmed",
         })?;
         finish_promotion(ws, id)?;
+        drop(destination);
         drop(registry);
         drop(child);
         return promoted(id);
@@ -1350,6 +1351,17 @@ fn finish_promotion(ws: &Path, id: Uuid) -> Result<()> {
         ))
     })
 }
+fn promotion_guard(dest: &Path, id: Uuid) -> Result<runtime::Locks> {
+    store::private(dest)?;
+    let guard = runtime::inspect_stopped(dest).and_then(|guard| {
+        runtime::require_home_custody(dest)?;
+        Ok(guard)
+    }).map_err(|_| Error::Refused(format!(
+        "stop and check the promoted Bay {id} before repairing its receipt or discarding the Trial"
+    )))?;
+    Ok(guard)
+}
+
 fn promotion_checkpoint(
     root: &Path,
     published: &Path,
@@ -1391,12 +1403,7 @@ fn discard_promotion(
         workspace::present(&dest)?,
         "recover the promoted Bay {id} before discarding the Trial"
     );
-    store::private(&dest)?;
-    let guard = runtime::inspect_stopped(&dest).map_err(|_| {
-        Error::Refused(format!(
-            "stop and check the promoted Bay {id} before discarding the Trial"
-        ))
-    })?;
+    let guard = promotion_guard(&dest, trial.promotion)?;
     store::private(&root.join("registrations").join(&id))?;
     let point = promotion_checkpoint(root, &dest, trial)?;
     Ok((

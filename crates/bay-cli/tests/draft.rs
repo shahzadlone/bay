@@ -19684,6 +19684,25 @@ fn trial_marker_failure_recovers_only_the_original_promotion() {
     let dest = f.root.join("workspaces").join(id);
     let registration = f.root.join("registrations").join(id);
     fs::remove_dir(&registration).unwrap();
+    let busy = fs::File::open(&dest).unwrap();
+    rustix::fs::flock(&busy, rustix::fs::FlockOperation::NonBlockingLockExclusive).unwrap();
+    f.bad(&args);
+    assert!(!marker.exists() && !registration.exists());
+    drop(busy);
+    for name in [
+        "transfer.hold",
+        "control.sock",
+        "broker.sock",
+        "batch.sock",
+        "batch-metrics.sock",
+        "history/capture",
+    ] {
+        let pending = dest.join(name);
+        std::os::unix::fs::symlink("missing-state", &pending).unwrap();
+        f.bad(&args);
+        assert!(pending.is_symlink() && !marker.exists() && !registration.exists());
+        fs::remove_file(pending).unwrap();
+    }
     for file in ["bay.lock", "trial-ancestry.json", "history/index"] {
         let path = dest.join(file);
         let original = path.with_extension("held");
@@ -19711,6 +19730,21 @@ fn trial_marker_failure_recovers_only_the_original_promotion() {
     assert_eq!(read(&dest.join("project/hello")), "new work");
     assert_eq!(read(&marker), id);
     assert_eq!(f.json(&["plan", "alternative"])["id"], id);
+    for name in [
+        "transfer.hold",
+        "control.sock",
+        "broker.sock",
+        "batch.sock",
+        "batch-metrics.sock",
+    ] {
+        let pending = dest.join(name);
+        fs::write(&pending, "pending").unwrap();
+        f.bad(&[&discard[..], &["-n"]].concat());
+        f.bad(&reviewed);
+        assert_eq!(read(&pending), "pending");
+        assert_eq!(read(&marker), id);
+        fs::remove_file(pending).unwrap();
+    }
     let locked = fs::File::open(&dest).unwrap();
     rustix::fs::flock(
         &locked,

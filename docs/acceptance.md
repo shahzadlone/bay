@@ -491,6 +491,14 @@ custody.
 
 #### Additional local controls
 
+- **R2/D2 · Partial — promoted destination custody.** Linux debug
+  `e8e8fb5d5ce9`: three unit and three stopped CLI checks passed.
+  An exclusive workspace lock, busy history, dangling controller
+  endpoints and transfer markers blocked promotion receipt repair.
+  Unresolved endpoints and transfers also blocked discard preview
+  and confirmation. Removing synthetic obstructions allowed repair
+  without losing later edits. No live controller was started.
+
 - **D0/R2 · Partial — repairing an existing marker.** Linux debug
   `aa2060cc3db0`: six unit and four stopped CLI tests passed. An
   unsyncable registry descriptor refused an existing registration;

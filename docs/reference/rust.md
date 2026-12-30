@@ -6693,7 +6693,10 @@ or local promotion marker blocks further work in that Trial. Inspect
 `bay status UUID` for the destination separately. Keep both records
 and recover the original Draft; never erase a marker to restart a child.
 If publication succeeded but the final receipt was lost, repeat the
-original promotion confirmation against the intact destination.
+original promotion confirmation against the intact, stopped destination.
+Both receipt repair and Trial discard require the promoted Bay to be
+idle with no unresolved controller endpoints or pending transfer.
+Neither command cleans up a controller or completes a transfer for you.
 Bay checks its registered identity, the saved Trial ancestry and the
 currently protected checkpoint before restoring a missing receipt. A busy
 or damaged checkpoint blocks the retry. This does not compare or overwrite
