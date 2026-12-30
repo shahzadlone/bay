@@ -259,6 +259,7 @@ fn exact_paths<'a>(root: &Path, leaves: impl Iterator<Item = &'a [u8]>) -> Resul
     let mut seen = 0;
     for dir in &dirs {
         let opened = open(&root.join(dir), OFlags::DIRECTORY)?;
+        ensure!(opened.metadata()?.mode() & 0o7777 == 0o700, "changed restored directory permissions");
         for child in fs::read_dir(format!("/proc/self/fd/{}", std::os::fd::AsRawFd::as_raw_fd(&opened)))? {
             let name = dir.join(child?.file_name());
             if name == Path::new(".git") { continue; }

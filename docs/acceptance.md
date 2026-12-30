@@ -491,6 +491,13 @@ custody.
 
 #### Additional local controls
 
+- **I2 · Partial — private restored directories.** Linux Git lab debug
+  `4b4e9eb27d0f`, two publication units and ten profile tests. Restore sets
+  working directories as 0700. Strict comparison rejected relaxed root
+  permissions in both profiles and nested drift in Workspace. Ordinary
+  Compare still matched the selected content. No source directory mode
+  transfer or Git administrative permission claim.
+
 - **W2 · Partial — complete tool reviews.** Linux debug `4034f3a1f74c`,
   twelve CLI cases and one migration unit. Stopped microVM and Full VM
   configuration fixtures preserved dormant host slots without reporting

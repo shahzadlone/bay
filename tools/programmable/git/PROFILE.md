@@ -81,7 +81,10 @@ including namespaces outside the selection. Extra branches, remote refs,
 a stash and conflicting packed tips block a match. Empty directories
 left by ref deletion do not add a ref. Use ordinary Compare if you
 deliberately added refs afterwards.
-Neither mode verifies directory permissions, timestamps, reflogs, peeled
+Restore sets the checkout root and working directories to **0700**;
+it doesn't copy the source's directory permissions. Strict comparison
+checks that mode even on an empty checkout. Ordinary Compare ignores
+directory permissions. Neither mode verifies timestamps, reflogs, peeled
 tag caches or all Git administrative data, proves an earlier Restore ran,
 or proves the current branch was pushed.
 

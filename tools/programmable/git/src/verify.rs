@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::io::Write;
-use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt, symlink};
 use std::path::Path;
 
 use flate2::{Compression, write::ZlibEncoder};
@@ -254,7 +254,7 @@ impl Inventory {
 
 fn materialize(root: &Path, name: &Path, data: &[u8], mode: Option<u32>) -> Result<()> {
     let file = root.join(name);
-    fs::create_dir_all(file.parent().unwrap())?;
+    fs::DirBuilder::new().recursive(true).mode(0o700).create(file.parent().unwrap())?;
     if let Some(mode) = mode {
         let mut out = File::create_new(file)?;
         out.write_all(data)?;

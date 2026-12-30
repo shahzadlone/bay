@@ -128,7 +128,11 @@ fn sync_tree(root: &Path) -> Result<()> {
     let mut pending = vec![(root.to_owned(), false, true)];
     while let Some((path, visited, worktree)) = pending.pop() {
         if visited {
-            File::open(path)?.sync_all()?;
+            let dir = source::open(&path, rustix::fs::OFlags::DIRECTORY)?;
+            if worktree && dir.metadata()?.mode() & 0o7777 != 0o700 {
+                dir.set_permissions(fs::Permissions::from_mode(0o700))?;
+            }
+            dir.sync_all()?;
             continue;
         }
         let entries = fs::read_dir(&path)?;

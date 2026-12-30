@@ -184,6 +184,16 @@ fn selected_history_and_dirty_state() {
         assert_eq!(strict["working_state_compared"], true);
         assert_eq!(strict["restored_files"], files(&dest, &dest).len());
         assert_eq!(strict["restored_refs"], 4);
+        for dir in std::iter::once(dest.clone()).chain((count == 8).then(|| dest.join("sub"))) {
+            assert_eq!(fs::metadata(&dir).unwrap().permissions().mode() & 0o7777, 0o700);
+            fs::set_permissions(&dir, fs::Permissions::from_mode(0o750)).unwrap();
+            ok(compare());
+            let mismatch = restored();
+            assert!(!mismatch.status.success() && mismatch.stdout.is_empty());
+            assert!(String::from_utf8_lossy(&mismatch.stderr).contains("changed restored directory permissions"));
+            fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+            ok(restored());
+        }
         git(&dest, &["branch", "topic/extra"]);
         ok(compare());
         let extra = restored();
