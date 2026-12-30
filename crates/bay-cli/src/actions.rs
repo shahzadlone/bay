@@ -3415,9 +3415,11 @@ fn inspect_or_change(root: &Path, ws: &Path, args: &[String], generation: u64) -
                 if let Some(path) = live {
                     bay_history::original_directory(ws, path)?;
                 }
+                let excluded = crate::fork::excluded_history(ws, &cfg);
                 drop(_guard);
                 return output(&serde_json::json!({
                     "workspace_id": cfg.id, "verified_points": points,
+                    "excluded_ancestry":excluded,
                     "format": if base.is_some() { "delta" } else { "full" },
                     "space": preview
                 }));

@@ -4885,6 +4885,16 @@ oversized files. `ancestry diff` compares only inherited snapshots:
 `--paired` compares Host to Draft, `--parent` uses the immediate saved
 parent, and two IDs with `--host` compare host components. Neither
 command uses the current checkout, extracts files or imports conversations.
+
+**Keep the original backup and key.** Exporting a fork saves its own
+timeline, not the inherited one. Even an inherited pinned checkpoint is
+excluded. Check `excluded_ancestry` in `bay export -n` (full or delta)
+and each `bay group backup -n` member. `null` means no fork markers;
+`unavailable` means Bay could not inventory the exclusion. The source
+UUID and `recorded_archive_sha256` identify earlier media from the
+local receipt, not a fresh check of those media. Compare against your
+independent pin and verify that archive separately before retiring it.
+
 A busy inherited history or unfinished capture or restore blocks listing,
 verification and extraction in the CLI and inspection in the console.
 Bay does not finish local recovery on your behalf when you inspect a fork.

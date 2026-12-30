@@ -132,22 +132,6 @@ fn inventory(ws: &Path) -> Result<Inventory> {
     Ok(inventory)
 }
 
-fn inherited(ws: &Path) -> Result<bay_history::RecoveryCounts> {
-    let source = crate::fork::ancestor(ws)?;
-    let mut entries = fs::read_dir(ws.join("ancestry"))?;
-    require!(
-        entries
-            .next()
-            .transpose()?
-            .is_some_and(|entry| entry.path() == source)
-            && entries.next().is_none()
-            && !exists(&source.join("ancestry"))?
-            && !exists(&source.join("fork.json"))?,
-        "unexpected inherited history layout"
-    );
-    Ok(bay_history::inherited_recovery_counts(&source)?)
-}
-
 fn describe(root: &Path, ws: &Path, cfg: &config::Config) -> Result<Value> {
     store::private(ws)?;
     let inv = inventory(ws)?;
@@ -168,7 +152,9 @@ fn describe(root: &Path, ws: &Path, cfg: &config::Config) -> Result<Value> {
         "logical_bytes":inv.logical,"allocated_bytes":inv.allocated,
         "inventory":format!("{:x}",inv.stamp.finalize())});
     if exists(&ws.join("ancestry"))? || exists(&ws.join("fork.json"))? {
-        info["ancestry"] = match inherited(ws) {
+        info["ancestry"] = match crate::fork::ancestor(ws)
+            .and_then(|source| crate::fork::inherited(ws, &source))
+        {
             Ok(counts) => serde_json::to_value(counts)?,
             Err(_) => json!({"unavailable":true}),
         };

@@ -95,6 +95,7 @@ fn inspect(
     Ok(
         json!({"id":cfg.id,"generation":cfg.generation,"checkpoints":manifest["history"]["points"],
         "git_wip":manifest["git_wip"],"sealed":manifest["sealed"],
+        "excluded_ancestry":crate::fork::excluded_history(ws,&cfg),
         "external_tools":manifest["recipe"]["tools"],
         "state":config::digest(&(&cfg,&manifest))?,"barrier":cfg.barrier.kind}),
     )
@@ -146,8 +147,8 @@ fn review_backup(
     inventory::verify_locks(root, &group.members, locks)?;
     let review = json!({"action":"group_backup","group":group,"members":members,"output":options.out,
         "skip_tool_check":options.skip_tool_check,"expected_tool_index_sha256":index.expected_pin()?,
-        "coverage":["project","private home with login exclusions","history","portable configuration"],
-        "excluded":["originals","tool binaries","image layers","active grants","host bindings","external volumes","running sessions","sealed inputs","Git WIP shelves"],
+        "coverage":["project","private home with login exclusions","local history","portable configuration"],
+        "excluded":["inherited history","originals","tool binaries","image layers","active grants","host bindings","external volumes","running sessions","sealed inputs","Git WIP shelves"],
         "same_filesystem":fs::metadata(root)?.dev()==parent.dev(),"writer_transfer":false});
     let plan = config::digest(&(
         &review,

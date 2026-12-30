@@ -404,19 +404,74 @@ pub(crate) fn ancestor(ws: &Path) -> Result<PathBuf> {
     Ok(ancestor_from(ws, &receipt)?.0)
 }
 
-fn ancestor_from(ws: &Path, receipt: &serde_json::Value) -> Result<(PathBuf, Uuid)> {
+fn recorded_source(receipt: &serde_json::Value) -> Result<Uuid> {
     let source = receipt["source"]
         .as_str()
         .ok_or_else(|| Error::Refused("invalid fork receipt".into()))?;
-    let id = Uuid::try_parse(source)
+    Uuid::try_parse(source)
         .ok()
         .filter(|id| id.to_string() == source)
-        .ok_or_else(|| Error::Refused("invalid ancestor UUID".into()))?;
+        .ok_or_else(|| Error::Refused("invalid ancestor UUID".into()))
+}
+
+fn ancestor_from(ws: &Path, receipt: &serde_json::Value) -> Result<(PathBuf, Uuid)> {
+    let id = recorded_source(receipt)?;
+    Ok((inherited_path(ws, id)?, id))
+}
+
+fn inherited_path(ws: &Path, id: Uuid) -> Result<PathBuf> {
     let ancestry = ws.join("ancestry");
     store::private(&ancestry)?;
-    let old = ancestry.join(source);
+    let old = ancestry.join(id.to_string());
     store::private(&old)?;
-    Ok((old, id))
+    Ok(old)
+}
+
+pub(crate) fn inherited(ws: &Path, source: &Path) -> Result<bay_history::RecoveryCounts> {
+    let mut entries = fs::read_dir(ws.join("ancestry"))?;
+    require!(
+        entries
+            .next()
+            .transpose()?
+            .is_some_and(|entry| entry.path() == source)
+            && entries.next().is_none()
+            && !workspace::present(&source.join("ancestry"))?
+            && !workspace::present(&source.join("fork.json"))?,
+        "unexpected inherited history layout"
+    );
+    Ok(bay_history::inherited_recovery_counts(source)?)
+}
+
+// An unreadable older generation must not prevent saving today's work.
+pub(crate) fn excluded_history(ws: &Path, cfg: &config::Config) -> serde_json::Value {
+    excluded_record(ws, cfg).unwrap_or_else(|_| json!({"unavailable":true}))
+}
+
+fn excluded_record(ws: &Path, cfg: &config::Config) -> Result<serde_json::Value> {
+    let path = ws.join("fork.json");
+    if !workspace::present(&path)? && !workspace::present(&ws.join("ancestry"))? {
+        return Ok(serde_json::Value::Null);
+    }
+    let mut record: serde_json::Value = serde_json::from_str(&store::read(&path)?)?;
+    let source = recorded_source(&record)?;
+    require!(
+        source != cfg.id
+            && record["owner"] == cfg.owner
+            && record["archive_sha256"]
+                .as_str()
+                .is_some_and(|pin| pin.len() == 64
+                    && pin
+                        .bytes()
+                        .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())),
+        "invalid fork receipt"
+    );
+    let mut report = inherited_path(ws, source)
+        .and_then(|old| inherited(ws, &old))
+        .and_then(|counts| Ok(serde_json::to_value(counts)?))
+        .unwrap_or_else(|_| json!({"unavailable":true}));
+    report["source"] = json!(source);
+    report["recorded_archive_sha256"] = record["archive_sha256"].take();
+    Ok(report)
 }
 
 #[derive(Parser)]

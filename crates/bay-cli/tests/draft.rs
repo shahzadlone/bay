@@ -14521,6 +14521,118 @@ fn a_damaged_rolling_point_blocks_backup_without_rewinding_the_draft() {
 }
 
 #[test]
+fn reexport_preserves_local_points_but_requires_separate_ancestral_media() {
+    let f = Fixture::new();
+    let base = f._dir.path();
+    fs::set_permissions(base, fs::Permissions::from_mode(0o700)).unwrap();
+    let ws = f.enroll();
+    f.ok(&["keygen", "../key"]);
+    let saved = f.ok(&["checkpoint"]);
+    let pin = f.json(&["checkpoint", "pin", &saved, "-n"]);
+    f.ok(&[
+        "checkpoint",
+        "pin",
+        &saved,
+        "--confirm",
+        pin["plan_id"].as_str().unwrap(),
+    ]);
+    let initial = f.json(&[
+        "export",
+        "--key",
+        "../key",
+        "--out",
+        "../original",
+        "--verify",
+    ]);
+    let fork = |name: &str, path: &str| {
+        let args = ["fork", name, "--key", "../key", path];
+        let plan = f.json(&[&args[..], &["-n"]].concat());
+        f.ok(&[&args[..], &["--confirm", plan["plan_id"].as_str().unwrap()]].concat())
+    };
+    let child = fork("child", "../original");
+    let export = [
+        "export", "--id", &child, "--key", "../key", "--out", "../child",
+    ];
+    let dry = f.json(&[&export[..], &["-n"]].concat());
+    assert_eq!(dry["verified_points"], 1);
+    let excluded = &dry["excluded_ancestry"];
+    assert_eq!(excluded["pinned"], 1);
+    assert_eq!(excluded["checkpoints"], 2);
+    assert_eq!(
+        excluded["source"],
+        ws.file_name().unwrap().to_str().unwrap()
+    );
+    assert_eq!(
+        excluded["recorded_archive_sha256"],
+        initial["backup_sha256"]
+    );
+    f.ok(&export);
+    let local = f.ok(&["checkpoint", "--id", &child]);
+    let delta = [
+        "export", "--id", &child, "--key", "../key", "--base", "../child", "--out", "../delta",
+        "-n",
+    ];
+    assert_eq!(&f.json(&delta)["excluded_ancestry"], excluded);
+    let create = ["group", "create", "copies", &child];
+    let review = f.json(&[&create[..], &["-n"]].concat());
+    f.ok(&[
+        &create[..],
+        &["--confirm", review["plan_id"].as_str().unwrap()],
+    ]
+    .concat());
+    let key = base.join("key");
+    let out = base.join("many");
+    let group = [
+        "group",
+        "backup",
+        "copies",
+        "--key",
+        key.to_str().unwrap(),
+        "--out",
+        out.to_str().unwrap(),
+    ];
+    let review = f.json(&[&group[..], &["-n"]].concat());
+    assert_eq!(
+        &review["review"]["members"][0]["excluded_ancestry"],
+        excluded
+    );
+    let receipt = f.root.join("workspaces").join(&child).join("fork.json");
+    let bytes = fs::read(&receipt).unwrap();
+    fs::write(&receipt, "{}").unwrap();
+    assert_eq!(f.json(&delta)["excluded_ancestry"]["unavailable"], true);
+    f.bad(
+        &[
+            &group[..],
+            &["--confirm", review["plan_id"].as_str().unwrap()],
+        ]
+        .concat(),
+    );
+    assert!(!out.exists());
+    fs::write(&receipt, bytes).unwrap();
+    fs::rename(receipt.with_file_name("ancestry"), base.join("removed")).unwrap();
+    let missing = f.json(&delta);
+    let omitted = &missing["excluded_ancestry"];
+    assert_eq!(omitted["unavailable"], true);
+    assert_eq!(omitted["source"], excluded["source"]);
+    assert_eq!(omitted["recorded_archive_sha256"], initial["backup_sha256"]);
+    assert!(omitted.get("checkpoints").is_none());
+    fs::rename(base.join("removed"), receipt.with_file_name("ancestry")).unwrap();
+    f.ok(&[
+        "export", "--id", &child, "--key", "../key", "--out", "../next",
+    ]);
+    fs::rename(&f.root, base.join("offline")).unwrap();
+    fs::rename(base.join("original"), base.join("hidden")).unwrap();
+    f.ok(&["init"]);
+    let next = fork("next", "../next");
+    let points = f.json(&["ancestry", "--id", &next]);
+    assert_eq!(points["source"], child);
+    assert_eq!(points["points"].as_array().unwrap().len(), 2);
+    assert_eq!(points["points"][0]["id"], local);
+    assert_ne!(saved, local);
+    assert!(!base.join("delta").exists());
+}
+
+#[test]
 fn fork_recovers_both_paired_components_without_a_host_binding() {
     let f = Fixture::new();
     let base = f._dir.path();

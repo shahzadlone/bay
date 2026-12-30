@@ -491,6 +491,13 @@ custody.
 
 #### Additional local controls
 
+- **R1 · Partial — second generation.** Linux debug `5f63fde1e64e`,
+  six stopped CLI cases. The recorded original media pin remained
+  available after ancestry loss. Full, incremental and group
+  previews reported the excluded pinned ancestor. Broken receipt
+  invalidated group approval. An empty registry recovered the child's
+  two local points only. This is not independent-operator qualification.
+
 - **W1 · Partial — historical follower discovery.** Linux debug `ebf149e3db39`,
   six stopped CLI cases. A proposed unrelated follower was excluded. A scoped review
   remained discoverable after the source defaults file disappeared or
