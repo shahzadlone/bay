@@ -130,7 +130,17 @@ pub(super) fn inspect(
         );
         if expected.is_some() {
             let original: OriginalTools = toml::from_str(&lock)?;
-            let installed = super::bundle::exact_recipe(&ws, &cfg, &mut tools)?;
+            if cfg.barrier.private_kernel() {
+                let slots = ws.join("tools");
+                if crate::workspace::present(&slots)? {
+                    store::private(&slots)?;
+                    require!(
+                        std::fs::read_dir(slots)?.next().is_none(),
+                        "unexpected dormant host tools in recovered guest"
+                    );
+                }
+            }
+            let installed = crate::recipe::measured(&ws, &cfg, Some(&mut tools))?;
             require!(
                 original.barrier.private_kernel() == cfg.barrier.private_kernel(),
                 "recovered tool source changed between host and guest"

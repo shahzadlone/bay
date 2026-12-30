@@ -11510,6 +11510,10 @@ fn configuration_kit_rebuilds_only_approved_settings_on_a_clean_host() {
         "--out",
         file,
     ];
+    let unknown = ws.join("tools/unlisted");
+    fs::write(&unknown, "extra").unwrap();
+    f.bad(&[&export[..], &["-n"]].concat());
+    fs::remove_file(unknown).unwrap();
     let preview = || f.json(&[&export[..], &["-n"]].concat());
     let stale = preview();
     assert!(!archive.exists());
@@ -12155,6 +12159,41 @@ fn recipe_bundle_rebuilds_without_original_store_and_checks_approval_and_destina
         fs::read(other.root.join("tool-store").join(pin)).unwrap(),
         bytes
     );
+}
+
+#[test]
+fn guest_recipe_leaves_host_slots_dormant_until_return() {
+    let f = Fixture::new();
+    let id = f.ok(&[
+        "enroll",
+        "portable",
+        "--empty",
+        "--pi-binary",
+        "/usr/bin/true",
+        "--yes",
+    ]);
+    let ws = f.root.join("workspaces").join(&id);
+    let lock = ws.join("bay.lock");
+    let original = read(&lock);
+    let recipe = ["recipe", "--id", &id];
+    let host = f.ok(&recipe);
+    let mut cfg: toml::Table = toml::from_str(&original).unwrap();
+    cfg["network"]["mode"] = "off".into();
+    cfg["workspace"]["exchange"] = false.into();
+    cfg["barrier"]
+        .as_table_mut()
+        .unwrap()
+        .insert("image".into(), "a".repeat(64).into());
+    for kind in ["microvm", "fullvm"] {
+        cfg["barrier"]["kind"] = kind.into();
+        fs::write(&lock, toml::to_string(&cfg).unwrap()).unwrap();
+        let guest: toml::Table = toml::from_str(&f.ok(&recipe)).unwrap();
+        assert_eq!(guest["barrier"]["kind"].as_str(), Some(kind));
+        assert!(guest["tools"].as_table().unwrap().is_empty());
+        assert!(ws.join("tools/pi").exists());
+    }
+    fs::write(&lock, original).unwrap();
+    assert_eq!(f.ok(&recipe), host);
 }
 
 #[test]

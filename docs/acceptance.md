@@ -491,6 +491,14 @@ custody.
 
 #### Additional local controls
 
+- **W2 · Partial — complete tool reviews.** Linux debug `4034f3a1f74c`,
+  twelve CLI cases and one migration unit. Stopped microVM and Full VM
+  configuration fixtures preserved dormant host slots without reporting
+  them as guest tools. No VM boot. A private unrecognized host slot
+  blocked recipe, removal, manifest, bundle, settings kit and ordinary group
+  backup previews without disclosing the filename. Explicit data-only
+  rescue remained available.
+
 - **R1 · Partial — post-fork tools.** Linux debug `2c7cc3435619`, seven
   offline CLI cases. Comparing a recovered group to its
   archive and independently retained tool index required the exact installed

@@ -1941,6 +1941,50 @@ fn missing_tool_rescue_is_explicit_and_preserves_history_and_dirty_files() {
     let preview = |args: &[&str]| h.group(&[args, &["-n"]].concat());
     let plan = preview(&normal);
     let rescue_plan = preview(&rescue);
+    let extra = ws.join("tools/private-unknown");
+    fs::write(&extra, "not a staged tool").unwrap();
+    let bundle = base.join("media");
+    for args in [
+        &["recipe", "--id", &id][..],
+        &["recipe", "--id", &id, "--remove", "pi", "-n"],
+        &[
+            "recipe",
+            "--id",
+            &id,
+            "--bundle",
+            bundle.to_str().unwrap(),
+            "-n",
+        ],
+        &["manifest", "--id", &id],
+        &[
+            "group", "backup", "space", "--key", key, "--out", archive, "-n",
+        ],
+        &[
+            "group",
+            "bundle",
+            "space",
+            "--out",
+            bundle.to_str().unwrap(),
+            "-n",
+        ],
+    ] {
+        let result = h.run(args);
+        let error = String::from_utf8_lossy(&result.stderr);
+        assert!(
+            !result.status.success() && result.stdout.is_empty(),
+            "{args:?}"
+        );
+        assert!(
+            error.contains("unknown staged file") && !error.contains("private-unknown"),
+            "{error}"
+        );
+    }
+    assert_eq!(
+        preview(&rescue)["review"]["members"][0]["external_tools"],
+        Value::Null
+    );
+    assert!(!bundle.exists() && !out.exists());
+    fs::remove_file(extra).unwrap();
     let approval = |plan: &Value| plan["plan_id"].as_str().unwrap().to_owned();
     for (args, other) in [(&normal[..], &rescue_plan), (&rescue[..], &plan)] {
         h.reject(&[&["group"][..], args, &["--confirm", &approval(other)]].concat());

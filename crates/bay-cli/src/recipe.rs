@@ -146,19 +146,35 @@ pub(crate) fn measured(
         tools: BTreeMap::new(),
     };
     let dir = ws.join("tools");
-    if !cfg.barrier.private_kernel() && crate::workspace::present(&dir)? {
-        store::private(&dir)?;
-        for name in bay_sandbox::tools::NAMES {
-            let pin = match review.as_deref_mut() {
-                Some(group) => group.digest(ws, name)?,
-                None => bay_sandbox::tools::installed_digest(ws, name)?,
-            };
-            if let Some(pin) = pin {
-                recipe.tools.insert(name.into(), pin);
-            }
-        }
+    // A migrated guest retains its host slots for the return journey.
+    if cfg.barrier.private_kernel() || !crate::workspace::present(&dir)? {
+        return Ok(recipe);
     }
+    store::private(&dir)?;
+    let before = stamp(&dir)?;
+    for item in fs::read_dir(&dir)? {
+        let name = item?
+            .file_name()
+            .into_string()
+            .map_err(|_| unknown_slot())?;
+        if !bay_sandbox::tools::NAMES.contains(&name.as_str()) {
+            return Err(unknown_slot());
+        }
+        let pin = match review.as_deref_mut() {
+            Some(group) => group.digest(ws, &name)?,
+            None => bay_sandbox::tools::installed_digest(ws, &name)?,
+        }
+        .ok_or_else(|| crate::Error::Refused("tool slot disappeared during review".into()))?;
+        recipe.tools.insert(name, pin);
+    }
+    require!(before == stamp(&dir)?, "tool slots changed during review");
     Ok(recipe)
+}
+
+fn unknown_slot() -> crate::Error {
+    crate::Error::Refused(
+        "unknown staged file; preserve it separately before reviewing tools".into(),
+    )
 }
 
 fn removals(cfg: &Config, old: &Recipe, next: &Recipe, remove: Option<&str>) -> Result<()> {

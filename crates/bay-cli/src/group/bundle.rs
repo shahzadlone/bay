@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
-    fs::{self, File},
+    fs::File,
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
 };
@@ -203,28 +203,6 @@ struct Contents {
     bytes: u64,
 }
 
-pub(super) fn exact_recipe(
-    ws: &Path,
-    cfg: &config::Config,
-    tools: &mut bay_sandbox::tools::GroupReview,
-) -> Result<recipe::Recipe> {
-    let approved = recipe::measured(ws, cfg, Some(tools))?;
-    let dir = ws.join("tools");
-    if crate::workspace::present(&dir)? {
-        store::private(&dir)?;
-        for item in fs::read_dir(dir)? {
-            require!(
-                item?
-                    .file_name()
-                    .to_str()
-                    .is_some_and(|s| approved.tools.contains_key(s)),
-                "unrecognized tool in group member"
-            );
-        }
-    }
-    Ok(approved)
-}
-
 impl Contents {
     fn collect(root: &Path, group: &Group) -> Result<Self> {
         require!(
@@ -245,12 +223,10 @@ impl Contents {
             backup::stopped(&ws)?;
             let cfg = config::load(root, &ws)?;
             require!(cfg.id == source, "group member changed");
-            if cfg.barrier.private_kernel() {
-                bundle.index.record(&cfg, None)?;
-            } else {
+            if !cfg.barrier.private_kernel() {
                 bundle.installations.push(recipe::installation(&ws)?);
-                bundle.collect_member(&ws, &cfg, &mut tools)?;
             }
+            bundle.collect_member(&ws, &cfg, &mut tools)?;
         }
         require!(
             !bundle.sources.is_empty(),
@@ -265,7 +241,7 @@ impl Contents {
         cfg: &config::Config,
         tools: &mut bay_sandbox::tools::GroupReview,
     ) -> Result<()> {
-        let approved = exact_recipe(ws, cfg, tools)?;
+        let approved = recipe::measured(ws, cfg, Some(tools))?;
         let Some(text) = self.index.record(cfg, Some(&approved))? else {
             return Ok(());
         };

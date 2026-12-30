@@ -7750,6 +7750,13 @@ checks the other known slots. Unknown filenames or an unsafe tool directory
 block the inventory. For a missing shared object, compare the digest with
 your backup before reviewing `bay tool restore`. Never interpret a partial
 report as an installable recipe.
+On host-tool barriers, recipe reviews, signed settings exports and group
+backups refuse unknown slot names rather than omitting them from recovery
+instructions. VM recipes exclude dormant host tools retained after migration.
+Back those up before switching to a guest image. Preserve
+unexpected files separately and inspect the stopped installation before
+retrying. If you cannot reconstruct it, `group backup --skip-tool-check`
+can still save data without claiming a tool inventory.
 
 **Before changing staged tools**, review `bay policy list --id demo`.
 A service grant covers every process in the workspace. Withdraw saved
