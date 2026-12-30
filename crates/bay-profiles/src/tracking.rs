@@ -36,6 +36,8 @@ pub(super) struct Review {
 #[serde(deny_unknown_fields)]
 struct Binding {
     version: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    grant: Option<[u8; 32]>,
     owner: String,
     channel: String,
     source: PathBuf,
@@ -64,6 +66,18 @@ impl Binding {
     }
 
     fn capture(&self, root: &Path, name: &str, channel: &Channel) -> Result<Bundle> {
+        // Legacy versions predate grants. Removing or nulling the
+        // grant in a newer record must not revive host reads.
+        require(
+            match (self.version, self.grant) {
+                (1 | 2, None) => true,
+                (3 | 4, Some(grant)) => {
+                    matches!(&channel.state,Head::Revised {epoch,..} if *epoch == grant)
+                }
+                _ => false,
+            },
+            "tracking grant changed; untrack and review the source again",
+        )?;
         require(
             self.owner == owner(root)?
                 && self.channel == name
@@ -71,7 +85,7 @@ impl Binding {
                 && matches!(channel.state, Head::Local(Some(_)) | Head::Revised { .. }),
             "tracking requires the original local registry and channel",
         )?;
-        if self.version == 2 {
+        if matches!(self.version, 2 | 4) {
             return crate::model::tree::tracked(
                 root,
                 &self.source,
@@ -81,7 +95,7 @@ impl Binding {
             );
         }
         require(
-            self.version == 1 && self.files.is_empty(),
+            matches!(self.version, 1 | 3) && self.files.is_empty(),
             "invalid tracking record",
         )?;
         safe_path(&self.to)?;
@@ -114,7 +128,7 @@ pub fn file_review(root: &Path, previous: &str, next: &str) -> Result<String> {
     let channel = catalog.channel(name, false)?;
     let binding = Binding::read(&channel.dir)?.ok_or(Error::Invalid("no tracked source"))?;
     require(
-        binding.version == 1
+        matches!(binding.version, 1 | 3)
             && prior.reference() == previous
             && next == format!("{name}@{}", channel.bundle.id()?),
         "expected a current single-file channel; review the full profile instead",
@@ -149,7 +163,57 @@ pub fn file_review(root: &Path, previous: &str, next: &str) -> Result<String> {
 pub(super) enum Action {
     Track(PathBuf, String, Option<Vec<String>>),
     Update,
-    Untrack,
+}
+
+// Withdrawal depends on the installed permission, not on the availability
+// of the source, the channel head or the published revision.
+pub(super) fn untrack(root: &Path, review: Review, out: &mut dyn Write) -> Result<()> {
+    let name = review.channel;
+    let catalog = Catalog::locked(root, false, review.confirm.is_some())?;
+    let dir = catalog.directory(&name, false)?;
+    let binding = Binding::read(&dir)?.ok_or(Error::Invalid("no tracked source"))?;
+    let plan = digest(&canonical(&("untrack-v3", owner(root)?, &name, &binding))?);
+    if let Some(approval) = review.confirm {
+        require(approval == plan, "tracking review expired; preview again")?;
+        dir.remove(RECORD)?;
+        drop(catalog);
+        return confirmed(out, "untrack", &name, None);
+    }
+    drop(catalog);
+    binding.describe("untrack", &name, out)?;
+    writeln!(
+        out,
+        "Stop checking these sources. Keep all published and installed copies."
+    )?;
+    writeln!(out, "Review ID: {plan}")?;
+    Ok(())
+}
+
+impl Binding {
+    fn describe(&self, verb: &str, name: &str, out: &mut dyn Write) -> Result<()> {
+        if matches!(self.version, 2 | 4) {
+            writeln!(
+                out,
+                "{verb} @{name}: selected files only in {:?}",
+                self.source
+            )?;
+            for file in &self.files {
+                let to = if self.to.is_empty() {
+                    file.clone()
+                } else {
+                    format!("{}/{file}", self.to)
+                };
+                writeln!(out, "  {file:?} -> {to:?} (managed)")?;
+            }
+        } else {
+            writeln!(
+                out,
+                "{verb} @{name}: {:?} -> {:?} (managed)",
+                self.source, self.to
+            )?;
+        }
+        Ok(())
+    }
 }
 
 pub(super) fn change(
@@ -166,19 +230,23 @@ pub(super) fn change(
         .state
         .current(&name)?
         .ok_or(Error::Invalid("unpublished channel"))?;
-    let (verb, binding, candidate) = match action {
+    let (verb, mut binding, candidate) = match action {
         Action::Track(source, to, files) => {
             require(existing.is_none(), "untrack the existing source first")?;
             let binding = Binding {
                 version: if files.is_some() { 2 } else { 1 },
+                grant: None,
                 files: files.unwrap_or_default(),
                 owner: owner(root)?,
                 channel: name.clone(),
                 source,
                 to,
             };
+            // Reserve the largest serialized 32-byte grant before
+            // approval so random byte widths cannot invalidate a preview.
+            let grant_capacity = br#","grant":[]"#.len() + 32 * 3 + 31;
             require(
-                canonical(&binding)?.len() <= RECORD_LIMIT,
+                canonical(&binding)?.len() + grant_capacity <= RECORD_LIMIT,
                 "tracking record too large",
             )?;
             let next = binding.capture(root, &name, &channel)?;
@@ -194,11 +262,6 @@ pub(super) fn change(
             require(next.id()? != current, "tracked files already current")?;
             ("update", binding, Some(next))
         }
-        Action::Untrack => (
-            "untrack",
-            existing.ok_or(Error::Invalid("no tracked source"))?,
-            None,
-        ),
     };
     let next = candidate.as_ref().map(Bundle::id).transpose()?;
     let plan = digest(&canonical(&(
@@ -214,27 +277,8 @@ pub(super) fn change(
         // Preview is advisory. Confirmation recaptures under writer custody
         // and checks the exact old head, binding and candidate.
         drop(catalog);
-        if binding.version == 2 {
-            writeln!(
-                out,
-                "{verb} @{name}: selected files only in {:?}\nPublished: {current}",
-                binding.source
-            )?;
-            for file in &binding.files {
-                let to = if binding.to.is_empty() {
-                    file.clone()
-                } else {
-                    format!("{}/{file}", binding.to)
-                };
-                writeln!(out, "  {file:?} -> {to:?} (managed)")?;
-            }
-        } else {
-            writeln!(
-                out,
-                "{verb} @{name}: {:?} -> {:?} (managed)\nPublished: {current}",
-                binding.source, binding.to
-            )?;
-        }
+        binding.describe(verb, &name, out)?;
+        writeln!(out, "Published: {current}")?;
         if let Some(bundle) = candidate {
             bundle.review(&channel.bundle, out)?;
             writeln!(
@@ -242,15 +286,10 @@ pub(super) fn change(
                 "Publish {}. Existing Bays still require adoption.",
                 bundle.id()?
             )?;
-        } else if verb == "track" {
-            writeln!(
-                out,
-                "Allow host checks of the listed files only. No automatic publication or installation."
-            )?;
         } else {
             writeln!(
                 out,
-                "Stop checking these sources. Keep all published and installed copies."
+                "Allow host checks of the listed files only. No automatic publication or installation."
             )?;
         }
         writeln!(out, "Review ID: {plan}")?;
@@ -260,21 +299,26 @@ pub(super) fn change(
     if let (Some(bundle), Some(id)) = (candidate, &next) {
         channel.state.set_local(id.clone())?;
         channel.publish(id, &bundle)?;
-    } else if verb == "track" {
+    } else {
         // Retire the review before installing access. Interruption may
         // require a new preview but cannot reuse the consumed confirmation.
         channel.state = Head::revised(current.to_owned())?;
+        if let Head::Revised { epoch, .. } = &channel.state {
+            binding.version = if binding.files.is_empty() { 3 } else { 4 };
+            binding.grant = Some(*epoch);
+        }
+        let bytes = canonical(&binding)?;
         channel.save()?;
-        channel
-            .dir
-            .write(RECORD, &canonical(&binding)?, 0o600, false)?;
-    } else {
-        channel.dir.remove(RECORD)?;
+        channel.dir.write(RECORD, &bytes, 0o600, false)?;
     }
     drop(catalog);
+    confirmed(out, verb, &name, next)
+}
+
+fn confirmed(out: &mut dyn Write, verb: &str, name: &str, next: Option<String>) -> Result<()> {
     writeln!(out, "{verb} @{name} confirmed").and_then(|()| out.flush()).map_err(|_| {
         match next {
-            Some(id) => crate::cli::publication_lost(&name, &id),
+            Some(id) => crate::cli::publication_lost(name, &id),
             None => Error::ReplyLost(format!("{verb} @{name} confirmed. Check `bay profile watch --channel {name} --once` before another review.")),
         }
     })

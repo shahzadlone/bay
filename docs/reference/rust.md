@@ -3524,6 +3524,12 @@ Update, Untrack and tracked-file Absorb reviews, even for identical bytes.
 If installation was interrupted, check `bay profile watch --channel editor --once`
 before requesting another review.
 
+Untrack checks the installed tracking permission, not the channel head,
+published files or host source. You can withdraw it even if those are
+unavailable. A publication does not cancel a pending withdrawal, but
+a replacement grant does. For new grants, reconstructing the channel
+head does not restart source checks: untrack and review tracking again.
+
 **Choose an update interactively.** In `bay -i`, inspect Settings with
 **i** (`settings` in plain mode). A changed followed revision can show a
 single-profile preview command next to the approved and proposed digests.

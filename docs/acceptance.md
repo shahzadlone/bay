@@ -491,6 +491,13 @@ custody.
 
 #### Additional local controls
 
+- **W2 · Partial — independent Untrack.** Linux debug `e917a770c244`:
+  eight profile checks and seven stopped CLI checks passed. Withdrawal
+  succeeded across missing and corrupted heads. A reconstructed head
+  did not restore new tracking authority, even with a missing or null
+  grant. The tree reservation still excluded sealed inputs. Legacy
+  bindings need fresh tracking to gain this reconstruction check.
+
 - **W1/W2 · Partial — tracking permission cycles.** Linux debug
   `300d19ef9dbb`: eight catalog and seven stopped CLI checks passed.
   Rebinding the same source rejected old Track, Update, Untrack and

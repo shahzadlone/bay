@@ -9159,7 +9159,9 @@ fn tracked_tree_observes_exact_managed_files_and_publishes_them_together() {
     assert!(f.ok(&["plan", &id]).contains("source changed"));
     fs::remove_file(b).unwrap();
     assert!(f.ok(&["plan", &id]).contains("unavailable"));
+    fs::write(&head, b"corrupt").unwrap();
     approve(&["profile", "untrack", "--channel", "daily"]);
+    assert_eq!(read(&head), "corrupt");
     assert_eq!(read(&home.join("instructions")), "b2");
 }
 
@@ -9391,6 +9393,39 @@ fn tracked_file_is_host_only_reviewed_and_never_follows_replacements() {
         "active",
         "-n",
     ]);
+    let saved_digest = f.ok(&["profile", "resolve", "@daily"]);
+    fs::remove_file(&head).unwrap();
+    let removal = review(&untrack);
+    f.ok(&[
+        "profile",
+        "diff",
+        "--channel",
+        "daily",
+        &format!("daily@{saved_digest}"),
+    ]);
+    f.ok(&[
+        "profile",
+        "publish",
+        "--channel",
+        "daily",
+        "--approve-scope",
+        &saved_digest,
+    ]);
+    f.bad(&watch);
+    f.bad(&[&single[..], &["-n"]].concat());
+    let record = f.root.join("profiles/daily/tracked.json");
+    let saved = read(&record);
+    let mut damaged: Value = serde_json::from_str(&saved).unwrap();
+    damaged["grant"] = Value::Null;
+    fs::write(&record, damaged.to_string()).unwrap();
+    f.bad(&watch);
+    damaged.as_object_mut().unwrap().remove("grant");
+    fs::write(&record, damaged.to_string()).unwrap();
+    f.bad(&watch);
+    fs::write(&record, saved).unwrap();
+    approve(&untrack, &removal);
+    assert_eq!(f.ok(&watch), "@daily not tracked");
+    approve(&track, &review(&track));
     let old_adoption = review(&single);
     let old_removal = review(&untrack);
     fs::write(&path, "another version").unwrap();

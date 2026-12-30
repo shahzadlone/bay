@@ -200,7 +200,7 @@ pub(super) fn execute(root: &Path, args: &[String], out: &mut dyn Write) -> Resu
             return tracking::watch(root, &channels, desktop, once, files, out);
         }
         Command::Untrack(review) => {
-            return tracking::change(root, review, tracking::Action::Untrack, out);
+            return tracking::untrack(root, review, out);
         }
         _ => {}
     }
