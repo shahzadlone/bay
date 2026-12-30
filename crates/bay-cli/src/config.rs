@@ -151,6 +151,13 @@ fn keep() -> String {
 }
 impl Checkpoints {
     const WRITES: [&'static str; 5] = ["apply", "absorb", "restore", "migrate", "peer-accept"];
+    const TRIGGER_FIELDS: [&'static str; 5] = [
+        "checkpoints.on_open",
+        "checkpoints.on_stop",
+        "checkpoints.on_handoff",
+        "checkpoints.before_write",
+        "checkpoints.interval_minutes",
+    ];
     const SESSION_FIELDS: [&'static str; 4] = [
         "checkpoints.include_session",
         "checkpoints.include_attachments",
@@ -1499,6 +1506,14 @@ fn override_effects(
 ) -> serde_json::Value {
     let view = |config: &Config| match field {
         "checkpoints.frequency" => config.checkpoints.effective(),
+        key if Checkpoints::TRIGGER_FIELDS.contains(&key) => serde_json::json!({
+            "effective":config.checkpoints.effective(),
+            "trigger_changes":active.checkpoints.trigger_changes(
+                &config.checkpoints,
+                active.barrier.private_kernel(),
+                config.barrier.private_kernel(),
+            )
+        }),
         key if Checkpoints::SESSION_FIELDS.contains(&key) => config.session_effects(),
         key if key.starts_with("lifecycle.") => config.shutdown_summary(),
         _ => network_effects(active, config),
@@ -1511,6 +1526,29 @@ fn override_effects(
         match (field, value.as_str()) {
             ("checkpoints.frequency", Some(preset)) => {
                 preset.clone_into(&mut candidate.checkpoints.frequency)
+            }
+            ("checkpoints.interval_minutes", _) => {
+                let Some(minutes) = value.as_u64() else {
+                    return invalid();
+                };
+                candidate.checkpoints.interval_minutes = minutes;
+            }
+            ("checkpoints.before_write", _) => {
+                let Ok(events) = Vec::<String>::deserialize(value) else {
+                    return invalid();
+                };
+                candidate.checkpoints.before_write = Some(events);
+            }
+            ("checkpoints.on_open" | "checkpoints.on_stop" | "checkpoints.on_handoff", _) => {
+                let Some(enabled) = value.as_bool() else {
+                    return invalid();
+                };
+                let policy = &mut candidate.checkpoints;
+                match field {
+                    "checkpoints.on_open" => policy.on_open = Some(enabled),
+                    "checkpoints.on_stop" => policy.on_stop = Some(enabled),
+                    _ => policy.on_handoff = Some(enabled),
+                }
             }
             ("lifecycle.empty_preset", Some(preset)) => {
                 candidate.lifecycle.empty_preset = Some(preset.into())
@@ -1652,6 +1690,8 @@ pub(crate) fn explain_sources(
         }
         if matches!(key, "checkpoints.frequency" | "lifecycle.empty_preset") {
             report["preset_effects"] = override_effects(active, candidate, key, &without_override);
+        } else if Checkpoints::TRIGGER_FIELDS.contains(&key) {
+            report["trigger_effects"] = override_effects(active, candidate, key, &without_override);
         } else if matches!(
             key,
             "lifecycle.on_empty"

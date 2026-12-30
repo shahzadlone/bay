@@ -3024,6 +3024,18 @@ More frequent saves can push older unpinned manual
 points out of rolling history; `retain = "all"` removes only the count
 limit. Reviewing these changes does not create or retire checkpoints.
 
+**Would removing a local rule enable more automatic saves?** Use
+`bay config explain checkpoints.interval_minutes` or replace the field
+with `on_open`, `on_stop`, `on_handoff` or `before_write`. Compare
+`trigger_effects.active`, `candidate` and `without_override`. Each
+shows `effective` settings and `trigger_changes` relative to the approved
+Bay. For example, deleting `interval_minutes = 0` may uncover a profile's
+five-minute timer without changing `before_write = []`. Removing that
+empty list separately may enable pre-write saves. Review the warning
+about older manual saves before adopting either change. A null fallback
+means no local override; an error means the hidden value is incompatible.
+This preview neither saves work nor edits settings.
+
 **What if I remove just the preset?** Run `bay config explain checkpoints.frequency`
 or `bay config explain lifecycle.empty_preset`. Compare `preset_effects.active`,
 `candidate` and `without_override`. For example, inheriting Frequent can

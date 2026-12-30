@@ -9092,6 +9092,72 @@ fn preset_effects_keep_explicit_overrides_and_reject_invalid_fallbacks() {
 }
 
 #[test]
+fn checkpoint_trigger_removal_distinguishes_hidden_defaults_from_preset_saves() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let path = ws.join("bay.toml");
+    let previous = read(&ws.join("bay.lock"));
+    let history = f.json(&["checkpoint", "list"]);
+    let explain = |name: &str| {
+        f.json(&["config", "explain", &format!("checkpoints.{name}")])["trigger_effects"].take()
+    };
+    assert!(explain("interval_minutes")["without_override"].is_null());
+    let defaults = f.root.join("defaults.toml");
+    fs::write(
+        &defaults,
+        "[checkpoints]\ninterval_minutes=5\non_stop=false\nbefore_write=['restore']\n",
+    )
+    .unwrap();
+    fs::set_permissions(&defaults, fs::Permissions::from_mode(0o600)).unwrap();
+    let local = format!(
+        "{}\n[checkpoints]\nfrequency='frequent'\non_open=false\non_stop=true\non_handoff=false\nbefore_write=[]\ninterval_minutes=0\n",
+        read(&path)
+    );
+    fs::write(&path, &local).unwrap();
+    let timer = explain("interval_minutes");
+    assert_eq!(timer["active"]["effective"]["frequency"], "minimal");
+    assert_eq!(timer["candidate"]["effective"]["interval_minutes"], 0);
+    let fallback = &timer["without_override"];
+    assert_eq!(fallback["effective"]["interval_minutes"], 5);
+    assert_eq!(fallback["effective"]["before_write"], serde_json::json!([]));
+    assert!(
+        fallback["trigger_changes"]
+            .to_string()
+            .contains("retire older manual")
+    );
+    let restored = |name: &str| explain(name)["without_override"].take();
+    let stop = restored("on_stop");
+    assert_eq!(stop["effective"]["on_stop"], false);
+    assert!(
+        stop["trigger_changes"]
+            .to_string()
+            .contains("bay stop --checkpoint")
+    );
+    let open = restored("on_open");
+    assert_eq!(open["effective"]["on_open"], true);
+    assert!(open["trigger_changes"].to_string().contains("reattach"));
+    assert_eq!(open["effective"]["on_handoff"], false);
+    assert_eq!(restored("on_handoff")["effective"]["on_handoff"], true);
+    let writes = restored("before_write");
+    assert_eq!(
+        writes["effective"]["before_write"],
+        serde_json::json!(["restore"])
+    );
+    assert_eq!(writes["effective"]["on_stop"], true);
+    fs::write(
+        &defaults,
+        "[checkpoints]\ninterval_minutes=525601\non_stop='yes'\nbefore_write=['unknown']\n",
+    )
+    .unwrap();
+    for key in ["interval_minutes", "on_stop", "before_write"] {
+        assert!(restored(key)["error"].is_string());
+    }
+    assert_eq!(read(&path), local);
+    assert_eq!(read(&ws.join("bay.lock")), previous);
+    assert_eq!(f.json(&["checkpoint", "list"]), history);
+}
+
+#[test]
 fn shutdown_override_removal_distinguishes_inactive_explicit_and_inherited_delays() {
     let f = Fixture::new();
     let ws = f.enroll();

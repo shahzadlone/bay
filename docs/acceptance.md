@@ -491,6 +491,14 @@ custody.
 
 #### Additional local controls
 
+- **W1/W5 · Partial — removing individual checkpoint triggers.** Linux
+  debug `2548940c5cf5` passed the stopped
+  `draft` case `checkpoint_trigger_removal_distinguishes_hidden_defaults_from_preset_saves`.
+  It compares all five fields, including a disabled timer over an inherited
+  five-minute setting, an explicit empty event list and two preset-derived
+  triggers. Invalid hidden values must not produce a usable fallback.
+  Verify the preferences, lock and history stay unchanged.
+
 - **W1/W5 · Partial — checkpoint overrides matching defaults.** Offline
   Linux `bay-cli` unit
   `checkpoint_overrides_can_hold_inherited_values_until_explicitly_released`
