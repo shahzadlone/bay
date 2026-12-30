@@ -253,9 +253,9 @@ pub(super) fn change(
         return Ok(());
     };
     require(approval == plan, "tracking review expired; preview again")?;
-    if let (Some(bundle), Some(id)) = (candidate, next) {
+    if let (Some(bundle), Some(id)) = (candidate, &next) {
         channel.state = Head::Local(Some(id.clone()));
-        channel.publish(&id, &bundle)?;
+        channel.publish(id, &bundle)?;
     } else if verb == "track" {
         channel
             .dir
@@ -264,8 +264,12 @@ pub(super) fn change(
         channel.dir.remove(RECORD)?;
     }
     drop(catalog);
-    writeln!(out, "{verb} @{name} confirmed")?;
-    Ok(())
+    writeln!(out, "{verb} @{name} confirmed").and_then(|()| out.flush()).map_err(|_| {
+        match next {
+            Some(id) => crate::cli::publication_lost(&name, &id),
+            None => Error::ReplyLost(format!("{verb} @{name} confirmed. Check `bay profile watch --channel {name} --once` before another review.")),
+        }
+    })
 }
 
 /// Check only mutable channels selected by this Bay. Return redacted

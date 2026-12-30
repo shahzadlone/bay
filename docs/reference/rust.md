@@ -3429,6 +3429,14 @@ Check the channel again before publishing. `profile list` and `resolve`
 report a snapshot, not a reservation: another operator may publish
 while your terminal is still displaying it.
 
+**Lost a confirmation reply?** If Bay says **Profile change committed
+but output failed**, don't repeat the operation. After Publish, Sign,
+Import or a tracked Update, compare the reported digest with
+`bay profile resolve @daily` (substitute your channel). Another operator
+may since have advanced the head. After Track or Untrack, check
+`bay profile watch --channel daily --once`. An unavailable source is
+not evidence that tracking stopped. Neither check installs files.
+
 The preview checks each home before listing it as eligible and releases
 that workspace before printing its diff. If summary output fails before
 admission, no follower changes. If output fails after updates start,

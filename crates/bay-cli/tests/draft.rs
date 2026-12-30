@@ -48,6 +48,18 @@ impl Fixture {
         );
         String::from_utf8(result.stdout).unwrap().trim().to_owned()
     }
+    fn lost_output(&self, args: &[&str]) -> String {
+        let result = Command::new(env!("CARGO_BIN_EXE_bay"))
+            .env_clear()
+            .env("BAY_HOME", &self.root)
+            .current_dir(&self.src)
+            .args(args)
+            .stdout(fs::File::options().write(true).open("/dev/full").unwrap())
+            .output()
+            .unwrap();
+        assert!(!result.status.success());
+        String::from_utf8(result.stderr).unwrap()
+    }
     fn bad(&self, args: &[&str]) {
         let result = self.run(args);
         assert!(!result.status.success(), "unexpected success: {args:?}");
@@ -7977,21 +7989,9 @@ fn config_recovery_binds_the_private_marker_and_never_adopts_newer_preferences()
     assert!(marker.exists() && hold.is_symlink());
     assert_eq!(read(&ws.join("bay.lock")), old);
     fs::remove_file(&hold).unwrap();
-    let lost = |args: &[&str]| {
-        let result = Command::new(env!("CARGO_BIN_EXE_bay"))
-            .env_clear()
-            .env("BAY_HOME", &f.root)
-            .current_dir(&f.src)
-            .args(args)
-            .stdout(fs::File::options().write(true).open("/dev/full").unwrap())
-            .output()
-            .unwrap();
-        assert!(!result.status.success());
-        String::from_utf8(result.stderr).unwrap()
-    };
-    assert!(!lost(&preview).contains("recovery committed"));
+    assert!(!f.lost_output(&preview).contains("recovery committed"));
     assert!(marker.exists());
-    let message = lost(&approve);
+    let message = f.lost_output(&approve);
     assert!(message.contains("Settings recovery committed but output failed"));
     assert!(message.contains(&format!(
         "bay config explain --id {}",
@@ -8176,6 +8176,79 @@ fn tracked_tree_observes_exact_managed_files_and_publishes_them_together() {
     assert!(f.ok(&["plan", &id]).contains("unavailable"));
     approve(&["profile", "untrack", "--channel", "daily"]);
     assert_eq!(read(&home.join("instructions")), "b2");
+}
+
+#[test]
+fn lost_profile_replies_identify_committed_heads_and_tracking_without_replay() {
+    let f = Fixture::new();
+    let source = f._dir.path().join("editor");
+    let path = source.to_str().unwrap();
+    fs::write(&source, "private first").unwrap();
+    let diff = f.ok(&[
+        "profile",
+        "diff-file",
+        "--channel",
+        "daily",
+        "--mode",
+        "managed",
+        "--to",
+        ".vimrc",
+        path,
+    ]);
+    let digest = diff.split_whitespace().last().unwrap();
+    let resolve = ["profile", "resolve", "@daily"];
+    let publish = [
+        "profile",
+        "publish",
+        "--channel",
+        "daily",
+        "--approve-scope",
+        digest,
+    ];
+    let reply = f.lost_output(&publish);
+    assert!(
+        reply.contains("committed but output failed")
+            && reply.contains(digest)
+            && reply.contains("bay profile resolve @daily")
+    );
+    assert_eq!(f.ok(&resolve), digest);
+    let watch = ["profile", "watch", "--channel", "daily", "--once"];
+    for verb in ["track", "update", "untrack"] {
+        let mut args = vec!["profile", verb, "--channel", "daily"];
+        if verb == "track" {
+            args.extend(["--to", ".vimrc", path]);
+        }
+        if verb == "update" {
+            fs::write(&source, "private second").unwrap();
+        }
+        let preview = [&args[..], &["-n"]].concat();
+        assert!(!f.lost_output(&preview).contains("committed"));
+        let report = f.ok(&preview);
+        let review = report.split_once("Review ID: ").unwrap().1;
+        let confirm = [&args[..], &["--confirm", review]].concat();
+        let reply = f.lost_output(&confirm);
+        assert!(
+            reply.contains("committed but output failed")
+                && !reply.contains(path)
+                && !reply.contains("private second")
+        );
+        if verb == "update" {
+            let head = f.ok(&resolve);
+            assert_ne!(head, digest);
+            assert!(reply.contains(&head) && reply.contains("bay profile resolve @daily"));
+        } else {
+            assert!(reply.contains("bay profile watch --channel daily --once"));
+        }
+        assert_eq!(
+            f.ok(&watch),
+            if verb == "untrack" {
+                "@daily not tracked"
+            } else {
+                "@daily current"
+            }
+        );
+        assert!(!f.lost_output(&confirm).contains("committed"));
+    }
 }
 
 #[test]

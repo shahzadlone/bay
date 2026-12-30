@@ -491,6 +491,12 @@ custody.
 
 #### Additional local controls
 
+- **W2 · Partial — lost profile replies.** Offline Linux `/dev/full`
+  control `lost_profile_replies_identify_committed_heads_and_tracking_without_replay`
+  checks publication, Track, Update and Untrack against independent
+  Resolve and Watch reads. Failed previews and stale confirmations
+  must not claim a commit. Not a crash or power-loss test.
+
 - **W2 · Partial — catalog command contention.** Linux offline
   `paused_catalog_reader_refuses_publication_without_consuming_review`
   checks shared reads and publication after release. List, Resolve,

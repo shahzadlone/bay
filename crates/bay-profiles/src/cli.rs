@@ -310,7 +310,7 @@ pub(super) fn execute(root: &Path, args: &[String], out: &mut dyn Write) -> Resu
             trust.accept(release.approval);
             channel.publish(&expect, &release.bundle)?;
             drop(catalog);
-            writeln!(out, "{expect}")?;
+            published(out, &name.channel, &expect)?;
         }
         Command::Keygen { .. }
         | Command::Track { .. }
@@ -384,6 +384,17 @@ fn publish(
     }
     channel.publish(&input.digest, &next)?;
     drop(catalog);
-    writeln!(out, "{}", input.digest)?;
-    Ok(())
+    published(out, &input.name.channel, &input.digest)
+}
+
+fn published(out: &mut dyn Write, name: &str, digest: &str) -> Result<()> {
+    writeln!(out, "{digest}")
+        .and_then(|()| out.flush())
+        .map_err(|_| publication_lost(name, digest))
+}
+
+pub(super) fn publication_lost(name: &str, digest: &str) -> Error {
+    Error::ReplyLost(format!(
+        "Published {digest}. Compare the current head with `bay profile resolve @{name}` before another review."
+    ))
 }

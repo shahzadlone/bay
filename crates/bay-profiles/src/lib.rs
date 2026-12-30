@@ -50,6 +50,8 @@ pub enum Error {
     Conflict(String),
     #[error("profile unavailable: {0}")]
     Unavailable(String),
+    #[error("Profile change committed but output failed. {0}")]
+    ReplyLost(String),
     #[error("profile I/O: {0}")]
     Io(#[from] io::Error),
     #[error("profile serialization: {0}")]
