@@ -227,8 +227,8 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
     let mut reader = io::stdin().lock();
     let mut writer = io::stdout().lock();
     let hello: Hello = api::read_json(&mut reader)?;
-    let journal_required =
-        advance.is_some() && hello.required.iter().any(|f| f == api::TRANSFER_JOURNAL);
+    let journal_required = (observer.is_some() || repair.is_some())
+        && hello.required.iter().any(|f| f == api::TRANSFER_JOURNAL);
     let journal_feature = journal_required.then_some(api::TRANSFER_JOURNAL);
     let guest_attention = matches!(features, [api::status::FEATURE | api::status::GIT_FEATURE])
         && hello
@@ -243,6 +243,9 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
     require!(
         hello.major == 1
             && (advance.is_none() || hello.required.iter().any(|s| s == features[1]))
+            && (!journal_required
+                || advance.is_some()
+                || hello.required.iter().any(|s| s == features[0]))
             && (meter.is_none() || hello.required.iter().any(|s| s == features[0]))
             && (repair.is_none() || hello.required.iter().any(|s| s == api::repair::FEATURE))
             && (group_reader.is_none() || hello.required.iter().any(|s| s == api::GROUP_READER))
@@ -677,13 +680,41 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
                 }
                 _ => State::PolicyDenied,
             };
+        } else if let Action::TransferJournal {
+            owner: expected,
+            transfer,
+            expected: pin,
+        } = &req.action
+        {
+            response.meta.state = if !journal_required || !bytes.is_empty() {
+                State::PolicyDenied
+            } else if expected != &owner {
+                State::Stale
+            } else {
+                let result = match (observer, repair.as_ref()) {
+                    (Some(bound), _) => bound.bind_journal(root, *transfer, pin.as_deref()),
+                    (_, Some(reader)) => reader.bind_journal(root, *transfer, pin.as_deref()),
+                    _ => unreachable!("journal negotiation requires a transfer launcher"),
+                };
+                match result {
+                    Ok(id) => {
+                        response.out = serde_json::to_vec(
+                            &serde_json::json!({"transfer_id":transfer,"journal_id":id}),
+                        )?;
+                        State::Ready
+                    }
+                    Err(bay_transfer::Error::ResumeChanged) => State::Stale,
+                    Err(_) => State::SetupFailed,
+                }
+            };
+            stale = response.meta.state != State::Ready;
         } else if let Some(bound) = &mut repair {
             response.meta.state = match req.action {
                 Action::TransferRepairPreview {
                     owner: expected,
                     transfer,
                     cursor,
-                } if bytes.is_empty() => {
+                } if bytes.is_empty() && (!journal_required || bound.journal_bound()) => {
                     if owner != expected {
                         State::Stale
                     } else {
@@ -699,40 +730,15 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
                 }
                 _ => State::PolicyDenied,
             };
-        } else if let Action::TransferJournal {
-            owner: expected,
-            transfer,
-            expected: pin,
-        } = &req.action
-        {
-            response.meta.state = match advance {
-                Some(step) if journal_required && bytes.is_empty() => {
-                    if expected != &owner || !step.observer().matches(*transfer) {
-                        State::Stale
-                    } else {
-                        match step.bind_journal(root, pin.as_deref()) {
-                            Ok(id) => {
-                                response.out = serde_json::to_vec(
-                                    &serde_json::json!({"transfer_id":transfer,"journal_id":id}),
-                                )?;
-                                State::Ready
-                            }
-                            Err(bay_transfer::Error::ResumeChanged) => State::Stale,
-                            Err(_) => State::SetupFailed,
-                        }
-                    }
-                }
-                _ => State::PolicyDenied,
-            };
-            stale = response.meta.state != State::Ready;
         } else if journal_required
-            && advance.is_some_and(|step| !step.journal_bound())
-            && matches!(
-                req.action,
-                Action::TransferAdvance { .. }
-                    | Action::TransferPublish { .. }
-                    | Action::TransferStage { .. }
-            )
+            && observer.is_some_and(|reader| !reader.journal_bound())
+            && (advance.is_none()
+                || matches!(
+                    req.action,
+                    Action::TransferAdvance { .. }
+                        | Action::TransferPublish { .. }
+                        | Action::TransferStage { .. }
+                ))
         {
             response.meta.state = State::PolicyDenied;
         } else if let Some(bound) = observer {

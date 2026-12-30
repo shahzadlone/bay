@@ -4743,7 +4743,7 @@ This allows chunks 1–8, not eight more chunks per connection. If six are verif
 
 **Reconnect to the same copy.** A transfer UUID is local to its output
 directory. Two journals can have the same UUID, owner, source, progress
-and limits. Require `transfer_journal_v1` alongside the intended write
+and limits. Require `transfer_journal_v1` alongside the intended
 capability. On the first trusted connection call
 `Client::bind_transfer_journal(owner, transfer, None)` and save its opaque
 ID. On every reconnect, including a change to staging or publication,
@@ -4752,6 +4752,13 @@ retry without the saved ID. This option blocks writes until binding
 succeeds and checks the journal again under lock on each write.
 It authenticates the manifest, not the current payload or progress.
 Older connections without the feature have no such check.
+
+The same ID works with the read-only `transfer_inspect_v1` and
+`transfer_repair_preview_v1` launchers. When requesting journal binding
+on these readers, bind **before the first inspection or repair page**.
+A replacement journal invalidates the view even if its verified offset
+is unchanged. A repair plan ID still identifies one particular damage
+map; it is not the journal ID. Neither reader acquires write authority.
 
 **Check the entire delegation on every connection.** Require
 `transfer_authority_v1` alongside the intended write capability

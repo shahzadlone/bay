@@ -191,6 +191,31 @@ impl TransferObserver {
         self.0.resume == Some(id)
     }
 
+    /// Authenticate the immutable manifest, not the current payload. A later
+    /// request on this connection cannot switch to another journal.
+    pub fn bind_journal(&self, root: &Path, id: Uuid, expected: Option<&str>) -> Result<String> {
+        if !self.matches(id) {
+            return Err(Error::ResumeChanged);
+        }
+        let args = &self.0;
+        let key = storage::key(&args.key)?;
+        let plan = Plan::new(root, args)?;
+        let stage = Stage::resume(&plan, &key, true)?;
+        stage.recheck(&plan, args, &key)?;
+        stage.check_name(&stage.payload.metadata()?, &plan)?;
+        let identity = stage.identity(&plan);
+        let digest = format!("{:x}", sha2::digest::Output::<Sha256>::from(identity));
+        if expected.is_some_and(|pin| pin != digest) || self.1.get_or_init(|| identity) != &identity
+        {
+            return Err(Error::ResumeChanged);
+        }
+        Ok(digest)
+    }
+
+    pub fn journal_bound(&self) -> bool {
+        self.1.get().is_some()
+    }
+
     pub fn inspect(&self, root: &Path) -> Result<Vec<u8>> {
         let key = storage::key(&self.0.key)?;
         let plan = Plan::new(root, &self.0)?;
@@ -206,15 +231,25 @@ impl TransferObserver {
 
 /// Separate, read-only repair evidence. No launcher paths or free-space
 /// measurements cross the pipe. The caller can never request a write.
-pub struct RepairObserver(Args);
+pub struct RepairObserver {
+    journal: TransferObserver,
+}
 
 impl RepairObserver {
     pub fn bind(args: &[String]) -> Result<Self> {
-        let mut options = TransferObserver::bind(args)?.0;
-        options.inspect = false;
-        options.dry_run = true;
-        options.repair = true;
-        Ok(Self(options))
+        let mut journal = TransferObserver::bind(args)?;
+        journal.0.inspect = false;
+        journal.0.dry_run = true;
+        journal.0.repair = true;
+        Ok(Self { journal })
+    }
+
+    pub fn bind_journal(&self, root: &Path, id: Uuid, expected: Option<&str>) -> Result<String> {
+        self.journal.bind_journal(root, id, expected)
+    }
+
+    pub fn journal_bound(&self) -> bool {
+        self.journal.journal_bound()
     }
 
     pub fn page(
@@ -223,14 +258,22 @@ impl RepairObserver {
         id: Uuid,
         cursor: Option<(NonZeroU64, String)>,
     ) -> Result<Vec<u8>> {
-        if self.0.resume != Some(id) || id.is_nil() {
+        if !self.journal.matches(id) || id.is_nil() {
             return Err(Error::RepairChanged);
         }
-        (self.0.after_chunk, self.0.expect_repair) = cursor.unzip();
-        let key = storage::key(&self.0.key)?;
-        let plan = Plan::new(root, &self.0)?;
+        let args = &mut self.journal.0;
+        (args.after_chunk, args.expect_repair) = cursor.unzip();
+        let key = storage::key(&args.key)?;
+        let plan = Plan::new(root, args)?;
         let stage = Stage::resume(&plan, &key, true)?;
-        if stage.published || stage.cancelled {
+        if stage.published
+            || stage.cancelled
+            || self
+                .journal
+                .1
+                .get()
+                .is_some_and(|pin| *pin != stage.identity(&plan))
+        {
             return Err(Error::RepairChanged);
         }
         let Outcome::RepairPreview {
@@ -244,13 +287,13 @@ impl RepairObserver {
             missing_chunk_ranges,
             omitted_ranges,
             ..
-        } = preview_repair(stage, &plan, &self.0, &key)?
+        } = preview_repair(stage, &plan, args, &key)?
         else {
             return Err(Error::RepairChanged);
         };
         Ok(serde_json::to_vec(&serde_json::json!({
             "transfer_id":transfer_id, "repair_id":repair_id,
-            "after_chunk":self.0.after_chunk, "total_bytes":total_bytes,
+            "after_chunk":args.after_chunk, "total_bytes":total_bytes,
             "staged_bytes":staged_bytes, "repair_bytes":repair_bytes,
             "missing_bytes":missing_bytes, "missing_chunks":missing_chunks,
             "missing_chunk_ranges":missing_chunk_ranges, "omitted_ranges":omitted_ranges,
@@ -354,29 +397,6 @@ impl TransferStep {
 
     pub fn observer(&self) -> &TransferObserver {
         &self.observer
-    }
-
-    /// Authenticate the existing manifest, not the whole payload. Once
-    /// observed, all writes through this launcher require this exact journal.
-    pub fn bind_journal(&self, root: &Path, expected: Option<&str>) -> Result<String> {
-        let args = &self.observer.0;
-        let key = storage::key(&args.key)?;
-        let plan = Plan::new(root, args)?;
-        let stage = Stage::resume(&plan, &key, true)?;
-        stage.recheck(&plan, args, &key)?;
-        stage.check_name(&stage.payload.metadata()?, &plan)?;
-        let identity = stage.identity(&plan);
-        let digest = format!("{:x}", sha2::digest::Output::<Sha256>::from(identity));
-        if expected.is_some_and(|pin| pin != digest)
-            || self.observer.1.get_or_init(|| identity) != &identity
-        {
-            return Err(Error::ResumeChanged);
-        }
-        Ok(digest)
-    }
-
-    pub fn journal_bound(&self) -> bool {
-        self.observer.1.get().is_some()
     }
 
     pub fn advance(&self, root: &Path, expected: u64) -> Result<Option<Vec<u8>>> {

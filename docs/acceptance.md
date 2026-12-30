@@ -491,6 +491,13 @@ custody.
 
 #### Additional local controls
 
+- **R1/W7 · Partial · Linux debug `8465b06a1e45`.** Four stopped
+  adapter, 30 transfer and three client tests passed. Read-only
+  progress and repair clients negotiated `transfer_journal_v1` and
+  matched the writer's journal. Both rejected an unbound read, a
+  different copy with identical ID and offset, and replacement after
+  binding. No new write permission, network or custody qualification.
+
 - **D0/R1 · Partial · Linux debug `13f086d0c22d`.** 22 scoped offline
   controls passed for registry initialization, group recovery, private
   imports and transfer storage. New registries and import directories

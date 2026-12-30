@@ -2626,6 +2626,28 @@ fn reconnect_binds_the_exact_journal_not_just_owner_uuid_and_progress() {
         Err(Error::Transfer(State::PolicyDenied))
     ));
     let pin = a.client.bind_transfer_journal(&owner, uid, None).unwrap();
+    let reader = |mode: &str, feature: &str, dest: &str| {
+        h.negotiated(
+            &[&[mode, "--resume", &id, "--out", dest][..], &common].concat(),
+            vec![feature.into(), TRANSFER_JOURNAL.into()],
+        )
+    };
+    for (mode, feature) in [
+        ("transfer", bay_execution::TRANSFER_INSPECT),
+        ("repair-preview", bay_execution::repair::FEATURE),
+    ] {
+        let mut other = reader(mode, feature, "b/copy");
+        assert!(matches!(
+            other.client.bind_transfer_journal(&owner, uid, Some(&pin)),
+            Err(Error::Transfer(State::Stale))
+        ));
+        assert!(
+            other
+                .client
+                .bind_transfer_journal(&owner, uid, None)
+                .is_err()
+        );
+    }
     let mut b = connect("b/copy", TRANSFER_ADVANCE, &[]);
     assert_eq!(
         b.client
@@ -2672,9 +2694,60 @@ fn reconnect_binds_the_exact_journal_not_just_owner_uuid_and_progress() {
     assert_ne!(old, pin);
     let prior = b.client.inspect_transfer(&owner, uid).unwrap();
     assert_eq!(prior.verified_bytes, 1 << 20);
+    let mut read = reader("transfer", bay_execution::TRANSFER_INSPECT, "b/copy");
+    let mut repair = reader("repair-preview", bay_execution::repair::FEATURE, "b/copy");
+    assert!(matches!(
+        read.client.inspect_transfer(&owner, uid),
+        Err(Error::Transfer(State::PolicyDenied))
+    ));
+    assert!(matches!(
+        repair.client.preview_repair(&owner, uid, None),
+        Err(Error::Transfer(State::PolicyDenied))
+    ));
+    assert_eq!(
+        read.client
+            .bind_transfer_journal(&owner, uid, None)
+            .unwrap(),
+        old
+    );
+    repair
+        .client
+        .bind_transfer_journal(&owner, uid, Some(&old))
+        .unwrap();
+    assert_eq!(
+        read.client
+            .inspect_transfer(&owner, uid)
+            .unwrap()
+            .verified_bytes,
+        prior.verified_bytes
+    );
+    assert_eq!(
+        repair
+            .client
+            .preview_repair(&owner, uid, None)
+            .unwrap()
+            .repair_bytes,
+        0
+    );
+    assert!(matches!(
+        read.client.advance_transfer(&owner, &prior),
+        Err(Error::Unsupported)
+    ));
+    assert!(matches!(
+        repair.client.inspect_transfer(&owner, uid),
+        Err(Error::Unsupported)
+    ));
     let dir = base.join(format!("b/.bay-transfer-{id}"));
     fs::rename(&dir, base.join("previous")).unwrap();
     begin("b/copy");
+    assert!(matches!(
+        read.client.inspect_transfer(&owner, uid),
+        Err(Error::Transfer(State::Stale))
+    ));
+    assert!(matches!(
+        repair.client.preview_repair(&owner, uid, None),
+        Err(Error::Transfer(State::Stale))
+    ));
     assert!(matches!(
         b.client.inspect_transfer(&owner, uid),
         Err(Error::Transfer(State::Stale))
