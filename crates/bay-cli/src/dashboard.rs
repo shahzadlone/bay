@@ -113,11 +113,7 @@ fn compact_status(
             Ok(None) | Err(_) => ("unavailable", None),
         }
     };
-    require!(
-        current(root, &row)? == *cfg,
-        "Workspace changed; refresh status"
-    );
-    recheck_phase(ws, phase)?;
+    recheck_observation(root, ws, cfg, phase)?;
     let Value::String(phase) = row["phase"].take() else {
         unreachable!("local always emits a string phase")
     };
@@ -129,6 +125,16 @@ fn compact_status(
         git_state: state,
         git: report,
     })
+}
+
+fn recheck_observation(root: &Path, ws: &Path, cfg: &Config, phase: &str) -> Result<()> {
+    store::private(&root.join("workspaces"))?;
+    store::private(ws)?;
+    require!(
+        config::load(root, ws)? == *cfg,
+        "Workspace changed; refresh status"
+    );
+    recheck_phase(ws, phase)
 }
 
 // A stopped workspace can become busy without entering VM custody or
@@ -344,6 +350,7 @@ pub(crate) fn describe(
     if let Some(message) = &block {
         value["exchange_block"] = message.as_str().into();
     }
+    recheck_observation(root, ws, cfg, text(&value, "phase"))?;
     if json {
         value["source_notices"] = notices.into();
         return actions::output(&value);

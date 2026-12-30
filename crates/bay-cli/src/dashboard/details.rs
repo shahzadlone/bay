@@ -466,7 +466,6 @@ fn plan(root: &Path, row: &Value, plain: bool) -> Result<(String, NextOpen)> {
         );
     }
     let (conversation, journal) = conversation(&ws, &cfg, &phase, &entry, plain)?;
-    current(root, row)?;
     let policy = &cfg.lifecycle;
     let empty = if cfg.barrier.private_kernel() {
         "not monitored by host".into()
@@ -527,6 +526,7 @@ fn plan(root: &Path, row: &Value, plain: bool) -> Result<(String, NextOpen)> {
             presets.push_str(" · receipt not checked");
         }
     }
+    super::recheck_observation(root, &ws, &cfg, &phase)?;
     let impact = if cfg.workspace.original().is_some() {
         "Edits immediately change the original folder."
     } else if cfg.workspace.exchange {

@@ -1,7 +1,7 @@
 //! Only display data crosses this pipe. In particular never send a serialized
 //! dashboard row, configuration, checkpoint label, error or workload text.
 mod alerts;
-use super::{current, git_label, git_report, local, needs_review, preference_state};
+use super::{git_label, git_report, local, needs_review, preference_state};
 use crate::{Error, Result, config, resource_view, resources::State, runtime, store};
 use bay_inspector_model::{MAX_ROWS, Row, Snapshot};
 use std::{
@@ -195,8 +195,7 @@ fn project(root: &Path, ws: &Path, owner: &str, observation: Observation) -> Res
             };
         }
     }
-    require!(current(root, &local)? == cfg, "workspace settings changed");
-    super::recheck_phase(ws, &row.phase)?;
+    super::recheck_observation(root, ws, &cfg, &row.phase)?;
     Ok(row)
 }
 

@@ -3914,8 +3914,9 @@ For a trusted status integration, `bay status --id UUID --compact --json` return
 
 During VM custody a normal active guest or a busy transition alone does not raise this alert. The desktop and `bay -i` Attention filter flag interrupted setup, capture, Stop or unreadable custody. Use Next open or full `bay status` for the recovery command. Compact output never carries a disk ID or recovery command.
 
-Compact status and desktop snapshots recheck the approved configuration
-and runtime phase after sampling. If either differs, refresh rather than
+`bay plan`, full and compact status, Next open and desktop snapshots
+recheck the approved configuration and runtime phase after sampling.
+If either differs, refresh rather than
 combining an earlier stopped label with later observations. These checks
 cannot detect a transition that starts and finishes between samples.
 

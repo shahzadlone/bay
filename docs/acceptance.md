@@ -491,6 +491,12 @@ custody.
 
 #### Additional local controls
 
+- **W1/W4 · Partial · Linux debug `9b5911ba585d`.** Three unit
+  and six stopped CLI tests passed. Replacing the approved policy while
+  retaining name and generation withheld stale text and JSON. Pending
+  preferences remained visible. Next open was reviewed statically;
+  no live terminal or VM start.
+
 - **W4/W7 · Partial · Linux debug `313552dd5086`.** Two scoped
   observation tests and four stopped CLI checks covered late transfer,
   abandoned endpoint and VM custody markers, registry changes and

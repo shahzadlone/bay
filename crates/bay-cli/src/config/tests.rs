@@ -40,6 +40,25 @@ fn checkpoint_workspace(root: &Path, ws: &Path) -> Result<Config> {
 }
 
 #[test]
+fn status_withholds_replaced_policy_even_with_the_same_name_and_generation() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let (root, ws) = registry(&temp)?;
+    let approved = checkpoint_workspace(&root, &ws)?;
+    let other = resolve(&root, &preferences_for("none"), approved.generation)?;
+    store::put(&ws.join("bay.lock"), toml::to_string(&other)?.as_bytes())?;
+    for json in [false, true] {
+        let error =
+            crate::dashboard::describe(&root, &ws, &approved, json, false, false).unwrap_err();
+        assert!(error.to_string().contains("Workspace changed"), "{error}");
+    }
+    assert!(crate::dashboard::indicator_snapshot(&root, &ws, &approved, false, true).is_err());
+    let current = crate::dashboard::indicator_snapshot(&root, &ws, &other, false, true)?;
+    assert_eq!(current["phase"], "stopped");
+    assert_eq!(current["settings_review"], "pending");
+    Ok(())
+}
+
+#[test]
 fn checkpoint_overrides_can_hold_inherited_values_until_explicitly_released() -> Result<()> {
     use crate::migration::retention::{Setting, commit, review};
     let dir = tempfile::tempdir()?;
