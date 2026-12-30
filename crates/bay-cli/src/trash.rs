@@ -732,7 +732,7 @@ fn purge_refuses_same_inode_with_different_recorded_creation_time() -> Result<()
     let root = temp.path().join("state");
     let owner = store::init(&root)?;
     let id = Uuid::new_v4();
-    store::remember(&root, id)?;
+    store::remember(&root, &File::open(&root)?, id)?;
     let key = id.to_string();
     let cold = root.join("trash").join(&key);
     let retired = root.join("purging").join(&key);
@@ -761,7 +761,7 @@ fn purge_remains_discoverable_between_final_unlink_and_receipt() -> Result<()> {
     let root = temp.path().join("state");
     let owner = store::init(&root)?;
     let id = Uuid::new_v4();
-    store::remember(&root, id)?;
+    store::remember(&root, &File::open(&root)?, id)?;
     let key = id.to_string();
     let cold = root.join("trash").join(&key);
     let retired = root.join("purging").join(&key);

@@ -96,7 +96,7 @@ pub(super) fn recover(root: &Path, opts: Options) -> Result<()> {
     )?;
     scratch.check()?;
     let registry = scratch.path().join("registry");
-    let (owner, prepared) = store::init_held(&registry)?;
+    let (owner, prepared_registry) = store::init_held(&registry)?;
     let mut groups = Registry::load(&registry)?;
     groups.check_name(&kit.name)?;
     let mut names = BTreeSet::new();
@@ -149,7 +149,7 @@ pub(super) fn recover(root: &Path, opts: Options) -> Result<()> {
         mapping.push(json!({"source":source,"id":id,"name":prepared.cfg.name}));
         let limit = prepared.source_limit;
         prepared.install(&old, &stage, id, &receipt, limit)?;
-        store::remember(&registry, id)?;
+        store::remember(&registry, &prepared_registry, id)?;
         ids.insert(id);
     }
     let mut group = Group::propose(None, kit.name, ids)?;
@@ -162,11 +162,11 @@ pub(super) fn recover(root: &Path, opts: Options) -> Result<()> {
         &serde_json::to_vec(&receipt)?,
     )?;
     File::open(registry.join("workspaces"))?.sync_all()?;
-    prepared.sync_all()?;
+    prepared_registry.sync_all()?;
     scratch.check()?;
     media.check()?;
     verify_destination(root, &opts, parent, &target, &bound)?;
-    publish(&scratch.tree, &prepared, &target, &opts.out)?;
+    publish(&scratch.tree, &prepared_registry, &target, &opts.out)?;
     drop(media);
     drop(scratch);
     actions::committed(

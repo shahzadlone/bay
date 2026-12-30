@@ -393,9 +393,9 @@ mod tests {
         let base = root.join("workspaces");
         let id = uuid::Uuid::new_v4();
         {
-            let _writer = store::lock(&root)?;
+            let writer = store::lock(&root)?;
             store::dir(&base.join(id.to_string()))?;
-            store::remember(&root, id)?;
+            store::remember(&root, &writer, id)?;
             assert!(Inventory::read(&root).is_err());
         }
         let one = Inventory::read(&root)?;

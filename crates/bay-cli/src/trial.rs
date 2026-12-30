@@ -1261,7 +1261,7 @@ fn promote(
                 id,
                 issue: "durability uncertain",
             })?;
-        store::remember(root, id).map_err(|_| Error::WorkspacePublished {
+        store::remember(root, &registry, id).map_err(|_| Error::WorkspacePublished {
             id,
             issue: "registration unconfirmed",
         })?;

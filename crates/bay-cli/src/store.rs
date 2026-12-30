@@ -676,10 +676,45 @@ fn registry_marker_install_never_follows_replaced_parent() -> Result<()> {
 
 // A second, immutable record outside the workspace survives loss of its
 // directory. No paths, aliases or permissions can be recovered from it.
-pub(crate) fn remember(root: &Path, id: Uuid) -> Result<()> {
+pub(crate) fn remember(root: &Path, registry: &File, id: Uuid) -> Result<()> {
+    // Repair may follow a crash after either mkdir but before its parent
+    // sync. Settle both entries even if neither needs creating.
+    check_publication_dir(root, registry)?;
+    let parent = registration_child(registry, "registrations")?;
+    let name = id.to_string();
+    let marker = registration_child(&parent, &name)?;
     let records = root.join("registrations");
-    dir(&records)?;
-    dir(&records.join(id.to_string()))
+    check_publication_dir(root, registry)?;
+    check_publication_dir(&records, &parent)?;
+    check_publication_dir(&records.join(name), &marker)
+}
+
+#[test]
+fn registration_repair_requires_original_registry_and_sync_even_on_reuse() -> Result<()> {
+    use rustix::fs::{Mode, OFlags, open};
+    let temp = tempfile::tempdir()?;
+    let root = temp.path().join("registry");
+    dir(&root)?;
+    let guard = File::open(&root)?;
+    let id = Uuid::new_v4();
+    remember(&root, &guard, id)?;
+    let marker = root.join("registrations").join(id.to_string());
+    fs::write(marker.join("keep"), b"intact")?;
+    let unsyncable = File::from(open(
+        &root,
+        OFlags::PATH | OFlags::DIRECTORY,
+        Mode::empty(),
+    )?);
+    assert!(
+        matches!(remember(&root,&unsyncable,id),Err(Error::Io(err)) if err.raw_os_error()==Some(rustix::io::Errno::BADF.raw_os_error()))
+    );
+    remember(&root, &guard, id)?;
+    assert_eq!(fs::read(marker.join("keep"))?, b"intact");
+    fs::rename(&root, temp.path().join("original"))?;
+    dir(&root)?;
+    assert!(remember(&root, &guard, id).is_err());
+    assert!(fs::read_dir(&root)?.next().is_none());
+    Ok(())
 }
 
 pub(crate) fn check_inventory(root: &Path, paths: &[PathBuf]) -> Result<()> {
@@ -1180,7 +1215,7 @@ fn selection_rejects_new_members_and_lost_markers_without_another_lease() -> Res
     let lab = tempfile::tempdir()?;
     let root = lab.path().join("state");
     init(&root)?;
-    let _guard = lock(&root)?;
+    let guard = lock(&root)?;
     let id = Uuid::new_v4();
     let workspace = root.join("workspaces").join(id.to_string());
     let registration = root.join("registrations").join(id.to_string());
@@ -1189,14 +1224,14 @@ fn selection_rejects_new_members_and_lost_markers_without_another_lease() -> Res
         dir(&workspace)
     });
     assert!(workspace.is_dir() && result.is_err());
-    remember(&root, id)?;
+    remember(&root, &guard, id)?;
     let result = select_from(&root, true, &|paths| {
         assert_eq!(paths, std::slice::from_ref(&workspace));
         fs::remove_dir(&registration)?;
         Ok(())
     });
     assert!(!registration.exists() && result.is_err());
-    select_from(&root, false, &|_| remember(&root, id))?;
+    select_from(&root, false, &|_| remember(&root, &guard, id))?;
     let next = lab.path().join("new");
     dir(&next)?;
     let result = select_from(&root, false, &|_| {

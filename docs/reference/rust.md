@@ -6575,6 +6575,9 @@ workspace storage or registration directory needs a new approval.
 Bay checks the Trial deadline after syncing the staged Draft and before
 publishing it. If publication already happened, keep the original
 confirmation for receipt repair, not for another promotion.
+Repair checks the locked registry directory and syncs the registration
+again even if its marker already exists. If that fails, keep both the
+Trial and published Draft until you have verified storage and recovery.
 
 **Compare before importing.** With the Trial and its original Draft stopped, `bay trial compare UUID --path src/lib.rs` shows size, mode and digest at creation (`base`), in the parent now (`draft`) and in the Trial (`result`). A missing file is `null`; a missing containing directory or an unsafe path stops the comparison. Select a shared file or an actual Trial result. A new top-level result that collides with an unshared Draft file is refused without reading that file. `unchanged` means all three agree. `matched` means both sides made the same change. `parent_changed` and `trial_changed` identify a one-sided edit; `conflict` means the two edits differ. This inspection grants no approval. A deleted file cannot be imported as a deletion.
 

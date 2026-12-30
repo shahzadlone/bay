@@ -491,6 +491,13 @@ custody.
 
 #### Additional local controls
 
+- **D0/R2 · Partial — repairing an existing marker.** Linux debug
+  `aa2060cc3db0`: six unit and four stopped CLI tests passed. An
+  unsyncable registry descriptor refused an existing registration;
+  a valid retry preserved marker contents. Moving the registry left
+  the replacement untouched. Verified Trial receipt repair, discard,
+  group recovery and lost reply lookup. Not a power-loss test.
+
 - **R2/D0 · Partial — Trial promotion.** Linux debug `8f78560cb149`:
   three units and three stopped CLI checks passed. Expired wall and
   boot deadlines at the publication callback left staging intact and
