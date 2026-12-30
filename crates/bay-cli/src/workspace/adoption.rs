@@ -61,6 +61,7 @@ pub(super) fn commit(
     next: &Config,
     id: &str,
     scope: Option<super::Absorb<'_>>,
+    seeds: Option<&[String]>,
 ) -> Result<()> {
     let lock = toml::to_string_pretty(next)?;
     let intent = Intent {
@@ -76,7 +77,7 @@ pub(super) fn commit(
         bytes.len() <= 1 << 20,
         "settings transaction exceeds recovery limit"
     );
-    bay_profiles::adopt(root, ws, &next.pins, || {
+    bay_profiles::adopt(root, ws, &next.pins, seeds, || {
         store::put_checked(&ws.join("updating"), &bytes, &|| {
             check_inputs(root, ws, cfg, next, scope)
         })
@@ -108,7 +109,7 @@ fn settings_intent_rejects_late_edits_without_starting_recovery() -> Result<()> 
     store::put(&local, proposed.as_bytes())?;
     let next = config::refresh_candidate(&root, &ws, &active)?;
     let review = config::digest(&next)?;
-    let attempt = || commit(&root, &ws, &active, &next, &review, None);
+    let attempt = || commit(&root, &ws, &active, &next, &review, None, None);
     let rejected = || -> Result<()> {
         assert!(attempt().is_err());
         assert!(!ws.join("updating").exists());

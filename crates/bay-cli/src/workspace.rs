@@ -1371,7 +1371,14 @@ fn home_review(
     hash: String,
     out: &mut dyn Write,
 ) -> Result<String> {
-    match bay_profiles::preview_install(root, ws, &next.pins, out)? {
+    seed_review(
+        hash,
+        bay_profiles::preview_install(root, ws, &next.pins, out)?.as_deref(),
+    )
+}
+
+fn seed_review(hash: String, seeds: Option<&[String]>) -> Result<String> {
+    match seeds {
         Some(paths) => config::digest(&("profile-seed-actions-v1", hash, paths)),
         None => Ok(hash),
     }
@@ -1496,16 +1503,18 @@ fn confirmation(
     cfg: &Config,
     next: &Config,
     profile: Option<Absorb<'_>>,
-) -> Result<String> {
+) -> Result<(String, Option<Vec<String>>)> {
     let hash = settings_review(ws, cfg, next, None)?;
-    scoped_review(
+    let seeds = bay_profiles::preview_install(root, ws, &next.pins, &mut io::sink())?;
+    let id = scoped_review(
         root,
         cfg,
         next,
         profile,
-        home_review(root, ws, next, hash, &mut io::sink())?,
+        seed_review(hash, seeds.as_deref())?,
         None,
-    )
+    )?;
+    Ok((id, seeds))
 }
 
 pub(crate) fn preview(
@@ -1679,15 +1688,13 @@ fn adopt_from(
         "configuration update incomplete; keep stopped and review bay config recover -n"
     );
     let next = proposal(root, ws, cfg, profile)?;
-    require!(
-        confirmation(root, ws, cfg, &next, profile)? == id,
-        "review expired; preview again"
-    );
+    let (review, seeds) = confirmation(root, ws, cfg, &next, profile)?;
+    require!(review == id, "review expired; preview again");
     if crate::operator::settings(root, ws, cfg, "adopt", id)?.is_some() {
         crate::runtime::require_custody(ws)?;
         require!(
             proposal(root, ws, cfg, profile)? == next
-                && confirmation(root, ws, cfg, &next, profile)? == id,
+                && confirmation(root, ws, cfg, &next, profile)?.0 == id,
             "Preferences changed during signature review. Preview again."
         );
         if cfg.workspace.exchange {
@@ -1704,12 +1711,12 @@ fn adopt_from(
     let _selection = if full_selection || profile.is_some() {
         let catalog = bay_profiles::SettingsReader::try_open(root)?;
         require!(
-            confirmation(root, ws, cfg, &next, profile)? == id,
+            confirmation(root, ws, cfg, &next, profile)?.0 == id,
             "profile release changed; preview again"
         );
         Some(catalog)
     } else {
         None
     };
-    adoption::commit(root, ws, cfg, &next, id, profile)
+    adoption::commit(root, ws, cfg, &next, id, profile, seeds.as_deref())
 }

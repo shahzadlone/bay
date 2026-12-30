@@ -459,7 +459,7 @@ fn paused_publication_never_holds_home_or_follower_review() -> Result<()> {
             ));
             assert!(output.is_empty());
             assert!(matches!(
-                adopt(root, ws, pins, || panic!("unexpected adoption")),
+                adopt(root, ws, pins, None, || panic!("unexpected adoption")),
                 Err(Error::Busy)
             ));
             let _ = tx.send(());
@@ -692,6 +692,72 @@ fn legacy_manifest_and_single_file_review_keep_others_and_support_rollback() -> 
     command(r, &["publish", "--channel", "daily", &one])?;
     install(r, ws.path(), &names, false)?;
     assert!(!ws.path().join("home/.vimrc").exists());
+    Ok(())
+}
+
+#[test]
+fn adoption_rechecks_seed_writes_before_recording_intent() -> Result<()> {
+    let root = private();
+    let src = private();
+    let ws = workspace();
+    let r = root.path();
+    let w = ws.path();
+    publish(r, "daily", &daily(src.path()))?;
+    let names = [String::from("daily")];
+    let preview = || preview_install(r, w, &names, &mut std::io::sink());
+    let absent = preview()?;
+    let seed = put(w, "home/.omp/agent/config.yml", "private");
+    let occupied = preview()?;
+    let refuse = |expected| {
+        assert!(matches!(
+            adopt(r, w, &names, expected, || panic!("unexpected intent")),
+            Err(Error::Invalid("seed destinations changed; review again"))
+        ));
+        assert!(!w.join("profiles.lock").exists());
+        assert!(!w.join("home/.vimrc").exists());
+    };
+    refuse(absent.as_deref());
+    refuse(None);
+    assert_eq!(fs::read_to_string(&seed)?, "private");
+    fs::remove_file(&seed)?;
+    refuse(occupied.as_deref());
+    assert!(!seed.exists());
+    adopt(r, w, &names, absent.as_deref(), || Ok(()))?;
+    assert_eq!(fs::read_to_string(&seed)?, "theme: day\n");
+    Ok(())
+}
+
+#[test]
+fn adoption_distinguishes_equal_count_seed_swaps_and_approved_skips() -> Result<()> {
+    let root = private();
+    let src = private();
+    let ws = workspace();
+    let r = root.path();
+    let w = ws.path();
+    let manifest = daily(src.path());
+    fs::write(&manifest, DAILY.replacen("managed", "seed", 1))?;
+    publish(r, "daily", &manifest)?;
+    let names = [String::from("daily")];
+    let preview = || preview_install(r, w, &names, &mut std::io::sink());
+    let seed = put(w, "home/.omp/agent/config.yml", "private");
+    let reviewed = preview()?;
+    let editor = w.join("home/.vimrc");
+    fs::rename(&seed, &editor)?;
+    assert!(matches!(
+        adopt(r, w, &names, reviewed.as_deref(), || panic!(
+            "unexpected intent"
+        )),
+        Err(Error::Invalid("seed destinations changed; review again"))
+    ));
+    assert!(!seed.exists());
+    fs::write(&seed, "local")?;
+    let skipped = preview()?;
+    assert_eq!(skipped, Some(Vec::new()));
+    adopt(r, w, &names, skipped.as_deref(), || Ok(()))?;
+    assert_eq!(fs::read_to_string(&editor)?, "private");
+    assert_eq!(fs::read_to_string(&seed)?, "local");
+    fs::remove_file(&seed)?;
+    assert_eq!(preview()?, None);
     Ok(())
 }
 

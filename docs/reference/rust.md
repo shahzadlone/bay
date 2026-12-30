@@ -3686,7 +3686,9 @@ rename or start the Bay. If the approved settings or the reviewed
 proposal changed, cancel and review again. An active workspace must
 be stopped before adoption. For new seed files the Review ID also
 covers which destinations would actually be written. If a private file
-appears or disappears and changes that list, preview again.
+appears or disappears and changes that list, preview again. Bay compares
+the final installation plan with that list before starting the update,
+even when the preview skipped every new seed because files already existed.
 Bay checks the active lock, local preferences and applicable defaults
 again before recording the settings change. A late mismatch requires
 a new review. A single scoped profile or tracked-file update can still

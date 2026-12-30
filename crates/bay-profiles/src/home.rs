@@ -1015,7 +1015,7 @@ pub fn install(root: &Path, ws: &Path, names: &[String], dry_run: bool) -> Resul
     if dry_run {
         preview_install(root, ws, names, &mut io::stdout().lock()).map(|_| ())
     } else {
-        apply(root, ws, names, None, || Ok(()))
+        apply(root, ws, names, Operation::Install, || Ok(()))
     }
 }
 
@@ -1028,7 +1028,9 @@ pub fn preview_install(
     out: &mut dyn Write,
 ) -> Result<Option<Vec<String>>> {
     let mut seeds = None;
-    apply(root, ws, names, Some((out, &mut seeds)), || Ok(()))?;
+    apply(root, ws, names, Operation::Preview(out, &mut seeds), || {
+        Ok(())
+    })?;
     Ok(seeds)
 }
 
@@ -1038,8 +1040,14 @@ impl<F> BeginAdoption for F where F: FnOnce() -> io::Result<()> {}
 /// Under the workspace writer lock, record the enclosing configuration
 /// transaction only after the complete file plan passed conflict checks.
 /// The caller must also commit its lock when no home files need changing.
-pub fn adopt(root: &Path, ws: &Path, names: &[String], begin: impl BeginAdoption) -> Result<()> {
-    apply(root, ws, names, None, begin)
+pub fn adopt(
+    root: &Path,
+    ws: &Path,
+    names: &[String],
+    reviewed_seeds: Option<&[String]>,
+    begin: impl BeginAdoption,
+) -> Result<()> {
+    apply(root, ws, names, Operation::Adopt(reviewed_seeds), begin)
 }
 
 fn selection(root: &Path, names: &[String]) -> Result<Vec<Snapshot>> {
@@ -1080,16 +1088,20 @@ pub fn review_home(root: &Path, pins: &[String], out: &mut dyn Write) -> Result<
     Ok(())
 }
 
-type Preview<'a> = (&'a mut dyn Write, &'a mut Option<Vec<String>>);
+enum Operation<'a> {
+    Preview(&'a mut dyn Write, &'a mut Option<Vec<String>>),
+    Adopt(Option<&'a [String]>),
+    Install,
+}
 
 fn apply(
     root: &Path,
     ws: &Path,
     names: &[String],
-    mut preview: Option<Preview<'_>>,
+    mut operation: Operation<'_>,
     begin: impl BeginAdoption,
 ) -> Result<()> {
-    let dry_run = preview.is_some();
+    let dry_run = matches!(operation, Operation::Preview(..));
     let dir = Dir::open(ws)?;
     let home = dir
         .walk("home", false)?
@@ -1100,13 +1112,17 @@ fn apply(
         recover(&dir, &home, &old)?;
     }
     if names.is_empty() && old.profiles.is_empty() {
+        require(
+            !matches!(operation, Operation::Adopt(Some(_))),
+            "seed destinations changed; review again",
+        )?;
         if !dry_run {
             begin()?;
         }
         return Ok(());
     }
     let profiles = selection(root, names)?;
-    if let Some((out, _)) = preview.as_mut() {
+    if let Operation::Preview(out, _) = &mut operation {
         old.report(*out, &profiles)?;
     }
     let mut seeded = old.seeded.clone();
@@ -1121,16 +1137,23 @@ fn apply(
         seeded,
     };
     let changes = plan(&home, &old, &next)?;
-    if let Some((out, seeds)) = preview {
-        if next.seeded.len() != old.seeded.len() {
-            *seeds = Some(Vec::new());
-        }
+    let seed_writes = || {
+        changes
+            .iter()
+            .filter(|change| change.after.is_some_and(|entry| entry.mode == Mode::Seed))
+            .map(|change| change.path)
+    };
+    let new_seeds = next.seeded.len() != old.seeded.len();
+    if let Operation::Adopt(expected) = operation {
+        require(
+            expected.is_some() == new_seeds
+                && seed_writes().eq(expected.unwrap_or_default().iter().map(String::as_str)),
+            "seed destinations changed; review again",
+        )?;
+    }
+    if let Operation::Preview(out, seeds) = operation {
+        *seeds = new_seeds.then(|| seed_writes().map(str::to_owned).collect());
         for change in changes {
-            if change.after.is_some_and(|entry| entry.mode == Mode::Seed) {
-                seeds
-                    .get_or_insert_with(Vec::new)
-                    .push(change.path.to_owned());
-            }
             let action = change.after.map_or("remove", |e| e.mode.label());
             writeln!(out, "{action} {}", change.path)?;
         }
