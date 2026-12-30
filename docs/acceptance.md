@@ -491,6 +491,12 @@ custody.
 
 #### Additional local controls
 
+- **W1/D2 · Partial · Linux debug `182eb6c5a7c4`.** Five stopped
+  selection and registration checks passed. After the calling directory
+  was removed, explicit Plan by name and UUID and checkpoint listing by
+  name reached the expected Draft. Unspecific and unknown selections
+  failed. No workspace was launched.
+
 - **D0/W1 · Partial · Linux debug `4d29de5ada65`.** Seven stopped
   CLI checks passed. Older registries distinguished absent storage from
   a dangling link. Four leftover endpoint types blocked registration

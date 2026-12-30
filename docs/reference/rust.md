@@ -956,6 +956,12 @@ imported ID before returning to the library. Check the project and
 
 New registrations keep a UUID marker in `$BAY_HOME/registrations` separate from the workspace. If a marked directory disappears, Bay refuses automatic selection, listing and reinitialization rather than silently selecting an ancestor or starting fresh. Check the storage mount and restore the missing directory. If another workspace has a damaged configuration, use the intact workspace’s full lowercase UUID, for example `bay emergency-stop --id UUID` or `bay checkpoint list --id UUID`. Name lookup still needs readable sibling configurations. A missing registered UUID never selects a legacy VM. Keep the whole registry together: markers are not backups and cannot detect loss of both copies or directories that predate registration tracking.
 
+If a terminal still points at a removed directory after a tree swap,
+use `bay plan --id NAME` or `bay checkpoint list --id UUID` with an
+absolute `BAY_HOME`. Explicit workspace selection does not need the
+old directory. Change to a valid directory before relying on a relative
+path or automatic folder selection. Bay will not guess a new binding.
+
 For a registry created before tracking, stop any unmarked workspaces and run `bay registry backfill -n`. Compare the listed UUIDs, names and generations with your independent inventory. `bay registry backfill --confirm PLAN_ID` adds missing markers for intact workspaces only. Discovery never backfills them. A marker cannot identify a workspace that was already missing at the time of review.
 
 A broken link at `workspaces/` is not an empty registry. Check storage

@@ -20360,6 +20360,57 @@ fn initialization_does_not_recreate_registered_storage() {
 }
 
 #[test]
+fn explicit_selection_survives_a_removed_terminal_directory() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let id = ws.file_name().unwrap().to_str().unwrap();
+    let run = |args: &[&str]| {
+        let cwd = f.src.join("old");
+        fs::create_dir(&cwd).unwrap();
+        // Unlink only this empty fixture directory, in the child. The
+        // test process and other parallel tests keep their working dirs.
+        let result = Command::new("/bin/sh")
+            .env_clear()
+            .env("BAY_HOME", &f.root)
+            .current_dir(&cwd)
+            .args([
+                "-c",
+                r#"/usr/bin/rmdir -- "$1" || exit 97; shift; exec "$@""#,
+                "fixture",
+            ])
+            .arg(&cwd)
+            .arg(env!("CARGO_BIN_EXE_bay"))
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(!cwd.exists());
+        result
+    };
+    for args in [
+        &["plan", "demo"][..],
+        &["plan", "--id", id],
+        &["plan", "--id", "demo"],
+    ] {
+        let result = run(args);
+        assert!(result.status.success(), "{result:?}");
+        assert_eq!(
+            serde_json::from_slice::<Value>(&result.stdout).unwrap()["id"],
+            id
+        );
+    }
+    let history = run(&["checkpoint", "list", "--id", "demo"]);
+    assert!(history.status.success(), "{history:?}");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&history.stdout).unwrap(),
+        f.json(&["checkpoint", "list", "--id", id])
+    );
+    for args in [&["plan"][..], &["plan", "unknown"]] {
+        let result = run(args);
+        assert!(!result.status.success() && result.stdout.is_empty());
+    }
+}
+
+#[test]
 fn missing_nested_workspace_never_selects_an_ancestor() {
     let f = Fixture::new();
     let parent = f.ok(&["enroll", "parent", "--empty", "--bind", ".", "--yes"]);
