@@ -839,7 +839,8 @@ pub(crate) fn expired_plan(
 pub(crate) fn withdraw_grants(root: &Path, owner: &str, args: &[String]) -> Result<()> {
     use bay_broker::GrantFilter;
     use serde_json::json;
-    const USAGE: &str = "policy withdraw (--account SLOT | --route NAME | --expired [--account SLOT | --route NAME])";
+    const USAGE: &str = "policy withdraw (--account SLOT | --route NAME | --other-boot | --expired [--account SLOT | --route NAME])";
+    let other_boot = args.first().is_some_and(|s| s == "--other-boot");
     let expired = args.first().is_some_and(|s| s == "--expired");
     let args = if expired { &args[1..] } else { args };
     let (filter, scope, alias, route, rest) = match args {
@@ -863,6 +864,13 @@ pub(crate) fn withdraw_grants(root: &Path, owner: &str, args: &[String]) -> Resu
             },
             None,
             Some(name),
+            rest,
+        ),
+        [_, rest @ ..] if other_boot => (
+            GrantFilter::other_boot()?,
+            "withdraw-other-boot-v1",
+            None,
+            None,
             rest,
         ),
         rest if expired => (GrantFilter::expired(), EXPIRED_SCOPE, None, None, rest),
@@ -896,7 +904,7 @@ pub(crate) fn withdraw_grants(root: &Path, owner: &str, args: &[String]) -> Resu
     let Some(approval) = approval else {
         drop(guards);
         return crate::actions::output(
-            &json!({"plan_id":plan, "account":alias, "route":route, "expired_only":expired, "targets":reviews,
+            &json!({"plan_id":plan, "account":alias, "route":route, "expired_only":expired, "other_boot_only":other_boot, "targets":reviews,
             "effect":"Remove matching saved grants, interrupt all live routes in selected Bays. WIP schedules remain separate: use bay wip unschedule. Not atomic across Bays. No provider revocation."}),
         );
     };
@@ -929,6 +937,8 @@ pub(crate) fn withdraw_grants(root: &Path, owner: &str, args: &[String]) -> Resu
             "--account SLOT"
         } else if route.is_some() {
             "--route NAME"
+        } else if other_boot {
+            "--boot"
         } else {
             "--expires-within 0"
         };

@@ -5544,6 +5544,21 @@ the same name. The same interruption and partial-failure rules apply.
 Use `bay policy revoke chat --id UUID` only for immediate withdrawal
 of the current route without a reviewed revision.
 
+**Clear grants from other boots.** After `bay policy inventory --boot`,
+select only UUIDs with `other_boot` rows. All selected Bays must match.
+
+```sh
+bay policy withdraw --other-boot "$a" "$b" -n
+bay policy withdraw --other-boot "$a" "$b" --confirm "$plan_id"
+```
+
+Check `other_boot_only: true`. This removes matching approvals even if
+their Unix expiry is still in the future. Same-boot and legacy approvals
+remain saved. A reboot or replacement policy invalidates the review.
+This still interrupts **all live routes** in the selected Bays. Reopen
+to use retained grants. No WIP schedule or provider account is revoked.
+Do not combine with `--expired`, `--route` or `--account`.
+
 **Clear expired grants across Bays.** Use the same review and interruption
 procedure with `--expired` instead of `--account SLOT`. Choose 1–128 distinct
 workspace UUIDs with expired grants. This includes direct routes and all

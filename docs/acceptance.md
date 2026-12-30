@@ -491,6 +491,12 @@ custody.
 
 #### Additional local controls
 
+- **W3 · Partial — other-boot cleanup.** Linux debug `c4550e196842`
+  (three broker units and one CLI case). Offline mixed-policy unit
+  checks a different boot invalidates the review and that removal
+  keeps same-boot and legacy grants. The stopped CLI refuses an empty
+  selection and mixed selectors. Not a real reboot or live route drain.
+
 - **W3 · Partial — saved boot inventory.** Linux debug
   `c39127c411b9` (two broker units and one CLI test). Offline coverage
   separates synthetic other-boot and same-boot grants from legacy

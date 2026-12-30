@@ -512,13 +512,22 @@ impl<'a> GrantFilter<'a> {
         Self(Withdrawal::Expired(unix_time()))
     }
 
-    /// Intersect a validated account or route with one broker-owned cutoff.
+    pub fn other_boot() -> Result<Self> {
+        let current =
+            super::Budget::identity().ok_or(Error::Invalid("grant boot identity unavailable"))?;
+        Ok(Self(Withdrawal::OtherBoot(current, None)))
+    }
+
+    /// Intersect a validated selection with one broker-owned cutoff.
     /// Reapplying the restriction must not widen the selection.
     #[must_use]
     pub fn expired_only(self) -> Self {
         match self.0 {
             Withdrawal::Name(name, None) => Self(Withdrawal::Name(name, Some(unix_time()))),
             Withdrawal::Account(alias, None) => Self(Withdrawal::Account(alias, Some(unix_time()))),
+            Withdrawal::OtherBoot(current, None) => {
+                Self(Withdrawal::OtherBoot(current, Some(unix_time())))
+            }
             Withdrawal::All => Self::expired(),
             _ => self,
         }
@@ -551,6 +560,11 @@ impl<'a> GrantFilter<'a> {
             Stamp::from(&head.metadata) == Stamp::from(&guard.metadata()?),
             "unexpected policy identity",
         )?;
+        if matches!(self.0, Withdrawal::OtherBoot(..)) {
+            for grant in &record.config.grants {
+                grant.boot_scope()?;
+            }
+        }
         let saved = self.saved(&record.config);
         verify(!saved.is_empty(), "no matching saved grants")?;
         let pin = serde_json::to_vec(&(
@@ -559,13 +573,19 @@ impl<'a> GrantFilter<'a> {
             Stamp::from(&record.source.metadata),
         ))
         .map_err(|_| Error::Invalid("invalid approval revision"))?;
+        let mut digest = Sha256::new();
+        if let Withdrawal::OtherBoot(boot, _) = self.0 {
+            digest.update(b"other-boot-v1");
+            digest.update(boot.as_bytes());
+        }
+        digest.update(pin);
         Ok(GrantWithdrawal {
             target: self.0,
             guard,
             record,
             ws: ws.to_owned(),
             saved,
-            revision: format!("{:x}", Sha256::digest(pin)),
+            revision: format!("{:x}", digest.finalize()),
         })
     }
 }
@@ -711,6 +731,7 @@ pub fn revoke_all(ws: &Path) -> Result<()> {
 enum Withdrawal<'a> {
     All,
     Expired(u64),
+    OtherBoot(Uuid, Option<u64>),
     Name(&'a str, Option<u64>),
     Account(&'a str, Option<u64>),
 }
@@ -722,6 +743,12 @@ impl Withdrawal<'_> {
                 grant.fields().0 == route && cutoff.is_none_or(|end| grant.fields().2 <= end)
             }
             Self::Expired(cutoff) => grant.fields().2 <= cutoff,
+            Self::OtherBoot(current, cutoff) => {
+                grant
+                    .budget()
+                    .is_some_and(|b| !b.boot.is_nil() && b.boot != current)
+                    && cutoff.is_none_or(|end| grant.fields().2 <= end)
+            }
             Self::Account(alias, cutoff) => {
                 grant.uses_account(alias) && cutoff.is_none_or(|end| grant.fields().2 <= end)
             }
@@ -927,6 +954,74 @@ fn review_grant(
         )?;
     }
     Ok(Some(guard))
+}
+
+#[test]
+fn other_boot_withdrawal_keeps_current_and_unbound_grants() -> Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+    let root = tempfile::tempdir()?;
+    let id = Uuid::new_v4();
+    let ws = root.path().join(id.to_string());
+    fs::DirBuilder::new().mode(0o700).create(&ws)?;
+    let current = super::Budget::new(600)?;
+    let previous = super::Budget {
+        boot: Uuid::from_u128(current.boot.as_u128() ^ 1),
+        ..current
+    };
+    let future = unix_time() + 300;
+    let grants = [
+        ("prior", Some(previous), future),
+        ("prior-expired", Some(previous), 1),
+        ("current", Some(current), future),
+        ("legacy", None, future),
+    ]
+    .into_iter()
+    .map(|(name, budget, expires)| Grant::Package {
+        name: name.into(),
+        url: "https://example.org/archive".into(),
+        sha256: "0".repeat(64),
+        expires,
+        budget,
+    })
+    .collect();
+    let mut config = Config {
+        version: 2,
+        revision: None,
+        grants,
+        binding: Some(super::Binding {
+            id,
+            generation: 1,
+            uid: 0,
+            directory: (0, 0),
+            lock: Stamp::from(&ws.metadata()?),
+            digest: "fixture".into(),
+        }),
+    };
+    config.revision = Some(config.digest()?);
+    publish(&ws, &config, None, &lock(&ws)?)?;
+    assert_eq!(
+        GrantFilter::other_boot()?.expired_only().inventory(&ws)?,
+        [json!({"operation":"package.download","expires":1})]
+    );
+    let selection = GrantFilter::other_boot()?;
+    let prior = selection.withdrawal(&ws)?;
+    assert_eq!(prior.saved.len(), 2);
+    let reviewed = prior.revision.clone();
+    drop(prior);
+    let changed_boot = GrantFilter(Withdrawal::OtherBoot(Uuid::new_v4(), None));
+    assert_ne!(changed_boot.withdrawal(&ws)?.revision, reviewed);
+    let confirmed = selection.withdrawal(&ws)?;
+    assert_eq!(confirmed.revision, reviewed);
+    confirmed.withdraw()?;
+    assert!(selection.withdrawal(&ws).is_err());
+    assert_eq!(
+        boot_inventory(&ws)?,
+        [
+            ("package.download", future, "same_boot"),
+            ("package.download", future, "legacy"),
+        ]
+    );
+    Ok(())
 }
 
 #[test]

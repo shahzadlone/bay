@@ -5221,6 +5221,13 @@ fn reviewed_route_withdrawal_does_not_follow_replacements_or_widen_selection() {
         assert!(!encoded.contains(hidden));
     }
     f.bad(&["policy", "inventory", "--boot", "--desktop"]);
+    for args in [
+        &["--other-boot", id, "-n"][..],
+        &["--expired", "--other-boot", id, "-n"],
+        &["--other-boot", "--route", "chat", id, "-n"],
+    ] {
+        f.bad(&[&["policy", "withdraw"][..], args].concat());
+    }
     assert_eq!(fs::read(&policy).unwrap(), bytes);
     fs::write(&policy, b"{").unwrap();
     let incomplete = f.run(&boots);
