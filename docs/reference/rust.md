@@ -7193,6 +7193,13 @@ bay import --key "$keys/recovery" --sha256 "$backup_sha256" --out "$disk/inspect
 
 One authenticated archive contains the reviewed membership and revision, portable settings, each project, private home with the usual exclusions and retained local history. Bay holds all member locks and verifies the encrypted kit before publishing. It adds no checkpoint and does not prune history. Import publishes `group.json` and one inert directory per UUID together, never a partial group or active registry. A group kit is not a single-Bay fork. It does not include host originals, shared tool binaries, image layers, external volumes, live memory, credentials from the broker or access grants. Keep the toolchain and independent recovery material separately. A different filesystem alone does not prove a different failure domain.
 
+Before confirming, save `review.members[].external_tools` with each
+member UUID in your private recovery notes. These are SHA-256 measurements
+by staged slot, including standalone executables. Keep matching trusted
+artifacts separately. Changing a measured tool requires a fresh preview.
+An empty map says nothing about system tools or dependencies inside a guest
+image. The measurements are not installation approval or proof of origin.
+
 Keep both key and output outside every member's original and shortcut folders. Before publishing, Bay checks the reviewed members, key revision and output directory again. A changed review cancels publication. Store `backup_sha256` separately to distinguish this exact kit from a different valid backup of the same group. Use `--sha256` with `bay fork` as well when recovering a single member.
 
 **Is every current Draft still covered?** `group compare` uses absolute

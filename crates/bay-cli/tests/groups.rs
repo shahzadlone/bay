@@ -1602,6 +1602,65 @@ fn group_check_reports_every_member_and_never_repairs_bad_history() {
 }
 
 #[test]
+fn backup_review_lists_external_tools_and_rejects_changed_standalone_bytes() {
+    use sha2::{Digest, Sha256};
+
+    let host = Host::new();
+    let id = host.ok(&[
+        "enroll",
+        "tools",
+        "--empty",
+        "--pi-binary",
+        "/usr/bin/true",
+        "--yes",
+    ]);
+    host.create(&id);
+    let tool = host.root.join("workspaces").join(&id).join("tools/omp");
+    let replace = |path: &str| {
+        let next = host.dir.path().join("next");
+        fs::copy(path, &next).unwrap();
+        fs::set_permissions(&next, fs::Permissions::from_mode(0o500)).unwrap();
+        fs::rename(next, &tool).unwrap();
+    };
+    replace("/usr/bin/false");
+    let key = host.dir.path().join("key");
+    let archive = host.dir.path().join("archive");
+    let secret = key.to_str().unwrap();
+    host.ok(&["keygen", secret]);
+    let args = [
+        "backup",
+        "space",
+        "--key",
+        secret,
+        "--out",
+        archive.to_str().unwrap(),
+    ];
+    let preview = || host.group(&[&args[..], &["-n"]].concat());
+    let first = preview();
+    let tools = &first["review"]["members"][0]["external_tools"];
+    let hash = |path| format!("{:x}", Sha256::digest(fs::read(path).unwrap()));
+    assert_eq!(tools["pi"], hash("/usr/bin/true"));
+    assert_eq!(tools["omp"], hash("/usr/bin/false"));
+    replace("/usr/bin/true");
+    host.reject(
+        &[
+            &["group"][..],
+            &args,
+            &["--confirm", first["plan_id"].as_str().unwrap()],
+        ]
+        .concat(),
+    );
+    assert!(!archive.exists());
+    let next = preview();
+    assert_eq!(
+        next["review"]["members"][0]["external_tools"]["omp"],
+        tools["pi"]
+    );
+    host.group(&[&args[..], &["--confirm", next["plan_id"].as_str().unwrap()]].concat());
+    assert!(archive.is_file());
+}
+
+#[test]
 fn inherited_drift_invalidates_the_entire_group_backup_without_installing_changes() {
     let host = Host::new();
     let base = host.dir.path();

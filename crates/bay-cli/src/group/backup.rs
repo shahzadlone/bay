@@ -81,7 +81,9 @@ fn inspect(root: &Path, ws: &Path, options: &Backup) -> Result<Value> {
     let manifest = portable::backup_manifest(ws, &cfg)?;
     Ok(
         json!({"id":cfg.id,"generation":cfg.generation,"checkpoints":manifest["history"]["points"],
-        "git_wip":manifest["git_wip"],"sealed":manifest["sealed"],"state":config::digest(&(&cfg,manifest))?,"barrier":cfg.barrier.kind}),
+        "git_wip":manifest["git_wip"],"sealed":manifest["sealed"],
+        "external_tools":manifest["recipe"]["tools"],
+        "state":config::digest(&(&cfg,&manifest))?,"barrier":cfg.barrier.kind}),
     )
 }
 

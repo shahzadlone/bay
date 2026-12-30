@@ -491,6 +491,12 @@ custody.
 
 #### Additional local controls
 
+- **R1 · Partial — excluded tool review.** Linux debug `1f89282e7ec6`
+  (five group CLI tests). Stopped group backup
+  measured one standalone and one shared tool. Replacement of the
+  standalone invalidated approval; a fresh review published a kit.
+  No tool installation, independent recovery or runtime qualification.
+
 - **R1/W2 · Partial — group tool accounting.** Linux debug `32fd2c6d5c26`
   (five stopped CLI cases).
   `group_tools_reports_each_consumer_without_touching_unselected_bays`
