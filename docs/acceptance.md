@@ -491,6 +491,12 @@ custody.
 
 #### Additional local controls
 
+- **I2/R1 · Partial — restored Git ref set.** Standalone Linux Git
+  profile lab `0a1b7d073edc` (nine profile cases), both Repository
+  and Workspace. Strict comparison refused
+  extra loose, packed and remote-tracking refs that ordinary selection
+  comparison ignores. No remote Git operations or production transfer.
+
 - **R1/W2 · Partial — rescue after tool-store loss.** Linux debug
   `c0b8619bffab` (seven stopped CLI cases). Stopped Draft:
   normal and rescue approvals were not interchangeable. Missing tools

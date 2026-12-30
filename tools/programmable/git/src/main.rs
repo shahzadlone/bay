@@ -221,6 +221,8 @@ fn compare(file: &Path, pin: &OsString, checkout: &Path, restored: bool) -> Resu
         "working_state_compared":restored || profile == Profile::Workspace,
         "selected_refs":observed.refs.len(), "selected_work_paths":observed.work.len()});
     if restored {
+        source::restored_refs(&root, &observed, &mut watch)?;
+        result["restored_refs"] = json!(observed.refs.len());
         let files = source::restored_files(&root, &observed, &verified, &reader, &mut watch)?;
         result["restored_files"] = json!(files);
     }

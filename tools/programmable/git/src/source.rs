@@ -263,6 +263,49 @@ fn exact_paths<'a>(root: &Path, leaves: impl Iterator<Item = &'a [u8]>) -> Resul
     Ok(files.len())
 }
 
+// Capture already checked every selected tip. Strict restore also needs
+// negative evidence: no extra branches, tags, stash or remote-tracking refs.
+// Never ask Git to run against the checkout's own configuration.
+pub(super) fn restored_refs(root: &Path, inv: &Inventory, watch: &mut Watch) -> Result<()> {
+    let dot = root.join(".git");
+    let packed = dot.join("packed-refs");
+    if !absent(&packed)? {
+        let bytes = read(&packed, MAX_BYTES)?;
+        let mut seen = BTreeSet::new();
+        for line in str::from_utf8(&bytes)?.lines() {
+            if line.starts_with('#') { continue; }
+            if let Some(peeled) = line.strip_prefix('^') {
+                inv.format.check(peeled)?;
+                continue;
+            }
+            let (oid, name) = line.split_once(' ').ok_or(Error::Invalid("invalid packed ref"))?;
+            ensure!(inv.refs.get(name).is_some_and(|expected| expected == oid) && seen.insert(name),
+                "unexpected packed ref in restored checkout");
+        }
+    }
+    // Git can leave empty directories behind after deleting or packing refs.
+    let mut remaining = MAX_RECORDS;
+    let mut pending = vec![PathBuf::from("refs")];
+    while let Some(dir) = pending.pop() {
+        let path = dot.join(&dir);
+        watch.directory(&path)?;
+        let opened = open(&path, OFlags::DIRECTORY)?;
+        for child in fs::read_dir(format!("/proc/self/fd/{}", std::os::fd::AsRawFd::as_raw_fd(&opened)))? {
+            let child = child?;
+            let name = dir.join(child.file_name());
+            let kind = child.file_type()?;
+            if kind.is_dir() {
+                remaining = remaining.checked_sub(1).ok_or(Error::Invalid("too many ref directories"))?;
+                pending.push(name);
+            } else {
+                ensure!(kind.is_file() && name.to_str().is_some_and(|s| inv.refs.contains_key(s)),
+                    "unexpected loose ref in restored checkout");
+            }
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn restored_files(root: &Path, inv: &Inventory, verified: &Path, reader: &Path, watch: &mut Watch) -> Result<usize> {
     if inv.profile == Profile::Workspace {
         return Ok(inv.work.iter().filter(|w| !matches!(w.state, State::Deleted)).count());

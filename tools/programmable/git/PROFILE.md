@@ -75,9 +75,15 @@ saved index and working state, not a clean HEAD. Both refuse extra files,
 links and empty directories outside `.git`, even ignored ones. The check
 lists expected parent directories via `/proc/self/fd` without opening
 extra files. `restored_files` counts present files and links, not
-directories or deleted paths. This does not cover directory permissions,
-timestamps, additional refs or all Git administrative data, prove an
-earlier Restore ran, or prove the current branch was pushed.
+directories or deleted paths. `restored_refs` counts the exact selected
+branch and tag set. Strict comparison checks loose and packed names,
+including namespaces outside the selection. Extra branches, remote refs,
+a stash and conflicting packed tips block a match. Empty directories
+left by ref deletion do not add a ref. Use ordinary Compare if you
+deliberately added refs afterwards.
+Neither mode verifies directory permissions, timestamps, reflogs, peeled
+tag caches or all Git administrative data, proves an earlier Restore ran,
+or proves the current branch was pushed.
 
 ### Reviewing pending Git changes offline
 
