@@ -171,19 +171,7 @@ fn backup_binding(root: &Path, cfg: &Config, key: &Path, out: &Path) -> Result<S
             && parent.mode() & 0o022 == 0,
         "use a private standalone key and an operator-controlled backup directory"
     );
-    for tree in [
-        Some(root),
-        cfg.workspace.source.as_deref(),
-        cfg.workspace.binding.as_deref(),
-    ]
-    .into_iter()
-    .flatten()
-    {
-        require!(
-            !key.starts_with(tree) && !out.starts_with(tree),
-            "keep the key and backup outside Bay storage and project folders"
-        );
-    }
+    crate::portable::check_media(root, cfg, key, out, None)?;
     config::digest(&(
         key,
         private.dev(),

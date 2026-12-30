@@ -16730,6 +16730,115 @@ fn fork_retains_preset_triggers_and_binds_budget_and_storage_to_approval() {
 }
 
 #[test]
+fn draft_backup_media_must_stay_outside_both_source_and_shortcut() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let root = f._dir.path();
+    fs::set_permissions(root, fs::Permissions::from_mode(0o700)).unwrap();
+    let shortcut = root.join("shortcut");
+    fs::create_dir(&shortcut).unwrap();
+    for dir in [&shortcut, &f.src] {
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let plan = f.json(&["remap", "../shortcut", "-n"]);
+    f.ok(&[
+        "remap",
+        "../shortcut",
+        "--confirm",
+        plan["plan_id"].as_str().unwrap(),
+    ]);
+    f.ok(&["keygen", "../key"]);
+    let export = [
+        "export", "--id", "demo", "--key", "../key", "--out", "../base", "--verify",
+    ];
+    let full = f.json(&export);
+    let pin = full["backup_sha256"].as_str().unwrap();
+    let compare = [
+        "export",
+        "--id",
+        "demo",
+        "--key",
+        "../key",
+        "--compare",
+        "../base",
+        "--sha256",
+        pin,
+    ];
+    for file in ["key", "base"] {
+        let alias = shortcut.join(file);
+        fs::hard_link(root.join(file), &alias).unwrap();
+        let refused = f.run(&compare);
+        assert!(!refused.status.success() && refused.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&refused.stderr).contains("standalone backup"));
+        fs::remove_file(alias).unwrap();
+    }
+    assert_eq!(f.json(&compare)["comparison"], "matched");
+    let reject = |args: &[&str]| {
+        let failure = f.run(args);
+        assert!(!failure.status.success() && failure.stdout.is_empty());
+        assert!(
+            String::from_utf8_lossy(&failure.stderr).contains("folder shortcut"),
+            "{args:?}"
+        );
+    };
+    for (dir, relative) in [(&f.src, "."), (&shortcut, "../shortcut")] {
+        for file in ["key", "base"] {
+            fs::copy(root.join(file), dir.join(file)).unwrap();
+        }
+        let inside = format!("{relative}/base");
+        let secret = format!("{relative}/key");
+        let output = format!("{relative}/new");
+        for (key, out) in [(secret.as_str(), "../new"), ("../key", output.as_str())] {
+            let args = ["export", "--id", "demo", "--key", key, "--out", out];
+            reject(&args);
+            reject(&[&args[..], &["-n"]].concat());
+        }
+        reject(&[
+            "export", "--id", "demo", "--key", "../key", "--out", "../delta", "--base", &inside,
+        ]);
+        reject(&[
+            "export",
+            "--id",
+            "demo",
+            "--key",
+            "../key",
+            "--compare",
+            &inside,
+            "--sha256",
+            pin,
+        ]);
+        reject(&[
+            "checkpoint",
+            "reset",
+            "--id",
+            "demo",
+            "--backup",
+            &inside,
+            "--backup-key",
+            "../key",
+            "--backup-sha256",
+            pin,
+            "-n",
+        ]);
+        assert!(
+            !dir.join("new").exists() && !root.join("new").exists() && !root.join("delta").exists()
+        );
+    }
+    std::os::unix::fs::symlink(&shortcut, root.join("alias")).unwrap();
+    reject(&[
+        "export",
+        "--id",
+        "demo",
+        "--key",
+        "../key",
+        "--out",
+        "../alias/new",
+        "-n",
+    ]);
+    assert_eq!(read(&ws.join("project/hello")), "original");
+}
+
+#[test]
 fn live_delta_requires_registered_root_and_external_media() {
     let f = Fixture::new();
     for dir in [f._dir.path(), &f.src] {

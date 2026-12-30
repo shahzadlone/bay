@@ -1729,6 +1729,13 @@ impl ResetBackup {
         };
         let pin = self.pin()?;
         runtime::check_binding(ws, cfg)?;
+        crate::portable::check_media(
+            ws.parent().unwrap().parent().unwrap(),
+            cfg,
+            key,
+            archive,
+            None,
+        )?;
         let live = cfg.workspace.original();
         let original = live
             .map(|path| bay_history::original_directory(ws, path).map(|dir| (path, dir)))
@@ -3779,6 +3786,7 @@ fn inspect_or_change(root: &Path, ws: &Path, args: &[String], generation: u64) -
                 !verify || cfg.barrier.kind == "process",
                 "--verify requires a full Process export"
             );
+            crate::portable::check_media(root, &cfg, &path, &dest, base.as_deref())?;
             if dry_run {
                 runtime::check_binding(ws, &cfg)?;
                 let points = bay_history::verify_settled(ws)?;

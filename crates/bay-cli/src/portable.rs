@@ -38,6 +38,49 @@ fn deliver(json: &str, failure: &str) -> Result<()> {
         .map_err(|_| crate::Error::Refused(failure.into()))
 }
 
+/// Check only this workspace's recorded folders. A damaged sibling must
+/// not prevent a rescue backup. Resolve relative parents before comparison,
+/// including `..` and links; the output leaf need not exist yet.
+pub(crate) fn check_media(
+    root: &Path,
+    cfg: &Config,
+    key: &Path,
+    archive: &Path,
+    base: Option<&Path>,
+) -> Result<()> {
+    use crate::group::WriterRoot;
+    use std::os::unix::fs::MetadataExt;
+    let registry = WriterRoot::new(root);
+    let source = cfg.workspace.source.as_deref().map(WriterRoot::new);
+    let binding = cfg.workspace.binding.as_deref().map(WriterRoot::new);
+    for path in [Some(key), Some(archive), base].into_iter().flatten() {
+        let leaf = path
+            .file_name()
+            .ok_or_else(|| crate::Error::Refused("expected a backup file".into()))?;
+        let parent = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        let resolved = parent.canonicalize()?.join(leaf);
+        let file = WriterRoot::new(resolved.as_path());
+        require!(
+            !registry.overlaps(&file)
+                && source.as_ref().is_none_or(|dir| !dir.overlaps(&file))
+                && binding.as_ref().is_none_or(|dir| !dir.overlaps(&file)),
+            "keep backup files and keys outside the registry, original workspace and folder shortcut"
+        );
+        match resolved.symlink_metadata() {
+            Ok(meta) => require!(
+                meta.is_file() && meta.nlink() == 1,
+                "use standalone backup files and keys without links"
+            ),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => (),
+            Err(err) => return Err(err.into()),
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn compare_export(
     ws: &Path,
     cfg: &Config,
@@ -64,6 +107,13 @@ pub(crate) fn compare_export(
     }
     let opts = Comparison::try_parse_from(args)?;
     crate::runtime::check_binding(ws, cfg)?;
+    check_media(
+        ws.parent().unwrap().parent().unwrap(),
+        cfg,
+        &opts.key,
+        &opts.compare,
+        opts.base.as_deref(),
+    )?;
     let live = cfg.workspace.original();
     let _lock = live.map(crate::store::lock_directory).transpose()?;
     let original = live

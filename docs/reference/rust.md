@@ -4398,7 +4398,14 @@ fork ancestry or keys supplied only with `--key`. The presence of a file
 never authorizes a change or proves a conversation can be decrypted.
 
 **Will a backup fit?** Stop the workspace, pause any outside writers
-and preview a new destination on the actual backup drive:
+and preview a new destination on the actual backup drive. Keep the key,
+full archive, delta and base outside the registry, the selected project's
+original folder and its current shortcut. This also applies to comparisons,
+Reset backup evidence and migration backups. Use standalone regular files,
+not symlinks or hard links. In a bound folder, do not
+use `--out ./backup.bay`. Relative paths are resolved from your current
+directory. Bay checks visible directory identities, not hidden mount
+ancestors or other projects' folders. Choose independent storage.
 
 ```sh
 bay export --id demo --key "$lab/key" --out "$lab/verified.bay" -n
