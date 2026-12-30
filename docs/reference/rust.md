@@ -974,6 +974,11 @@ path or automatic folder selection. Bay will not guess a new binding.
 
 For a registry created before tracking, stop any unmarked workspaces and run `bay registry backfill -n`. Compare the listed UUIDs, names and generations with your independent inventory. `bay registry backfill --confirm PLAN_ID` adds missing markers for intact workspaces only. Discovery never backfills them. A marker cannot identify a workspace that was already missing at the time of review.
 
+If the workspace list changes while Bay resolves a folder or name,
+retry the selection. Folder lookup also checks registration changes
+so a missing nested Bay cannot silently redirect you to its parent.
+Use the exact UUID for recovery without reading sibling configurations.
+
 A broken link at `workspaces/` is not an empty registry. Check storage
 before continuing. If a controller endpoint remains after interruption,
 finish controller recovery before previewing or confirming registration.

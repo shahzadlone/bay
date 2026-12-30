@@ -1075,38 +1075,37 @@ pub(crate) fn select(
 }
 
 pub(crate) fn matching(root: &Path, query: Option<&str>) -> Result<Vec<(PathBuf, Config)>> {
-    let mut matches = Vec::new();
-    let mut depth = 0;
-    // A host terminal can still refer to the former directory after a
-    // tree replacement. Only implicit selection needs a physical cwd.
-    let (paths, cwd) = if query.is_some() {
-        (store::available(root)?, None)
-    } else {
-        (
-            store::workspaces(root)?,
-            Some(std::env::current_dir()?.canonicalize()?),
-        )
-    };
-    for ws in paths {
-        let state = config::load(root, &ws)?;
-        if let Some(q) = query {
-            if q == state.name || q == state.id.to_string() {
-                matches.push((ws, state));
-            }
-        } else if let (Some(dir), Some(cwd)) = (&state.workspace.binding, &cwd) {
-            if cwd.starts_with(dir) {
-                let n = dir.components().count();
-                if n > depth {
-                    matches.clear();
-                    depth = n;
+    store::select_from(root, query.is_none(), &|paths| {
+        let mut matches = Vec::new();
+        let mut depth = 0;
+        // A host terminal can still refer to the former directory after a
+        // tree replacement. Only implicit selection needs a physical cwd.
+        let cwd = if query.is_none() {
+            Some(std::env::current_dir()?.canonicalize()?)
+        } else {
+            None
+        };
+        for ws in paths {
+            let state = config::load(root, ws)?;
+            if let Some(q) = query {
+                if q == state.name || q == state.id.to_string() {
+                    matches.push((ws.clone(), state));
                 }
-                if n == depth {
-                    matches.push((ws, state));
+            } else if let (Some(dir), Some(cwd)) = (&state.workspace.binding, &cwd) {
+                if cwd.starts_with(dir) {
+                    let n = dir.components().count();
+                    if n > depth {
+                        matches.clear();
+                        depth = n;
+                    }
+                    if n == depth {
+                        matches.push((ws.clone(), state));
+                    }
                 }
             }
         }
-    }
-    Ok(matches)
+        Ok(matches)
+    })
 }
 
 // Bare-hash updates can predate executable checks. Reconstruct the exact

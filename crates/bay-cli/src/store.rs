@@ -617,6 +617,16 @@ pub(crate) fn remember(root: &Path, id: Uuid) -> Result<()> {
 }
 
 pub(crate) fn check_inventory(root: &Path, paths: &[PathBuf]) -> Result<()> {
+    visit_inventory(root, paths, &mut |_| {})
+}
+
+type RegistrationVisitor<'inventory> = dyn FnMut(std::ffi::OsString) + 'inventory;
+
+fn visit_inventory(
+    root: &Path,
+    paths: &[PathBuf],
+    visit: &mut RegistrationVisitor<'_>,
+) -> Result<()> {
     let records = root.join("registrations");
     match records.symlink_metadata() {
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
@@ -627,13 +637,15 @@ pub(crate) fn check_inventory(root: &Path, paths: &[PathBuf]) -> Result<()> {
     for entry in fs::read_dir(records)? {
         let entry = entry?;
         private(&entry.path())?;
-        let expected = base.join(entry.file_name());
+        let name = entry.file_name();
+        let expected = base.join(&name);
         require!(
             paths.binary_search(&expected).is_ok()
-                || crate::trash::archived(root, &entry.file_name().to_string_lossy())?
-                || crate::trash::purged(root, &entry.file_name().to_string_lossy())?,
+                || crate::trash::archived(root, &name.to_string_lossy())?
+                || crate::trash::purged(root, &name.to_string_lossy())?,
             "registered workspace unavailable: {expected:?}; restore the original storage before automatic selection"
         );
+        visit(name);
     }
     Ok(())
 }
@@ -934,6 +946,81 @@ impl Inventory {
         );
         Ok(())
     }
+}
+
+type Selector<'query, T> = dyn Fn(&[PathBuf]) -> Result<T> + 'query;
+
+// Selectors also run under an existing exclusive registry lease and
+// during emergency recovery. Observe membership without taking a lock or
+// making explicit names depend on intact registration markers.
+pub(crate) fn select_from<T>(root: &Path, implicit: bool, select: &Selector<'_, T>) -> Result<T> {
+    let stamp = || -> Result<_> {
+        let registry = root.symlink_metadata()?;
+        let records = if implicit {
+            DirectoryStamp::read(&root.join("registrations"))?
+        } else {
+            None
+        };
+        Ok((
+            registry.dev(),
+            registry.ino(),
+            owner(root)?,
+            DirectoryStamp::read(&root.join("workspaces"))?,
+            records,
+        ))
+    };
+    // Two changes can land in the same filesystem timestamp tick.
+    // Compare the actual names as well as the container identities.
+    let snapshot = || -> Result<_> {
+        let paths = available(root)?;
+        let mut records = Vec::new();
+        if implicit {
+            visit_inventory(root, &paths, &mut |name| records.push(name))?;
+            records.sort_unstable();
+        }
+        Ok((paths, records))
+    };
+    let before = stamp()?;
+    let members = snapshot()?;
+    let selected = select(&members.0)?;
+    require!(
+        snapshot()? == members && stamp()? == before,
+        "registry changed during workspace selection; retry"
+    );
+    Ok(selected)
+}
+
+#[test]
+fn selection_rejects_new_members_and_lost_markers_without_another_lease() -> Result<()> {
+    let lab = tempfile::tempdir()?;
+    let root = lab.path().join("state");
+    init(&root)?;
+    let _guard = lock(&root)?;
+    let id = Uuid::new_v4();
+    let workspace = root.join("workspaces").join(id.to_string());
+    let registration = root.join("registrations").join(id.to_string());
+    let result = select_from(&root, true, &|paths| {
+        assert!(paths.is_empty());
+        dir(&workspace)
+    });
+    assert!(workspace.is_dir() && result.is_err());
+    remember(&root, id)?;
+    let result = select_from(&root, true, &|paths| {
+        assert_eq!(paths, std::slice::from_ref(&workspace));
+        fs::remove_dir(&registration)?;
+        Ok(())
+    });
+    assert!(!registration.exists() && result.is_err());
+    select_from(&root, false, &|_| remember(&root, id))?;
+    let next = lab.path().join("new");
+    dir(&next)?;
+    let result = select_from(&root, false, &|_| {
+        fs::rename(root.join("workspaces"), lab.path().join("old"))?;
+        fs::rename(&next, root.join("workspaces"))?;
+        Ok(())
+    });
+    assert!(result.is_err() && lab.path().join("old").is_dir());
+    Ok(())
 }
 
 pub(crate) fn workspaces(root: &Path) -> Result<Vec<PathBuf>> {

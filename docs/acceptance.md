@@ -491,6 +491,13 @@ custody.
 
 #### Additional local controls
 
+- **D0/W1 · Partial — selection during registration changes.** Linux
+  debug `176a7b901640`: one mutation check under an existing exclusive
+  lease and seven stopped CLI checks passed. Timestamp checks alone
+  missed a removed marker in the first drill. Comparing the actual names
+  caught it, new members and replacement storage while retaining exact
+  UUID recovery. No workload or live terminal launch.
+
 - **D0 · Partial — registry backfill.** Linux debug `4d6fc7aa5ad3`:
   one publication test and six stopped CLI tests passed. Backfill rejected
   changed parent directories despite unchanged UUIDs, preserved both
