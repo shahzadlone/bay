@@ -6450,6 +6450,12 @@ cancellation handle. It cannot save, schedule, upload or cancel.
 
 For a trusted host display launch `bay adapter history UUID`, require `checkpoint_history_v1` and call `client.history(&owner, uuid, generation)`. The `history` action carries `owner`, `workspace` and `generation` with empty input. It returns the retained count and up to five newest retained events: sequence, cause, protected and pinned flags, and saved or incomplete conversation coverage. No labels, paths, conversation IDs or contents. Protection can be outside this window. Sequence numbers restart after Reset; replace the display on refresh, never use them as restore IDs.
 
+If a matched Apply appears in this window, the newest one must carry
+protection. An older match can remain pinned but cannot still be the
+protected point. If there is no match and Beginning is visible, it must
+be protected. Reject a conflicting report rather than displaying an
+older point as the current recovery baseline.
+
 A sample expires after two seconds on the host boot clock. `capacity` means the history lock was busy; retry later. `setup_failed` means the timeline could not be read safely, including when recovery is pending. Neither means empty history. The reader never repairs history or verifies file payloads. Reconnect after `stale`. No start, file inspection or restore authority travels over this pipe.
 
 ### Checkpoint storage for a host display

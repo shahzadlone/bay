@@ -128,7 +128,12 @@ pub struct Event {
 
 impl Observation {
     pub fn valid_for(&self, workspace: Uuid, generation: u64, now_ms: u64) -> bool {
-        let protected = self.events.iter().filter(|e| e.protected).count();
+        // Newest first: a visible matched Apply supersedes every older
+        // baseline, even when older retained events fall outside the window.
+        let baseline = self
+            .events
+            .iter()
+            .position(|e| matches!(e.cause.as_str(), "beginning" | "apply-matched"));
         !workspace.is_nil()
             && self.workspace == workspace
             && generation > 0
@@ -138,8 +143,7 @@ impl Observation {
                 .is_some_and(|age| age < crate::status::MAX_AGE_MS)
             && self.retained > 0
             && self.events.len() == self.retained.min(5)
-            && protected <= 1
-            && (self.retained > self.events.len() || protected == 1)
+            && (self.retained > self.events.len() || baseline.is_some())
             && self
                 .events
                 .windows(2)
@@ -148,7 +152,7 @@ impl Observation {
                 e.sequence >= (self.retained - i) as u64
                     && !(e.session && e.incomplete)
                     && (e.sequence == 1) == (e.cause == "beginning")
-                    && (!e.protected || matches!(e.cause.as_str(), "beginning" | "apply-matched"))
+                    && e.protected == (baseline == Some(i))
                     && matches!(
                         e.cause.as_str(),
                         "beginning"
@@ -395,6 +399,21 @@ mod tests {
         assert!(!data.valid_for(id, 2, 2100));
         assert!(!data.valid_for(id, 3, 100));
         assert!(!data.valid_for(Uuid::new_v4(), 2, 100));
+        data.events[3].cause = "apply-matched".into();
+        assert!(!data.valid_for(id, 2, 100));
+        data.events[3].protected = true;
+        data.events[3].pinned = true;
+        assert!(data.valid_for(id, 2, 100));
+        data.events[1].cause = "apply-matched".into();
+        assert!(!data.valid_for(id, 2, 100));
+        data.events[1].protected = true;
+        assert!(!data.valid_for(id, 2, 100));
+        data.events[3].protected = false;
+        assert!(data.valid_for(id, 2, 100));
+        for i in [1, 3] {
+            data.events[i].cause = "manual".into();
+            data.events[i].protected = false;
+        }
         data.retained = 5;
         assert!(!data.valid_for(id, 2, 100));
         data.events[4].protected = true;

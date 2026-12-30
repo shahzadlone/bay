@@ -491,6 +491,12 @@ custody.
 
 #### Additional local controls
 
+- **W5/W7 · Partial — protected history order.** `bay-execution`
+  `omitted_protection_requires_a_truncated_timeline` covers a hidden
+  baseline, two visible matched Apply events, stale and duplicate
+  protection, and a previously protected point retained as a pin.
+  This checks recent history metadata, not checkpoint payload integrity.
+
 - **W7 · Partial — failed observations.** Offline `bay-execution`
   `failed_observations_must_not_include_a_result` distinguishes an
   empty stale refusal from contradictory data, stderr or replay.
