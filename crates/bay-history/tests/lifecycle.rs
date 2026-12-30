@@ -201,6 +201,54 @@ fn independent_stops_expire_by_admission_and_retries_are_idempotent() -> Result<
 }
 
 #[test]
+fn late_apply_receipt_cannot_reprotect_a_pinned_or_expired_pair() -> Result<()> {
+    let (tmp, ws) = workspace()?;
+    let host = tmp.path().join("host");
+    fs::create_dir(&host)?;
+    fs::write(host.join("file"), "start")?;
+    let first = promote_matched(&ws, &host, "first", Some(1))?;
+    pin(&ws, &first, true, false, Some(1))?;
+    fs::write(ws.join("project/file"), "new")?;
+    fs::write(host.join("file"), "new")?;
+    let latest = promote_matched(&ws, &host, "second", Some(1))?;
+    let rolling = save(&ws, "manual", None, Some(1))?;
+
+    // The first receipt was lost. A retry acknowledges its own capture
+    // without changing which point is protected or the admission order.
+    assert_eq!(promote_matched(&ws, &host, "first", Some(1))?, first);
+    let (retained, events) = bay_history::recent_events(&ws)?;
+    assert_eq!(retained, 3);
+    assert_eq!(events[0].cause, "manual");
+    assert_eq!(events[1].cause, "apply-matched");
+    assert!(events[1].protected && !events[1].pinned);
+    assert_eq!(events[2].cause, "apply-matched");
+    assert!(!events[2].protected && events[2].pinned);
+    for (id, expected) in [(&first, "start"), (&latest, "new")] {
+        let dest = tmp.path().join(id);
+        fs::create_dir(&dest)?;
+        fs::set_permissions(&dest, Permissions::from_mode(0o700))?;
+        bay_history::materialize_pair(&ws, id, &dest)?;
+        for side in ["workspace", "host"] {
+            assert_eq!(fs::read_to_string(dest.join(side).join("file"))?, expected);
+        }
+    }
+    for preview in [true, false] {
+        assert_eq!(
+            pin(&ws, &first, false, preview, Some(1))?,
+            [rolling.as_str()]
+        );
+    }
+    save(&ws, "on_stop", None, Some(1))?;
+    assert!(matches!(
+        promote_matched(&ws, &host, "first", Some(1)),
+        Err(Error::Expired(id)) if id == first
+    ));
+    assert_eq!(bay_history::verified_protected_point(&ws)?.id, latest);
+    assert!(matches!(verify(&ws, &first), Err(Error::Expired(_))));
+    Ok(())
+}
+
+#[test]
 fn protection_moves_only_on_full_match_and_releases_beginning_as_newest() -> Result<()> {
     let (tmp, ws) = workspace()?;
     let host = tmp.path().join("host");

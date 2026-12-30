@@ -491,6 +491,14 @@ custody.
 
 #### Additional local controls
 
+- **W5 · Partial — delayed Apply receipt.** On private synthetic
+  trees `late_apply_receipt_cannot_reprotect_a_pinned_or_expired_pair`
+  promotes two distinct pairs, replays the older operation and extracts
+  both sides of each pair. With one rolling slot, preview and execute
+  Unpin, save a Stop point, then reject the expired operation without
+  moving protection. History-layer control, not a host exchange or a
+  live Stop.
+
 - **W5/W7 · Partial — protected history order.** `bay-execution`
   `omitted_protection_requires_a_truncated_timeline` covers a hidden
   baseline, two visible matched Apply events, stale and duplicate
