@@ -92,11 +92,56 @@ pub(super) struct Report<'a> {
     unknown: [&'static str; 4],
 }
 
-fn registry(root: &Path, group: &Group) -> Result<Vec<Writer>> {
+// A pending conversion can add or retire a host writer, even if the
+// currently visible lock still describes a private copy.
+#[derive(PartialEq)]
+struct ApprovalStamp {
+    directory: (u64, u64),
+    lock: (u64, u64, i64, i64),
+}
+
+fn approval(ws: &Path) -> Result<ApprovalStamp> {
+    let directory = ws.symlink_metadata()?;
+    let lock = ws.join("bay.lock").symlink_metadata()?;
+    require!(
+        directory.is_dir()
+            && lock.is_file()
+            && !crate::workspace::present(&ws.join("updating"))?
+            && !crate::workspace::present(&ws.join("migrating"))?,
+        "writer configuration unsettled"
+    );
+    Ok(ApprovalStamp {
+        directory: (directory.dev(), directory.ino()),
+        lock: (lock.dev(), lock.ino(), lock.ctime(), lock.ctime_nsec()),
+    })
+}
+
+#[test]
+fn writer_approval_tracks_same_named_lock_and_workspace_replacements() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let ws = temp.path().join("ws");
+    store::dir(&ws)?;
+    let lock = ws.join("bay.lock");
+    store::put(&lock, b"initial")?;
+    let before = approval(&ws)?;
+    store::put(&lock, b"changed")?;
+    let next = approval(&ws)?;
+    assert!(before != next);
+    let old = temp.path().join("old");
+    fs::rename(&ws, &old)?;
+    store::dir(&ws)?;
+    fs::rename(old.join("bay.lock"), &lock)?;
+    assert!(approval(&ws)?.directory != next.directory);
+    Ok(())
+}
+
+fn registry(root: &Path, group: &Group, paths: &[PathBuf]) -> Result<Vec<Writer>> {
     let mut writers = Vec::new();
     let mut found = 0;
-    for ws in store::workspaces(root)? {
-        let cfg = config::load(root, &ws)?;
+    let mut approvals = Vec::with_capacity(paths.len());
+    for ws in paths {
+        approvals.push(approval(ws)?);
+        let cfg = config::load(root, ws)?;
         if group.members.binary_search(&cfg.id).is_ok() {
             found += 1;
         }
@@ -111,9 +156,9 @@ fn registry(root: &Path, group: &Group) -> Result<Vec<Writer>> {
         // Keep matching configured paths and possible aliases even when
         // the current occupant is no longer the authorized original.
         let enrolled = if live {
-            bay_history::original_directory(&ws, &path).ok()
+            bay_history::original_directory(ws, &path).ok()
         } else {
-            bay_reconcile::observe_original(&ws, &path).ok()
+            bay_reconcile::observe_original(ws, &path).ok()
         };
         let root = WriterRoot::new(path);
         let observed = enrolled
@@ -127,11 +172,14 @@ fn registry(root: &Path, group: &Group) -> Result<Vec<Writer>> {
         });
     }
     require!(found == group.members.len(), "group member unavailable");
+    for (ws, expected) in paths.iter().zip(approvals) {
+        require!(approval(ws)? == expected, "writer configuration changed");
+    }
     Ok(writers)
 }
 
 fn inventory(root: &Path, group: &Group) -> Result<Vec<Writer>> {
-    registry(root, group).map_err(|_| {
+    store::select_from(root, true, &|paths| registry(root, group, paths)).map_err(|_| {
         Error::Refused(
             "cannot establish registered writer inventory; check local workspace health".into(),
         )

@@ -7566,6 +7566,11 @@ as host writers. `unobserved_roots` counts reached writers whose root
 couldn't be confirmed against enrollment. Missing roots still participate
 by configured path. Zero outside writers means **unknown**, not exclusive
 access: external programs, mount aliases and actual activity are unproven.
+Both writer reports require a settled registry, including Bays outside
+the selection. An interrupted settings change or migration could change
+which folders overlap. Finish recovery first. If membership or an
+approved lock changes during inspection, retry rather than relying on
+a partial count. These checks do not pause active writers.
 No membership changes, locks on outside writers or permission to move.
 
 **Which Bays need profile review?** Run `bay group profiles backend`

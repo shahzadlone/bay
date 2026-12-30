@@ -3423,6 +3423,22 @@ fn writer_closure_counts_an_outside_bridge_once_and_redacts_its_neighbors() {
     assert_eq!(before["indirect_outside"], 0);
     assert_eq!(before["writer_closure"], "unknown");
     let bridge = enroll("bridge", "");
+    for member in [&a, &bridge, &unrelated] {
+        let ws = h.root.join("workspaces").join(member);
+        for name in ["updating", "migrating"] {
+            let marker = ws.join(name);
+            std::os::unix::fs::symlink("private-unsettled", &marker).unwrap();
+            for flags in [&[][..], &["--closure"][..]] {
+                let result = h.run(&[&["group", "writers", id][..], flags].concat());
+                assert!(!result.status.success() && result.stdout.is_empty());
+                let message = String::from_utf8_lossy(&result.stderr);
+                assert!(message.contains("writer inventory"));
+                assert!(!message.contains(member) && !message.contains("private-unsettled"));
+            }
+            assert!(marker.is_symlink());
+            fs::remove_file(marker).unwrap();
+        }
+    }
     let report = read();
     assert_eq!(report["direct_outside"], 1);
     assert_eq!(report["indirect_outside"], 1);

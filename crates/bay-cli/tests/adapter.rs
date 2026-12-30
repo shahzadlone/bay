@@ -2021,6 +2021,21 @@ fn group_writers_report_nested_access_without_disclosing_other_projects() {
         ],
     );
     let expected = closure.client.group_inventory(&owner, id, 1).unwrap();
+    let transition = h
+        .dir
+        .path()
+        .join("state/workspaces")
+        .join(&second)
+        .join("migrating");
+    fs::write(&transition, "pending").unwrap();
+    assert!(
+        closure
+            .client
+            .group_writer_closure(&owner, &expected)
+            .is_err()
+    );
+    assert_eq!(fs::read_to_string(&transition).unwrap(), "pending");
+    fs::remove_file(transition).unwrap();
     let report = closure
         .client
         .group_writer_closure(&owner, &expected)

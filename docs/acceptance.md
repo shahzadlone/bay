@@ -491,6 +491,13 @@ custody.
 
 #### Additional local controls
 
+- **X3/W7 · Partial — pending writer changes.** Linux debug
+  `839653a1d9da`: four units, four CLI tests and one adapter case passed.
+  Pending settings and migration markers on selected, overlapping and
+  unrelated registrations withheld both writer reports without naming
+  other Bays. Verified replacement stamps and successful reader reuse
+  after clearing the fixture. Not an exclusive writer fence or a move.
+
 - **W2/W7 · Partial — selected tool custody.** Linux debug
   `100ce0021621`: three units and seven stopped CLI/adapter tests
   passed. Unresolved controller endpoints blocked tool inspection
