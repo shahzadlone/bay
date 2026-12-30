@@ -3680,6 +3680,13 @@ proposal changed, cancel and review again. An active workspace must
 be stopped before adoption. For new seed files the Review ID also
 covers which destinations would actually be written. If a private file
 appears or disappears and changes that list, preview again.
+Bay checks the active lock, local preferences and applicable defaults
+again before recording the settings change. A late mismatch requires
+a new review. A single scoped profile or tracked-file update can still
+use an explicitly retained defaults revision; full refresh and follower
+batches require the current global file. Once an update is recorded,
+use `bay config recover -n` to inspect an interruption rather than trying
+to change the recorded proposal by editing the files.
 
 **Are all followers on the same version?** Check **From** and **To**
 under each eligible name and UUID. Two followers of the same channel

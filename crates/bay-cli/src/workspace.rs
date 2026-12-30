@@ -1711,5 +1711,5 @@ fn adopt_from(
     } else {
         None
     };
-    adoption::commit(root, ws, cfg, &next, id)
+    adoption::commit(root, ws, cfg, &next, id, profile)
 }

@@ -31,7 +31,37 @@ fn finish(ws: &Path, cfg: &Config) -> Result<()> {
     )))
 }
 
-pub(super) fn commit(root: &Path, ws: &Path, cfg: &Config, next: &Config, id: &str) -> Result<()> {
+fn check_inputs(
+    root: &Path,
+    ws: &Path,
+    cfg: &Config,
+    next: &Config,
+    scope: Option<super::Absorb<'_>>,
+) -> Result<()> {
+    // Only individual scoped updates may use the retained global revision.
+    let defaults = match scope {
+        Some(super::Absorb::Profile(_) | super::Absorb::File(_)) => {
+            config::scoped_defaults(root, cfg)?
+        }
+        _ => config::read_defaults(root)?,
+    };
+    require!(
+        defaults.as_deref().map(config::digest_source) == next.defaults_sha256
+            && config::digest_source(&store::read(&ws.join("bay.toml"))?) == next.digest
+            && config::load(root, ws)? == *cfg,
+        "settings changed before adoption; review again"
+    );
+    crate::runtime::require_custody(ws)
+}
+
+pub(super) fn commit(
+    root: &Path,
+    ws: &Path,
+    cfg: &Config,
+    next: &Config,
+    id: &str,
+    scope: Option<super::Absorb<'_>>,
+) -> Result<()> {
     let lock = toml::to_string_pretty(next)?;
     let intent = Intent {
         prior: config::digest(cfg)?,
@@ -47,10 +77,63 @@ pub(super) fn commit(root: &Path, ws: &Path, cfg: &Config, next: &Config, id: &s
         "settings transaction exceeds recovery limit"
     );
     bay_profiles::adopt(root, ws, &next.pins, || {
-        store::put(&ws.join("updating"), &bytes).map_err(io::Error::other)
+        store::put_checked(&ws.join("updating"), &bytes, &|| {
+            check_inputs(root, ws, cfg, next, scope)
+        })
+        .map_err(io::Error::other)
     })?;
     store::put(&ws.join("bay.lock"), intent.lock.as_bytes())?;
     finish(ws, cfg)
+}
+
+#[test]
+fn settings_intent_rejects_late_edits_without_starting_recovery() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path().join("registry");
+    let (_owner, guard) = store::init_held(&root)?;
+    drop(guard);
+    let id = uuid::Uuid::new_v4();
+    let ws = root.join("workspaces").join(id.to_string());
+    store::dir(&ws)?;
+    store::dir(&ws.join("home"))?;
+    let local = ws.join("bay.toml");
+    let lock = ws.join("bay.lock");
+    let defaults = root.join("defaults.toml");
+    let text =
+        format!("schema=1\nid='{id}'\nname='test'\n[workspace]\nmode='copy'\nseed='empty'\n");
+    store::put(&local, text.as_bytes())?;
+    let active = config::resolve(&root, &text, 1)?;
+    store::put(&lock, toml::to_string_pretty(&active)?.as_bytes())?;
+    let proposed = format!("{text}# reviewed\n");
+    store::put(&local, proposed.as_bytes())?;
+    let next = config::refresh_candidate(&root, &ws, &active)?;
+    let review = config::digest(&next)?;
+    let attempt = || commit(&root, &ws, &active, &next, &review, None);
+    let rejected = || -> Result<()> {
+        assert!(attempt().is_err());
+        assert!(!ws.join("updating").exists());
+        assert_eq!(config::load(&root, &ws)?, active);
+        Ok(())
+    };
+    store::put(&defaults, b"# added\n")?;
+    rejected()?;
+    fs::remove_file(&defaults)?;
+    store::put(&local, text.as_bytes())?;
+    rejected()?;
+    store::put(&local, proposed.as_bytes())?;
+    store::put(&ws.join("transfer.hold"), b"pending")?;
+    rejected()?;
+    fs::remove_file(ws.join("transfer.hold"))?;
+    let replacement = config::resolve(&root, &text, 3)?;
+    store::put(&lock, toml::to_string_pretty(&replacement)?.as_bytes())?;
+    assert!(attempt().is_err());
+    assert_eq!(config::load(&root, &ws)?, replacement);
+    assert!(!ws.join("updating").exists());
+    store::put(&lock, toml::to_string_pretty(&active)?.as_bytes())?;
+    attempt()?;
+    assert_eq!(config::load(&root, &ws)?, next);
+    assert!(!ws.join("updating").exists());
+    Ok(())
 }
 
 fn target(

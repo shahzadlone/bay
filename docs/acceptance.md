@@ -491,6 +491,8 @@ custody.
 
 #### Additional local controls
 
+- **W1/W2 · Partial** — `ccfd3d14544a`: one intent-publication unit and nine stopped adoption cases, CLI Clippy and Dylint passed. Changed defaults, local preferences, active generation and transfer holds blocked publication before any `updating` marker; restoring the approved inputs allowed commit. Includes signed followers, individual retained revisions and interrupted recovery, not a live operator session.
+
 - **W1 · Partial** — `25bb90661f28`: four stopped list cases, CLI Clippy and Dylint passed. Defaults review distinguished absent, unrecorded, changed and removed revisions, including comments and readable invalid TOML. A dangling global link suppressed output; a damaged lock preserved other rows with a nonzero exit. No preferences were adopted.
 
 - **R1 · Partial** — `67ac62aa0530`: two offline packing-list tests passed for standalone and group full archives, plus CLI Clippy and Dylint. With the registry hidden, `--membership-only` checked the current archive without parent media and rejected mixed scopes, wrong keys and independently repinned changes to group identity, revision, count or same-size UUID membership. No lineage or independent-machine claim.
