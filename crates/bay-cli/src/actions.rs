@@ -247,6 +247,15 @@ fn profile_observation(
     sample_profiles(root, cfg, selected, private, None)
 }
 
+#[derive(Default)]
+pub(crate) struct ProfileHeads(std::collections::BTreeMap<String, Option<String>>);
+
+impl ProfileHeads {
+    pub(crate) fn counts(&mut self, root: &Path, cfg: &Config) -> Result<bay_catalog::Profiles> {
+        sample_profiles(root, cfg, None, None, Some(&mut self.0))
+    }
+}
+
 pub(crate) fn group_profiles(
     root: &Path,
     owner: &str,
@@ -255,7 +264,7 @@ pub(crate) fn group_profiles(
     use serde_json::json;
     // Keep the verified result, including unavailable, for each shared
     // channel. Never retain a catalog lease while acquiring a member.
-    let mut heads = std::collections::BTreeMap::new();
+    let mut heads = ProfileHeads::default();
     let base = root.join("workspaces");
     let mut inspect = |id: uuid::Uuid| -> Result<serde_json::Value> {
         store::private(&base)?;
@@ -268,7 +277,7 @@ pub(crate) fn group_profiles(
             cfg.owner == owner && !runtime::endpoints_present(&ws)?,
             "Workspace unavailable"
         );
-        let counts = sample_profiles(root, &cfg, None, None, Some(&mut heads))?;
+        let counts = heads.counts(root, &cfg)?;
         Ok(json!({"id":id,"generation":cfg.generation,"counts":counts,
             "complete":counts.unavailable == 0,"needs_review":counts.changed != 0 || counts.unavailable != 0}))
     };

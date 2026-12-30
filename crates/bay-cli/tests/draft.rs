@@ -338,6 +338,94 @@ fn unavailable_completion_notifications_never_change_save_or_stop_outcomes() {
 }
 
 #[test]
+fn desktop_profile_alerts_count_followers_not_channels_and_never_adopt() {
+    let f = Fixture::new();
+    let file = f._dir.path().join("private.toml");
+    let publish = |channel: &str, retain| {
+        fs::write(
+            &file,
+            format!("schema=1\n[settings.checkpoints]\nretain={retain}\n"),
+        )
+        .unwrap();
+        let preview = f.ok(&[
+            "profile",
+            "diff",
+            "--channel",
+            channel,
+            file.to_str().unwrap(),
+        ]);
+        let pin = preview.split_whitespace().last().unwrap();
+        f.ok(&[
+            "profile",
+            "publish",
+            "--channel",
+            channel,
+            "--approve-scope",
+            pin,
+        ]);
+        pin.to_owned()
+    };
+    let pin = publish("private-one", 4);
+    publish("private-two", 5);
+    let first = f.ok(&[
+        "enroll",
+        "first",
+        "--empty",
+        "--profile",
+        "private-one",
+        "--profile",
+        "private-two",
+        "--yes",
+    ]);
+    f.ok(&["enroll", "fixed", "--empty", "--profile", &pin, "--yes"]);
+    f.ok(&["enroll", "empty", "--empty", "--yes"]);
+    let args = ["desktop", "alerts", "--profiles"];
+    f.bad(&["desktop", "alerts", "--profiles", "--profiles"]);
+    assert!(f.json(&args[..2]).get("profiles").is_none());
+    assert_eq!(f.json(&args)["profiles"]["changed"], 0);
+    let lock = f.root.join("workspaces").join(&first).join("bay.lock");
+    let before = fs::read(&lock).unwrap();
+    publish("private-one", 6);
+    publish("private-two", 7);
+    let report = f.json(&["desktop", "alerts", "--retention", "--profiles", "--wip"]);
+    assert_eq!(
+        report["profiles"],
+        serde_json::json!({"changed":1,"unavailable":0})
+    );
+    assert_eq!(report["examined"], 3);
+    for value in ["private-", &first, &pin, "retain", f.root.to_str().unwrap()] {
+        assert!(!report.to_string().contains(value));
+    }
+    let channel = f.root.join("profiles/private-two/channel.json");
+    fs::rename(&channel, channel.with_extension("unavailable")).unwrap();
+    let mixed = f.run(&["desktop", "alerts", "--profiles", "--notify"]);
+    assert!(!mixed.status.success());
+    let mixed: Value = serde_json::from_slice(&mixed.stdout).unwrap();
+    assert_eq!(
+        mixed["profiles"],
+        serde_json::json!({"changed":1,"unavailable":1})
+    );
+    assert_eq!(mixed["unavailable"], 1);
+    let catalog = fs::File::open(f.root.join("profiles")).unwrap();
+    rustix::fs::flock(
+        &catalog,
+        rustix::fs::FlockOperation::NonBlockingLockExclusive,
+    )
+    .unwrap();
+    assert_eq!(f.json(&args[..2])["unavailable"], 0);
+    let partial = f.run(&args);
+    assert!(!partial.status.success());
+    let partial: Value = serde_json::from_slice(&partial.stdout).unwrap();
+    assert_eq!(
+        partial["profiles"],
+        serde_json::json!({"changed":0,"unavailable":1})
+    );
+    assert_eq!(partial["unavailable"], 1);
+    assert_eq!(fs::read(lock).unwrap(), before);
+    assert!(!f.root.join("catalog").exists());
+}
+
+#[test]
 fn desktop_alerts_report_partial_checks_without_exporting_private_data_or_repairing() {
     let f = Fixture::new();
     let ws = f.enroll();

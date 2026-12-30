@@ -491,6 +491,12 @@ custody.
 
 #### Additional local controls
 
+- **W2 · Partial · Linux debug `03c6e905872f`.** Five scoped checks
+  passed for desktop profile counts, group and per-Bay review, and
+  notification priority. One Bay with both a changed and a missing head
+  contributed to both counts. A busy catalog left fixed pins unaffected.
+  No desktop bus delivery or active workspace was tested.
+
 - **W1/W2 · Partial · Linux debug `861f09c9523e`.** Eight scoped
   checks passed. `group profiles` distinguished old and current approvals
   of one channel and a fixed pin. A busy catalog or unsettled member

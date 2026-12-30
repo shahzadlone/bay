@@ -338,6 +338,7 @@ fn observe(root: &Path, name: &str, details: Option<&mut Vec<u8>>) -> Result<Sta
 /// Only fixed strings cross the desktop boundary, including on failures.
 pub enum DesktopAlert {
     ProfileChanged,
+    ProfileUpdate,
     ProfileUnavailable,
     GrantsDue,
     GrantsExpired,
@@ -403,6 +404,10 @@ impl DesktopAlert {
             Self::ProfileUnavailable => (
                 "Bay profile",
                 "A profile source is unavailable. Approved files are unchanged.",
+            ),
+            Self::ProfileUpdate => (
+                "Bay profile",
+                "A published profile differs from an approved version. Review in the host terminal.",
             ),
             Self::ProfileChanged => (
                 "Bay profile",

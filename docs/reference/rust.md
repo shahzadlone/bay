@@ -6644,6 +6644,15 @@ Run `bay desktop alerts` on the host for a one-time count, or add
 The command does not subscribe to events or launch a service. Repeat
 checks can repeat a warning. Nothing is sent for a clear scan.
 
+Use `bay desktop alerts --profiles` to count Bays where a followed
+publication differs from an approved pin (`profiles.changed`) or a
+followed head could not be checked (`profiles.unavailable`). Both can
+apply to the same Bay. An unreadable workspace may not contribute to
+either; check top-level `unavailable` and the exit status. Fixed pins
+don't need the catalog. This checks saved approvals, not running processes,
+unpublished edits to tracked sources, or pending settings. It never installs
+updates. Use `bay profile status --updates --id UUID` for private details.
+
 Use `bay desktop alerts --retention` to check all registered Bays before
 a round of saves. The optional `retention` block counts **Bays**, not
 checkpoints or unique chats:
@@ -6684,7 +6693,8 @@ completed. Review `bay -i` before acting. This does not verify file
 contents, inspect conversations or check whether an agent finished.
 
 Low space takes notification priority, then recovery, incomplete checks
-and handoffs. Read the counts for concurrent warnings. Only fixed text
+and handoffs, then profile updates and retention. Read the counts for
+concurrent warnings. Only fixed text
 goes to the desktop; it can be visible on a lock screen. As for profile
 alerts, a local session bus and `/usr/bin/gdbus` are required for delivery.
 A partial scan or failed delivery exits nonzero. Neither changes the Bay.

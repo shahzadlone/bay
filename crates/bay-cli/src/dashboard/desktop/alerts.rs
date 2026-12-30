@@ -13,6 +13,24 @@ struct Retention {
 }
 
 #[derive(Default, Serialize)]
+struct Profiles {
+    changed: usize,
+    unavailable: usize,
+    #[serde(skip)]
+    heads: actions::ProfileHeads,
+}
+
+impl Profiles {
+    fn inspect(&mut self, root: &Path, cfg: &config::Config) -> Result<()> {
+        let counts = self.heads.counts(root, cfg)?;
+        self.changed += usize::from(counts.changed != 0);
+        self.unavailable += usize::from(counts.unavailable != 0);
+        require!(counts.unavailable == 0, "profile check incomplete");
+        Ok(())
+    }
+}
+
+#[derive(Default, Serialize)]
 struct Counts {
     examined: usize,
     low_space: usize,
@@ -24,6 +42,34 @@ struct Counts {
     retention: Option<Retention>,
     #[serde(skip_serializing_if = "Option::is_none")]
     wip: Option<Warnings>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    profiles: Option<Profiles>,
+}
+
+#[test]
+fn published_profile_warning_yields_to_incomplete_checks_and_handoffs() {
+    let mut counts = Counts {
+        profiles: Some(Profiles {
+            changed: 1,
+            ..Profiles::default()
+        }),
+        retention: Some(Retention {
+            session_expiry: 1,
+            ..Retention::default()
+        }),
+        ..Counts::default()
+    };
+    assert!(matches!(counts.alert(), Some(DesktopAlert::ProfileUpdate)));
+    counts.handoffs = 1;
+    assert!(matches!(
+        counts.alert(),
+        Some(DesktopAlert::TerminalRequest)
+    ));
+    counts.unavailable = 1;
+    assert!(matches!(
+        counts.alert(),
+        Some(DesktopAlert::CheckIncomplete)
+    ));
 }
 
 impl Counts {
@@ -41,10 +87,15 @@ impl Counts {
             })
         });
         let wip = self.wip.as_mut().map(|counts| counts.inspect(root, &cfg));
+        let profiles = self
+            .profiles
+            .as_mut()
+            .map(|counts| counts.inspect(root, &cfg));
         self.runtime(ws, &cfg)?;
         files?;
         forecast.transpose()?;
         wip.transpose()?;
+        profiles.transpose()?;
         require!(
             config::load(root, ws)? == cfg,
             "workspace changed; inspect again"
@@ -120,6 +171,12 @@ impl Counts {
         } else if self.handoffs != 0 {
             Some(DesktopAlert::TerminalRequest)
         } else if self
+            .profiles
+            .as_ref()
+            .is_some_and(|counts| counts.changed != 0)
+        {
+            Some(DesktopAlert::ProfileUpdate)
+        } else if self
             .retention
             .as_ref()
             .is_some_and(|counts| counts.session_expiry != 0)
@@ -131,12 +188,19 @@ impl Counts {
     }
 }
 
-pub(super) fn run(root: &Path, notify: bool, retention: bool, wip: bool) -> Result<()> {
+pub(super) fn run(
+    root: &Path,
+    notify: bool,
+    retention: bool,
+    wip: bool,
+    profiles: bool,
+) -> Result<()> {
     let inventory = Inventory::read(root)?;
     let mut counts = Counts {
         examined: inventory.paths.len(),
         retention: retention.then(Retention::default),
         wip: wip.then(Warnings::default),
+        profiles: profiles.then(Profiles::default),
         ..Counts::default()
     };
     for ws in &inventory.paths {
