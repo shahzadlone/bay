@@ -491,6 +491,12 @@ custody.
 
 #### Additional local controls
 
+- **W2/W7 · Partial · Linux debug `0540621affdb`.** Nine scoped
+  checks covered `profile_updates_v1`, private CLI parity, the 128-profile
+  limit, stale generation, busy catalogs and workspace locks, unsettled
+  custody and denied operations. The host pipe returned counts without
+  channel names, revisions or paths. No external display was launched.
+
 - **W1/W2 · Partial · Linux debug `a53f16e78d0b`.** One stale-selection
   and four stopped profile checks passed. `profile status --updates`
   distinguished fixed, current, changed and busy heads even with identical

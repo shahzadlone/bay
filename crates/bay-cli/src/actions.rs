@@ -184,6 +184,60 @@ fn receipt_observation(ws: &Path, id: &str) -> Result<bay_catalog::VerifiedRecei
     })
 }
 
+pub(crate) fn profile_counts(
+    root: &Path,
+    ws: &Path,
+    cfg: &Config,
+    monotonic_ms: u64,
+) -> Result<bay_execution::profiles::Observation> {
+    let _guard = runtime::inspect_stopped(ws)?;
+    runtime::require_custody(ws)?;
+    require!(
+        !runtime::endpoints_present(ws)? && config::load(root, ws)? == *cfg,
+        "Profile inspection unavailable"
+    );
+    let counts = profile_observation(root, cfg, None, None)?;
+    Ok(bay_execution::profiles::Observation {
+        workspace: cfg.id,
+        generation: cfg.generation,
+        monotonic_ms,
+        total: cfg
+            .profiles
+            .len()
+            .try_into()
+            .map_err(|_| Error::Refused("oversized profile selection".into()))?,
+        pinned: counts.pinned,
+        current: counts.current,
+        changed: counts.changed,
+        unavailable: counts.unavailable,
+    })
+}
+
+#[test]
+fn oversized_profile_report_refuses_before_publishing_any_rows() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path().join("registry");
+    store::init(&root)?;
+    let input = format!(
+        "id='{}'\nname='demo'\n[workspace]\nmode='copy'\nseed='empty'\n",
+        uuid::Uuid::new_v4()
+    );
+    let mut cfg = config::resolve(&root, &input, 1)?;
+    let digest = "a".repeat(64);
+    for i in 0..129 {
+        let pin = format!("team{i}@{digest}");
+        cfg.profiles.push(pin.clone());
+        cfg.pins.push(pin);
+    }
+    let mut rows = Vec::new();
+    assert!(profile_observation(&root, &cfg, None, Some(&mut rows)).is_err());
+    assert!(rows.is_empty());
+    cfg.pins.pop();
+    cfg.profiles.pop();
+    assert_eq!(profile_observation(&root, &cfg, None, None)?.pinned, 128);
+    Ok(())
+}
+
 fn profile_observation(
     root: &Path,
     cfg: &Config,
@@ -191,6 +245,10 @@ fn profile_observation(
     mut private: Option<&mut Vec<serde_json::Value>>,
 ) -> Result<bay_catalog::Profiles> {
     use bay_catalog::{ProfileHead, ProfileRevision};
+    require!(
+        cfg.profiles.len() <= bay_execution::profiles::MAX_PROFILES as usize,
+        "oversized profile selection"
+    );
     require!(
         cfg.profiles.len() == cfg.pins.len(),
         "incomplete approved profile pins"
@@ -3227,6 +3285,10 @@ fn inspect_or_change(root: &Path, ws: &Path, args: &[String], generation: u64) -
     }
     if updates {
         runtime::require_custody(ws)?;
+        require!(
+            !runtime::endpoints_present(ws)?,
+            "Confirm Stop before checking profile updates"
+        );
         let mut profiles = Vec::with_capacity(cfg.profiles.len());
         let counts = profile_observation(root, &cfg, None, Some(&mut profiles))?;
         drop(_guard);

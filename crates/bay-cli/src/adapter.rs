@@ -61,6 +61,7 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
                     | "deadlines"
                     | "audit"
                     | "peer-pause"
+                    | "profile-updates"
             ) =>
         {
             let feature = match (cmd.as_str(), options) {
@@ -102,6 +103,7 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
                 ("deadlines", []) => api::deadlines::FEATURE,
                 ("audit", []) => api::audit::FEATURE,
                 ("peer-pause", []) => api::peer_pause::FEATURE,
+                ("profile-updates", []) => api::profiles::FEATURE,
                 ("status", []) => api::status::FEATURE,
                 ("status", [flag]) if flag == "--git" => api::status::GIT_FEATURE,
                 _ => {
@@ -167,7 +169,7 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
         }
         _ => {
             return Err(crate::Error::Refused(
-                "expected adapter, adapter group UUID --revision N, adapter resources UUID, adapter traffic UUID, adapter terminals UUID, adapter trials UUID, adapter history UUID [--retention|--storage|--savings], adapter wip UUID, adapter requirements UUID, adapter tools UUID, adapter deadlines UUID, adapter audit UUID, adapter peer-pause UUID, adapter status UUID [--git], adapter transfer, adapter repair-preview or adapter advance"
+                "expected adapter, adapter group UUID --revision N, adapter resources UUID, adapter traffic UUID, adapter terminals UUID, adapter trials UUID, adapter history UUID [--retention|--storage|--savings], adapter wip UUID, adapter requirements UUID, adapter tools UUID, adapter deadlines UUID, adapter audit UUID, adapter peer-pause UUID, adapter profile-updates UUID, adapter status UUID [--git], adapter transfer, adapter repair-preview or adapter advance"
                     .into(),
             ));
         }
@@ -299,6 +301,14 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
                 (
                     api::traffic::FEATURE,
                     Action::Traffic {
+                        owner,
+                        workspace,
+                        generation,
+                    },
+                )
+                | (
+                    api::profiles::FEATURE,
+                    Action::ProfileUpdates {
                         owner,
                         workspace,
                         generation,
@@ -447,6 +457,7 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
                                     | api::deadlines::FEATURE
                                     | api::audit::FEATURE
                                     | api::peer_pause::FEATURE
+                                    | api::profiles::FEATURE
                             )
                             .then(api::resources::now_ms);
                             let reading = match *feature {
@@ -497,9 +508,28 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
                                         Err(_) => break 'sample State::SetupFailed,
                                     }
                                 }
-                                api::tools::FEATURE => {
-                                    match crate::tools::counts(root, ws, cfg, started.unwrap()) {
-                                        Ok(sample) => Some(serde_json::to_vec(&sample)?),
+                                api::tools::FEATURE | api::profiles::FEATURE => {
+                                    let sample = if *feature == api::profiles::FEATURE {
+                                        crate::actions::profile_counts(
+                                            root,
+                                            ws,
+                                            cfg,
+                                            started.unwrap(),
+                                        )
+                                        .map(|sample| serde_json::to_vec(&sample))
+                                    } else {
+                                        crate::tools::counts(root, ws, cfg, started.unwrap())
+                                            .map(|sample| serde_json::to_vec(&sample))
+                                    };
+                                    match sample {
+                                        Ok(bytes) => Some(bytes?),
+                                        Err(_)
+                                            if !valid().unwrap_or(false)
+                                                || !current().unwrap_or(false) =>
+                                        {
+                                            stale = true;
+                                            break 'sample State::Stale;
+                                        }
                                         Err(
                                             crate::Error::Busy(_)
                                             | crate::Error::History(bay_history::Error::Filesystem(
@@ -1355,6 +1385,7 @@ fn dispatch(root: &Path, action: Action, input: &[u8], response: &mut Response) 
         | Action::Deadlines { .. }
         | Action::Audit { .. }
         | Action::PeerPause { .. }
+        | Action::ProfileUpdates { .. }
         | Action::Status { .. }
         | Action::TransferInspect { .. }
         | Action::TransferRepairPreview { .. }

@@ -359,6 +359,136 @@ fn status_observers_pin_generation_and_cannot_opt_into_a_git_probe() {
 }
 
 #[test]
+fn profile_reader_counts_changes_without_identifying_channels_or_journaling() {
+    use bay_execution::{Error, profiles::FEATURE};
+    let host = Host::new();
+    let owner = host.cli(&["owner"]);
+    let root = host.dir.path().join("state");
+    let file = host.dir.path().join("private.toml");
+    let publish = |retain| {
+        fs::write(
+            &file,
+            format!("schema=1\n[settings.checkpoints]\nretain={retain}\n"),
+        )
+        .unwrap();
+        let diff = host.cli(&[
+            "profile",
+            "diff",
+            "--channel",
+            "private-team",
+            file.to_str().unwrap(),
+        ]);
+        let hash = diff.split_whitespace().last().unwrap();
+        host.cli(&[
+            "profile",
+            "publish",
+            "--channel",
+            "private-team",
+            "--approve-scope",
+            hash,
+        ]);
+        hash.to_string()
+    };
+    let first = publish(5);
+    let id = host.cli(&[
+        "enroll",
+        "private-bay",
+        "--empty",
+        "--profile",
+        "private-team",
+        "--yes",
+    ]);
+    let ws = root.join("workspaces").join(&id);
+    let workspace = Uuid::parse_str(&id).unwrap();
+    let mut pipe = host.pipe(&["profile-updates", &id], FEATURE);
+    let read = |p: &mut Pipe| p.client.profile_updates(&owner, workspace, 1);
+    let query = || Action::ProfileUpdates {
+        owner: owner.clone(),
+        workspace,
+        generation: 1,
+    };
+    assert_eq!(pipe.client.welcome.features, [FEATURE]);
+    assert_eq!(read(&mut pipe).unwrap().current, 1);
+    let second = publish(6);
+    let changed = read(&mut pipe).unwrap();
+    assert_eq!(
+        (changed.total, changed.changed, changed.unavailable),
+        (1, 1, 0)
+    );
+    let raw = String::from_utf8(pipe.call(query(), &[]).1).unwrap();
+    for secret in ["private-", &first, &second, "retain", "channel", &owner] {
+        assert!(!raw.contains(secret));
+    }
+    assert_eq!(pipe.call(query(), b"input").0.state, State::PolicyDenied);
+    assert_eq!(
+        pipe.call(
+            Action::Tools {
+                owner: owner.clone(),
+                workspace,
+                generation: 1
+            },
+            &[]
+        )
+        .0
+        .state,
+        State::PolicyDenied
+    );
+    assert_eq!(
+        host.connect().call(query(), &[]).0.state,
+        State::Unsupported
+    );
+    for (who, target, generation) in [
+        ("wrong", workspace, 1),
+        (&*owner, host.id, 1),
+        (&*owner, workspace, 2),
+    ] {
+        assert!(matches!(
+            pipe.client.profile_updates(who, target, generation),
+            Err(Error::ProfileUpdates(State::Stale))
+        ));
+    }
+    let lock = fs::File::open(root.join("profiles")).unwrap();
+    rustix::fs::flock(&lock, rustix::fs::FlockOperation::NonBlockingLockExclusive).unwrap();
+    let unavailable = read(&mut pipe).unwrap();
+    assert_eq!((unavailable.changed, unavailable.unavailable), (0, 1));
+    unlock(lock);
+    let lock = fs::File::open(&ws).unwrap();
+    rustix::fs::flock(&lock, rustix::fs::FlockOperation::NonBlockingLockExclusive).unwrap();
+    assert!(matches!(
+        read(&mut pipe),
+        Err(Error::ProfileUpdates(State::Capacity))
+    ));
+    unlock(lock);
+    for marker in [
+        "transfer.hold",
+        "broker.sock",
+        "machine.json",
+        "history/capture",
+    ] {
+        let path = ws.join(marker);
+        fs::write(&path, "interrupted").unwrap();
+        let (reply, data, err) = pipe.call(query(), &[]);
+        assert_eq!(reply.state, State::SetupFailed);
+        assert!(data.is_empty() && err.is_empty());
+        let cli = host
+            .command()
+            .args(["profile", "status", "--updates", "--id", &id])
+            .output()
+            .unwrap();
+        assert!(!cli.status.success() && cli.stdout.is_empty());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "interrupted");
+        fs::remove_file(path).unwrap();
+    }
+    assert_eq!(read(&mut pipe).unwrap().changed, 1);
+    assert!(!root.join("catalog").exists());
+    host.cli(&["rename", "new-name", "--id", &id]);
+    assert!(matches!(
+        read(&mut pipe),
+        Err(Error::ProfileUpdates(State::Stale))
+    ));
+}
+
+#[test]
 fn local_peer_pause_reader_distinguishes_retirement_from_absence_and_damage() {
     use bay_execution::{
         Error,

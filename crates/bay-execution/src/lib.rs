@@ -12,6 +12,7 @@ pub mod audit;
 pub mod deadlines;
 pub mod history;
 pub mod peer_pause;
+pub mod profiles;
 mod progress;
 pub mod repair;
 pub mod requirements;
@@ -74,6 +75,8 @@ pub enum Error {
     Tools(State),
     #[error("local peer pause verification unavailable: {0:?}")]
     PeerPause(State),
+    #[error("profile update observation unavailable: {0:?}")]
+    ProfileUpdates(State),
     #[error("broker journal observation unavailable: {0:?}")]
     Audit(State),
     #[error("saved grant deadlines unavailable: {0:?}")]
@@ -223,6 +226,11 @@ pub enum Action {
         generation: u64,
     },
     PeerPause {
+        owner: String,
+        workspace: Uuid,
+        generation: u64,
+    },
+    ProfileUpdates {
         owner: String,
         workspace: Uuid,
         generation: u64,

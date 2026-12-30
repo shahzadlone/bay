@@ -3297,6 +3297,15 @@ host files or installed copies. For a changed channel, compare with
 with `bay absorb --profile NAME -n`. Neither the report nor a comparison
 authorizes the new version.
 
+For a trusted display that needs counts only, launch
+`bay adapter profile-updates UUID`, require `profile_updates_v1` and call
+`client.profile_updates(&owner, uuid, generation)`. The timestamped sample
+reports `total`, `pinned`, `current`, `changed` and `unavailable`, not
+names, hashes, paths or file contents. A busy profile catalog marks
+followers unavailable; busy workspace custody refuses the sample.
+Confirm Stop first. Discard stale samples and reconnect after a settings
+change. The pipe cannot publish, adopt updates or inspect other Bays.
+
 ### Repair a managed file without adopting a newer profile
 
 Entry, settings, manifest and managed-file reports describe the moment

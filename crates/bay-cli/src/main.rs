@@ -158,6 +158,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay adapter tools UUID                 stopped: staged tool counts, no names or hashes
   bay adapter audit UUID                 broker journal pressure and unresolved counts
   bay adapter peer-pause UUID            verify local pause and retirement without peer contact
+  bay adapter profile-updates UUID       stopped approved profile counts only
   bay adapter deadlines UUID             saved grant counts: expired and next hour
   bay adapter status UUID [--git]        read-only compact status; Git opt-in at launch
   bay adapter transfer --resume ID --key KEY --out DEST ARCHIVE    read-only observation pipe
