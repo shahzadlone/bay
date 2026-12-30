@@ -491,6 +491,13 @@ custody.
 
 #### Additional local controls
 
+- **D0/W1 · Partial · Linux debug `4d29de5ada65`.** Seven stopped
+  CLI checks passed. Older registries distinguished absent storage from
+  a dangling link. Four leftover endpoint types blocked registration
+  even with prior confirmation. A stalled registration receipt permitted
+  simultaneous registry locking and private file inspection. No live
+  controller or physical mount loss was exercised.
+
 - **W4/W7 · Partial · Linux debug `824d7dfead42`.** Five local status
   and policy tests passed. List, Plan, Status and compact status failed
   cleanly on `/dev/full` without a panic, UUID or private name in errors.

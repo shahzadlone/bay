@@ -652,6 +652,10 @@ pub(crate) fn backfill(root: &Path, owner: &str, args: &[String]) -> Result<()> 
         }
         let guard = crate::runtime::history_reader(&ws)?;
         crate::runtime::require_custody(&ws)?;
+        require!(
+            !crate::runtime::endpoints_present(&ws)?,
+            "finish controller recovery before registration"
+        );
         let directory = guard.metadata()?;
         let (cfg, source) = crate::config::load_source(root, &ws)?;
         crate::runtime::check_binding(&ws, &cfg)?;
@@ -673,12 +677,12 @@ pub(crate) fn backfill(root: &Path, owner: &str, args: &[String]) -> Result<()> 
     let plan = crate::config::digest(&("registry-backfill.v2", owner, &missing, &revisions))?;
     match args {
         [flag] if flag == "-n" || flag == "--dry-run" => {
-            serde_json::to_writer_pretty(
-                std::io::stdout().lock(),
-                &serde_json::json!({"plan_id":plan, "missing":missing, "effect":"Record existing UUIDs only. Cannot recover already missing workspaces."}),
-            )?;
-            writeln!(std::io::stdout().lock())?;
-            Ok(())
+            drop(guards);
+            drop(_registry);
+            crate::actions::output(&serde_json::json!({
+                "plan_id":plan, "missing":missing,
+                "effect":"Record existing UUIDs only. Cannot recover already missing workspaces."
+            }))
         }
         [flag, approval] if flag == "--confirm" => {
             require!(
@@ -696,8 +700,15 @@ pub(crate) fn backfill(root: &Path, owner: &str, args: &[String]) -> Result<()> 
             publish().map_err(|err|Error::Refused(format!(
                 "Registration may be partial: {err}. Check storage and run bay registry backfill -n before approving any remaining UUIDs."
             )))?;
+            drop(guards);
+            drop(_registry);
             let mut out = std::io::stdout().lock();
-            writeln!(out,"Recorded {} workspace identities", missing.len()).and_then(|()|out.flush()).map_err(|_|Error::Refused(
+            let noun = if missing.len() == 1 {
+                "identity"
+            } else {
+                "identities"
+            };
+            writeln!(out,"Recorded {} workspace {noun}", missing.len()).and_then(|()|out.flush()).map_err(|_|Error::Refused(
                 "Registration completed but output failed. Check bay registry backfill -n; do not repeat confirmation.".into()
             ))
         }
@@ -761,7 +772,7 @@ pub(crate) fn workspaces(root: &Path) -> Result<Vec<PathBuf>> {
 
 pub(crate) fn available(root: &Path) -> Result<Vec<PathBuf>> {
     let base = root.join("workspaces");
-    if !base.try_exists()? {
+    if !crate::workspace::present(&base)? {
         return Ok(vec![]);
     }
     private(&base)?;

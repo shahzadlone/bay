@@ -19150,6 +19150,60 @@ fn retained_points_extract_independently_after_restore_and_undo() {
 }
 
 #[test]
+fn legacy_workspace_directory_link_is_not_an_empty_registry() {
+    let f = Fixture::new();
+    let dir = f.root.join("workspaces");
+    fs::remove_dir(&dir).unwrap();
+    assert_eq!(f.ok(&["list", "--json"]), "[]");
+    let absent = f.root.join("offline");
+    std::os::unix::fs::symlink(&absent, &dir).unwrap();
+    for args in [
+        &["list", "--json"][..],
+        &["list"],
+        &["registry", "backfill", "-n"],
+        &["init"],
+    ] {
+        let refusal = f.run(args);
+        assert!(
+            !refusal.status.success() && refusal.stdout.is_empty(),
+            "{args:?}"
+        );
+    }
+    assert!(dir.is_symlink() && !absent.exists());
+}
+
+#[test]
+fn stalled_backfill_receipt_releases_registry_and_workspace() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let marker = f.root.join("registrations").join(ws.file_name().unwrap());
+    fs::remove_dir(&marker).unwrap();
+    let plan = f.json(&["registry", "backfill", "-n"]);
+    let confirm = [
+        "registry",
+        "backfill",
+        "--confirm",
+        plan["plan_id"].as_str().unwrap(),
+    ];
+    for name in [
+        "control.sock",
+        "broker.sock",
+        "batch.sock",
+        "batch-metrics.sock",
+    ] {
+        let path = ws.join(name);
+        std::os::unix::fs::symlink("unresolved", &path).unwrap();
+        f.bad(&["registry", "backfill", "-n"]);
+        f.bad(&confirm);
+        assert!(!marker.exists() && path.is_symlink());
+        fs::remove_file(path).unwrap();
+    }
+    let receipt = stalled_receipt(&f, &confirm, &marker, &["profile", "status", "--files"]);
+    assert_eq!(receipt, "Recorded 1 workspace identity");
+    f.bad(&confirm);
+}
+
+#[test]
 fn malformed_registration_is_not_an_older_registry() {
     use std::os::unix::fs::symlink;
     let f = Fixture::new();

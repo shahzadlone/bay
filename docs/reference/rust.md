@@ -958,6 +958,12 @@ New registrations keep a UUID marker in `$BAY_HOME/registrations` separate from 
 
 For a registry created before tracking, stop any unmarked workspaces and run `bay registry backfill -n`. Compare the listed UUIDs, names and generations with your independent inventory. `bay registry backfill --confirm PLAN_ID` adds missing markers for intact workspaces only. Discovery never backfills them. A marker cannot identify a workspace that was already missing at the time of review.
 
+A broken link at `workspaces/` is not an empty registry. Check storage
+before continuing. If a controller endpoint remains after interruption,
+finish controller recovery before previewing or confirming registration.
+Bay releases the registry and workspace locks before printing the review
+or receipt. Recheck the preview if another operator has made changes.
+
 Finish pending transfers and checkpoint recovery first. Moving an unmarked
 workspace to replacement storage, changing its approved settings or making
 a new checkpoint invalidates the review. Backfill records identities, not
