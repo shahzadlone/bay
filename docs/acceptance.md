@@ -491,6 +491,13 @@ custody.
 
 #### Additional local controls
 
+- **W1 · Partial — retained defaults.** Linux debug `54c604dd7ae7`,
+  eight stopped CLI cases and two units. Reviewed private defaults
+  survived source deletion and later replacement for single-profile
+  adoption and checkpoint timer inheritance. Changed input, repeated
+  confirmation and damaged retained bytes were refused. The receipt
+  omitted global file contents.
+
 - **W1/W2 · Partial — signed enrollment.** Linux debug `5c376e527bca`,
   ten stopped CLI cases. A re-signed identical digest
   invalidated the original enrollment review without registering a Bay.

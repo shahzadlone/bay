@@ -303,6 +303,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay exchange receipts [PLAN_ID]         inspect local Apply, Absorb and Undo outcomes
   bay config explain [--sources | entry | barrier | SECTION.FIELD]  settings and inheritance
   bay config explain --preferences       private editable TOML from the approved lock
+  bay config retain-defaults -n | --confirm PLAN  keep exact host defaults for scoped updates
   bay config refresh [-n | --confirm PLAN] review or adopt settings
   bay config recover [-n | --confirm PLAN] settle interrupted settings adoption
   bay kit export --key KEY --sign-key PEM --out FILE [--sealed UUID | --sealed-history [--point ID]] [--include-entries] [--include-tags] [-n | --confirm PLAN]

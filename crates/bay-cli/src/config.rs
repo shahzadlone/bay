@@ -1091,6 +1091,99 @@ pub(crate) fn read_defaults(root: &Path) -> Result<Option<String>> {
     }
 }
 
+// Only an operator-selected, content-addressed host revision may supply
+// the historical layer. Never include hidden commands in workspace locks.
+fn retained_defaults(root: &Path, revision: &str) -> Result<Option<String>> {
+    let dir = root.join("defaults-history");
+    let path = dir.join(revision);
+    if !crate::workspace::present(&dir)? {
+        return Ok(None);
+    }
+    store::private(&dir)?;
+    if !crate::workspace::present(&path)? {
+        return Ok(None);
+    }
+    let text = store::read(&path)?;
+    require!(
+        digest_source(&text) == revision,
+        "retained defaults digest mismatch"
+    );
+    Ok(Some(text))
+}
+
+pub(crate) fn retain_defaults(
+    root: &Path,
+    cfg: &Config,
+    args: &[String],
+) -> Result<serde_json::Value> {
+    use std::io::Write;
+    let revision = cfg
+        .defaults_sha256
+        .as_deref()
+        .ok_or_else(|| Error::Refused("no approved global defaults revision".into()))?;
+    let existing = retained_defaults(root, revision)?;
+    let retained = existing.is_some();
+    let text = match existing {
+        Some(text) => text,
+        None => read_defaults(root)?
+            .filter(|text| digest_source(text) == revision)
+            .ok_or_else(|| {
+                Error::Refused(
+                    "restore the exact approved defaults.toml before retaining it".into(),
+                )
+            })?,
+    };
+    let plan = digest(&("retain-defaults-v1", cfg, revision))?;
+    let mut report = serde_json::json!({
+        "workspace":cfg.id,"generation":cfg.generation,"defaults_sha256":revision,
+        "bytes":text.len(),"retained":retained,
+        "scope":"Registry-wide private plaintext, including comments and overridden commands. Keeps this exact revision for scoped updates. Does not adopt settings or grant access."
+    });
+    match args {
+        [flag] if matches!(flag.as_str(), "-n" | "--dry-run") => {
+            if !retained {
+                report["plan_id"] = plan.into();
+            }
+        }
+        [flag, hash] if flag == "--confirm" => {
+            require!(
+                hash == &plan && !retained,
+                "defaults already retained or review changed; preview again"
+            );
+            let dir = root.join("defaults-history");
+            store::dir(&dir)?;
+            let mut staged = tempfile::NamedTempFile::new_in(&dir)?;
+            staged.write_all(text.as_bytes())?;
+            staged.as_file().sync_all()?;
+            staged
+                .persist_noclobber(dir.join(revision))
+                .map_err(|e| e.error)?;
+            std::fs::File::open(&dir)?.sync_all()?;
+            report["retained"] = true.into();
+        }
+        _ => {
+            return Err(Error::Refused(
+                "config retain-defaults -n | --confirm PLAN".into(),
+            ));
+        }
+    }
+    Ok(report)
+}
+
+pub(crate) fn scoped_defaults(root: &Path, cfg: &Config) -> Result<Option<String>> {
+    let current = read_defaults(root)?;
+    let Some(revision) = cfg.defaults_sha256.as_deref() else {
+        return Ok(current);
+    };
+    if current
+        .as_ref()
+        .is_some_and(|text| digest_source(text) == revision)
+    {
+        return Ok(current);
+    }
+    Ok(retained_defaults(root, revision)?.or(current))
+}
+
 struct ProfileFocus<'a> {
     active: &'a Config,
     selection: Option<(usize, &'a str)>,
@@ -1106,7 +1199,11 @@ fn read_preferences(
     let local: toml::Table = toml::from_str(text)?;
     let mut table: toml::Table = toml::from_str(BASE)?;
     note_sources(trace, "built-in", &table);
-    if let Some(text) = read_defaults(root)? {
+    let defaults = match &focus {
+        Some(focus) => scoped_defaults(root, focus.active)?,
+        None => read_defaults(root)?,
+    };
+    if let Some(text) = defaults {
         let overlay: toml::Table = toml::from_str(&text)?;
         // Commit to the same bytes we parsed, including shadowed preferences.
         // Do not copy unrelated commands or comments into portable locks.

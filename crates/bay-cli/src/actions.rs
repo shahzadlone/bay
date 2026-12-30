@@ -3051,6 +3051,7 @@ fn inspect_or_change(root: &Path, ws: &Path, args: &[String], generation: u64) -
     let refreshing = matches!(args, [cmd, op, tail @ ..] if matches!(cmd.as_str(), "config" | "profile")
         && (op == "refresh" || (op == "status" && tail.is_empty())));
     let explaining = matches!(args, [cmd, op, ..] if cmd == "config" && op == "explain");
+    let retaining = matches!(args,[cmd,op,..] if cmd=="config" && op=="retain-defaults");
     let lock = if recovering_settings || refreshing {
         runtime::settings(ws, recovering_settings)
     } else if changing_entry
@@ -3064,6 +3065,7 @@ fn inspect_or_change(root: &Path, ws: &Path, args: &[String], generation: u64) -
         || bounded_history
         || managed
         || compare_profile
+        || retaining
         || explaining
         || migration_review
         || sampling
@@ -3319,6 +3321,12 @@ fn inspect_or_change(root: &Path, ws: &Path, args: &[String], generation: u64) -
                 return output(&report).map_err(|_| Error::Refused(format!(
                     "Repair committed but output failed. Do not repeat. Check bay profile status --files --id {0} and bay profile status --recovery --id {0}.", cfg.id
                 )));
+            }
+            [verb, options @ ..] if cmd == "config" && verb == "retain-defaults" => {
+                runtime::require_custody(ws)?;
+                let report = config::retain_defaults(root, &cfg, options)?;
+                drop(_guard);
+                return output(&report);
             }
             [verb, options @ ..] if cmd == "config" && verb == "recover" => {
                 return workspace::adoption::recover(root, ws, &cfg, options, _guard);

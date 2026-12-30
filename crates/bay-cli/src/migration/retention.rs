@@ -293,7 +293,7 @@ pub(crate) fn commit(
     );
     if setting.inherit() {
         require!(
-            config::read_defaults(root)?
+            config::scoped_defaults(root, cfg)?
                 .as_deref()
                 .map(config::digest_source)
                 == cfg.defaults_sha256,

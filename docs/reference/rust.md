@@ -3176,6 +3176,28 @@ still reports `settings_review: unavailable` and needs attention.
 
 An absent `$BAY_HOME/defaults.toml` means no global overrides. A symbolic link, even one whose target is missing, is **not** an absent file. Enrollment and refresh refuse it. Restore a private regular file or remove the link deliberately, then review again. Existing Bays retain their approved settings.
 
+**Keep a global revision for independent updates.** Before editing or
+removing the file, select a stopped Bay that already approved it:
+
+```sh
+bay config retain-defaults --id demo -n
+bay config retain-defaults --id demo --confirm "$plan"
+```
+
+This is opt-in. It stores the **entire plaintext file**, including comments
+and shadowed commands, privately at `$BAY_HOME/defaults-history/SHA256`.
+Do not put secrets there. The copy is shared by all Bays with that exact
+fingerprint. It is not an exported settings kit or a new global default.
+Repeat `-n` to check `retained` after a lost reply. No timer prunes it.
+Removing the copy removes this fallback for every matching Bay.
+
+Scoped profile and tracked-file updates and checkpoint override removal
+can reuse the verified revision if the current global file changed or
+disappeared. They still check the approved baseline. An unsafe link or
+damaged retained file is not a fallback. Full refresh, new enrollment and
+group refresh still review today's defaults. Older locks without a
+fingerprint cannot select historical bytes.
+
 **After an interrupted settings update**, keep the workspace stopped. Run `bay config recover --id UUID -n`. Check which generation will remain, then use `bay config recover --id UUID --confirm PLAN_ID`. If the previous profile set is still installed, Bay rolls back unfinished managed writes and keeps the current approved settings. If the new profile set committed first, Bay finishes the previously approved generation. If both locks already committed, recovery verifies them and clears the interruption. It never starts a terminal or silently follows today's profile channel. Newer edits still need review. For an old preview with only a review hash, Bay may require the exact original inputs. Never delete the recovery files. Preserve conflicting private edits separately before retrying.
 
 If `lower_retention_next_save` is present, review `expiring`, the encrypted session subset and the byte budget. No checkpoint expires during recovery. Changes to the rolling queue, pins or budget invalidate confirmation of a lower limit. Recovery refuses an unknown home ledger, conflicting managed edits or changed rollback decisions. A missing ledger is not proof that the last profile was removed.

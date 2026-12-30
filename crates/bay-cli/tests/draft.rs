@@ -7526,6 +7526,10 @@ fn signed_follower_accepts_only_the_current_release_even_by_exact_digest() {
 #[test]
 fn retained_profile_restores_inheritance_without_replacing_workspace_override() {
     let f = Fixture::new();
+    let defaults = f.root.join("defaults.toml");
+    let original = "# private defaults comment\n[lifecycle]\non_empty='keep'\n";
+    fs::write(&defaults, original).unwrap();
+    fs::set_permissions(&defaults, fs::Permissions::from_mode(0o600)).unwrap();
     let path = f._dir.path().join("timers.toml");
     let publish = |retain, minutes| {
         fs::write(
@@ -7563,6 +7567,27 @@ fn retained_profile_restores_inheritance_without_replacing_workspace_override() 
         "timers",
         "--yes",
     ]);
+    let keep = ["config", "retain-defaults", "--id", &id];
+    let preview = f.json(&[&keep[..], &["-n"]].concat());
+    let retained = f
+        .root
+        .join("defaults-history")
+        .join(preview["defaults_sha256"].as_str().unwrap());
+    assert!(!retained.exists() && !preview.to_string().contains("private defaults comment"));
+    let approve = [
+        &keep[..],
+        &["--confirm", preview["plan_id"].as_str().unwrap()],
+    ]
+    .concat();
+    fs::write(&defaults, "schema=1\n").unwrap();
+    f.bad(&approve);
+    assert!(!retained.exists());
+    fs::write(&defaults, original).unwrap();
+    f.ok(&approve);
+    assert_eq!(read(&retained), original);
+    f.bad(&approve);
+    fs::remove_file(&defaults).unwrap();
+    assert_eq!(f.json(&[&keep[..], &["-n"]].concat())["retained"], true);
     let interval = ["checkpoint", "interval", "30", "--id", &id];
     let plan = f.json(&[&interval[..], &["-n"]].concat());
     f.ok(&[
@@ -7581,6 +7606,9 @@ fn retained_profile_restores_inheritance_without_replacing_workspace_override() 
     let review = f.ok(&[&absorb[..], &["-n"]].concat());
     assert!(review.contains("not proof of a signed release"));
     let pin = review.split_once("Review ID: ").unwrap().1.trim();
+    fs::write(&retained, "# damaged\n").unwrap();
+    f.bad(&[&absorb[..], &["--confirm", pin]].concat());
+    fs::write(&retained, original).unwrap();
     f.ok(&[&absorb[..], &["--confirm", pin]].concat());
     let approved = read(&f.root.join("workspaces").join(&id).join("bay.lock"))
         .parse::<toml::Table>()
@@ -7594,8 +7622,35 @@ fn retained_profile_restores_inheritance_without_replacing_workspace_override() 
         approved["checkpoints"]["interval_minutes"].as_integer(),
         Some(30)
     );
+    fs::write(&defaults, "[checkpoints]\nretain=42\n").unwrap();
+    fs::set_permissions(&defaults, fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(
+        approved["defaults_sha256"].as_str(),
+        preview["defaults_sha256"].as_str()
+    );
     let back = f.ok(&["absorb", "--id", &id, "--profile", "timers", "-n"]);
     assert!(back.contains(&latest));
+    let inherit = ["checkpoint", "interval", "inherit", "--id", &id];
+    let removal = f.json(&[&inherit[..], &["-n"]].concat());
+    let confirm = [
+        &inherit[..],
+        &["--confirm", removal["plan_id"].as_str().unwrap()],
+    ]
+    .concat();
+    fs::write(&retained, "# bad revision\n").unwrap();
+    f.bad(&confirm);
+    fs::write(&retained, original).unwrap();
+    f.ok(&confirm);
+    let report = f.json(&["config", "explain", "--sources", "--id", &id]);
+    assert_eq!(report["active"]["checkpoints"]["interval_minutes"], 15);
+    assert_eq!(
+        report["active"]["defaults_sha256"],
+        preview["defaults_sha256"]
+    );
+    assert_ne!(
+        report["candidate"]["defaults_sha256"],
+        preview["defaults_sha256"]
+    );
 }
 
 #[test]
