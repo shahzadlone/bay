@@ -1213,11 +1213,28 @@ pub(crate) fn scoped_review(
     hash: String,
 ) -> Result<String> {
     match profile {
-        Some(Absorb::Profile(pin)) if pin.contains('@') => {
-            let signer = bay_profiles::SettingsReader::try_open(root)?.require_retained(pin)?;
-            config::digest(&("absorb-retained-v1", cfg, pin, signer, hash))
+        Some(Absorb::Profile(reference)) => {
+            let (name, retained) = reference
+                .split_once('@')
+                .map_or((reference, false), |(n, _)| (n, true));
+            let pin = next
+                .pins
+                .iter()
+                .find(|p| p.split_once('@').is_some_and(|(n, _)| n == name))
+                .ok_or_else(|| crate::Error::Refused("missing proposed profile".into()))?;
+            require!(
+                !retained || reference == pin,
+                "profile selection changed; preview again"
+            );
+            let signer =
+                bay_profiles::SettingsReader::try_open(root)?.check_selection(pin, retained)?;
+            let purpose = if retained {
+                "absorb-retained-v1"
+            } else {
+                "absorb-profile-v2"
+            };
+            config::digest(&(purpose, cfg, reference, signer, hash))
         }
-        Some(Absorb::Profile(name)) => config::digest(&("absorb-profile-v1", cfg, name, hash)),
         Some(Absorb::File(name) | Absorb::FollowerFile(name)) => {
             let (old, new) = cfg
                 .pins
@@ -1447,7 +1464,7 @@ fn adopt_from(
     // Keep the signer decision stable through the first durable adoption
     // intent. No catalog lock is held while prompting for consent.
     let _selection = match profile {
-        Some(Absorb::Profile(pin)) if pin.contains('@') => {
+        Some(Absorb::Profile(_)) => {
             let catalog = bay_profiles::SettingsReader::try_open(root)?;
             require!(
                 confirmation(root, ws, cfg, &next, profile)? == id,

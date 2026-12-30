@@ -7356,6 +7356,9 @@ fn signed_follower_accepts_only_the_current_release_even_by_exact_digest() {
     let id = f.ok(&["enroll", "target", "--empty", "--profile", "@team", "--yes"]);
     let old = sign(6);
     let args = ["absorb", "--id", &id, "--profile", &old];
+    let named = ["absorb", "--id", &id, "--profile", "team"];
+    let ordinary = f.ok(&[&named[..], &["-n"]].concat());
+    let original = ordinary.split_once("Review ID: ").unwrap().1.trim();
     let preview = f.ok(&[&args[..], &["-n"]].concat());
     let approval = preview.split_once("Review ID: ").unwrap().1.trim();
     let head = sign(7);
@@ -7363,6 +7366,7 @@ fn signed_follower_accepts_only_the_current_release_even_by_exact_digest() {
     f.bad(&[&args[..], &["-n"]].concat());
     assert_eq!(sign(6), old);
     f.bad(&[&args[..], &["--confirm", approval]].concat());
+    f.bad(&[&named[..], &["--confirm", original]].concat());
     assert_eq!(sign(7), head);
     let lock = f.root.join("workspaces").join(&id).join("bay.lock");
     assert!(read(&lock).contains(&first));
@@ -7375,6 +7379,10 @@ fn signed_follower_accepts_only_the_current_release_even_by_exact_digest() {
     assert!(read(&f.root.join("workspaces").join(fixed).join("bay.lock")).contains(&old));
     assert_eq!(sign(6), old);
     f.ok(&[&args[..], &["-n"]].concat());
+    let fresh = f.ok(&[&named[..], &["-n"]].concat());
+    let renewed = fresh.split_once("Review ID: ").unwrap().1.trim();
+    f.ok(&[&named[..], &["--confirm", renewed]].concat());
+    assert!(read(&lock).contains(&old));
 }
 
 #[test]

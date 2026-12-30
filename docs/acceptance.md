@@ -491,6 +491,11 @@ custody.
 
 #### Additional local controls
 
+- **W2 · Partial — named profile review.** Linux debug `c79236135d03`,
+  two profile units and four CLI cases. After a release changed away
+  and back, the same content digest could not revive an earlier named
+  `--profile team` approval. Fresh review installed the new release.
+
 - **W2 · Partial — signed follower selection.** Linux debug `dd9b348ff644`,
   two profile units and three CLI cases. A newer signed release blocked
   an earlier exact-head adoption, even after re-signing identical bytes.

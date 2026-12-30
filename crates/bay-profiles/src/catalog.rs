@@ -118,14 +118,21 @@ impl SettingsReader {
     /// A retained bundle has no release authority of its own. A signed
     /// follower can select only the currently verified release, even when
     /// a restored catalog happens to contain other bytes under that name.
-    pub fn require_retained(&self, reference: &str) -> Result<Option<serde_json::Value>> {
+    pub fn check_selection(
+        &self,
+        reference: &str,
+        retained: bool,
+    ) -> Result<Option<serde_json::Value>> {
         let (name, pin) = reference
             .split_once('@')
             .filter(|(name, pin)| is_name(name) && is_digest(pin))
             .ok_or(Error::Invalid("expected NAME@SHA256"))?;
         let channel = self.0.channel(name, false)?;
         match &channel.state {
-            Head::Local(Some(_)) => Ok(None),
+            Head::Local(Some(current)) => {
+                require(retained || current == pin, "profile changed; preview again")?;
+                Ok(None)
+            }
             Head::Local(None) => Err(Error::Invalid(
                 "no active channel; review an explicit settings pin instead",
             )),

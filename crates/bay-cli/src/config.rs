@@ -1158,7 +1158,7 @@ fn read_preferences(
                     ..
                 }) if *slot == index => {
                     if *reference != name {
-                        catalog.require_retained(reference)?;
+                        catalog.check_selection(reference, true)?;
                     }
                     *reference
                 }

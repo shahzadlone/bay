@@ -164,7 +164,7 @@ fn profile_kit_rebuilds_offline_without_heads_or_private_history() -> Result<()>
     assert_eq!(pin(r, &pins[0])?, pins[0]);
     assert!(
         SettingsReader::try_open(r)?
-            .require_retained(&pins[0])
+            .check_selection(&pins[0], true)
             .is_err()
     );
     let page: serde_json::Value =

@@ -3517,7 +3517,7 @@ review `bay config refresh -n` separately. Fixed profiles, `--file` and
 follower batches do not accept this one-Bay rollback. Preserve diverged
 managed files before retrying; this is not a project or home restore.
 
-**Signed follower?** `--profile NAME@SHA256` must match the currently
+**Signed follower?** Both `--profile NAME` and `--profile NAME@SHA256` must match the currently
 verified signed release at preview and adoption. Re-signing the same
 bytes at a higher sequence also needs fresh approval. To roll back a signed
 channel, have the publisher sign the old bytes at a higher sequence and
