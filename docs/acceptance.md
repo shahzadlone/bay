@@ -491,6 +491,11 @@ custody.
 
 #### Additional local controls
 
+- **W1/W2 · Partial — signer disclosure.** Linux debug `3a1863cd600a`,
+  eight stopped CLI cases. Full, named, retained and
+  batch previews displayed the reviewed signer and release sequence;
+  fixed pins did not claim release approval. No key file path displayed.
+
 - **W1/W2 · Partial — full preferences review.** Linux debug `323c18aa6e3b`,
   eight stopped CLI cases. A changed signing sequence invalidated a full
   refresh review despite an identical proposed digest. A fresh review

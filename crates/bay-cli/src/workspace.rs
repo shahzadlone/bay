@@ -1207,9 +1207,27 @@ fn home_review(
     }
 }
 
+fn explain_release(out: &mut Vec<u8>, pin: &str, signer: &serde_json::Value) -> Result<()> {
+    writeln!(
+        out,
+        "Verified release: {pin}\n  Ed25519 public key: {}\n  Sequence: {} (minimum {})",
+        signer["public_key"]
+            .as_str()
+            .ok_or_else(|| crate::Error::Refused("missing profile signer".into()))?,
+        signer["current_sequence"],
+        signer["minimum_sequence"]
+    )?;
+    Ok(())
+}
+
 // A full refresh resolves every follower, not just the profiles whose
 // content changed. Fixed pins authorize only bytes and need no live head.
-fn refresh_review(root: &Path, next: &Config, hash: String) -> Result<String> {
+fn refresh_review(
+    root: &Path,
+    next: &Config,
+    hash: String,
+    mut report: Option<&mut Vec<u8>>,
+) -> Result<String> {
     let mut catalog = None;
     let mut approvals = Vec::new();
     for (reference, pin) in next.profiles.iter().zip(&next.pins) {
@@ -1223,6 +1241,9 @@ fn refresh_review(root: &Path, next: &Config, hash: String) -> Result<String> {
             None => catalog.insert(bay_profiles::SettingsReader::try_open(root)?),
         };
         if let Some(signer) = reader.check_selection(pin, false)? {
+            if let Some(out) = report.as_deref_mut() {
+                explain_release(out, pin, &signer)?;
+            }
             approvals.push((pin, signer));
         }
     }
@@ -1239,6 +1260,7 @@ pub(crate) fn scoped_review(
     next: &Config,
     profile: Option<Absorb<'_>>,
     hash: String,
+    report: Option<&mut Vec<u8>>,
 ) -> Result<String> {
     match profile {
         Some(Absorb::Profile(reference) | Absorb::FollowerProfile(reference)) => {
@@ -1256,6 +1278,16 @@ pub(crate) fn scoped_review(
             );
             let signer =
                 bay_profiles::SettingsReader::try_open(root)?.check_selection(pin, retained)?;
+            if let Some(out) = report {
+                if let Some(status) = &signer {
+                    explain_release(out, pin, status)?;
+                } else if retained {
+                    writeln!(
+                        out,
+                        "Retained revision: verify the digest independently. This is not proof of a signed release. The channel stays unchanged and followed; its current head may immediately be pending."
+                    )?;
+                }
+            }
             let purpose = match profile {
                 Some(Absorb::FollowerProfile(_)) => "absorb-follower-profile-v1",
                 _ if retained => "absorb-retained-v1",
@@ -1277,7 +1309,7 @@ pub(crate) fn scoped_review(
             };
             config::digest(&(purpose, cfg, name, binding, hash))
         }
-        None => refresh_review(root, next, hash),
+        None => refresh_review(root, next, hash, report),
     }
 }
 
@@ -1295,6 +1327,7 @@ fn confirmation(
         next,
         profile,
         home_review(root, ws, next, hash, &mut io::sink())?,
+        None,
     )
 }
 
@@ -1316,12 +1349,6 @@ pub(crate) fn preview(
             report,
             "Absorb {kind} {name} only. Other revisions remain pinned for this update. No project files exchanged."
         )?;
-        if matches!(scope, Absorb::Profile(reference) if reference.contains('@')) {
-            writeln!(
-                report,
-                "Retained revision: verify the digest independently. This is not proof of a signed release. The channel stays unchanged and followed; its current head may immediately be pending."
-            )?;
-        }
     }
     let hash = settings_review(ws, cfg, &next, Some(&mut report))?;
     for line in cfg.checkpoints.trigger_changes(
@@ -1360,6 +1387,7 @@ pub(crate) fn preview(
         &next,
         profile,
         home_review(root, ws, &next, hash, &mut report)?,
+        Some(&mut report),
     )?;
     drop(guard);
     let mut out = io::stdout().lock();

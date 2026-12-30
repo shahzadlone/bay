@@ -7379,7 +7379,16 @@ fn signed_batch_expires_on_resigning_identical_managed_data() {
             .trim()
             .to_owned()
     };
-    let stale = review();
+    let report = f.ok(&[&batch[..], &["-n"]].concat());
+    assert_eq!(report.matches("Sequence: 2 (minimum 1)").count(), 2);
+    assert_eq!(report.matches(&public).count(), 2);
+    assert!(!report.contains(key));
+    let stale = report
+        .split_once("Review ID: ")
+        .unwrap()
+        .1
+        .trim()
+        .to_owned();
     sign("intervening");
     assert_eq!(sign("reviewed"), pin);
     f.bad(&[&batch[..], &["--confirm", &stale]].concat());
@@ -7444,6 +7453,11 @@ fn signed_follower_accepts_only_the_current_release_even_by_exact_digest() {
     let prior = full.split_once("Review ID: ").unwrap().1.trim();
     let preview = f.ok(&[&args[..], &["-n"]].concat());
     let approval = preview.split_once("Review ID: ").unwrap().1.trim();
+    for report in [&full, &ordinary, &preview] {
+        assert!(report.contains(&format!("Verified release: {old}")));
+        assert!(report.contains(&public) && report.contains("Sequence: 4 (minimum 3)"));
+        assert!(!report.contains(key) && !report.contains("not proof of a signed release"));
+    }
     let head = sign(7);
     f.bad(&[&args[..], &["--confirm", approval]].concat());
     f.bad(&[&args[..], &["-n"]].concat());
@@ -7482,6 +7496,7 @@ fn signed_follower_accepts_only_the_current_release_even_by_exact_digest() {
     let refresh = ["config", "refresh", "--id", &fixed];
     let preview = f.ok(&[&refresh[..], &["-n"]].concat());
     let approval = preview.split_once("Review ID: ").unwrap().1.trim();
+    assert!(!preview.contains(&public) && !preview.contains("Verified release:"));
     fs::remove_file(f.root.join("profiles/team/channel.json")).unwrap();
     f.ok(&[&refresh[..], &["--confirm", approval]].concat());
     assert!(read(&fixed_ws.join("bay.lock")).contains(&old));

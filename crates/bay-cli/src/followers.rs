@@ -55,7 +55,15 @@ fn eligible(
     bay_profiles::verify_pins(ws, &cfg.pins)?;
     let active = config::digest(&cfg)?;
     let next = workspace::proposal(root, ws, &cfg, scope)?;
-    let review = workspace::scoped_review(root, &cfg, &next, scope, config::digest(&next)?)?;
+    let mut report = Vec::new();
+    let review = workspace::scoped_review(
+        root,
+        &cfg,
+        &next,
+        scope,
+        config::digest(&next)?,
+        preview.then_some(&mut report),
+    )?;
     let prior = cfg
         .pins
         .get_mut(slot)
@@ -67,7 +75,6 @@ fn eligible(
             pin.clone_into(source);
         }
     }
-    let mut report = Vec::new();
     if preview {
         writeln!(
             report,
