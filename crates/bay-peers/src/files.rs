@@ -166,6 +166,11 @@ impl Offer<'_> {
             view["plan_id"] = plan.into();
             return Ok(confirm.is_some());
         }
+        // Acknowledge old committed receipts above, but never offer a new
+        // approval or rotate pre-import saves for an ineligible Live root.
+        if let Some(path) = original {
+            bay_reconcile::check_host_path(path).map_err(|_| Error::Destination)?;
+        }
         let parent = project.join("share");
         if !parent.symlink_metadata().is_ok_and(|meta| meta.is_dir()) {
             return Err(Error::Destination);

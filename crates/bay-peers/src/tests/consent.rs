@@ -511,6 +511,71 @@ fn failed_inbox_publication_reports_the_committed_live_receipt() -> Result<()> {
 }
 
 #[test]
+fn legacy_live_git_destination_refuses_before_peer_retention() -> Result<()> {
+    let parent = tempfile::Builder::new()
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir()?;
+    let host = parent.path().join(".GiT");
+    let (p, id, now) = staged_into(Some(&host))?;
+    let ws = p.ws(p.b);
+    for plan in [None, Some("old")] {
+        let action = Action::AcceptFile(
+            id,
+            plan,
+            Acceptance {
+                generation: 2,
+                save_before_restore: false,
+                before_save: Some(&|_, _| panic!("rejected destination must not rotate history")),
+                retain: Some(1),
+            },
+        );
+        assert!(matches!(p.act(p.b, action, now), Err(Error::Destination)));
+    }
+    assert_eq!(bay_history::list(&ws)?.len(), 1);
+    assert!(!host.join("share/report").exists());
+    assert!(bay_history::receipts(&ws)?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn live_peer_import_rechecks_staged_git_files_after_consent() -> Result<()> {
+    let parent = tempfile::Builder::new()
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir()?;
+    let host = parent.path().join("host");
+    let (p, id, now) = staged_into(Some(&host))?;
+    let ws = p.ws(p.b);
+    fs::create_dir(host.join(".git"))?;
+    fs::write(host.join(".git/config"), "original")?;
+    let accept = |plan| {
+        Action::AcceptFile(
+            id,
+            plan,
+            Acceptance {
+                generation: 2,
+                save_before_restore: false,
+                before_save: None,
+                retain: Some(3),
+            },
+        )
+    };
+    let review = p.act(p.b, accept(None), now)?;
+    let stage = ws.join("history/restore-stage/.git/config");
+    let result =
+        Host::lock(p.root.path(), &ws, p.a)?.execute(accept(review["plan_id"].as_str()), || {
+            if stage.exists() {
+                fs::write(&stage, "changed")?;
+            }
+            Ok(now)
+        });
+    assert!(result.is_err());
+    assert_eq!(fs::read(stage)?, b"changed");
+    assert_eq!(fs::read(host.join(".git/config"))?, b"original");
+    assert!(!host.join("share/report").exists());
+    Ok(())
+}
+
+#[test]
 fn live_peer_import_keeps_external_writes_in_the_original_during_consent() -> Result<()> {
     let parent = tempfile::Builder::new()
         .permissions(fs::Permissions::from_mode(0o700))

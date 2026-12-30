@@ -491,6 +491,14 @@ custody.
 
 #### Additional local controls
 
+- **D5/X1 · Partial · Linux debug `0ef0b074f527`.** 26 local peer
+  consent and change tests, 29 history lifecycle and restore tests
+  and two stopped file-transfer CLI tests passed. An older Live
+  recipient rooted at `.GiT` refused new acceptance before retention.
+  A staged config edit during consent kept the original unchanged;
+  unchanged Live and Draft transfers retained reversible receipts.
+  No concurrent-writer guarantee, network trial or release credit.
+
 - **D0/D5 · Partial · Linux debug `133cae162d4e`.** 49 scoped offline
   checks passed across enrollment, extraction, exchange and recovery.
   Operator handoff: use a fresh enrollment preview and keep `.git` and

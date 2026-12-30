@@ -760,7 +760,7 @@ pub fn review_change(
 }
 
 fn change_destination(ws: &Path, original: Option<&Path>) -> Result<PathBuf> {
-    let project = original::project(ws)?;
+    let project = restore::recovery_project(ws)?;
     check(
         original.map_or_else(
             || project == ws.join("project"),

@@ -130,7 +130,7 @@ pub fn reconcile(ws: &Path) -> Result<()> {
     Ok(())
 }
 
-fn recovery_project(ws: &Path) -> Result<std::path::PathBuf> {
+pub(crate) fn recovery_project(ws: &Path) -> Result<std::path::PathBuf> {
     let project = original::project(ws)?;
     check(
         project == ws.join("project")
@@ -549,9 +549,10 @@ where
 {
     let mut store = Store::write(ws)?;
     let deployment = store.deployment()?;
+    let project = recovery_project(ws)?;
     store.begin_capture()?;
     let dest = store.destination(deployment.1);
-    let mut tree = Tree::scan(&original::project(ws)?, Some(dest))?;
+    let mut tree = Tree::scan(&project, Some(dest))?;
     check(
         tree.root == addition.before.root && tree.digest()? == addition.before.digest,
         "destination changed since review",
@@ -580,12 +581,16 @@ where
         )?,
         "addition did not change the tree",
     )?;
-    let staged = Tree::scan(&store.dir.join("restore-stage"), None)?;
+    let (project, replacement) = store.lock_target(&tree)?;
+    let stage = store.dir.join("restore-stage");
+    let mut watch = crate::tree::ChangeWatch::new();
+    let (current, inventory) = Tree::watched(&project, None, &mut watch)?;
+    let (staged, stamps) = Tree::watched(&stage, None, &mut watch)?;
     check(
-        staged.digest()? == tree.digest()?,
+        staged.root == Identity::of(&replacement.metadata().map_err(Error::from)?)
+            && staged.digest()? == tree.digest()?,
         "staged tree changed before addition",
     )?;
-    let (project, _replacement) = store.lock_target(&tree)?;
     let mut check_authority = || -> Result<(), E> {
         if let Err(err) = authorize() {
             store.recover_pending()?;
@@ -595,21 +600,21 @@ where
         }
         Ok(())
     };
-    // A full inventory, not watch coverage, fences the potentially slow
-    // revalidation. Then check expiry again before publication.
-    let mut watch = crate::tree::ChangeWatch::new();
-    let (current, inventory) = Tree::watched(&project, None, &mut watch)?;
+    // Consent can block. Check both inventories even without watch coverage,
+    // then check expiry again before publication.
     check(
         current.root == addition.before.root && current.digest()? == addition.before.digest,
         "workspace changed during file staging; preserve both directories",
     )?;
     check_authority()?;
+    stamps.recheck(&stage, &staged)?;
     inventory.recheck(&project, &current)?;
     check_authority()?;
     watch.check()?;
     check(
-        Identity::of(&project.symlink_metadata().map_err(Error::from)?) == addition.before.root,
-        "workspace root changed before publication",
+        Identity::of(&project.symlink_metadata().map_err(Error::from)?) == addition.before.root
+            && Identity::of(&stage.symlink_metadata().map_err(Error::from)?) == staged.root,
+        "workspace or staged root changed before publication",
     )?;
     let id = store
         .state

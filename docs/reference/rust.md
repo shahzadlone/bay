@@ -9159,6 +9159,12 @@ can arrive **after** the file or change has been accepted. Check
 before retrying. A one-way sender still sees `staged`, not the
 receiver's decision.
 
+For a Live recipient, a new file or change cannot be accepted at or
+under `.git`, even on an older registration. Use a normal worktree.
+Keep both the original and Bay storage quiet through confirmation.
+A change to either tree during review can interrupt acceptance. If
+recovery reports unexpected files, preserve both trees for review.
+
 Use `change-set.v1` only when a recipient may need to **replace or
 delete** data. For additions alone use `files.v1`. Configure this
 channel on both stopped Bays and approve it separately. The sender
