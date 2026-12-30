@@ -19642,6 +19642,19 @@ fn trial_marker_failure_recovers_only_the_original_promotion() {
     ]
     .concat();
     let marker = f.root.join("trials").join(&trial).join("promoted");
+    let records = f.root.join("registrations");
+    let prior = f.root.join("prior-markers");
+    fs::rename(&records, &prior).unwrap();
+    fs::create_dir(&records).unwrap();
+    fs::set_permissions(&records, fs::Permissions::from_mode(0o700)).unwrap();
+    f.bad(&args);
+    assert!(!f.root.join("workspaces").join(id).exists() && !marker.exists());
+    assert_eq!(
+        read(&project.join("hello")),
+        read(&project.join(".generated"))
+    );
+    fs::remove_dir(&records).unwrap();
+    fs::rename(&prior, &records).unwrap();
     // Exercise the same receipt repair path as a publication interrupted
     // immediately after registration.
     assert_eq!(f.ok(&args), id);

@@ -1278,6 +1278,8 @@ fn promote(
     );
     workspace::unique(root, &name, None)?;
     workspace::check_copy_tool()?;
+    let reviewed = workspace::EnrollmentStorage::read(root)?;
+    let storage = File::open(&dest)?;
     let project = ws.join("project");
     let (digest, forecast) = if request.confirm.is_none() {
         let space = bay_history::capacity(&dest)?;
@@ -1291,16 +1293,17 @@ fn promote(
         (bay_history::fingerprint(&project)?, None)
     };
     let details = json!({"action":"promote","trial":trial.id,"workspace":id,"name":name,"project":digest,"effect":"Entire current project including generated and ignored files. Fresh offline Draft, new Beginning and empty home. Trial locked until discarded."});
+    let plan = config::digest(&("promote-v2", &details, &reviewed))?;
+    reviewed.check(root, id)?;
     lease.check()?;
     if let Some(storage) = forecast {
         drop((child, registry));
-        return actions::output(
-            &json!({"plan_id":config::digest(&details)?,"review":details,"storage":storage}),
-        );
+        return actions::output(&json!({"plan_id":plan,"review":details,"storage":storage}));
     }
-    let Some((_, guards)) = review(&request, details, (child, registry))? else {
-        return Ok(());
-    };
+    require!(
+        request.confirm.as_ref() == Some(&plan),
+        "stale Trial approval; preview again"
+    );
     let scratch = staging::Scratch::create(root, id)?;
     let stage = scratch.payload();
     let result = stage.join("project");
@@ -1319,12 +1322,25 @@ fn promote(
         &stage.join("trial-ancestry.json"),
         &serde_json::to_vec(trial)?,
     )?;
-    lease.check()?;
-    store::publish_workspace(root, &stage, &File::open(dest)?, id)?;
+    publish_promotion(root, &stage, &storage, id, &reviewed, lease)?;
     finish_promotion(ws, id)?;
-    drop(guards);
+    drop((child, registry));
     drop(scratch);
     promoted(id)
+}
+
+fn publish_promotion(
+    root: &Path,
+    stage: &Path,
+    storage: &File,
+    id: Uuid,
+    reviewed: &workspace::EnrollmentStorage,
+    lease: lease::Window,
+) -> Result<()> {
+    store::publish_workspace_checked(root, stage, storage, id, &|| {
+        reviewed.check(root, id)?;
+        lease.check()
+    })
 }
 
 fn finish_promotion(ws: &Path, id: Uuid) -> Result<()> {

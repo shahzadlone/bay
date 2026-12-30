@@ -491,6 +491,14 @@ custody.
 
 #### Additional local controls
 
+- **R2/D0 · Partial — Trial promotion.** Linux debug `8f78560cb149`:
+  three units and three stopped CLI checks passed. Expired wall and
+  boot deadlines at the publication callback left staging intact and
+  no workspace or registration. Replacing the registration parent
+  invalidated approval; restoring it allowed promotion and original
+  receipt repair. These were controlled clock inputs, not real suspend
+  or power loss. Use fresh previews for unpublished promotions.
+
 - **R1 · Partial — whole-group preview.** Linux debug `d4703e91aa93`:
   four group recovery units and three offline CLI tests passed.
   The final check rejected a replaced parent, an occupied registry

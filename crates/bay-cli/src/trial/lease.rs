@@ -99,6 +99,37 @@ impl Trial {
 }
 
 #[test]
+fn expired_promotion_at_cutover_keeps_staging_private() -> Result<()> {
+    use crate::{store, workspace};
+    let temp = tempfile::tempdir()?;
+    let root = temp.path().join("registry");
+    let base = root.join("workspaces");
+    let stage = root.join("stage");
+    for path in [&root, &base, &stage] {
+        store::dir(path)?;
+    }
+    let reviewed = workspace::EnrollmentStorage::read(&root)?;
+    let storage = std::fs::File::open(&base)?;
+    let id = Uuid::new_v4();
+    std::fs::write(stage.join("note"), b"trial")?;
+    for (wall, deadline) in [(0, u64::MAX), (u64::MAX, 0)] {
+        let outcome = super::publish_promotion(
+            &root,
+            &stage,
+            &storage,
+            id,
+            &reviewed,
+            Window { wall, deadline },
+        );
+        assert!(matches!(outcome, Err(Error::Refused(message)) if message == "expired Trial"));
+        assert!(std::fs::read_dir(&base)?.next().is_none());
+        assert!(!root.join("registrations").exists());
+        assert_eq!(std::fs::read(stage.join("note"))?, b"trial");
+    }
+    Ok(())
+}
+
+#[test]
 fn rollback_cannot_renew_the_original_boot_window() {
     let expiry = 5000;
     let earlier = Window::new(expiry, Some(3000), 2000, 4500).deadline();
