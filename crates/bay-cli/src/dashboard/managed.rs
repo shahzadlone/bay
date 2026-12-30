@@ -13,16 +13,13 @@ struct Review<'a> {
     unavailable: Option<usize>,
 }
 
-fn sample(
-    root: &Path,
-    ws: &Path,
-    inventory: &crate::store::Inventory,
-) -> Result<(u64, usize, usize)> {
+fn sample(root: &Path, ws: &Path, owner: &str) -> Result<(u64, usize, usize)> {
     crate::store::private(ws)?;
-    let _guard = runtime::inspect_stopped(ws)?;
+    let guard = runtime::inspect_stopped(ws)?;
+    guard.check_workspace(ws)?;
     runtime::require_home_custody(ws)?;
     let cfg = crate::config::load(root, ws)?;
-    require!(cfg.owner == inventory.owner, "registry changed");
+    require!(cfg.owner == owner, "registry changed");
     if cfg.workspace.exchange {
         bay_reconcile::ensure_ready(ws)?;
     }
@@ -35,7 +32,28 @@ fn sample(
             None => unavailable += 1,
         }
     }
+    guard.check_workspace(ws)?;
     Ok((cfg.generation, conflicts, unavailable))
+}
+
+pub(crate) fn group_managed(root: &Path, owner: &str, members: &[uuid::Uuid]) -> Vec<Value> {
+    use serde_json::json;
+    let base = root.join("workspaces");
+    members
+        .iter()
+        .map(|id| {
+            let result = crate::store::private(&base)
+                .and_then(|_| sample(root, &base.join(id.to_string()), owner));
+            match result {
+                Ok((generation, conflicts, unavailable)) => json!({
+                    "id":id,"generation":generation,"conflicts":conflicts,"unavailable":unavailable,
+                    "complete":unavailable==0,"needs_review":conflicts!=0 || unavailable!=0
+                }),
+                Err(_) => json!({"id":id,"generation":null,"conflicts":null,"unavailable":null,
+                "complete":false,"needs_review":true}),
+            }
+        })
+        .collect()
 }
 
 pub(super) fn inventory(root: &Path, json: bool) -> Result<()> {
@@ -45,7 +63,7 @@ pub(super) fn inventory(root: &Path, json: bool) -> Result<()> {
     let mut incomplete = false;
     for ws in &inventory.paths {
         let id = ws.file_name().unwrap().to_str().unwrap();
-        let row = match sample(root, ws, &inventory) {
+        let row = match sample(root, ws, &inventory.owner) {
             Ok((_, 0, 0)) => continue,
             Ok((generation, conflicts, unavailable)) => {
                 incomplete |= unavailable != 0;

@@ -7580,6 +7580,16 @@ with all other channels. No profile names, digests, source paths or file
 contents are reported. No adoption or journal write. Use
 `bay profile status --updates --id UUID` for the private breakdown.
 
+**Have the installed copies changed?** Use `bay group managed backend`
+or `bay group managed UUID --revision N`. This checks only the selected
+Bays against their installed profiles, not host sources or newer channel
+revisions. `conflicts` counts missing or changed managed files, not seeds.
+`unavailable` counts destinations Bay could not check. Both counts are
+null for an inaccessible Bay. `needs_review` counts members with either
+problem. Known differences alone succeed; an incomplete check prints
+the other results and exits nonzero. No paths, file contents or repairs.
+Inspect a flagged Bay privately with `bay profile status --files --id UUID`.
+
 **Are this group’s staged tools intact?** Run `bay group tools backend`
 or `bay group tools UUID --revision N` for the exact membership. Bay
 inspects stopped members individually and checks each shared digest

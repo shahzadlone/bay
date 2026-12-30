@@ -491,6 +491,14 @@ custody.
 
 #### Additional local controls
 
+- **W2/W7 · Partial — group managed copies.** Linux debug
+  `e9be02f87728`: five units and six stopped CLI tests passed.
+  Checked selected versus unrelated private copies with the published
+  source file removed, missing files, unresolved links, controller
+  debris, stale membership and displaced directory guards. Partial
+  reports retained the other member without exposing profile names
+  or file contents. No live home or automatic adoption tested.
+
 - **W7/R1 · Partial — group member identity.** Linux debug
   `b3bed064c8f3`: three unit checks, eight stopped group cases and
   four adapter cases passed. Replacing the selected directory during

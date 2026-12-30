@@ -401,12 +401,16 @@ fn initialization_refuses_redirected_registry_after_lock() -> Result<()> {
     Ok(())
 }
 
-fn check_publication_dir(path: &Path, held: &File) -> Result<()> {
+pub(crate) fn same_directory(path: &Path, held: &File) -> Result<bool> {
     private(path)?;
     let expected = held.metadata()?;
     let current = path.symlink_metadata()?;
+    Ok(current.is_dir() && (current.dev(), current.ino()) == (expected.dev(), expected.ino()))
+}
+
+fn check_publication_dir(path: &Path, held: &File) -> Result<()> {
     require!(
-        (current.dev(), current.ino()) == (expected.dev(), expected.ino()),
+        same_directory(path, held)?,
         "workspace directory changed during publication; review storage before retrying"
     );
     Ok(())

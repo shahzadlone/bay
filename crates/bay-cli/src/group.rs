@@ -66,6 +66,8 @@ enum Command {
     Git(Target),
     /// Report counts for approved profile channels only, never their names.
     Profiles(Target),
+    /// Count private managed file conflicts, not published profile changes.
+    Managed(Target),
     /// Inspect staged executables in selected stopped Bays without running them.
     Tools(Target),
     /// Copy approved host executables once, with one recipe per source UUID.
@@ -198,6 +200,7 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
             | Command::Exports { .. }
             | Command::Git(_)
             | Command::Profiles(_)
+            | Command::Managed(_)
             | Command::Tools(_)
     ) {
         store::DirectoryLock::Shared.acquire(root)?
@@ -250,6 +253,7 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
         ),
         Command::Git(ref target)
         | Command::Profiles(ref target)
+        | Command::Managed(ref target)
         | Command::Tools(ref target)
         | Command::Observations { ref target, .. } => {
             let selected = target.select(&registry)?;
@@ -280,8 +284,12 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
                 response["complete"] = members.iter().all(|row| row["complete"] == true).into();
                 response["members"] = members.into();
             } else {
-                let rows = if matches!(command, Command::Profiles(_)) {
-                    let rows = actions::group_profiles(root, &registry.owner, &selected.members);
+                let rows = if matches!(command, Command::Profiles(_) | Command::Managed(_)) {
+                    let rows = if matches!(command, Command::Managed(_)) {
+                        crate::dashboard::group_managed(root, &registry.owner, &selected.members)
+                    } else {
+                        actions::group_profiles(root, &registry.owner, &selected.members)
+                    };
                     response["complete"] = rows.iter().all(|row| row["complete"] == true).into();
                     rows
                 } else {
@@ -309,7 +317,12 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
                 "group changed during observation; retry"
             );
             report(&response, guard)?;
-            if matches!(command, Command::Profiles(_)) {
+            if matches!(command, Command::Managed(_)) {
+                require!(
+                    response["complete"] != false,
+                    "group managed file inspection incomplete; check unavailable Bays and private copies"
+                );
+            } else if matches!(command, Command::Profiles(_)) {
                 require!(
                     response["complete"] != false,
                     "group profile inspection incomplete; check unavailable members and followed channels"

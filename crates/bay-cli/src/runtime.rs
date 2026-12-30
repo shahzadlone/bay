@@ -233,6 +233,32 @@ pub(crate) struct Locks {
     _original: Option<File>,
 }
 
+impl Locks {
+    pub(crate) fn check_workspace(&self, ws: &Path) -> Result<()> {
+        require!(
+            store::same_directory(ws, &self.workspace)?,
+            "workspace changed during inspection; retry"
+        );
+        Ok(())
+    }
+}
+
+#[test]
+fn stopped_workspace_guard_rejects_replacement_during_inspection() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let path = temp.path().join("workspace");
+    store::dir(&path)?;
+    let guard = Locks {
+        workspace: store::lock(&path)?,
+        _original: None,
+    };
+    guard.check_workspace(&path)?;
+    std::fs::rename(&path, temp.path().join("held"))?;
+    store::dir(&path)?;
+    assert!(guard.check_workspace(&path).is_err());
+    Ok(())
+}
+
 /// Acquire a stopped workspace without settling a restore, cleaning up
 /// a previous supervisor or acquiring authority over a Live project.
 pub(crate) fn inspect_stopped(ws: &Path) -> Result<Locks> {

@@ -285,6 +285,7 @@ fn reviewed_group_reports_and_backup_refuse_replacement_membership_before_member
         ("check", vec![]),
         ("writers", vec![]),
         ("profiles", vec![]),
+        ("managed", vec![]),
         ("exports", vec!["--max-age-seconds", "300"]),
         ("observations", vec!["--max-age-ms", "30000"]),
         ("backup", vec!["--key", key, "--out", file, "-n"]),
@@ -1203,6 +1204,102 @@ fn group_bundle_deduplicates_and_restores_pinned_recipes_without_source() {
     fs::write(&artifact, data).unwrap();
     fs::copy(out.join(format!("{b}.toml")), path).unwrap();
     h.reject(&verify);
+}
+
+#[test]
+fn group_managed_counts_only_selected_private_copies_without_following_updates() {
+    let h = Host::new();
+    let dir = h.dir.path().join("inputs");
+    fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+    let source = dir.join("private-setting");
+    fs::write(&source, "approved-data").unwrap();
+    fs::set_permissions(&source, fs::Permissions::from_mode(0o600)).unwrap();
+    let diff = h.ok(&[
+        "profile",
+        "diff-tree",
+        "--channel",
+        "local-settings",
+        "--mode",
+        "managed",
+        dir.to_str().unwrap(),
+    ]);
+    h.ok(&[
+        "profile",
+        "publish",
+        "--channel",
+        "local-settings",
+        "--approve-scope",
+        diff.split_whitespace().last().unwrap(),
+    ]);
+    let enroll = |name| {
+        h.ok(&[
+            "enroll",
+            name,
+            "--empty",
+            "--profile",
+            "@local-settings",
+            "--yes",
+        ])
+    };
+    let a = enroll("alpha");
+    let b = enroll("beta");
+    let outside = enroll("other");
+    let preview = h.group(&["create", "space", &a, &b, "-n"]);
+    h.group(&[
+        "create",
+        "space",
+        &a,
+        &b,
+        "--confirm",
+        preview["plan_id"].as_str().unwrap(),
+    ]);
+    let path = |id: &str| {
+        h.root
+            .join("workspaces")
+            .join(id)
+            .join("home/private-setting")
+    };
+    fs::remove_file(path(&outside)).unwrap();
+    fs::remove_file(&source).unwrap();
+    let args = ["managed", "space"];
+    assert_eq!(h.group(&args)["needs_review"], 0);
+    fs::remove_file(path(&a)).unwrap();
+    let report = h.group(&args);
+    assert_eq!(report["complete"], true);
+    assert_eq!(report["needs_review"], 1);
+    let first = usize::from(a > b);
+    assert_eq!(report["members"][first]["conflicts"], 1);
+    assert_eq!(report["members"][1 - first]["conflicts"], 0);
+    let pending = h.root.join("workspaces").join(&b).join("control.sock");
+    for blocked in [false, true] {
+        if blocked {
+            fs::write(&pending, "pending").unwrap();
+        } else {
+            fs::remove_file(path(&b)).unwrap();
+            std::os::unix::fs::symlink("missing", path(&b)).unwrap();
+        }
+        let result = h.run(&["group", "managed", "space"]);
+        assert!(!result.status.success());
+        let partial: Value = serde_json::from_slice(&result.stdout).unwrap();
+        assert_eq!(partial["needs_review"], 2);
+        assert_eq!(partial["complete"], false);
+        assert_eq!(partial["members"][first], report["members"][first]);
+        let row = &partial["members"][1 - first];
+        assert_eq!(
+            row["unavailable"],
+            if blocked { Value::Null } else { Value::from(1) }
+        );
+        for private in [
+            &*outside,
+            "private-setting",
+            "approved-data",
+            "local-settings",
+        ] {
+            assert!(!partial.to_string().contains(private));
+        }
+    }
+    assert!(path(&b).is_symlink() && !path(&a).exists());
+    assert_eq!(fs::read_to_string(pending).unwrap(), "pending");
 }
 
 #[test]
