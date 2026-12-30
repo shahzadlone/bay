@@ -11,6 +11,7 @@ pub use group::{
 pub mod audit;
 pub mod deadlines;
 pub mod history;
+pub mod peer_pause;
 mod progress;
 pub mod repair;
 pub mod requirements;
@@ -71,6 +72,8 @@ pub enum Error {
     RuntimeRequirements(State),
     #[error("staged tool inspection unavailable: {0:?}")]
     Tools(State),
+    #[error("local peer pause verification unavailable: {0:?}")]
+    PeerPause(State),
     #[error("broker journal observation unavailable: {0:?}")]
     Audit(State),
     #[error("saved grant deadlines unavailable: {0:?}")]
@@ -215,6 +218,11 @@ pub enum Action {
         generation: u64,
     },
     Tools {
+        owner: String,
+        workspace: Uuid,
+        generation: u64,
+    },
+    PeerPause {
         owner: String,
         workspace: Uuid,
         generation: u64,

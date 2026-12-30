@@ -9048,6 +9048,14 @@ unreadable journal or remaining custody fails the check. Unlike repeating
 Pause, this reads without retiring offers, removing files or contacting
 a peer. It cannot verify remote deletion or find old backups.
 
+**Trusted displays:** launch `bay adapter peer-pause UUID`, require
+`peer_pause_v1` and call `client.peer_pause(&owner, uuid, generation)`.
+The fresh local observation returns `not_paused`, `paused_without_journal`
+or `retired_locally`. Only the last verifies local retirement. A missing
+pause never means a channel is authorized. Treat busy, stale, damaged
+or expired results as unknown. This pipe cannot change the pause,
+inspect messages, name a correspondent or contact another device.
+
 To start over, remove the channel entries and set `[peers]` to
 `direction = "none"` in private preferences. Review and confirm
 `bay config refresh --id UUID -n` with the usual separate `--confirm`

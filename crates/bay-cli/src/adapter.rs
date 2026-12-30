@@ -60,6 +60,7 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
                     | "tools"
                     | "deadlines"
                     | "audit"
+                    | "peer-pause"
             ) =>
         {
             let feature = match (cmd.as_str(), options) {
@@ -100,6 +101,7 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
                 ("tools", []) => api::tools::FEATURE,
                 ("deadlines", []) => api::deadlines::FEATURE,
                 ("audit", []) => api::audit::FEATURE,
+                ("peer-pause", []) => api::peer_pause::FEATURE,
                 ("status", []) => api::status::FEATURE,
                 ("status", [flag]) if flag == "--git" => api::status::GIT_FEATURE,
                 _ => {
@@ -165,7 +167,7 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
         }
         _ => {
             return Err(crate::Error::Refused(
-                "expected adapter, adapter group UUID --revision N, adapter resources UUID, adapter traffic UUID, adapter terminals UUID, adapter trials UUID, adapter history UUID [--retention|--storage|--savings], adapter wip UUID, adapter requirements UUID, adapter tools UUID, adapter deadlines UUID, adapter audit UUID, adapter status UUID [--git], adapter transfer, adapter repair-preview or adapter advance"
+                "expected adapter, adapter group UUID --revision N, adapter resources UUID, adapter traffic UUID, adapter terminals UUID, adapter trials UUID, adapter history UUID [--retention|--storage|--savings], adapter wip UUID, adapter requirements UUID, adapter tools UUID, adapter deadlines UUID, adapter audit UUID, adapter peer-pause UUID, adapter status UUID [--git], adapter transfer, adapter repair-preview or adapter advance"
                     .into(),
             ));
         }
@@ -294,6 +296,14 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
                 (
                     api::traffic::FEATURE,
                     Action::Traffic {
+                        owner,
+                        workspace,
+                        generation,
+                    },
+                )
+                | (
+                    api::peer_pause::FEATURE,
+                    Action::PeerPause {
                         owner,
                         workspace,
                         generation,
@@ -433,6 +443,7 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
                                     | api::tools::FEATURE
                                     | api::deadlines::FEATURE
                                     | api::audit::FEATURE
+                                    | api::peer_pause::FEATURE
                             )
                             .then(api::resources::now_ms);
                             let reading = match *feature {
@@ -443,6 +454,28 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
                                     // A cached sample can already be nearly a second old.
                                     started = Some(sample.monotonic_ms);
                                     Some(serde_json::to_vec(&sample)?)
+                                }
+                                api::peer_pause::FEATURE => {
+                                    use api::peer_pause::{Evidence, Observation};
+                                    let evidence = match bay_peers::verify_pause(root, cfg.id) {
+                                        Ok(bay_peers::PauseJournal::Absent) => {
+                                            Evidence::PausedWithoutJournal
+                                        }
+                                        Ok(bay_peers::PauseJournal::Retired) => {
+                                            Evidence::RetiredLocally
+                                        }
+                                        Err(bay_peers::Error::NotPaused) => Evidence::NotPaused,
+                                        Err(bay_peers::Error::Busy) => {
+                                            break 'sample State::Capacity;
+                                        }
+                                        Err(_) => break 'sample State::SetupFailed,
+                                    };
+                                    Some(serde_json::to_vec(&Observation {
+                                        workspace,
+                                        generation,
+                                        monotonic_ms: started.unwrap(),
+                                        evidence,
+                                    })?)
                                 }
                                 api::audit::FEATURE => {
                                     let Some(sample) = audit_sample(ws, cfg, started.unwrap())
@@ -1315,6 +1348,7 @@ fn dispatch(root: &Path, action: Action, input: &[u8], response: &mut Response) 
         | Action::Tools { .. }
         | Action::Deadlines { .. }
         | Action::Audit { .. }
+        | Action::PeerPause { .. }
         | Action::Status { .. }
         | Action::TransferInspect { .. }
         | Action::TransferRepairPreview { .. }

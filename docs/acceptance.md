@@ -491,6 +491,12 @@ custody.
 
 #### Additional local controls
 
+- **X1/W7 · Partial — local pause evidence.** Linux debug `d81c03aa4b5f`,
+  one stopped adapter, one client and seven local peer tests. The reader
+  distinguished no pause, absent journal and verified retirement. Busy,
+  damaged, wrong-owner, changed generation and expired observations
+  did not establish retirement. No remote deletion or live-run claim.
+
 - **W7 · Partial — journal-bound reconnect.** Linux debug `96e282606ad2`,
   30 transfer, two protocol and four adapter tests. Same owner, source,
   UUID, offset and delegation in two directories: the wrong journal

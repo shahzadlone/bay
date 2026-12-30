@@ -359,6 +359,71 @@ fn status_observers_pin_generation_and_cannot_opt_into_a_git_probe() {
 }
 
 #[test]
+fn local_peer_pause_reader_distinguishes_retirement_from_absence_and_damage() {
+    use bay_execution::{
+        Error,
+        peer_pause::{Evidence, FEATURE},
+    };
+    let host = Host::new();
+    let owner = host.cli(&["owner"]);
+    let id = host.id.to_string();
+    let mut pipe = host.pipe(&["peer-pause", &id], FEATURE);
+    let read = |pipe: &mut Pipe| pipe.client.peer_pause(&owner, host.id, 1);
+    let query = || Action::PeerPause {
+        owner: owner.clone(),
+        workspace: host.id,
+        generation: 1,
+    };
+    assert_eq!(read(&mut pipe).unwrap().evidence, Evidence::NotPaused);
+    assert_eq!(pipe.call(query(), b"x").0.state, State::PolicyDenied);
+    assert_eq!(
+        host.connect().call(query(), &[]).0.state,
+        State::Unsupported
+    );
+    for (who, target, generation) in [
+        ("other", host.id, 1),
+        (&*owner, Uuid::new_v4(), 1),
+        (&*owner, host.id, 2),
+    ] {
+        assert!(matches!(
+            pipe.client.peer_pause(who, target, generation),
+            Err(Error::PeerPause(State::Stale))
+        ));
+    }
+    let pause = || host.cli(&["peer", "pause", "--id", &id]);
+    pause();
+    assert_eq!(
+        read(&mut pipe).unwrap().evidence,
+        Evidence::PausedWithoutJournal
+    );
+    assert!(!host.dir.path().join("state/peers").exists());
+    let marker = host.workspace().join("peer.pause");
+    let saved = fs::read(&marker).unwrap();
+    fs::write(&marker, "damaged").unwrap();
+    let (reply, data, err) = pipe.call(query(), &[]);
+    assert_eq!(reply.state, State::SetupFailed);
+    assert!(data.is_empty() && err.is_empty());
+    assert_eq!(fs::read(&marker).unwrap(), b"damaged");
+    fs::write(&marker, saved).unwrap();
+    host.cli(&["peer", "unpause", "--id", &id]);
+    assert_eq!(read(&mut pipe).unwrap().evidence, Evidence::NotPaused);
+    pause();
+    let lock = fs::File::open(host.workspace()).unwrap();
+    rustix::fs::flock(&lock, rustix::fs::FlockOperation::NonBlockingLockExclusive).unwrap();
+    assert!(matches!(
+        read(&mut pipe),
+        Err(Error::PeerPause(State::Capacity))
+    ));
+    unlock(lock);
+    assert_eq!(read(&mut pipe).unwrap().evidence, Evidence::RetiredLocally);
+    host.cli(&["rename", "changed", "--id", &id]);
+    assert!(matches!(
+        read(&mut pipe),
+        Err(Error::PeerPause(State::Stale))
+    ));
+}
+
+#[test]
 fn audit_reports_uncertain_operations_without_exposing_the_service() {
     use bay_execution::audit::{Capacity, FEATURE};
     let host = Host::new();
