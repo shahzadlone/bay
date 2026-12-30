@@ -491,7 +491,14 @@ custody.
 
 #### Additional local controls
 
-- **W1/R3 · Partial — whole-section removal.** Stopped Draft
+- **W2 · Partial — selected followers.** Linux debug `0bb405cc75f7`, stopped disposable
+  `group_review_covers_only_the_exact_approved_data_revision_and_recipients`
+  separates explicit UUIDs from all eligible recipients for profile and
+  file approvals. Covers exclusions, changed pins, transfer holds,
+  reordered IDs and an unrelated unreadable lock. Not a running or
+  cross-host update.
+
+- **W1/R3 · Partial — whole-section removal.** Linux debug `64cfd87aaba3`, stopped Draft
   `hidden_section_conflicts_do_not_obscure_the_current_entry_or_barrier`
   covers malformed inherited argv, an invalid working directory and an
   incompatible hidden Full VM. The four non-Process proposals also check

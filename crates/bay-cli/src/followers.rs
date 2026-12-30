@@ -4,6 +4,7 @@ use crate::{
     runtime, store, workspace,
 };
 use serde::Serialize;
+use std::collections::BTreeSet;
 use std::io::{self, Write};
 use std::path::Path;
 use uuid::Uuid;
@@ -145,22 +146,37 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
         }
         _ => return Err(Error::Refused("expected a follower channel name".into())),
     };
-    let confirm = match options {
-        [flag] if flag == "-n" || flag == "--dry-run" => None,
-        [flag, hash] if flag == "--confirm" => Some(hash),
+    let (ids, confirm) = match options {
+        [ids @ .., flag] if flag == "-n" || flag == "--dry-run" => (ids, None),
+        [ids @ .., flag, hash] if flag == "--confirm" => (ids, Some(hash)),
         _ => {
             return Err(Error::Refused(
-                "followers require -n or --confirm REVIEW_ID; do not select an individual Bay"
-                    .into(),
+                "followers require [UUID...] -n or --confirm REVIEW_ID".into(),
             ));
         }
     };
+    let mut selected = BTreeSet::new();
+    for id in ids {
+        require!(
+            Uuid::parse_str(id).is_ok_and(|v| !v.is_nil() && v.to_string() == *id)
+                && selected.insert(id.as_str()),
+            "use distinct full follower UUIDs, not names or --id"
+        );
+    }
     let channel = format!("@{name}");
     let pin = bay_profiles::pin(root, &channel)?;
     let mut recipients = Vec::new();
     let mut excluded = 0usize;
     let mut out = io::stdout().lock();
     for ws in store::workspaces(root)? {
+        if !ids.is_empty()
+            && !ws
+                .file_name()
+                .and_then(|s| s.to_str())
+                .is_some_and(|id| selected.remove(id))
+        {
+            continue;
+        }
         let cfg = config::load(root, &ws)?;
         let Some(slot) = cfg.profiles.iter().position(|p| p == name || p == &channel) else {
             if cfg
@@ -170,6 +186,9 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
             {
                 excluded += 1;
                 writeln!(out, "Excluded {} {} · pinned", cfg.name, cfg.id)?;
+            } else if !ids.is_empty() {
+                excluded += 1;
+                writeln!(out, "Excluded {} · not following this channel", cfg.id)?;
             }
             continue;
         };
@@ -194,7 +213,19 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
     } else {
         "profile-followers-v1"
     };
-    let hash = config::digest(&(purpose, &pin, &recipients))?;
+    let hash = if ids.is_empty() {
+        config::digest(&(purpose, &pin, &recipients))?
+    } else {
+        writeln!(out, "Explicit selection · {} requested", ids.len())?;
+        for id in selected {
+            writeln!(out, "Unavailable {id} · not in the active registry")?;
+        }
+        require!(
+            recipients.len() == ids.len(),
+            "not every selected UUID is a registered eligible follower; review the selection"
+        );
+        config::digest(&("selected-followers-v1", purpose, &pin, &recipients))?
+    };
     writeln!(
         out,
         "{} eligible · {excluded} excluded · {pin}",

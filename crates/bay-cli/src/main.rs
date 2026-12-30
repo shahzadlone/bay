@@ -290,7 +290,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay absorb [--path FILE] [-n [--diff] | --confirm PLAN]
   bay absorb --profile NAME [--id UUID] [-n | --confirm REVIEW_ID]  adopt one followed revision
   bay absorb --file ID [--id UUID] [-n | --confirm REVIEW_ID]  adopt one published tracked file
-  bay absorb --file ID --followers -n | --confirm REVIEW_ID  review opted-in managed text recipients
+  bay absorb --file ID --followers [UUID...] {-n | --confirm REVIEW_ID}  review opted-in managed text recipients
   bay resolve | undo                     review before writing
   bay undo RECEIPT -n --diff [--diff-page N]  inspect 16 paths at a time; Undo covers all
   bay apply|absorb|undo --review PLAN -n [--diff [--diff-page N]]  reopen without renewing
@@ -314,7 +314,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay profile track-tree --channel NAME [--to PREFIX] --file RELATIVE... ABSOLUTE_DIR {-n | --confirm REVIEW_ID}
   bay profile update|untrack --channel NAME {-n | --confirm REVIEW_ID}
   bay profile watch --channel NAME [--channel NAME]... [--once [--files] | --desktop]
-  bay profile refresh --followers NAME -n | --confirm REVIEW_ID
+  bay profile refresh --followers NAME [UUID...] {-n | --confirm REVIEW_ID}
   bay profile status --files              inspect all approved managed destinations while stopped
   bay profile status --recovery [NUMBER]  count host-only repair copies or check one target
   bay profile status --recovery --list [--after NUMBER]   inspect a page of preserved edits

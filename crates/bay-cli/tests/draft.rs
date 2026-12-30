@@ -6496,6 +6496,32 @@ fn group_review_covers_only_the_exact_approved_data_revision_and_recipients() {
     let review = || preview().split_once("Review ID: ").unwrap().1.to_owned();
     let updated = publish("new", "notes.txt");
     let stale = review();
+    let left_id = left.file_name().unwrap().to_str().unwrap();
+    let right_id = right.file_name().unwrap().to_str().unwrap();
+    let late_id = late.file_name().unwrap().to_str().unwrap();
+    let profile = ["profile", "refresh", "--followers", "team"];
+    let pair = [&profile[..], &[left_id, right_id]].concat();
+    let selected = f.ok(&[&pair[..], &["-n"]].concat());
+    assert!(selected.contains("2 eligible · 0 excluded") && !selected.contains(late_id));
+    let pair_id = selected.split_once("Review ID: ").unwrap().1;
+    assert_ne!(pair_id, stale);
+    f.bad(&[&pair[..], &["--confirm", &stale]].concat());
+    f.bad(&[&profile[..], &["--confirm", pair_id]].concat());
+    f.bad(&[&profile[..], &[left_id, "--confirm", pair_id]].concat());
+    for other in [
+        left_id,
+        late_id,
+        "left",
+        "00000000-0000-0000-0000-000000000000",
+        "00000000-0000-4000-a000-000000000001",
+        pinned.file_name().unwrap().to_str().unwrap(),
+    ] {
+        let refused = f.run(&[&profile[..], &[left_id, other, "-n"]].concat());
+        assert!(
+            !refused.status.success()
+                && !String::from_utf8_lossy(&refused.stdout).contains("Review ID:")
+        );
+    }
     let review_text = preview();
     assert!(review_text.contains("2 eligible · 3 excluded"));
     assert_eq!(
@@ -6554,6 +6580,7 @@ fn group_review_covers_only_the_exact_approved_data_revision_and_recipients() {
         fs::remove_file(path).unwrap();
     }
     publish("newer", "notes.txt");
+    f.bad(&[&pair[..], &["--confirm", pair_id]].concat());
     f.bad(&[
         "profile",
         "refresh",
@@ -6642,6 +6669,10 @@ fn group_review_covers_only_the_exact_approved_data_revision_and_recipients() {
     assert!(report.contains("individual approval") && report.contains("pinned"));
     let file_id = group_id(&file);
     let confirm = [&file[..], &["--confirm", &file_id]].concat();
+    let chosen = [&file[..], &[late_id, left_id]].concat();
+    let chosen_id = group_id(&chosen);
+    f.bad(&[&chosen[..], &["--confirm", &file_id]].concat());
+    f.bad(&[&profile[..], &[left_id, late_id, "--confirm", &chosen_id]].concat());
     f.bad(&[&file[..], &["--id", "left", "-n"]].concat());
     f.bad(&[&file[..], &["--confirm", &review()]].concat());
     f.bad(&[
@@ -6658,6 +6689,7 @@ fn group_review_covers_only_the_exact_approved_data_revision_and_recipients() {
     fs::write(&data, "file update").unwrap();
     fs::write(late.join("transfer.hold"), "pending").unwrap();
     f.bad(&confirm);
+    f.bad(&[&chosen[..], &["--confirm", &chosen_id]].concat());
     assert_eq!(read(&left.join("home/notes.txt")), "latest");
     fs::remove_file(late.join("transfer.hold")).unwrap();
     f.ok(&confirm);
@@ -6688,13 +6720,26 @@ fn group_review_covers_only_the_exact_approved_data_revision_and_recipients() {
     }
     assert!(report.contains("3 eligible · 2 excluded"));
     assert_eq!(read(&changed), "old");
+    let chosen_id = group_id(&chosen);
+    let right_lock = right.join("bay.lock");
+    let saved = read(&right_lock);
+    fs::write(&right_lock, "unrelated broken settings").unwrap();
+    f.ok(&[&file[..], &[left_id, late_id, "--confirm", &chosen_id]].concat());
+    fs::write(right_lock, saved).unwrap();
+    assert_eq!(read(&changed), "old");
+    assert_eq!(read(&left.join("home/notes.txt")), "second release");
+    assert_eq!(read(&late.join("home/notes.txt")), "second release");
+    let right_only = [&profile[..], &[right_id]].concat();
+    let selected = group_id(&right_only);
+    f.ok(&[&right_only[..], &["--confirm", &selected]].concat());
+    assert_eq!(read(&changed), "second release");
     publish("#!/bin/sh\n", "notes.txt");
     assert!(
         f.ok(&["absorb", "--file", "team", "--id", "left", "-n"])
             .contains("Review ID:")
     );
     assert!(f.ok(&[&file[..], &["-n"]].concat()).contains("0 eligible"));
-    assert_eq!(read(&left.join("home/notes.txt")), "file update");
+    assert_eq!(read(&left.join("home/notes.txt")), "second release");
     publish("set number", ".vimrc");
     assert!(f.ok(&[&file[..], &["-n"]].concat()).contains("0 eligible"));
     let blocked = preview();

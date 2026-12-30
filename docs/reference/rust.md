@@ -3381,8 +3381,23 @@ bay absorb --file team --followers -n
 bay absorb --file team --followers --confirm "$file_group_review"
 ```
 
-This is a registry-wide selection, not a command for the current folder.
-Do not add `--id`. Check the listed UUIDs, destinations and exclusions.
+With no UUIDs these commands review the registry, not the current folder.
+To update only specific Bays, list their full UUIDs after the channel
+name (after `--followers` for a tracked file). Do not add `--id`.
+
+```sh
+bay profile refresh --followers team "$first" "$second" -n
+bay profile refresh --followers team "$first" "$second" --confirm "$review"
+bay absorb --file team --followers "$first" "$second" -n
+bay absorb --file team --followers "$first" "$second" --confirm "$file_review"
+```
+
+Every requested Bay must qualify. A missing, duplicate, pinned, busy or
+nonparticipating recipient blocks the selection instead of shrinking it.
+Order doesn't matter. Even if the same Bays qualify, a registry-wide
+review and an explicit list require different approvals. After admission
+each activation is rechecked separately; a late failure doesn't roll back
+another Bay. Check the listed UUIDs, destinations and exclusions.
 The same managed `.txt` restrictions below apply. The file must also
 still match its tracking grant and publication. Neither a single-Bay
 approval nor a profile-group approval authorizes this operation. If the

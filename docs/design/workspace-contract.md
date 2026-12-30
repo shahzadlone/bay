@@ -240,10 +240,11 @@ Use the alternative [Live and Draft configuration examples](checkpoints.md#host-
 4. **Optional group approval:** set `[updates] approval = "followers"` in each participating Bay or its reviewed reusable profile. This permits a separate **Approve for followers** action, not unattended installation. Show the specific profile or tracked file revision, exact eligible Bay IDs, destination mappings, exclusions and count before approval. Resolve membership on the trusted host at approval time; revalidate per recipient at activation. Never include future followers, another host, pinned or per-Bay recipients, unrelated changes or future revisions. A changed scope or conflicting file requires individual review. New permissions, executable inputs and secret access always require separate local approval. Revocations take effect immediately.
 
 ```sh
-bay absorb --id "$id" --profile rust-daily --dry-run
-bay absorb --id "$id" --file editor --dry-run
-bay absorb --id "$id" --file editor --followers --dry-run
-bay absorb --id "$id" --confirm "$plan"
+bay absorb --profile rust-daily --id "$id" --dry-run
+bay absorb --file editor --id "$id" --dry-run
+bay absorb --file editor --id "$id" --confirm "$individual_review"
+bay absorb --file editor --followers "$first" "$second" --dry-run
+bay absorb --file editor --followers "$first" "$second" --confirm "$selected_review"
 ```
 
 These are proposals. `--file` is a tracked configuration ID, never an arbitrary path. Exactly one source kind per plan: profile, tracked file, or [host project paths](checkpoints.md#absorb-host-folder--draft). Group approval never imports project edits. Empty or ambiguous requests show eligible updates without writes. Example: one Vim update followed by three Bays prompts three times by default. If two opted into group approval, one explicit review can cover those two; the third still asks. Test mixed membership, a new follower, newer revisions, missed change events, stale approvals, local edits, noninteractive reopen and failure in one recipient without falsely marking the others.
