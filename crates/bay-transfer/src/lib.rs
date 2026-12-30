@@ -415,6 +415,25 @@ impl<'a> RecoverySource<'a> {
         })
     }
 
+    /// Authenticate one pinned full workspace or group, without extracting
+    /// it. Keep the returned source and check it again after related media.
+    pub fn inventory(key: &'a Path, archive: &'a Path, pin: &str) -> Result<(Inventory, Self)> {
+        if !bay_core::valid_digest(pin) {
+            return Err(Error::WrongDigest);
+        }
+        let mut source = Self::open(key, archive)?;
+        let mut wire = Wire {
+            file: &mut source.input.file,
+            hash: Sha256::new(),
+        };
+        let reader = Reader::new(&mut wire, &source.recovery)?;
+        full_backup_version(reader.version)?;
+        let inventory = verify_reader(reader)?;
+        wire.check_digest(pin)?;
+        source.check()?;
+        Ok((inventory, source))
+    }
+
     pub fn check(&self) -> Result<()> {
         check_verified_input(self.key, &self.recovery, self.archive, &self.input.revision)
     }
@@ -607,7 +626,7 @@ fn verified_receipt_refuses_a_replaced_or_missing_key() -> Result<()> {
     Ok(())
 }
 
-fn rotation_version(version: Version) -> Result<()> {
+fn full_backup_version(version: Version) -> Result<()> {
     match version {
         Version::Workspace | Version::Group => Ok(()),
         Version::Incremental => Err(Error::Incremental),
@@ -635,7 +654,7 @@ fn verify_rotation(
     let mut original_hash = Sha256::new();
     let mut reader = Reader::new(&mut source, &old)?;
     let version = reader.version;
-    rotation_version(version)?;
+    full_backup_version(version)?;
     reader.track_payload(&mut original_hash);
     verify_reader(reader)?;
     source.check_digest(original_pin)?;
@@ -700,7 +719,7 @@ fn rekey(
         (plain.metadata()?, &mut plain)
     };
     let source = Reader::new(input, &old)?;
-    rotation_version(source.version)?;
+    full_backup_version(source.version)?;
     output.check_space(before.len())?;
     let mut pending = output.temporary()?;
     let tmp = &mut pending.temp;

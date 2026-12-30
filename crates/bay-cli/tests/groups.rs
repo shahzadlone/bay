@@ -2636,10 +2636,23 @@ fn backup_set_binds_direct_forks_and_checks_shared_ancestor_once_offline() {
         let plan = h.group(&[&args[..], &["-n"]].concat());
         h.group(&[&args[..], &["--confirm", plan["plan_id"].as_str().unwrap()]].concat())
     };
-    create(&[&left, &right]);
+    let extra = h.enroll("other");
+    create(&[&left, &right, &extra]);
     h.ok(&["keygen", "key"]);
     h.backup("key", "prior");
     let prior = digest("prior");
+    let parent = h.group(&[
+        "compare",
+        "space",
+        "--key",
+        base.join("key").to_str().unwrap(),
+        "--sha256",
+        &prior,
+        base.join("prior").to_str().unwrap(),
+        "--backup-set",
+    ]);
+    fs::write(base.join("earlier"), serde_json::to_vec(&parent).unwrap()).unwrap();
+    let parent_pin = digest("earlier");
     fs::rename(&h.root, base.join("old")).unwrap();
     h.ok(&["init"]);
     let fork = |name: &str, id: &str| {
@@ -2651,9 +2664,10 @@ fn backup_set_binds_direct_forks_and_checks_shared_ancestor_once_offline() {
     let b = fork("copy-right", &right);
     let fresh = h.enroll("local");
     let group = create(&[&a, &b, &fresh]);
-    h.backup("key", "current");
+    h.ok(&["keygen", "second"]);
+    h.backup("second", "current");
     let pin = digest("current");
-    let key = base.join("key");
+    let key = base.join("second");
     let file = base.join("current");
     let compare = [
         "compare",
@@ -2705,7 +2719,6 @@ fn backup_set_binds_direct_forks_and_checks_shared_ancestor_once_offline() {
             .any(|m| m["workspace"] == a && m["ancestry"]["status"] == "unavailable")
     );
     fs::rename(&h.root, base.join("hidden")).unwrap();
-    fs::remove_file(key).unwrap();
     let check = [
         "verify",
         "--set",
@@ -2716,6 +2729,67 @@ fn backup_set_binds_direct_forks_and_checks_shared_ancestor_once_offline() {
         &pin,
         "current",
     ];
+    let pair = [
+        "--key",
+        "second",
+        "--parent-set",
+        "earlier",
+        "--parent-set-sha256",
+        &parent_pin,
+        "--parent-archive",
+        "prior",
+        "--parent-sha256",
+        &prior,
+        "--parent-key",
+        "key",
+    ];
+    let both = [&check[..], &pair[..]].concat();
+    let proof: Value = serde_json::from_str(&h.ok(&both)).unwrap();
+    assert_eq!(proof["authenticated"], true);
+    assert_eq!(proof["lineage"], "unknown");
+    assert_eq!(proof["other_members"], 1);
+    assert_eq!(proof["verified_direct_links"].as_array().unwrap().len(), 2);
+    for (at, value) in [
+        (1, "key"),
+        (5, pin.as_str()),
+        (7, "current"),
+        (9, pin.as_str()),
+        (11, "second"),
+    ] {
+        let mut bad = pair;
+        bad[at] = value;
+        h.reject(&[&check[..], &bad[..]].concat());
+    }
+    h.reject(&[&both[..], &["--ancestor", "prior"]].concat());
+    h.reject(&both[..both.len() - 2]);
+    for side in ["current", "prior"] {
+        let mut changed = if side == "current" {
+            set.clone()
+        } else {
+            parent.clone()
+        };
+        let mut args = both.clone();
+        let (name_at, pin_at) = if side == "current" {
+            let row = changed["members"]
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .find(|m| m["workspace"] == a)
+                .unwrap();
+            row["ancestry"]["source"] = serde_json::json!(uuid::Uuid::new_v4());
+            (2, 4)
+        } else {
+            changed["group"]["revision"] = serde_json::json!(123);
+            (11, 13)
+        };
+        fs::write(base.join("altered"), serde_json::to_vec(&changed).unwrap()).unwrap();
+        let changed_pin = digest("altered");
+        args[name_at] = "altered";
+        args[pin_at] = &changed_pin;
+        h.reject(&args);
+    }
+    fs::remove_file(key).unwrap();
+    fs::remove_file(base.join("key")).unwrap();
     let missing = h.run(&check);
     assert!(!missing.status.success());
     let missing: Value = serde_json::from_slice(&missing.stdout).unwrap();

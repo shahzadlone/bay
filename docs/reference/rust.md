@@ -4945,6 +4945,28 @@ PIN ARCHIVE`, compare the source identities, and rehearse an offline
 restore. The list neither proves the local fork receipt was accurate nor
 covers separately stored tools, sealed files or identities.
 
+**Authenticate one direct link group.** If you kept both lists, compare
+each against its own authenticated full archive. Use the earlier list's
+independent pin and the original archive's independent pin, not values
+copied out of the child list. Do not pass `--ancestor` in this mode.
+
+```sh
+bay verify --set "$disk/set.json" --sha256 "$list_pin" \
+  --archive-sha256 "$archive_pin" "$disk/latest.bay" --key "$key" \
+  --parent-set "$disk/previous.json" --parent-set-sha256 "$previous_list_pin" \
+  --parent-archive "$disk/previous.bay" --parent-sha256 "$previous_pin" \
+  --parent-key "$previous_key"
+```
+
+Each archive must match its list's exact workspace membership and, for
+a group, UUID and revision. `verified_direct_links` identifies every child
+claiming that parent digest and its source in the authenticated parent.
+One parent group can cover several children and have additional members.
+`other_members` are **not** checked for parent links in this invocation.
+Repeat for other media. This checks the consistency of trusted receipts
+with archived identities, not derivation of files, completeness of lineage,
+ownership transfer or restorability of every workspace.
+
 A busy inherited history or unfinished capture or restore blocks listing,
 verification and extraction in the CLI and inspection in the console.
 Bay does not finish local recovery on your behalf when you inspect a fork.

@@ -491,6 +491,15 @@ custody.
 
 #### Additional local controls
 
+- **R1 · Partial — direct archive links.** Linux debug `5fff5fece1c8`,
+  two transfer units and five stopped commands/tests, including
+  single-workspace recovery with both source registries offline.
+  Independently pinned group
+  lists and encrypted archives with different keys verified two child
+  links to one parent with an additional member. Refused a wrong source
+  UUID, stale parent revision, changed media, partial arguments and wrong
+  keys. No transitive lineage or ownership verdict.
+
 - **W3/R1 · Partial — standalone sealed media.** Linux debug `c40f5381d566`,
   five native age cases. Stopped offline verification
   after changing registries used disposable native age identities. Missing

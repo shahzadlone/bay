@@ -133,8 +133,26 @@ struct Check {
     #[arg(long)]
     archive_sha256: String,
     archive: PathBuf,
-    #[arg(long)]
+    #[arg(long, conflicts_with = "parent_set")]
     ancestor: Vec<PathBuf>,
+    #[command(flatten)]
+    parent: Option<Parent>,
+}
+
+#[derive(clap::Args)]
+struct Parent {
+    #[arg(long)]
+    key: Option<PathBuf>,
+    #[arg(long)]
+    parent_set: Option<PathBuf>,
+    #[arg(long)]
+    parent_set_sha256: Option<String>,
+    #[arg(long)]
+    parent_archive: Option<PathBuf>,
+    #[arg(long)]
+    parent_sha256: Option<String>,
+    #[arg(long)]
+    parent_key: Option<PathBuf>,
 }
 
 #[derive(PartialEq)]
@@ -168,25 +186,109 @@ fn measure(path: &Path) -> Result<(Stamp, String)> {
     Ok((stamp, format!("{:x}", sha.finalize())))
 }
 
-pub(crate) fn verify(args: &[String]) -> Result<()> {
-    let opts = Check::try_parse_from(args)?;
-    let (file, stamp) = open(&opts.set)?;
-    require!(
-        stamp.2 <= 4 << 20 && opts.ancestor.len() <= LIMIT,
-        "oversized backup set"
-    );
+fn load(path: &Path, expected: &str, archive: &str) -> Result<(Set, Stamp)> {
+    let (file, stamp) = open(path)?;
+    require!(stamp.2 <= 4 << 20, "oversized backup set");
     let mut raw = Vec::with_capacity(stamp.2 as usize);
     file.take(stamp.2 + 1).read_to_end(&mut raw)?;
     require!(
-        raw.len() as u64 == stamp.2 && format!("{:x}", Sha256::digest(&raw)) == opts.sha256,
+        raw.len() as u64 == stamp.2 && format!("{:x}", Sha256::digest(&raw)) == expected,
         "backup set SHA-256 mismatch"
     );
     let set: Set = serde_json::from_slice(&raw)?;
     set.validate()?;
     require!(
-        set.archive_sha256 == opts.archive_sha256,
+        set.archive_sha256 == archive,
         "backup set belongs to a different archive"
     );
+    Ok((set, stamp))
+}
+
+fn authenticate<'a>(
+    set: &Set,
+    key: &'a Path,
+    archive: &'a Path,
+) -> Result<bay_transfer::RecoverySource<'a>> {
+    let (verified, source) =
+        bay_transfer::RecoverySource::inventory(key, archive, &set.archive_sha256)?;
+    let matches = match (verified.group, &set.group) {
+        (Some(group), Some(expected)) => {
+            group.id == expected.id
+                && group.revision == expected.revision
+                && group
+                    .members
+                    .iter()
+                    .copied()
+                    .eq(set.members.iter().map(|m| m.workspace))
+        }
+        (None, None) => verified.projects == [set.members[0].workspace.to_string()],
+        _ => false,
+    };
+    require!(
+        matches,
+        "packing list membership differs from authenticated archive"
+    );
+    Ok(source)
+}
+
+fn verify_links(opts: &Check, child: &Set, stamp: Stamp, args: &Parent) -> Result<()> {
+    let (Some(key), Some(list), Some(list_pin), Some(file), Some(pin), Some(parent_key)) = (
+        &args.key,
+        &args.parent_set,
+        &args.parent_set_sha256,
+        &args.parent_archive,
+        &args.parent_sha256,
+        &args.parent_key,
+    ) else {
+        return Err(crate::Error::Refused(
+            "expected both recovery keys, parent list, archive and their pins".into(),
+        ));
+    };
+    let (parent, prior) = load(list, list_pin, pin)?;
+    let mut links = Vec::new();
+    for member in &child.members {
+        let Ancestry::Excluded {
+            source,
+            recorded_archive_sha256,
+            ..
+        } = &member.ancestry
+        else {
+            continue;
+        };
+        if recorded_archive_sha256 == pin {
+            require!(
+                parent
+                    .members
+                    .binary_search_by_key(source, |m| m.workspace)
+                    .is_ok(),
+                "recorded ancestor absent from selected parent"
+            );
+            links.push(json!({"workspace":member.workspace,"source":source}));
+        }
+    }
+    require!(!links.is_empty(), "no direct links to that parent archive");
+    let current = authenticate(child, key, &opts.archive)?;
+    let older = authenticate(&parent, parent_key, file)?;
+    require!(
+        open(&opts.set)?.1 == stamp && open(list)?.1 == prior,
+        "packing list changed during authentication"
+    );
+    current.check()?;
+    older.check()?;
+    actions::output(
+        &json!({"archive_sha256":child.archive_sha256,"set_sha256":opts.sha256,
+        "parent_sha256":pin,"parent_set_sha256":list_pin,"authenticated":true,
+        "verified_direct_links":links,"other_members":child.members.len()-links.len(),"lineage":"unknown","writer_transfer":false}),
+    )
+}
+
+pub(crate) fn verify(args: &[String]) -> Result<()> {
+    let opts = Check::try_parse_from(args)?;
+    let (set, stamp) = load(&opts.set, &opts.sha256, &opts.archive_sha256)?;
+    if let Some(parent) = &opts.parent {
+        return verify_links(&opts, &set, stamp, parent);
+    }
+    require!(opts.ancestor.len() <= LIMIT, "too many ancestor archives");
     let mut required = BTreeMap::<&str, Vec<_>>::new();
     let mut unknown = Vec::new();
     for m in &set.members {

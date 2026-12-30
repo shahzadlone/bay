@@ -14620,12 +14620,26 @@ fn reexport_preserves_local_points_but_requires_separate_ancestral_media() {
     f.ok(&[
         "export", "--id", &child, "--key", "../key", "--out", "../next",
     ]);
-    fs::rename(&f.root, base.join("offline")).unwrap();
-    fs::rename(base.join("original"), base.join("hidden")).unwrap();
-    f.ok(&["init"]);
     let next_bytes = fs::read(base.join("next")).unwrap();
     use sha2::{Digest, Sha256};
     let next_pin = format!("{:x}", Sha256::digest(next_bytes));
+    let parent = f.ok(&[
+        "export",
+        "--id",
+        &child,
+        "--compare",
+        "../next",
+        "--key",
+        "../key",
+        "--sha256",
+        &next_pin,
+        "--backup-set",
+    ]);
+    fs::write(base.join("previous"), &parent).unwrap();
+    let previous_pin = format!("{:x}", Sha256::digest(parent.as_bytes()));
+    fs::rename(&f.root, base.join("offline")).unwrap();
+    fs::rename(base.join("original"), base.join("hidden")).unwrap();
+    f.ok(&["init"]);
     let next = fork("next", "../next");
     let points = f.json(&["ancestry", "--id", &next]);
     assert_eq!(points["source"], child);
@@ -14668,6 +14682,33 @@ fn reexport_preserves_local_points_but_requires_separate_ancestral_media() {
     fs::write(base.join("set"), &set).unwrap();
     let pin = format!("{:x}", Sha256::digest(set.as_bytes()));
     fs::rename(&f.root, base.join("third")).unwrap();
+    let verified = f.json(&[
+        "verify",
+        "--set",
+        "../set",
+        "--sha256",
+        &pin,
+        "--archive-sha256",
+        last_pin,
+        "../last",
+        "--key",
+        "../key",
+        "--parent-set",
+        "../previous",
+        "--parent-set-sha256",
+        &previous_pin,
+        "--parent-archive",
+        "../next",
+        "--parent-sha256",
+        &next_pin,
+        "--parent-key",
+        "../key",
+    ]);
+    assert_eq!(
+        verified["verified_direct_links"],
+        serde_json::json!([{"workspace":next,"source":child}])
+    );
+    assert_eq!(verified["lineage"], "unknown");
     fs::remove_file(base.join("key")).unwrap();
     let result = f.json(&[
         "verify",
