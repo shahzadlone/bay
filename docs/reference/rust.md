@@ -6290,6 +6290,11 @@ Each pipe checks the registry directory identity and owner before dispatching ea
 - `checkpoint` records a manual point. `upload` creates a new file or tree, never overwrites an existing destination. `download` returns a manifest and bytes. Select project-relative paths only. A bundle starts with its root at `""`; subsequent entries are relative to it. Concatenate file contents in manifest order. Validate the returned sizes and SHA-256 digests.
 - Each frame starts with a kind byte and a big-endian 32-bit payload length. Begin with JSON (kind 1) `{"major":1,"required":["batch"]}` and read a JSON welcome. For each request send JSON then input (2); read JSON then stdout or download bytes (3), then stderr (4). Send even empty frames. JSON is limited to 64 KiB, binary frames to 8 MiB each. Unknown versions, required features and unexpected fields close the pipe. [Rust types](../../crates/bay-execution/src/lib.rs) and [client examples](../../crates/bay-cli/tests/adapter.rs) define the messages.
 
+Send top-level JSON **objects** for Hello, Welcome, Request and Reply.
+Field order does not matter. A positional array is not a compatible
+envelope, even when its elements have the expected types. This rule
+does not change binary stdin, stdout or stderr frames.
+
 **Lost reply or broken pipe?** After transmission begins, the Rust
 client retires the pipe on a failed write, flush, truncated or malformed
 frame, or mismatched request ID. Further calls fail with `Disconnected`

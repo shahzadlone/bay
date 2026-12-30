@@ -491,6 +491,11 @@ custody.
 
 #### Additional local controls
 
+- **W7 · Partial — named envelopes.** `bay-execution` client and
+  stopped `adapter` controls reject positional Hello, Welcome, Request
+  and Reply frames. Reordered object fields still negotiate. An invalid
+  request ends the exchange after Welcome; no response or work follows.
+
 - **W7 · Partial — execution pipe retirement.** Offline Rust
   `bay-execution` `client_tests` cut a matching reply at every byte,
   substitute another request ID and interrupt the request header.

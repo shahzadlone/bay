@@ -1,5 +1,5 @@
 //! Progress is an observation of one encrypted copy, never a custody receipt.
-use crate::{Action, Client, Error, Request, Result, State, decode_observation};
+use crate::{Action, Client, Error, Request, Result, State, decode_object};
 use serde::{Deserialize, Serialize};
 use std::io::{Read, Write};
 use std::num::NonZeroU64;
@@ -88,7 +88,7 @@ where
                 transfer,
             },
         )?;
-        let limits: TransferLimits = decode_observation(&data)?;
+        let limits: TransferLimits = decode_object(&data)?;
         if limits.transfer_id != transfer {
             return Err(Error::Frame);
         }
@@ -200,7 +200,7 @@ where
         action: Action,
     ) -> Result<TransferProgress> {
         let out = self.transfer_reply(owner, action)?;
-        let progress: TransferProgress = decode_observation(&out)?;
+        let progress: TransferProgress = decode_object(&out)?;
         if !progress.valid(transfer) {
             return Err(Error::Frame);
         }
@@ -251,7 +251,7 @@ mod tests {
     fn absent_or_zero_limits_are_not_unrestricted() {
         let positional = format!(" \n[\"{}\",null,null]", Uuid::new_v4());
         assert!(matches!(
-            decode_observation::<TransferLimits>(positional.as_bytes()),
+            decode_object::<TransferLimits>(positional.as_bytes()),
             Err(Error::Frame)
         ));
         let mut frame = serde_json::json!({"transfer_id":Uuid::new_v4(), "through_chunk":null, "bytes_per_second":null});

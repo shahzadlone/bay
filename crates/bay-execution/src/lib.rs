@@ -489,10 +489,12 @@ pub fn read_json<T>(r: &mut impl Read) -> Result<T>
 where
     T: DeserializeOwned,
 {
-    Ok(serde_json::from_slice(&Kind::Json.read(r)?)?)
+    decode_object(&Kind::Json.read(r)?)
 }
 pub fn write_json(w: &mut impl Write, value: &impl Serialize) -> Result<()> {
-    Kind::Json.write(w, &serde_json::to_vec(value)?)
+    let bytes = serde_json::to_vec(value)?;
+    require_object(&bytes)?;
+    Kind::Json.write(w, &bytes)
 }
 
 /// Client of an already-open host pipe. Calls are synchronous. Use a second
@@ -503,15 +505,20 @@ pub struct Client<R, W> {
 }
 type ObservationFailure = fn(State) -> Error;
 
-// Serde also accepts positional arrays for derived structs. Observations
-// are named objects; a field reorder must not silently swap two metrics.
-fn decode_observation<T>(bytes: &[u8]) -> Result<T>
-where
-    T: DeserializeOwned,
-{
+// Serde also accepts positional arrays for derived structs. Both envelopes
+// and observations use named fields, regardless of declaration order.
+fn require_object(bytes: &[u8]) -> Result<()> {
     if !bytes.trim_ascii_start().starts_with(b"{") {
         return Err(Error::Frame);
     }
+    Ok(())
+}
+
+fn decode_object<T>(bytes: &[u8]) -> Result<T>
+where
+    T: DeserializeOwned,
+{
+    require_object(bytes)?;
     Ok(serde_json::from_slice(bytes)?)
 }
 
@@ -571,7 +578,7 @@ where
         if reply.state != State::Ready {
             return Err(failure(reply.state));
         }
-        decode_observation(&out)
+        decode_object(&out)
     }
 
     /// Local size checks precede I/O. Once transmission starts, only a
@@ -628,6 +635,42 @@ mod client_tests {
             max_data: MAX_DATA,
             max_ms: MAX_MS,
         }
+    }
+
+    #[test]
+    fn negotiation_and_replies_require_named_envelopes() {
+        let mut bytes = Vec::new();
+        let positional = (1, Vec::<String>::new(), "test", MAX_DATA, MAX_MS);
+        assert!(matches!(
+            write_json(&mut bytes, &positional),
+            Err(Error::Frame)
+        ));
+        assert!(bytes.is_empty());
+        Kind::Json
+            .write(&mut bytes, &serde_json::to_vec(&positional).unwrap())
+            .unwrap();
+        assert!(matches!(
+            Client::connect(bytes.as_slice(), io::sink(), vec![]),
+            Err(Error::Frame)
+        ));
+
+        let req = request();
+        bytes.clear();
+        Kind::Json
+            .write(
+                &mut bytes,
+                br#" {"features":[],"owner":"test","max_ms":300000,"major":1,"max_data":8388608}"#,
+            )
+            .unwrap();
+        let reply = (req.request, State::Ready, (), (), (), false);
+        Kind::Json
+            .write(&mut bytes, &serde_json::to_vec(&reply).unwrap())
+            .unwrap();
+        Kind::Output.write(&mut bytes, &[]).unwrap();
+        Kind::Error.write(&mut bytes, &[]).unwrap();
+        let mut client = Client::connect(bytes.as_slice(), io::sink(), vec![]).unwrap();
+        assert!(matches!(client.call(&req, &[]), Err(Error::Frame)));
+        assert!(matches!(client.call(&req, &[]), Err(Error::Disconnected)));
     }
 
     #[test]

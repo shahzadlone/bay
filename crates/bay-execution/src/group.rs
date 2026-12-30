@@ -722,7 +722,7 @@ where
         {
             return Err(Error::Frame);
         }
-        crate::decode_observation(&bytes)
+        crate::decode_object(&bytes)
     }
 
     /// Compare against an inventory obtained from the same trusted registry.

@@ -1,5 +1,5 @@
 //! Read-only damage maps. Never interpret a preview as verified progress.
-use crate::{Action, Client, Error, Result, decode_observation};
+use crate::{Action, Client, Error, Result, decode_object};
 use serde::Deserialize;
 use std::{
     io::{Read, Write},
@@ -179,7 +179,7 @@ where
                 cursor,
             },
         )?;
-        let mut page: Page = decode_observation(&bytes)?;
+        let mut page: Page = decode_object(&bytes)?;
         page.verify(transfer, previous)?;
         Ok(page)
     }

@@ -3737,12 +3737,42 @@ fn sweep_stops_trial_and_exec_despite_invalid_sibling_but_not_other_registry() {
 }
 
 #[test]
+fn positional_request_closes_the_adapter_before_dispatch() {
+    let host = Host::new();
+    let mut child = host
+        .command()
+        .arg("adapter")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut pipe = child.stdin.take().unwrap();
+    let mut frames = Vec::new();
+    Kind::Json
+        .write(&mut frames, br#"{"required":["batch"],"major":1}"#)
+        .unwrap();
+    let body =
+        serde_json::to_vec(&(Uuid::new_v4(), Action::Inspect { workspace: host.id })).unwrap();
+    Kind::Json.write(&mut frames, &body).unwrap();
+    Kind::Input.write(&mut frames, &[]).unwrap();
+    pipe.write_all(&frames).unwrap();
+    drop(pipe);
+    let result = child.wait_with_output().unwrap();
+    let mut output = result.stdout.as_slice();
+    let _: bay_execution::Welcome = bay_execution::read_json(&mut output).unwrap();
+    assert!(!result.status.success());
+    assert!(output.is_empty());
+}
+
+#[test]
 fn unknown_features_or_excessive_frame_lengths_refuse_before_mutation() {
     let host = Host::new();
     for bad in [
         br#"{"major":2,"required":[]}"#.as_slice(),
         br#"{"major":1,"required":["root"]}"#,
         br#"{"major":1,"required":[],"extra":true}"#,
+        br#"[1,[]]"#,
         b"",
     ] {
         let mut child = host

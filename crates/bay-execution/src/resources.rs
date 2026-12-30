@@ -312,7 +312,7 @@ fn decode(
     if reply.state != crate::State::Ready {
         return Err(Error::Resources(reply.state));
     }
-    let value: Sample = crate::decode_observation(out)?;
+    let value: Sample = crate::decode_object(out)?;
     if !value.valid_for(workspace, now) {
         return Err(Error::Frame);
     }
