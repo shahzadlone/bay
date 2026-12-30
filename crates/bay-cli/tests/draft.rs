@@ -7439,6 +7439,9 @@ fn signed_follower_accepts_only_the_current_release_even_by_exact_digest() {
     let named = ["absorb", "--id", &id, "--profile", "team"];
     let ordinary = f.ok(&[&named[..], &["-n"]].concat());
     let original = ordinary.split_once("Review ID: ").unwrap().1.trim();
+    let refresh = ["config", "refresh", "--id", &id];
+    let full = f.ok(&[&refresh[..], &["-n"]].concat());
+    let prior = full.split_once("Review ID: ").unwrap().1.trim();
     let preview = f.ok(&[&args[..], &["-n"]].concat());
     let approval = preview.split_once("Review ID: ").unwrap().1.trim();
     let head = sign(7);
@@ -7447,6 +7450,7 @@ fn signed_follower_accepts_only_the_current_release_even_by_exact_digest() {
     assert_eq!(sign(6), old);
     f.bad(&[&args[..], &["--confirm", approval]].concat());
     f.bad(&[&named[..], &["--confirm", original]].concat());
+    f.bad(&[&refresh[..], &["--confirm", prior]].concat());
     assert_eq!(sign(7), head);
     let lock = f.root.join("workspaces").join(&id).join("bay.lock");
     assert!(read(&lock).contains(&first));
@@ -7456,13 +7460,31 @@ fn signed_follower_accepts_only_the_current_release_even_by_exact_digest() {
     f.ok(&[&current[..], &["--confirm", approved]].concat());
     assert!(read(&lock).contains(&head));
     let fixed = f.ok(&["enroll", "fixed", "--empty", "--profile", &old, "--yes"]);
-    assert!(read(&f.root.join("workspaces").join(fixed).join("bay.lock")).contains(&old));
+    let fixed_ws = f.root.join("workspaces").join(&fixed);
+    assert!(read(&fixed_ws.join("bay.lock")).contains(&old));
     assert_eq!(sign(6), old);
     f.ok(&[&args[..], &["-n"]].concat());
     let fresh = f.ok(&[&named[..], &["-n"]].concat());
     let renewed = fresh.split_once("Review ID: ").unwrap().1.trim();
     f.ok(&[&named[..], &["--confirm", renewed]].concat());
     assert!(read(&lock).contains(&old));
+    assert_eq!(sign(7), head);
+    let fresh = f.ok(&[&refresh[..], &["-n"]].concat());
+    let current = fresh.split_once("Review ID: ").unwrap().1.trim();
+    f.ok(&[&refresh[..], &["--confirm", current]].concat());
+    assert!(read(&lock).contains(&head));
+    let source = fixed_ws.join("bay.toml");
+    fs::write(
+        &source,
+        format!("{}\n# independent fixed point\n", read(&source)),
+    )
+    .unwrap();
+    let refresh = ["config", "refresh", "--id", &fixed];
+    let preview = f.ok(&[&refresh[..], &["-n"]].concat());
+    let approval = preview.split_once("Review ID: ").unwrap().1.trim();
+    fs::remove_file(f.root.join("profiles/team/channel.json")).unwrap();
+    f.ok(&[&refresh[..], &["--confirm", approval]].concat());
+    assert!(read(&fixed_ws.join("bay.lock")).contains(&old));
 }
 
 #[test]

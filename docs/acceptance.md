@@ -491,6 +491,11 @@ custody.
 
 #### Additional local controls
 
+- **W1/W2 · Partial — full preferences review.** Linux debug `323c18aa6e3b`,
+  eight stopped CLI cases. A changed signing sequence invalidated a full
+  refresh review despite an identical proposed digest. A fresh review
+  succeeded. A channel-qualified fixed pin worked after head removal.
+
 - **W2 · Partial — signed follower batches.** Linux debug `9d4868f3071b`,
   six stopped CLI cases. Two opted-in recipients
   kept their old managed files after a stale same-digest confirmation;

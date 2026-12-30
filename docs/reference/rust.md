@@ -3526,7 +3526,11 @@ managed files before retrying; this is not a project or home restore.
 
 **Signed follower?** Both `--profile NAME` and `--profile NAME@SHA256` must match the currently
 verified signed release at preview and adoption. Re-signing the same
-bytes at a higher sequence also needs fresh approval. To roll back a signed
+bytes at a higher sequence also needs fresh approval. A full `bay config
+refresh` binds every signed channel the new preferences follow, including
+unchanged content. A channel-qualified fixed pin (`NAME@SHA256` in the
+preferences file) needs no live head. A bare digest relies on channel
+discovery; use a qualified pin for offline recovery. To roll back a signed
 channel, have the publisher sign the old bytes at a higher sequence and
 import that release. If a restored kit has retained bytes but no active
 channel, restore the channel separately or explicitly review a fixed pin

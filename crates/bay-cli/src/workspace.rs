@@ -1207,6 +1207,32 @@ fn home_review(
     }
 }
 
+// A full refresh resolves every follower, not just the profiles whose
+// content changed. Fixed pins authorize only bytes and need no live head.
+fn refresh_review(root: &Path, next: &Config, hash: String) -> Result<String> {
+    let mut catalog = None;
+    let mut approvals = Vec::new();
+    for (reference, pin) in next.profiles.iter().zip(&next.pins) {
+        let (_, _, follows) = bay_profiles::revision(reference, pin)
+            .ok_or_else(|| crate::Error::Refused("invalid proposed profile revision".into()))?;
+        if !follows {
+            continue;
+        }
+        let reader = match &catalog {
+            Some(reader) => reader,
+            None => catalog.insert(bay_profiles::SettingsReader::try_open(root)?),
+        };
+        if let Some(signer) = reader.check_selection(pin, false)? {
+            approvals.push((pin, signer));
+        }
+    }
+    if approvals.is_empty() {
+        Ok(hash)
+    } else {
+        config::digest(&("signed-refresh-v1", hash, approvals))
+    }
+}
+
 pub(crate) fn scoped_review(
     root: &Path,
     cfg: &Config,
@@ -1251,7 +1277,7 @@ pub(crate) fn scoped_review(
             };
             config::digest(&(purpose, cfg, name, binding, hash))
         }
-        None => Ok(hash),
+        None => refresh_review(root, next, hash),
     }
 }
 
@@ -1465,16 +1491,23 @@ fn adopt_from(
     let _registry = origin.recheck(root, ws, cfg)?;
     // Keep the signer decision stable through the first durable adoption
     // intent. No catalog lock is held while prompting for consent.
-    let _selection = match profile {
-        Some(Absorb::Profile(_) | Absorb::FollowerProfile(_)) => {
-            let catalog = bay_profiles::SettingsReader::try_open(root)?;
-            require!(
-                confirmation(root, ws, cfg, &next, profile)? == id,
-                "profile release changed; preview again"
-            );
-            Some(catalog)
-        }
-        _ => None,
+    let full_selection = profile.is_none()
+        && next.profiles.iter().zip(&next.pins).any(|(name, pin)| {
+            bay_profiles::revision(name, pin).is_some_and(|(_, _, follows)| follows)
+        });
+    let _selection = if full_selection
+        || matches!(
+            profile,
+            Some(Absorb::Profile(_) | Absorb::FollowerProfile(_))
+        ) {
+        let catalog = bay_profiles::SettingsReader::try_open(root)?;
+        require!(
+            confirmation(root, ws, cfg, &next, profile)? == id,
+            "profile release changed; preview again"
+        );
+        Some(catalog)
+    } else {
+        None
     };
     adoption::commit(root, ws, cfg, &next, id)
 }
