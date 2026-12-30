@@ -336,7 +336,7 @@ pub(crate) fn command(
             compare::check(root, ws, cfg)
         }
         "migrate" if matches!(args.get(1).map(String::as_str), Some("verify" | "identify")) => {
-            verify_rollback(ws, cfg, &args[1..])
+            verify_rollback(root, ws, cfg, &args[1..])
         }
         "migrate" => run(root, ws, cfg, args, &mut omission),
         "rename" if args.len() > 1 => rename(root, ws, cfg, &args[1], &args[2..]),
@@ -353,13 +353,19 @@ pub(crate) fn command(
     result?.deliver()
 }
 
-fn verify_rollback(ws: &Path, cfg: &Config, args: &[String]) -> Result<Reply> {
+fn verify_rollback(root: &Path, ws: &Path, cfg: &Config, args: &[String]) -> Result<Reply> {
     let request = Rollback::try_parse_from(
         std::iter::once("migrate").chain(args.iter().map(String::as_str)),
     )?;
     let (entries, _) = transition_index(ws, cfg, None)?;
-    let authenticate =
-        |input: RollbackInput| bay_transfer::rollback_digest(&input.key, &input.archive, cfg.id);
+    let authenticate = |input: RollbackInput| -> Result<String> {
+        crate::portable::check_media(root, cfg, &input.key, &input.archive, None)?;
+        Ok(bay_transfer::rollback_digest(
+            &input.key,
+            &input.archive,
+            cfg.id,
+        )?)
+    };
     let transition = match request {
         Rollback::Verify { generation, input } => {
             let entry = entries

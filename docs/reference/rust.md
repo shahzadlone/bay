@@ -8842,7 +8842,10 @@ substitutes locations from a receipt. A broken link instead of the
 receipt directory is an inspection failure, not an empty timeline.
 
 **Moved a backup and forgot which switch it belongs to?** Stop the Bay
-and run `bay migrate identify --id demo --key "$key" "$archive"`. Bay
+and run `bay migrate identify --id demo --key "$key" "$archive"`.
+For both `identify` and `verify`, keep the key and archive as standalone
+regular files outside the registry, original workspace and current
+shortcut, including after moving the backup. Bay
 authenticates that file once and looks for its exact digest in the local
 receipts. It reports the matching generation and operation without paths.
 No match or multiple matches means no result. It never searches your disk

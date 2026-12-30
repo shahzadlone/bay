@@ -14372,6 +14372,22 @@ fn mode_switch_preserves_identity_without_applying_divergent_work() {
         archived.to_str().unwrap(),
     ];
     assert_eq!(f.json(&identify), result);
+    let inside = f.src.join("rollback.bay");
+    fs::copy(&archived, &inside).unwrap();
+    for args in [&verify[..], &identify[..]] {
+        let mut displaced = args.to_vec();
+        *displaced.last_mut().unwrap() = inside.to_str().unwrap();
+        let refused = f.run(&displaced);
+        assert!(!refused.status.success() && refused.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&refused.stderr).contains("original workspace"));
+    }
+    fs::remove_file(inside).unwrap();
+    let linked = base.join("second-key");
+    fs::hard_link(key, &linked).unwrap();
+    f.bad(&verify);
+    f.bad(&identify);
+    fs::remove_file(linked).unwrap();
+    assert_eq!(f.json(&identify), result);
     identify[6] = backup.to_str().unwrap();
     let older = f.json(&identify);
     assert_ne!(older["generation"], result["generation"]);

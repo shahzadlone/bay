@@ -491,6 +491,8 @@ custody.
 
 #### Additional local controls
 
+- **R1 · Partial** — `838371088509`: three stopped transition/media CLI tests, CLI Clippy and Dylint passed. `migrate verify` and `identify` rejected a byte-identical rollback archive in the original folder and a second key link. Identification succeeded again after unlinking. No rollback execution or independent-host test.
+
 - **R1/W5 · Partial** — `2fc032706107`: eleven stopped CLI cases and CLI Clippy and Dylint passed. Single-project backup, comparison, Reset evidence and mode changes exercised external media. Draft rejected keys, archives and bases under the source or shortcut, a redirected parent, and hard-linked keys and archives. Comparison matched after removing the extra links. No hostile concurrent mount changes or independent recovery exercised.
 
 - **W5/R1 · Partial** — `c8ed6f05ab87`: one ancestry unit and seven stopped CLI checks passed with CLI Clippy and Dylint. A remapped shortcut refused preview, extraction and verification while external recovery succeeded under both 077 and 022 umasks. Includes Live directory loss and retained receipt recovery, not a bind-mount test.
