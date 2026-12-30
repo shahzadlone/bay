@@ -5200,7 +5200,35 @@ fn reviewed_route_withdrawal_does_not_follow_replacements_or_widen_selection() {
     assert_eq!(f.json(&inventory)["matches"].as_array().unwrap().len(), 2);
     let policy = ws.join("broker.json");
     let bytes = fs::read(&policy).unwrap();
+    let boots = ["policy", "inventory", "--boot"];
+    let report = f.json(&boots);
+    assert_eq!(report["examined"], 2);
+    let grants = report["matches"].as_array().unwrap();
+    assert_eq!(grants.len(), 3);
+    assert!(
+        grants
+            .iter()
+            .all(|g| g["boot_scope"] == "same_boot" && g["expired"] == false)
+    );
+    let encoded = report.to_string();
+    for hidden in [
+        "example.org",
+        "demo",
+        "\"chat\"",
+        "\"Chat\"",
+        read(Path::new("/proc/sys/kernel/random/boot_id")).trim(),
+    ] {
+        assert!(!encoded.contains(hidden));
+    }
+    f.bad(&["policy", "inventory", "--boot", "--desktop"]);
+    assert_eq!(fs::read(&policy).unwrap(), bytes);
     fs::write(&policy, b"{").unwrap();
+    let incomplete = f.run(&boots);
+    assert!(!incomplete.status.success());
+    let summary: Value = serde_json::from_slice(&incomplete.stdout).unwrap();
+    assert_eq!(summary["unavailable"], serde_json::json!([id]));
+    assert_eq!(summary["matches"].as_array().unwrap().len(), 1);
+    assert_eq!(summary["matches"][0]["id"], other);
     let partial = f.run(&inventory);
     assert!(!partial.status.success());
     let report: Value = serde_json::from_slice(&partial.stdout).unwrap();

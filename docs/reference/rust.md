@@ -5207,6 +5207,18 @@ not early withholding. Older grants without a boot identity still
 use their Unix expiry at cold admission. Revoke and replace them for
 the added check. This is not a trusted clock across reboots.
 
+**After restarting the host**, run `bay policy inventory --boot` once
+for the registry. `other_boot` identifies grants tied to a different
+boot even when `expired` is false. `same_boot` describes only the boot
+binding, not whether the grant is usable. `legacy` means the saved
+grant lacks a boot identity. Review these independently of Unix expiry.
+Each row shows the workspace UUID, operation, boot category and deadline,
+without route names, accounts, endpoints or boot IDs. Missing or damaged
+policies that cannot be verified appear under `unavailable` and make the
+command exit nonzero. Inspect affected UUIDs privately with
+`bay policy list --id UUID` before withdrawing or replacing any service.
+No credential lookup, provider contact, automatic renewal or WIP check.
+
 Group checks repeat the time test after scanning the last workspace.
 If several models are eligible, at least one must cover the entire
 requested window on its own. This checks time, not changes to other

@@ -253,6 +253,20 @@ impl Grant {
             .is_some_and(|slot| slot.name == alias)
     }
 
+    fn boot_scope(&self) -> Result<&'static str> {
+        let Some(budget) = self.budget() else {
+            return Ok("legacy");
+        };
+        verify(!budget.boot.is_nil(), "invalid grant boot identity")?;
+        let current =
+            super::Budget::identity().ok_or(Error::Invalid("grant boot identity unavailable"))?;
+        Ok(if current == budget.boot {
+            "same_boot"
+        } else {
+            "other_boot"
+        })
+    }
+
     fn status(&self, approved: bool) -> (&'static str, Option<&'static str>) {
         let (_, _, expires, credential) = self.fields();
         if unix_time() >= expires {
@@ -365,6 +379,12 @@ fn legacy_and_boot_bound_routes_agree_on_inventory_and_cold_access() {
                 wire["budget"] = json!(value);
             }
             let grant: Grant = serde::Deserialize::deserialize(&wire).unwrap();
+            let scope = match budget {
+                None => "legacy",
+                Some(b) if b.boot == prior.boot => "other_boot",
+                Some(_) => "same_boot",
+            };
+            assert_eq!(grant.boot_scope().unwrap(), scope);
             assert_eq!(grant.status(true), (status, reason));
             let endpoint = grant.validate().unwrap();
             let (_, route) = grant.resolve(endpoint).unwrap();
@@ -414,6 +434,23 @@ fn inventory(ws: &Path) -> Result<Option<Record>> {
         "policy changed during inventory",
     )?;
     Ok(Some(record))
+}
+
+/// Saved boot binding and Unix expiry are independent. Never resolve an
+/// account or disclose boot identifiers when inspecting a registry.
+pub fn boot_inventory(ws: &Path) -> Result<Vec<(&'static str, u64, &'static str)>> {
+    let Some(record) = inventory(ws)? else {
+        return Ok(Vec::new());
+    };
+    record
+        .config
+        .grants
+        .iter()
+        .map(|grant| {
+            let (_, operation, expires) = grant.scope();
+            Ok((operation, expires, grant.boot_scope()?))
+        })
+        .collect()
 }
 
 /// Count deadlines without building a list of route details. Each valid

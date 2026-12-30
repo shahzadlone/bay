@@ -491,6 +491,13 @@ custody.
 
 #### Additional local controls
 
+- **W3 · Partial — saved boot inventory.** Linux debug
+  `c39127c411b9` (two broker units and one CLI test). Offline coverage
+  separates synthetic other-boot and same-boot grants from legacy
+  grants across four operation types. Stopped CLI checks two registered
+  workspaces, redaction and partial output after a damaged policy.
+  No reboot, provider or credential access needed for inventory.
+
 - **W1/R4 · Partial — last settings generation.** Linux debug
   `097da4eb09ea` (two upgrade units, eight stopped CLI tests). Tests use
   a synthetic near-limit lock and interrupted legacy upgrade records.

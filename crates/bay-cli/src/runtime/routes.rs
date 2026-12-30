@@ -90,6 +90,66 @@ pub(crate) fn deadline_counts(
     })
 }
 
+pub(crate) fn boot_inventory(root: &Path) -> Result<()> {
+    use crate::store;
+    #[derive(Serialize)]
+    struct Binding<'a> {
+        id: &'a str,
+        operation: &'static str,
+        boot_scope: &'static str,
+        expires: u64,
+        expired: bool,
+    }
+    let now = wall_seconds()?;
+    let workspaces = store::workspaces(root)?;
+    #[derive(Serialize)]
+    struct Report<'a> {
+        as_of: u64,
+        examined: usize,
+        matches: Vec<Binding<'a>>,
+        unavailable: Vec<&'a str>,
+        scope: &'static str,
+    }
+    let mut unavailable = Vec::new();
+    let mut matches = Vec::new();
+    for ws in &workspaces {
+        let id = ws.file_name().unwrap().to_str().unwrap();
+        match config::load(root, ws).and_then(|_| Ok(bay_broker::boot_inventory(ws)?)) {
+            Ok(rows) => {
+                matches.extend(
+                    rows.into_iter()
+                        .map(|(operation, expires, boot_scope)| Binding {
+                            id,
+                            operation,
+                            boot_scope,
+                            expires,
+                            expired: expires <= now,
+                        }),
+                )
+            }
+            Err(_) => unavailable.push(id),
+        }
+    }
+    require!(
+        store::workspaces(root)? == workspaces,
+        "workspace inventory changed; retry"
+    );
+    matches.sort_unstable_by_key(|row| (row.boot_scope, row.id, row.operation, row.expires));
+    let report = Report {
+        as_of: now,
+        examined: workspaces.len(),
+        matches,
+        unavailable,
+        scope: "Saved boot bindings only. Not credential, provider or runtime eligibility.",
+    };
+    crate::actions::output(&report)?;
+    require!(
+        report.unavailable.is_empty(),
+        "boot inventory incomplete; check unavailable workspaces"
+    );
+    Ok(())
+}
+
 pub(crate) fn deadlines(root: &Path, args: &[String]) -> Result<()> {
     use crate::store;
     use bay_profiles::DesktopAlert;

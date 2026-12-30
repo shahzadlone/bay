@@ -235,6 +235,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay policy runtime --check RUN_UUID [--require-model] [--min-remaining SECONDS]   silent check for this exact run
   bay policy inventory --account SLOT        saved grants and separate WIP schedules
   bay policy inventory --route NAME          exact saved route across registered Bays
+  bay policy inventory --boot                distinguish this boot, other boots and legacy grants
   bay policy inventory --expires-within SECONDS [--account SLOT | --route NAME | --operation OP] [--desktop]   saved deadlines (0 = expired)
   bay policy withdraw (--account SLOT | --route NAME | --expired) UUID... {-n | --confirm PLAN}
   bay policy withdraw --expired (--account SLOT | --route NAME) UUID... {-n | --confirm PLAN}
@@ -628,6 +629,7 @@ fn run(mut args: Vec<String>) -> Result<()> {
             [flag, name] if flag == "--route" => {
                 runtime::grant_inventory(&root, runtime::InventoryTarget::Route(name))
             }
+            [flag] if flag == "--boot" => runtime::routes::boot_inventory(&root),
             rest => runtime::routes::deadlines(&root, rest),
         },
         "registry" if args[1..] == ["storage"] => actions::output(&serde_json::json!({
