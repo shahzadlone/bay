@@ -7212,6 +7212,14 @@ fn observation_requires_a_unique_approved_profile_digest() {
     let pins = &settings["active"]["pins"];
     let digest = |i: usize| pins[i].as_str().unwrap().split_once('@').unwrap().1;
     assert_eq!(digest(0), digest(1));
+    for alias in ["@first", pins[0].as_str().unwrap()] {
+        fs::write(&defaults, format!("profiles=['first','{alias}']\n")).unwrap();
+        let preview = f.run(&["config", "refresh", "-n"]);
+        assert!(!preview.status.success());
+        assert!(String::from_utf8_lossy(&preview.stderr).contains("duplicate profile channel"));
+        assert!(!String::from_utf8_lossy(&preview.stderr).contains(digest(0)));
+    }
+    fs::write(&defaults, "profiles=['first','second']\n").unwrap();
     let heads = f.json(&["profile", "status", "--updates"]);
     assert_eq!(heads["counts"]["current"], 2);
     assert_eq!(heads["profiles"][0]["channel"], "first");

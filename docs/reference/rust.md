@@ -3282,6 +3282,11 @@ the interruption remains. Check any pending exchange separately.
 
 Missed a change while Bay was stopped? The next check compares current revisions, without replaying intermediate ones. If the profile catalog is unavailable, a cold Process launch can still use intact approved local copies. A missing or edited managed file **inside** the Bay is different: preserve the private changes separately and repair the approved copy before opening. A conflicting preview gives no review ID. A conflict discovered at confirmation leaves the prior lock and private edits intact without starting an update.
 
+Select at most 128 profiles. Each resolved channel may appear only once:
+`daily`, `@daily` and a pin for `daily` all select the same channel.
+Two **different** channels can publish identical content. Bay checks
+each channel separately even when their approved digests match.
+
 **Which approved profiles have updates?** After Stop, run
 `bay profile status --updates --id "$id"` in a private host terminal.
 The JSON lists channels in approved order, each `approved` digest and

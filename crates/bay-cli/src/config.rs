@@ -1256,6 +1256,10 @@ fn read_preferences(
             "global defaults or profile references changed; review bay config refresh -n first"
         );
     }
+    require!(
+        names.len() <= bay_execution::profiles::MAX_PROFILES as usize,
+        "oversized profile selection"
+    );
     let mut pins = Vec::with_capacity(names.len());
     if !names.is_empty() {
         let catalog = bay_profiles::SettingsReader::try_open(root)?;
@@ -1285,6 +1289,7 @@ fn read_preferences(
             merge(&mut table, settings);
             pins.push(pin);
         }
+        validate_profile_selection(&names, &pins)?;
     }
     require!(
         ![
@@ -2046,16 +2051,28 @@ pub(crate) fn freeze_policy(
     Ok(())
 }
 
-pub(crate) fn approved_preferences(cfg: &Config) -> Result<String> {
+// Validate at review and observation, not on general lock loading:
+// operators must still be able to stop and recover an invalid registration.
+pub(crate) fn validate_profile_selection(names: &[String], pins: &[String]) -> Result<()> {
     require!(
-        cfg.profiles.len() == cfg.pins.len()
-            && cfg
-                .profiles
-                .iter()
-                .zip(&cfg.pins)
-                .all(|(name, pin)| bay_profiles::revision(name, pin).is_some()),
-        "cannot reconstruct approved profile revisions"
+        names.len() <= bay_execution::profiles::MAX_PROFILES as usize,
+        "oversized profile selection"
     );
+    require!(
+        names.len() == pins.len(),
+        "incomplete approved profile pins"
+    );
+    let mut channels = std::collections::BTreeSet::new();
+    for (reference, pin) in names.iter().zip(pins) {
+        let (name, _, _) = bay_profiles::revision(reference, pin)
+            .ok_or_else(|| Error::Refused("invalid approved profile revision".into()))?;
+        require!(channels.insert(name), "duplicate profile channel");
+    }
+    Ok(())
+}
+
+pub(crate) fn approved_preferences(cfg: &Config) -> Result<String> {
+    validate_profile_selection(&cfg.profiles, &cfg.pins)?;
     let mut prefs = toml::Table::new();
     prefs.insert("schema".into(), cfg.schema.into());
     prefs.insert("id".into(), cfg.id.to_string().into());

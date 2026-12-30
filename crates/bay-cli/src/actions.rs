@@ -235,6 +235,14 @@ fn oversized_profile_report_refuses_before_publishing_any_rows() -> Result<()> {
     cfg.pins.pop();
     cfg.profiles.pop();
     assert_eq!(profile_observation(&root, &cfg, None, None)?.pinned, 128);
+    cfg.profiles[1] = "@team0".into();
+    cfg.pins[1] = cfg.pins[0].clone();
+    assert!(profile_observation(&root, &cfg, None, Some(&mut rows)).is_err());
+    assert!(rows.is_empty());
+    let oversized = format!("profiles={:?}\n{input}", vec!["absent"; 129]);
+    assert!(
+        matches!(config::resolve(&root, &oversized, 1), Err(Error::Refused(reason)) if reason.contains("oversized profile selection"))
+    );
     Ok(())
 }
 
@@ -301,14 +309,7 @@ fn sample_profiles(
     mut shared: Option<&mut std::collections::BTreeMap<String, Option<String>>>,
 ) -> Result<bay_catalog::Profiles> {
     use bay_catalog::{ProfileHead, ProfileRevision};
-    require!(
-        cfg.profiles.len() <= bay_execution::profiles::MAX_PROFILES as usize,
-        "oversized profile selection"
-    );
-    require!(
-        cfg.profiles.len() == cfg.pins.len(),
-        "incomplete approved profile pins"
-    );
+    config::validate_profile_selection(&cfg.profiles, &cfg.pins)?;
     let mut counts = bay_catalog::Profiles::default();
     let catalog = std::cell::OnceCell::new();
     for (reference, pin) in cfg.profiles.iter().zip(&cfg.pins) {

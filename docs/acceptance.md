@@ -491,6 +491,13 @@ custody.
 
 #### Additional local controls
 
+- **W1/W2 · Partial · Linux debug `140d1ed59475`.** Nine checks
+  passed across settings, scoped adoption, signed followers, observations
+  and private reports. The same channel requested by two aliases refused
+  review; two distinct channels with identical digests remained valid.
+  Fixed selections of 128 passed and 129 failed before catalog access.
+  No running configuration was replaced.
+
 - **W1/W2 · Partial · Linux debug `673b07211686`.** Four stopped
   checks passed. `list --profile-review` preserved known changes alongside
   an unavailable head, distinguished invalid approvals from empty results,
