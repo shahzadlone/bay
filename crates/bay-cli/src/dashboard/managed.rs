@@ -5,6 +5,95 @@ use crossterm::terminal;
 use serde_json::Value;
 use std::path::Path;
 
+#[derive(serde::Serialize)]
+struct Review<'a> {
+    id: &'a str,
+    generation: Option<u64>,
+    conflicts: Option<usize>,
+    unavailable: Option<usize>,
+}
+
+fn sample(
+    root: &Path,
+    ws: &Path,
+    inventory: &crate::store::Inventory,
+) -> Result<(u64, usize, usize)> {
+    crate::store::private(ws)?;
+    let _guard = runtime::inspect_stopped(ws)?;
+    runtime::require_custody(ws)?;
+    require!(
+        !runtime::endpoints_present(ws)?,
+        "controller recovery pending"
+    );
+    let cfg = crate::config::load(root, ws)?;
+    require!(cfg.owner == inventory.owner, "registry changed");
+    if cfg.workspace.exchange {
+        bay_reconcile::ensure_ready(ws)?;
+    }
+    let mut conflicts = 0;
+    let mut unavailable = 0;
+    for file in bay_profiles::managed_files(ws, &cfg.pins)? {
+        match file.matches_approval() {
+            Some(true) => (),
+            Some(false) => conflicts += 1,
+            None => unavailable += 1,
+        }
+    }
+    Ok((cfg.generation, conflicts, unavailable))
+}
+
+pub(super) fn inventory(root: &Path, json: bool) -> Result<()> {
+    use std::io::{self, Write};
+    let inventory = crate::store::Inventory::registry(root)?;
+    let mut reviews = Vec::new();
+    let mut incomplete = false;
+    for ws in &inventory.paths {
+        let id = ws.file_name().unwrap().to_str().unwrap();
+        let row = match sample(root, ws, &inventory) {
+            Ok((_, 0, 0)) => continue,
+            Ok((generation, conflicts, unavailable)) => {
+                incomplete |= unavailable != 0;
+                Review {
+                    id,
+                    generation: Some(generation),
+                    conflicts: Some(conflicts),
+                    unavailable: Some(unavailable),
+                }
+            }
+            Err(_) => {
+                incomplete = true;
+                Review {
+                    id,
+                    generation: None,
+                    conflicts: None,
+                    unavailable: None,
+                }
+            }
+        };
+        reviews.push(row);
+    }
+    inventory.recheck(root)?;
+    if json {
+        actions::output(&reviews)?;
+    } else {
+        let mut out = io::stdout().lock();
+        for row in reviews {
+            match (row.conflicts, row.unavailable) {
+                (Some(c), Some(u)) => {
+                    writeln!(out, "{}  managed conflicts: {c}  unavailable: {u}", row.id)?
+                }
+                _ => writeln!(out, "{}  managed files not checked; inspect status", row.id)?,
+            }
+        }
+        out.flush()?;
+    }
+    require!(
+        !incomplete,
+        "Managed file review incomplete; check unavailable Bays"
+    );
+    Ok(())
+}
+
 pub(super) fn review(root: &Path, row: &Value) -> Result<String> {
     let cfg = current(root, row)?;
     if row["phase"] != "stopped" {

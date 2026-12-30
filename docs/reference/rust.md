@@ -3353,6 +3353,18 @@ frozen D6 kit.
 
 To see **all** managed destinations in one pass, run `bay profile status --files --id "$id"` in a private host terminal. Read `managed` in the JSON result: `verified`, `missing`, `content`, `permissions` or `content_and_permissions` compare each private copy with the installed revision. `unavailable` means Bay could not safely check that path (for example a link); investigate before repairing. A successful report does not mean every row verified. No seed files, file contents or private hashes are reported. This check neither follows channel updates nor repairs anything.
 
+To find affected Bays first, use `bay list --managed-review [--json]`.
+This explicitly checks installed **private copies**, not published updates
+(`--profile-review`). It lists UUIDs with conflicts or incomplete checks,
+not destinations. A missing file, changed bytes or changed permissions
+count once per destination. JSON includes the approved generation.
+An unreadable destination increments `unavailable`; an entire Bay that
+could not be inspected (including a busy or running Bay) has null counts.
+Incomplete checks return nonzero even when other rows succeeded. Known
+conflicts alone do not fail the command. Only an empty **successful**
+report means no managed conflicts were found. Each inspection is separate;
+check the selected Bay again before repair.
+
 `bay status` shows the first managed-file conflict and a preview command. In `bay -i`, **p** (Next open) and **i** (Settings) direct you to that private host command without displaying filenames. `bay plan` distinguishes `managed_files: verified`, `conflict` (with `managed_conflict`), `unavailable` and `not_checked` (including running workspaces and those still in guest custody). This check is independent of `settings_review`: preferences can be current while an edited file blocks opening. Resolve an interrupted exchange first. A pending settings change is not a repair. Use `./` before names that resemble options, such as `./--id`.
 
 ```sh

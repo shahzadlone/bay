@@ -491,6 +491,13 @@ custody.
 
 #### Additional local controls
 
+- **W1/W2 · Partial · Linux debug `24638400ea38`.** Two profile tests
+  and three stopped CLI tests passed. `list --managed-review` ignored
+  a newer channel and seed edits, identified four private conflicts and
+  one unreadable destination, omitted a clean sibling and kept the
+  results when the sibling went on transfer hold. No launch or repair
+  was needed for the inventory.
+
 - **X2 · Partial · Linux debug `9f4d3919559b`.** Seven journal and
   stopped CLI checks passed. Text, JSON and paged reads to `/dev/full`
   failed without panic or workspace UUID in diagnostics. Reading again

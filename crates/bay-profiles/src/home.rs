@@ -810,6 +810,20 @@ pub struct ManagedFile {
     state: FileState,
 }
 
+impl ManagedFile {
+    /// None means the destination could not be inspected, not a known mismatch.
+    pub fn matches_approval(&self) -> Option<bool> {
+        match self.state {
+            FileState::Verified => Some(true),
+            FileState::Unavailable => None,
+            FileState::Missing
+            | FileState::Content
+            | FileState::Permissions
+            | FileState::ContentAndPermissions => Some(false),
+        }
+    }
+}
+
 /// Report only approved destinations under the caller's stopped workspace lock.
 /// Never read seeded files or forward private file details from failed checks.
 pub fn managed_files(ws: &Path, pins: &[String]) -> Result<Vec<ManagedFile>> {

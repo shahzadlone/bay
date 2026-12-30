@@ -8435,12 +8435,27 @@ fn managed_file_status_distinguishes_every_conflict_without_private_bytes() {
     let ws = f.root.join("workspaces").join(&id);
     let home = ws.join("home");
     let cmd = ["profile", "status", "--files", "--id", &id];
+    let fleet = ["list", "--managed-review", "--json"];
+    f.bad(&["list", "--profile-review", "--managed-review"]);
+    f.bad(&["list", "--managed-review", "--git"]);
     fs::write(dir.join("clean"), "newer-canary").unwrap();
     publish();
     assert_eq!(f.json(&["plan", &id])["settings_review"], "pending");
     fs::rename(&dir, f._dir.path().join("away")).unwrap();
     let migration = || f.json(&["migrate", "check", "--id", &id]);
     assert_eq!(migration()["local_blockers"], serde_json::json!([]));
+    assert_eq!(f.json(&fleet), serde_json::json!([]));
+    for marker in ["transfer.hold", "control.sock"] {
+        fs::write(ws.join(marker), "keep").unwrap();
+        let refused = f.run(&fleet);
+        assert!(!refused.status.success());
+        assert_eq!(
+            serde_json::from_slice::<Value>(&refused.stdout).unwrap(),
+            serde_json::json!([{"id":id,"generation":null,"conflicts":null,"unavailable":null}])
+        );
+        assert_eq!(read(&ws.join(marker)), "keep");
+        fs::remove_file(ws.join(marker)).unwrap();
+    }
     for name in ["content", "edited", "mode"] {
         fs::set_permissions(home.join(name), fs::Permissions::from_mode(0o600)).unwrap();
     }
@@ -8448,6 +8463,10 @@ fn managed_file_status_distinguishes_every_conflict_without_private_bytes() {
         fs::write(home.join(name), "private-canary").unwrap();
     }
     fs::set_permissions(home.join("content"), fs::Permissions::from_mode(0o400)).unwrap();
+    assert_eq!(
+        f.ok(&["list", "--managed-review"]),
+        format!("{id}  managed conflicts: 3  unavailable: 0")
+    );
     for name in ["missing", "link", "seed"] {
         fs::remove_file(home.join(name)).unwrap();
     }
@@ -8457,6 +8476,12 @@ fn managed_file_status_distinguishes_every_conflict_without_private_bytes() {
     let report = f.json(&cmd);
     assert_eq!(report["workspace"], id);
     assert!(!report.to_string().contains("canary"));
+    let partial = f.run(&fleet);
+    assert!(!partial.status.success());
+    assert_eq!(
+        serde_json::from_slice::<Value>(&partial.stdout).unwrap(),
+        serde_json::json!([{"id":id,"generation":report["generation"],"conflicts":4,"unavailable":1}])
+    );
     assert_eq!(
         report["managed"],
         serde_json::json!([
@@ -8465,6 +8490,19 @@ fn managed_file_status_distinguishes_every_conflict_without_private_bytes() {
             {"target":"missing","state":"missing"},{"target":"mode","state":"permissions"}
         ])
     );
+    let other = f.ok(&["enroll", "other", "--empty", "--yes"]);
+    assert_eq!(f.run(&fleet).stdout, partial.stdout);
+    let held = f.root.join("workspaces").join(&other).join("transfer.hold");
+    fs::write(&held, "keep").unwrap();
+    let mixed = f.run(&fleet);
+    assert!(!mixed.status.success());
+    let rows: Vec<Value> = serde_json::from_slice(&mixed.stdout).unwrap();
+    assert_eq!(rows.len(), 2);
+    assert!(rows.contains(&serde_json::from_slice::<Value>(&partial.stdout).unwrap()[0]));
+    assert!(rows.contains(
+        &serde_json::json!({"id":other,"generation":null,"conflicts":null,"unavailable":null})
+    ));
+    assert_eq!(read(&held), "keep");
     let check = migration();
     assert_eq!(
         check["local_blockers"],
