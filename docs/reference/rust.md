@@ -5783,6 +5783,10 @@ the saved grant states, but `controller_recovery_pending: true` and
 `blocked: true` override any eligible rows. The stopped requirements
 adapter returns `setup_failed`. Inspect `bay status` before recovery.
 These checks never retire endpoints or prevent emergency withdrawal.
+If the workspace directory is replaced or controller recovery status
+changes during inspection, Bay withholds the result. The stopped
+requirements and profile-update adapters also refuse the observation
+rather than returning counts for a replacement workspace.
 
 **Will a required grant expire during a long job?** Before starting a
 stopped Bay, inspect `bay policy required --min-remaining 1800 --id limited`.

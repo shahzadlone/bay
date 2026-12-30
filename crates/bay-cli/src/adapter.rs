@@ -439,7 +439,7 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
                     if owner != cfg.owner || workspace != cfg.id || generation != cfg.generation {
                         State::Stale
                     } else {
-                        'sample: {
+                        let state = 'sample: {
                             let mut started = matches!(
                                 *feature,
                                 api::status::FEATURE
@@ -523,13 +523,6 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
                                     };
                                     match sample {
                                         Ok(bytes) => Some(bytes?),
-                                        Err(_)
-                                            if !valid().unwrap_or(false)
-                                                || !current().unwrap_or(false) =>
-                                        {
-                                            stale = true;
-                                            break 'sample State::Stale;
-                                        }
                                         Err(
                                             crate::Error::Busy(_)
                                             | crate::Error::History(bay_history::Error::Filesystem(
@@ -560,13 +553,6 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
                                                 )?,
                                                 None => serde_json::to_vec(&sample)?,
                                             })
-                                        }
-                                        Err(_)
-                                            if !valid().unwrap_or(false)
-                                                || !current().unwrap_or(false) =>
-                                        {
-                                            stale = true;
-                                            break 'sample State::Stale;
                                         }
                                         Err(_) => break 'sample State::SetupFailed,
                                     }
@@ -705,6 +691,16 @@ pub(crate) fn serve(root: &Path, owner: String, args: &[String]) -> Result<()> {
                                 stale = true;
                                 State::Stale
                             }
+                        };
+                        // An early refusal may itself be caused by replacement.
+                        // Retire the pipe just as for a displaced successful sample.
+                        if matches!(state, State::SetupFailed | State::Capacity)
+                            && (!valid().unwrap_or(false) || !current().unwrap_or(false))
+                        {
+                            stale = true;
+                            State::Stale
+                        } else {
+                            state
                         }
                     }
                 }

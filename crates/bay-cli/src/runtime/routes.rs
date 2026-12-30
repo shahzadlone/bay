@@ -23,12 +23,7 @@ pub(crate) fn counts(
     monotonic_ms: u64,
     minimum: Option<u64>,
 ) -> Result<Vec<u8>> {
-    let _guard = super::inspect_stopped(ws)?;
-    super::require_custody(ws)?;
-    require!(
-        !super::endpoints_present(ws)?,
-        "finish controller recovery before cold service checks"
-    );
+    let guard = super::inspect_returned(ws)?;
     require!(
         !cfg.barrier.private_kernel(),
         "guest network policy is not a Process grant"
@@ -60,6 +55,7 @@ pub(crate) fn counts(
             _ => return Err(Error::Refused("unknown route state".into())),
         }
     }
+    guard.check_stopped_report(ws, false)?;
     Ok(match minimum {
         Some(_) => serde_json::to_vec(&sample)?,
         None => serde_json::to_vec(&sample.current().expect("at most 32 requirements"))?,
@@ -459,6 +455,7 @@ pub(crate) fn required(root: &Path, ws: &Path, generation: u64, args: &[String])
         ..
     } = RouteCheck::parse(args, false)?;
     let guard = super::inspect_stopped(ws)?;
+    guard.check_workspace(ws)?;
     super::require_custody(ws)?;
     let cfg = config::load(root, ws)?;
     let recovery = super::endpoints_present(ws)?;
@@ -488,6 +485,7 @@ pub(crate) fn required(root: &Path, ws: &Path, generation: u64, args: &[String])
             required.insert(spec, status);
         }
     }
+    guard.check_stopped_report(ws, recovery)?;
     drop(guard);
     if check {
         require!(

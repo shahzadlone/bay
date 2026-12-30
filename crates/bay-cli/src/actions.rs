@@ -190,13 +190,13 @@ pub(crate) fn profile_counts(
     cfg: &Config,
     monotonic_ms: u64,
 ) -> Result<bay_execution::profiles::Observation> {
-    let _guard = runtime::inspect_stopped(ws)?;
-    runtime::require_custody(ws)?;
+    let guard = runtime::inspect_returned(ws)?;
     require!(
-        !runtime::endpoints_present(ws)? && config::load(root, ws)? == *cfg,
+        config::load(root, ws)? == *cfg,
         "Profile inspection unavailable"
     );
     let counts = profile_observation(root, cfg, None, None)?;
+    guard.check_stopped_report(ws, false)?;
     Ok(bay_execution::profiles::Observation {
         workspace: cfg.id,
         generation: cfg.generation,

@@ -491,6 +491,8 @@ custody.
 
 #### Additional local controls
 
+- **W3/W7 · Partial** — `a7ed7cf2f0d1`: one stopped-guard unit and six offline CLI/adapter cases passed, plus CLI Clippy and Dylint. The guard rejected late directory, endpoint and custody changes. A displaced requirements reader stayed stale after the original returned; a separate reader continued. Displacement was injected between pipe requests, not during a failed sample. No active service probe.
+
 - **W2/W7 · Partial** — `4b1ea64a2365`: five unit and seven stopped CLI/adapter cases passed, plus Clippy and Dylint for `bay-sandbox` and `bay-cli`. Replacing a shared executable between references withheld verification for both consumers and removed both logical and unique byte credits. No executable was launched; this is a sequential observation, not admission.
 
 - **D0/W1 · Partial** — `c7e1313bb87c`: one publication test rejected added, removed or comment-edited defaults and a changed owner without publishing a UUID or marker, then succeeded after restoration. Seven stopped enrollment regressions, CLI Clippy and Dylint passed. The publication test injects changes at the callback boundary, not during a timed copy. No fresh pilot.

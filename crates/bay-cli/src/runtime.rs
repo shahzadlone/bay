@@ -234,6 +234,16 @@ pub(crate) struct Locks {
 }
 
 impl Locks {
+    pub(crate) fn check_stopped_report(&self, ws: &Path, recovery: bool) -> Result<()> {
+        require_stopped(ws)?;
+        require_custody(ws)?;
+        require!(
+            endpoints_present(ws)? == recovery,
+            "controller recovery state changed during inspection; retry"
+        );
+        self.check_workspace(ws)
+    }
+
     pub(crate) fn check_workspace(&self, ws: &Path) -> Result<()> {
         require!(
             store::same_directory(ws, &self.workspace)?,
@@ -252,10 +262,21 @@ fn stopped_workspace_guard_rejects_replacement_during_inspection() -> Result<()>
         workspace: store::lock(&path)?,
         _original: None,
     };
-    guard.check_workspace(&path)?;
+    guard.check_stopped_report(&path, false)?;
+    let endpoint = path.join("broker.sock");
+    std::os::unix::fs::symlink("missing", &endpoint)?;
+    assert!(guard.check_stopped_report(&path, false).is_err());
+    guard.check_stopped_report(&path, true)?;
+    std::fs::remove_file(endpoint)?;
+    assert!(guard.check_stopped_report(&path, true).is_err());
+    for marker in ["scope", "transfer.hold", "updating", "migrating"] {
+        std::fs::write(path.join(marker), b"pending")?;
+        assert!(guard.check_stopped_report(&path, false).is_err());
+        std::fs::remove_file(path.join(marker))?;
+    }
     std::fs::rename(&path, temp.path().join("held"))?;
     store::dir(&path)?;
-    assert!(guard.check_workspace(&path).is_err());
+    assert!(guard.check_stopped_report(&path, false).is_err());
     Ok(())
 }
 

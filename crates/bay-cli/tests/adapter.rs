@@ -1115,6 +1115,20 @@ fn requirements_observer_counts_only_required_routes_and_never_discloses_names()
     assert!(endpoint.is_symlink());
     fs::remove_file(endpoint).unwrap();
     assert_eq!(read(&mut pipe).missing, 2);
+    let mut pinned = host.pipe(
+        &["requirements", &id, "--min-remaining", "30"],
+        bay_execution::requirements::SAVED_WINDOW,
+    );
+    let held = host.dir.path().join("held");
+    fs::rename(&ws, &held).unwrap();
+    fs::create_dir(&ws).unwrap();
+    let (reply, out, err) = pinned.call(query(), &[]);
+    assert_eq!(reply.state, State::Stale);
+    assert!(out.is_empty() && err.is_empty());
+    fs::remove_dir(&ws).unwrap();
+    fs::rename(&held, &ws).unwrap();
+    assert_eq!(pinned.call(query(), &[]).0.state, State::Stale);
+    assert_eq!(read(&mut pipe).missing, 2);
     host.cli(&["rename", "renamed", "--id", &id]);
     assert_eq!(pipe.call(query(), &[]).0.state, State::Stale);
 }
