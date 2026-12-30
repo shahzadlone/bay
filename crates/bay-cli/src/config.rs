@@ -1991,11 +1991,7 @@ pub(crate) fn explain_sources(
         review["migration_required"] = true.into();
     }
     review["pending"] = pending.into();
-    review["profile_updates"] = serde_json::Value::Array(
-        profile_updates(active, &candidate)
-            .map(Into::into)
-            .collect(),
-    );
+    review["profile_updates"] = serde_json::json!(profile_updates(root, active, &candidate));
     review["candidate"] = settings(&candidate);
     review["candidate_sources"] = display_sources(Some(winners));
     review["candidate_shutdown"] = candidate.shutdown_summary();
@@ -2109,29 +2105,50 @@ pub(crate) fn pending(root: &Path, ws: &Path, active: &Config) -> Result<bool> {
     Ok(pending_candidate(root, ws, active)?.is_some())
 }
 
-pub(crate) fn profile_updates<'a>(
-    active: &'a Config,
-    next: &'a Config,
-) -> impl Iterator<Item = &'a str> {
-    let unchanged = active.digest == next.digest
-        && active.defaults_sha256 == next.defaults_sha256
-        && active.origins.is_some()
-        && active.profiles == next.profiles
-        && active.profiles.len() == active.pins.len()
-        && active.pins.len() == next.pins.len()
-        && !needs_migration(active, next);
+pub(crate) fn profile_updates<'a>(root: &Path, active: &'a Config, next: &Config) -> Vec<&'a str> {
+    if active.digest != next.digest
+        || active.origins.is_none()
+        || active.profiles.is_empty()
+        || active.profiles.len() != active.pins.len()
+        || needs_migration(active, next)
+    {
+        return Vec::new();
+    }
+    let same_channels = active.profiles == next.profiles;
+    if active.defaults_sha256 != next.defaults_sha256 {
+        if !active
+            .defaults_sha256
+            .as_deref()
+            .is_some_and(|revision| matches!(retained_defaults(root, revision), Ok(Some(_))))
+        {
+            return Vec::new();
+        }
+    } else if !same_channels {
+        return Vec::new();
+    }
+    // Changed defaults can reorder or remove inherited channels. Never
+    // pair an approved pin with an unrelated channel by its new position.
+    let catalog = (!same_channels)
+        .then(|| bay_profiles::SettingsReader::try_open(root).ok())
+        .flatten();
     active
         .profiles
         .iter()
         .zip(&active.pins)
-        .zip(&next.pins)
-        .filter_map(move |((reference, old), new)| {
-            if !unchanged || old == new {
+        .enumerate()
+        .filter_map(|(index, (reference, old))| {
+            let (name, _, true) = bay_profiles::revision(reference, old)? else {
                 return None;
-            }
-            let (name, _, follows) = bay_profiles::revision(reference, old)?;
-            (follows && bay_profiles::revision(reference, new).is_some()).then_some(name)
+            };
+            let changed = if same_channels {
+                let new = next.pins.get(index)?;
+                old != new && bay_profiles::revision(reference, new).is_some()
+            } else {
+                catalog.as_ref()?.resolve(reference).ok()?.0 != *old
+            };
+            changed.then_some(name)
         })
+        .collect()
 }
 
 pub(crate) fn pending_candidate(root: &Path, ws: &Path, active: &Config) -> Result<Option<Config>> {

@@ -491,6 +491,12 @@ custody.
 
 #### Additional local controls
 
+- **W1 · Partial — historical follower discovery.** Linux debug `ebf149e3db39`,
+  six stopped CLI cases. A proposed unrelated follower was excluded. A scoped review
+  remained discoverable after the source defaults file disappeared or
+  proposed a fixed pin. Damaged retained bytes suppressed the suggestion
+  without preventing inspection of the new preferences.
+
 - **W3 · Partial — required operation changes.** Linux debug `8af48abd1192`,
   six stopped CLI cases. Offline review distinguished
   unchanged fetch, a locally cleared list and switching fetch to push on

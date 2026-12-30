@@ -7559,7 +7559,8 @@ fn retaining_global_defaults_requires_the_reviewed_settings_signer() {
 fn retained_profile_restores_inheritance_without_replacing_workspace_override() {
     let f = Fixture::new();
     let defaults = f.root.join("defaults.toml");
-    let original = "# private defaults comment\n[lifecycle]\non_empty='keep'\n";
+    let original =
+        "# private defaults comment\nprofiles=['timers']\n[lifecycle]\non_empty='keep'\n";
     fs::write(&defaults, original).unwrap();
     fs::set_permissions(&defaults, fs::Permissions::from_mode(0o600)).unwrap();
     let path = f._dir.path().join("timers.toml");
@@ -7591,14 +7592,7 @@ fn retained_profile_restores_inheritance_without_replacing_workspace_override() 
     };
     let old = publish(4, 15);
     let latest = publish(8, 20);
-    let id = f.ok(&[
-        "enroll",
-        "target",
-        "--empty",
-        "--profile",
-        "timers",
-        "--yes",
-    ]);
+    let id = f.ok(&["enroll", "target", "--empty", "--yes"]);
     let keep = ["config", "retain-defaults", "--id", &id];
     let preview = f.json(&[&keep[..], &["-n"]].concat());
     let retained = f
@@ -7654,6 +7648,12 @@ fn retained_profile_restores_inheritance_without_replacing_workspace_override() 
         approved["checkpoints"]["interval_minutes"].as_integer(),
         Some(30)
     );
+    let updates =
+        || f.json(&["config", "explain", "--sources", "--id", &id])["profile_updates"].take();
+    assert_eq!(updates(), serde_json::json!(["timers"]));
+    fs::write(&retained, "# lost revision\n").unwrap();
+    assert_eq!(updates(), serde_json::json!([]));
+    fs::write(&retained, original).unwrap();
     fs::write(&defaults, "[checkpoints]\nretain=42\n").unwrap();
     fs::set_permissions(&defaults, fs::Permissions::from_mode(0o600)).unwrap();
     assert_eq!(
@@ -7675,6 +7675,30 @@ fn retained_profile_restores_inheritance_without_replacing_workspace_override() 
     f.ok(&confirm);
     let report = f.json(&["config", "explain", "--sources", "--id", &id]);
     assert_eq!(report["active"]["checkpoints"]["interval_minutes"], 15);
+    assert_eq!(report["profile_updates"], serde_json::json!(["timers"]));
+    assert_eq!(report["candidate"]["profiles"], serde_json::json!([]));
+    fs::write(&defaults, format!("profiles=['{old}']\n")).unwrap();
+    assert_eq!(updates(), serde_json::json!(["timers"]));
+    fs::write(&defaults, "profiles=['timers']\n").unwrap();
+    assert_eq!(updates(), serde_json::json!(["timers"]));
+    let diff = f.ok(&[
+        "profile",
+        "diff",
+        "--channel",
+        "unrelated",
+        path.to_str().unwrap(),
+    ]);
+    f.ok(&[
+        "profile",
+        "publish",
+        "--channel",
+        "unrelated",
+        "--approve-scope",
+        diff.split_whitespace().last().unwrap(),
+    ]);
+    fs::write(&defaults, "profiles=['unrelated','timers']\n").unwrap();
+    assert_eq!(updates(), serde_json::json!(["timers"]));
+    f.bad(&["absorb", "--id", &id, "--profile", "unrelated", "-n"]);
     assert_eq!(
         report["active"]["defaults_sha256"],
         preview["defaults_sha256"]

@@ -1468,7 +1468,7 @@ pub(crate) fn offer(
         }
         Ok(Some(candidate)) => candidate,
     };
-    for name in config::profile_updates(cfg, &candidate) {
+    for name in config::profile_updates(root, cfg, &candidate) {
         eprintln!("One update: profile {name} (or file {name} for a tracked file).");
     }
     drop(candidate);

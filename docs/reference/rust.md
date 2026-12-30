@@ -3388,8 +3388,12 @@ previews unless you supply `--confirm`. This does not publish source edits,
 copy host project files or change which channels you follow. Other profiles
 keep their approved revisions, even if another update arrives during review.
 A changed selected revision needs a new review. A fixed pin, an unknown
-name or an already current revision has nothing to absorb. If `bay.toml`
-or global defaults changed, reconcile those edits first. `bay config refresh
+name or an already current revision has nothing to absorb. Reconcile edits
+to `bay.toml` first. If global defaults changed, scoped review requires
+their exact approved revision saved by `bay config retain-defaults`.
+`bay config explain --sources` lists `profile_updates` for approved
+followers even if today's defaults no longer include those channels.
+This is a suggestion, not a successful preview. `bay config refresh
 -n` previews **all** pending settings together; its approval is separate.
 
 If another terminal renames the Bay or adopts settings during selection,
