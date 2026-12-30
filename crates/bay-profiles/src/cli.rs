@@ -35,7 +35,7 @@ struct Publish {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Capture a TOML/JSON manifest or review rollback to a published digest.
+    /// Review a manifest, a retained SHA256 or an explicit NAME@SHA256.
     Diff {
         #[command(flatten)]
         name: Named,
@@ -248,6 +248,11 @@ pub(super) fn execute(root: &Path, args: &[String], out: &mut dyn Write) -> Resu
                 } else {
                     catalog.snapshot(&source)?.bundle
                 }
+            } else if source
+                .split_once('@')
+                .is_some_and(|(name, digest)| crate::model::is_name(name) && is_digest(digest))
+            {
+                catalog.snapshot(&source)?.bundle
             } else {
                 Bundle::capture(root, Path::new(&source))?
             };

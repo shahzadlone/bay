@@ -3585,6 +3585,11 @@ bay profile revisions --channel daily --after "$next_after"
 bay profile diff --channel daily "$digest"
 ```
 
+`diff` prefers the destination channel's retained copy for a bare digest.
+To review a specific source in another channel, use
+`bay profile diff --channel daily "team@$digest"`. This copies the
+revision into review, not the source channel's trust or release authority.
+
 `current` identifies the channel head. Each page checks up to 16 retained
 revisions and reports their digests, file counts and whether they include
 settings. `next_after: null` ends the list. This is **digest order**, not
@@ -3662,7 +3667,9 @@ bytes at a higher sequence also needs fresh approval. A full `bay config
 refresh` binds every signed channel the new preferences follow, including
 unchanged content. A channel-qualified fixed pin (`NAME@SHA256` in the
 preferences file) needs no live head. A bare digest relies on channel
-discovery; use a qualified pin for offline recovery. To roll back a signed
+discovery. If more than one published channel retains those bytes, even
+as an older revision, select `NAME@SHA256` explicitly. Use a qualified
+pin for offline recovery. To roll back a signed
 channel, have the publisher sign the old bytes at a higher sequence and
 import that release. If a restored kit has retained bytes but no active
 channel, restore the channel separately or explicitly review a fixed pin

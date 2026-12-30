@@ -231,19 +231,27 @@ impl Catalog {
 
     pub fn snapshot(&self, reference: &str) -> Result<Snapshot> {
         if is_digest(reference) {
+            // Identical content can belong to independently managed channels.
+            // Directory enumeration order must not choose the saved identity.
+            let mut selected = None;
             for name in self.names()? {
                 let Some(dir) = self.0.walk(&name, false)? else {
                     continue;
                 };
                 if dir.walk(reference, false)?.is_some() {
-                    return Ok(Snapshot {
-                        name,
-                        digest: reference.to_owned(),
-                        bundle: published(&dir, reference)?,
-                    });
+                    require(
+                        selected.is_none(),
+                        "profile digest matches multiple channels; specify NAME@SHA256",
+                    )?;
+                    selected = Some((name, dir));
                 }
             }
-            return Err(Error::Unavailable(reference.to_owned()));
+            let (name, dir) = selected.ok_or_else(|| Error::Unavailable(reference.to_owned()))?;
+            return Ok(Snapshot {
+                name,
+                digest: reference.to_owned(),
+                bundle: published(&dir, reference)?,
+            });
         }
         let (name, pin) = if let Some(name) = reference.strip_prefix('@') {
             (name, None)

@@ -491,6 +491,12 @@ custody.
 
 #### Additional local controls
 
+- **W2 · Partial · Linux debug `13afa7025fea`.** Five checks passed.
+  A bare profile digest shared across channels remained ambiguous after
+  one head advanced. A qualified source staged a cross-channel review;
+  a destination-local rollback kept its prior selection rule. Neither
+  review changed the active release. No live adoption was tested.
+
 - **W1/W2 · Partial · Linux debug `140d1ed59475`.** Nine checks
   passed across settings, scoped adoption, signed followers, observations
   and private reports. The same channel requested by two aliases refused

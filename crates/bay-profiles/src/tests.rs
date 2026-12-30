@@ -476,6 +476,43 @@ fn paused_publication_never_holds_home_or_follower_review() -> Result<()> {
 }
 
 #[test]
+fn digest_selection_requires_one_channel_even_after_a_head_moves() -> Result<()> {
+    let root = private();
+    let src = private();
+    let path = daily(src.path());
+    let r = root.path();
+    let publish = |name: &str| -> Result<String> {
+        let id = review(r, name, &path)?;
+        command(r, &["publish", "--channel", name, "--approve-scope", &id])?;
+        Ok(id)
+    };
+    let id = publish("second")?;
+    let qualified = format!("second@{id}");
+    assert_eq!(pin(r, &id)?, qualified);
+    assert_eq!(publish("first")?, id);
+    let ambiguous = || {
+        assert!(
+            matches!(pin(r, &id), Err(Error::Invalid(reason)) if reason.contains("NAME@SHA256"))
+        );
+    };
+    ambiguous();
+    put(src.path(), "rc", "set nonumber\n");
+    let newer = publish("first")?;
+    assert_ne!(newer, id);
+    ambiguous();
+    assert_eq!(pin(r, &newer)?, format!("first@{newer}"));
+    assert_eq!(pin(r, &qualified)?, qualified);
+    let old = format!("first@{id}");
+    assert_eq!(pin(r, &old)?, old);
+    assert!(command(r, &["diff", "--channel", "third", &id]).is_err());
+    assert_eq!(review(r, "third", Path::new(&qualified))?, id);
+    assert!(pin(r, "third").is_err());
+    assert_eq!(review(r, "first", Path::new(&id))?, id);
+    assert_eq!(pin(r, "first")?, format!("first@{newer}"));
+    Ok(())
+}
+
+#[test]
 fn capture_is_stable_and_adoption_is_per_workspace() -> Result<()> {
     let root = private();
     let src = private();
