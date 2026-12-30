@@ -292,12 +292,17 @@ fn check_journal_tail(file: &File) -> Result<()> {
     Ok(())
 }
 
+#[derive(Clone, Copy)]
+enum JournalCheck<'a> {
+    Host(&'a str),
+    GuestLaunch,
+    GuestRetirement,
+}
+
 struct Search<'a> {
     sessions: Sessions,
     id: &'a str,
-    // None observes a retired guest entry before reconfiguration, never
-    // authorizing a launch or an append to the old journal.
-    launch_cwd: Option<&'a str>,
+    check: JournalCheck<'a>,
     suffix: String,
     remaining: usize,
     found: Option<String>,
@@ -322,22 +327,33 @@ impl Search<'_> {
                 }
                 known => known,
             };
-            if bytes.ends_with(self.suffix.as_bytes()) {
+            // The guest descends into directories, but only regular files
+            // can match an ID. A link never selects or shadows a journal.
+            let host = matches!(self.check, JournalCheck::Host(_));
+            if (host || kind == FileType::RegularFile) && bytes.ends_with(self.suffix.as_bytes()) {
                 if self.found.is_some() {
                     return Err(Error::Ambiguous);
                 }
                 let file = regular(dir, name)?.ok_or(Error::Missing)?;
                 guest.push(name);
                 let path = guest.to_str().ok_or(Error::UnsafeFile)?;
-                if let Some(cwd) = self.launch_cwd {
-                    if transcript_id(self.sessions, path) != Some(self.id) {
-                        return Err(Error::UnsafeFile);
+                match self.check {
+                    JournalCheck::Host(cwd) => {
+                        if transcript_id(self.sessions, path) != Some(self.id) {
+                            return Err(Error::UnsafeFile);
+                        }
+                        if read_header(file, self.id, Some(self.sessions))? != cwd {
+                            return Err(Error::Header);
+                        }
                     }
-                    if read_header(file, self.id, Some(self.sessions))? != cwd {
-                        return Err(Error::Header);
+                    JournalCheck::GuestLaunch | JournalCheck::GuestRetirement => {
+                        let launch = matches!(self.check, JournalCheck::GuestLaunch);
+                        super::check_cwd(&read_header(
+                            file,
+                            self.id,
+                            launch.then_some(self.sessions),
+                        )?)?;
                     }
-                } else {
-                    super::check_cwd(&read_header(file, self.id, None)?)?;
                 }
                 self.found = Some(path.to_owned());
                 guest.pop();
@@ -346,7 +362,7 @@ impl Search<'_> {
                 guest.push(name);
                 self.visit(&child, guest, depth + 1)?;
                 guest.pop();
-            } else if kind == FileType::Symlink {
+            } else if host && kind == FileType::Symlink {
                 return Err(Error::UnsafeFile);
             }
         }
@@ -355,10 +371,10 @@ impl Search<'_> {
 }
 
 pub(super) fn find(ws: &File, sessions: Sessions, id: &str, cwd: &str) -> Result<Option<String>> {
-    search(ws, sessions, id, Some(cwd), MAX_ENTRIES)
+    search(ws, sessions, id, JournalCheck::Host(cwd), MAX_ENTRIES)
 }
 
-pub(super) fn observe_guest(ws: &Path, mode: &str, id: &str) -> Result<()> {
+pub(super) fn observe_guest(ws: &Path, mode: &str, id: &str, launch: bool) -> Result<bool> {
     let sessions = match mode {
         "omp" => Sessions::Omp,
         "pi" => Sessions::Pi,
@@ -367,12 +383,17 @@ pub(super) fn observe_guest(ws: &Path, mode: &str, id: &str) -> Result<()> {
     if !valid_id(id) {
         return Err(Error::Record);
     }
-    search(&workspace(ws)?, sessions, id, None, MAX_ENTRIES).map(drop)
+    let check = if launch {
+        JournalCheck::GuestLaunch
+    } else {
+        JournalCheck::GuestRetirement
+    };
+    Ok(search(&workspace(ws)?, sessions, id, check, MAX_ENTRIES)?.is_some())
 }
 
 pub(super) fn require_unused(ws: &File, sessions: Sessions, id: &str, cwd: &str) -> Result<()> {
     // Keep the resulting history discoverable after adding one journal.
-    if search(ws, sessions, id, Some(cwd), MAX_ENTRIES - 1)?.is_some() {
+    if search(ws, sessions, id, JournalCheck::Host(cwd), MAX_ENTRIES - 1)?.is_some() {
         return Err(Error::Collision);
     }
     Ok(())
@@ -382,7 +403,7 @@ fn search(
     ws: &File,
     sessions: Sessions,
     id: &str,
-    launch_cwd: Option<&str>,
+    check: JournalCheck<'_>,
     remaining: usize,
 ) -> Result<Option<String>> {
     let Some(root) = below(ws, Path::new(sessions.root()), DIRECTORY)? else {
@@ -391,7 +412,7 @@ fn search(
     let mut search = Search {
         sessions,
         id,
-        launch_cwd,
+        check,
         suffix: format!("{id}.jsonl"),
         remaining,
         found: None,

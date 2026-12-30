@@ -7587,6 +7587,14 @@ a member scan, both `group check` and `group exports` report that
 member as `unavailable` instead of attributing results to a replacement.
 Other members still get their own results.
 
+For a configured microVM entry, group readiness checks the returned
+terminal's selected journal before reporting image availability. A missing
+expected history, ambiguous match, unsupported cold header or unfinished
+last record blocks resume as `conversation_unavailable`, without printing
+the session ID. A guest stopped before its first turn may have no history.
+Switching harnesses checks the old record for retirement, not for future
+appends. This does not start a VM or predict a successful conversation.
+
 `stop_or_recover` includes a controller, broker, batch or metrics socket
 left behind after interruption, even if no scope is visible. Group
 readiness and export reports mark that member blocked. A whole-group

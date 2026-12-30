@@ -2031,7 +2031,23 @@ fn strict_guest_checkpoint_uses_only_the_stopped_native_selection() {
     );
     f.bad(&check);
     f.bad(&save);
+    let group = f.json(&["group", "create", "returned", &uuid, "-n"]);
+    f.ok(&[
+        "group",
+        "create",
+        "returned",
+        &uuid,
+        "--confirm",
+        group["plan_id"].as_str().unwrap(),
+    ]);
+    let check_group = || f.json(&["group", "check", "returned"])["members"][0].take();
+    let missing = check_group();
+    assert_eq!(missing["blocked"], "conversation_unavailable");
+    assert!(!missing.to_string().contains(guest_id));
     fs::write(&guest, bytes.replace(host_id, guest_id)).unwrap();
+    let present = check_group();
+    assert_eq!(present["image_verified"], false);
+    assert!(!present.to_string().contains(guest_id));
     select(guest_id, false);
     assert_eq!(status(), serde_json::json!({"state":"unverified"}));
     f.bad(&check);

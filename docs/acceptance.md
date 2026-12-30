@@ -491,6 +491,8 @@ custody.
 
 #### Additional local controls
 
+- **R3/W4 · Partial** — `609b79c8a2c3`: five entry units and five stopped CLI checks passed, plus entry and CLI Clippy and Dylint. Synthetic OMP and Pi records distinguished idle first turns, lost or duplicate journals, symlink aliases, unfinished appends, unsupported versions and retirement. Group readiness withheld the guest ID and distinguished a missing journal from an unavailable image. No guest boot, live conversation or Stop cut exercised.
+
 - **W1 · Partial** — `467d8c420d69`: two units and three stopped CLI tests, Clippy and Dylint passed on a host with anonymous staging available on tmpfs. No visible plaintext stage at the displacement cut; an occupied revision survived. Inventory and lost-reply checks passed. No unsupported-mount or power-loss qualification.
 
 - **W1 · Partial** — `c58c25066996`: two storage/selection units and three stopped CLI tests passed, plus CLI Clippy and Dylint. `bay registry defaults` distinguished an empty registry, missing workspace storage, a busy registry, two references to one verified copy, no retained copy, damage, unexpected names and unreadable settings. No private text in the report. This samples registered locks, not offline dependencies or deletion eligibility.

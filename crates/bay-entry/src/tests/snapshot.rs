@@ -102,6 +102,56 @@ fn guest_record(ws: &Path) -> Result<PathBuf> {
 }
 
 #[test]
+fn guest_readiness_checks_exact_cold_history_but_allows_idle_first_turn() -> Result<()> {
+    for (kind, sessions) in [("omp", BUCKET), ("pi", PI)] {
+        let dir = tempdir()?;
+        let ws = dir.path();
+        let terminal = guest_record(ws)?;
+        let select = |verified, idle| {
+            let record = json!({"Config":{"mode":kind,"cwd":CWD,"argv":[kind]},
+                "LastCwd":CWD,"ID":OTHER,"Verified":verified,"IdleStopped":idle});
+            fs::write(&terminal, record.to_string())
+        };
+        let check = || check_guest_journal(ws, kind);
+        select(false, true)?;
+        check()?;
+        select(false, false)?;
+        assert!(matches!(check(), Err(Error::Missing)));
+        select(true, false)?;
+        assert!(matches!(check(), Err(Error::Missing)));
+        let before = fs::read(&terminal)?;
+        let path = journal(ws, sessions, message(json!("private")))?;
+        let alias = path.with_file_name(format!("alias_{OTHER}.jsonl"));
+        std::os::unix::fs::symlink(path.file_name().unwrap(), &alias)?;
+        std::os::unix::fs::symlink(path.file_name().unwrap(), path.with_file_name("latest"))?;
+        check()?;
+        let copy = path.with_file_name(format!("duplicate_{OTHER}.jsonl"));
+        fs::copy(&path, &copy)?;
+        assert!(matches!(check(), Err(Error::Ambiguous)));
+        fs::remove_file(copy)?;
+        let mut contents = fs::read_to_string(&path)?;
+        contents.pop();
+        fs::write(&path, contents)?;
+        assert!(matches!(check(), Err(Error::IncompleteRecord)));
+        check_guest_journal(ws, "none")?;
+        fs::write(
+            &path,
+            format!(
+                "{}\n",
+                json!({"type":"session","version":4,"id":OTHER,"cwd":CWD})
+            ),
+        )?;
+        assert!(matches!(check(), Err(Error::Header)));
+        check_guest_journal(ws, "shell")?;
+        fs::remove_file(path)?;
+        assert!(matches!(check(), Err(Error::Missing)));
+        assert!(alias.is_symlink());
+        assert_eq!(fs::read(&terminal)?, before);
+    }
+    Ok(())
+}
+
+#[test]
 fn changing_to_manual_observes_but_never_launches_retired_guest_journals() -> Result<()> {
     for (kind, sessions) in [("omp", BUCKET), ("pi", PI)] {
         let dir = tempdir()?;

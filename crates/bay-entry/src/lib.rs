@@ -386,9 +386,26 @@ pub fn guest_resume_directory(ws: &Path, kind: &str, cwd: &str) -> Result<Option
     if !t.id.is_empty() {
         // The paired guest observes its old selection even when the next
         // configuration would immediately retire it.
-        history::observe_guest(ws, &t.config.mode, &t.id)?;
+        history::observe_guest(ws, &t.config.mode, &t.id, false)?;
     }
     saved_directory(t, kind, &[], cwd)
+}
+
+/// Inspect the returned guest journal before a cold group readiness report.
+/// A mode switch observes the previous record but will not append to it.
+pub fn check_guest_journal(ws: &Path, next_kind: &str) -> Result<()> {
+    let Some(t) = guest_terminal(ws)? else {
+        return Ok(());
+    };
+    if t.id.is_empty() {
+        return Ok(());
+    }
+    let launch = t.config.mode == next_kind;
+    let found = history::observe_guest(ws, &t.config.mode, &t.id, launch)?;
+    if launch && !found && (t.verified || !t.idle_stopped) {
+        return Err(Error::Missing);
+    }
+    Ok(())
 }
 
 /// Inspect the last directory only. Unlike a migration review, a routine

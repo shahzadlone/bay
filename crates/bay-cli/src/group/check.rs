@@ -137,6 +137,11 @@ fn member(
     {
         return blocked("cwd_unavailable");
     }
+    if crate::machine::uses_guest_directory(&cfg)
+        && bay_entry::check_guest_journal(ws, &cfg.entry.kind).is_err()
+    {
+        return blocked("conversation_unavailable");
+    }
     if !cfg.barrier.private_kernel() {
         let Ok(cwd) = cfg.entry.path() else {
             return blocked("cwd_unavailable");
