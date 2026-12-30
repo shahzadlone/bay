@@ -491,6 +491,14 @@ custody.
 
 #### Additional local controls
 
+- **D0/R1 · Partial · Linux debug `13f086d0c22d`.** 22 scoped offline
+  controls passed for registry initialization, group recovery, private
+  imports and transfer storage. New registries and import directories
+  refused `.git` destinations. Late parent or prepared registry changes
+  prevented publication; lost replies and source-free recovery retained
+  the expected identities. VM coverage used a synthetic legacy archive,
+  not a running VM. Independent-device and release gates remain open.
+
 - **D5/X1 · Partial · Linux debug `0ef0b074f527`.** 26 local peer
   consent and change tests, 29 history lifecycle and restore tests
   and two stopped file-transfer CLI tests passed. An older Live

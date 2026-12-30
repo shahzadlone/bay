@@ -1938,7 +1938,9 @@ For a stopped workspace, `bay checkpoint extract POINT --out NEW_DIRECTORY` writ
 
 Choose a normal directory, not `.git` or a path under it (any ASCII
 capitalization). The same restriction applies to inherited extractions,
-new sources and bindings, Live startup and host exchanges. A normal
+new sources and bindings, Live startup, host exchanges, `bay init`,
+private `bay import --out` directories (including `--vm`) and new
+registries made by `bay group fork`. A normal
 worktree **containing** `.git` is fine. A private copy may contain saved
 Git files. For older registrations rooted inside `.git`, inspect saved
 points or export them to a safe location instead of resuming work there.

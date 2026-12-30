@@ -32,6 +32,7 @@ pub(super) struct Options {
 }
 
 fn binding(root: &Path, opts: &Options, parent: &Path) -> Result<String> {
+    bay_reconcile::check_host_path(&opts.out)?;
     store::private(parent)?;
     let dir = parent.metadata()?;
     let key = opts.key.symlink_metadata()?;
@@ -80,7 +81,7 @@ pub(super) fn recover(root: &Path, opts: Options) -> Result<()> {
     )?;
     scratch.check()?;
     let registry = scratch.path().join("registry");
-    let owner = store::init(&registry)?;
+    let (owner, prepared) = store::init_held(&registry)?;
     let mut groups = Registry::load(&registry)?;
     groups.check_name(&kit.name)?;
     let mut names = BTreeSet::new();
@@ -145,7 +146,6 @@ pub(super) fn recover(root: &Path, opts: Options) -> Result<()> {
         &serde_json::to_vec(&receipt)?,
     )?;
     File::open(registry.join("workspaces"))?.sync_all()?;
-    let prepared = File::open(&registry)?;
     prepared.sync_all()?;
     let held = target.metadata()?;
     let current = parent.metadata()?;
@@ -182,6 +182,14 @@ fn publish(source: &File, prepared: &File, target: &File, dest: &Path) -> Result
         ),
         "prepared group registry changed before publication"
     );
+    let parent = dest
+        .parent()
+        .ok_or_else(|| Error::Refused("missing registry parent".into()))?;
+    store::private(parent)?;
+    require!(
+        same_registry(target, parent),
+        "group recovery parent changed before publication"
+    );
     renameat_with(
         source,
         "registry",
@@ -200,11 +208,54 @@ fn publish(source: &File, prepared: &File, target: &File, dest: &Path) -> Result
 }
 
 #[test]
+fn group_recovery_does_not_publish_a_replacement_registry() -> Result<()> {
+    let lab = tempfile::tempdir()?;
+    let parent = lab.path().join("review");
+    store::dir(&parent)?;
+    let stage = parent.join("stage");
+    let registry = stage.join("registry");
+    let (owner, prepared) = store::init_held(&registry)?;
+    let source = File::open(&stage)?;
+    let target = File::open(&parent)?;
+    let dest = parent.join("new");
+    let prior = stage.join("prior");
+    std::fs::rename(&registry, &prior)?;
+    store::dir(&registry)?;
+    assert!(publish(&source, &prepared, &target, &dest).is_err());
+    assert!(!dest.exists());
+    assert_eq!(store::owner(&prior)?, owner);
+    assert!(std::fs::read_dir(registry)?.next().is_none());
+    Ok(())
+}
+
+#[test]
+fn group_recovery_refuses_late_parent_replacement() -> Result<()> {
+    let lab = tempfile::tempdir()?;
+    let folder = lab.path().join("review");
+    store::dir(&folder)?;
+    let stage = lab.path().join("stage");
+    let registry = stage.join("registry");
+    std::fs::create_dir_all(&registry)?;
+    let source = File::open(stage)?;
+    let target = File::open(&folder)?;
+    let prepared = File::open(&registry)?;
+    let moved = lab.path().join(".git");
+    std::fs::rename(&folder, &moved)?;
+    store::dir(&folder)?;
+    assert!(publish(&source, &prepared, &target, &folder.join("new")).is_err());
+    assert!(registry.is_dir());
+    assert!(!moved.join("new").exists() && !folder.join("new").exists());
+    Ok(())
+}
+
+#[test]
 fn published_group_survives_either_directory_sync_failure() -> Result<()> {
     use rustix::fs::{Mode, OFlags, open};
     for source_failure in [false, true] {
         let lab = tempfile::tempdir()?;
         let parent = lab.path();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700))?;
         let stage = parent.join("stage");
         let registry = stage.join("registry");
         let dest = parent.join("output");

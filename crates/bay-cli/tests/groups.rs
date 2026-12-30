@@ -2242,6 +2242,8 @@ fn whole_group_fork_publishes_one_independent_offline_registry() {
     let preview =
         || serde_json::from_str::<Value>(&host.ok(&[&args[..], &["-n"]].concat())).unwrap();
     for name in [
+        ".git",
+        ".GiT/registry",
         "locked.bay-vault",
         "locked.bay-vault.cipher",
         "locked.bay-vault/nested",

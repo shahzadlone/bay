@@ -57,7 +57,7 @@ fn vm_recovery_publishes_only_complete_backups() -> Result<()> {
     fs::set_permissions(&key, fs::Permissions::from_mode(0o600))?;
     let archive = base.join("backup");
     let target = base.join("recovered");
-    let recover = || {
+    let recover_to = |target: &std::path::Path| {
         crate::run(
             &base.join("registry"),
             &[
@@ -71,6 +71,7 @@ fn vm_recovery_publishes_only_complete_backups() -> Result<()> {
             ],
         )
     };
+    let recover = || recover_to(&target);
     let meta = manifest();
     let mut broken = sealed(&meta, b"")?;
     broken.pop();
@@ -84,6 +85,12 @@ fn vm_recovery_publishes_only_complete_backups() -> Result<()> {
         assert!(!target.exists());
     }
     fs::write(&archive, sealed(&meta, b"")?)?;
+    let admin = base.join(".git");
+    assert!(matches!(
+        recover_to(&admin),
+        Err(crate::Error::GitDestination)
+    ));
+    assert!(!admin.exists());
     recover()?;
     assert_eq!(fs::read_to_string(target.join("manifest.json"))?, meta);
     assert_eq!(fs::read(target.join("object-000"))?, b"base");

@@ -158,6 +158,22 @@ fn no_path_escape_duplicate_or_bad_inventory_even_for_authenticated_input() -> R
     valid.record(b'F', b"safe", b"normal file");
     fs::write(&archive, valid.finish(&key, false)?)?;
     assert_eq!(verify(&key_path, &archive)?.kind, "backup");
+    let admin = tmp.path().join(".GiT");
+    assert!(matches!(
+        import(&root, &key_path, &archive, &admin),
+        Err(Error::GitDestination)
+    ));
+    assert!(!admin.exists());
+    fs::create_dir(&admin)?;
+    let alias = tmp.path().join("alias");
+    std::os::unix::fs::symlink(&admin, &alias)?;
+    for dest in [admin.join("review/."), alias.join("review")] {
+        assert!(matches!(
+            import(&root, &key_path, &archive, &dest),
+            Err(Error::GitDestination)
+        ));
+    }
+    assert!(fs::read_dir(admin)?.next().is_none());
     for (kind, name, body) in [
         (b'F', b"../../outside".as_slice(), b"untrusted".as_slice()),
         (b'F', b"/outside", b"untrusted"),

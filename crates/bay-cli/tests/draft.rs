@@ -19881,6 +19881,19 @@ fn enrollment_does_not_provision_missing_storage_or_approve_an_invalid_tool() {
 }
 
 #[test]
+fn init_refuses_git_before_provisioning_any_directories() {
+    let mut f = Fixture::new();
+    for name in [".git", "parent/.GiT/private"] {
+        f.root = f.src.join(name);
+        f.bad(&["init"]);
+        assert!(!f.src.join("parent").exists() && !f.src.join(".git").exists());
+    }
+    f.root = f.src.join(".git-backups");
+    f.ok(&["init"]);
+    assert!(f.root.join("owner").is_file());
+}
+
+#[test]
 fn refuses_unmarked_or_unsafe_registry_and_unapproved_source() {
     let f = Fixture::new();
     f.bad(&["enroll", "test", "--from", ".", "--yes"]);

@@ -77,6 +77,8 @@ pub enum Error {
     Archive,
     #[error("choose a new output name outside BAY_HOME in a trusted directory")]
     Output,
+    #[error("choose an import destination outside Git administration (.git)")]
+    GitDestination,
     #[error("key directory must be private (0700) and outside BAY_HOME")]
     KeyDirectory,
     #[error("recovery key changed or became unavailable; no archive published")]

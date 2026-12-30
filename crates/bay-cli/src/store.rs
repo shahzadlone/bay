@@ -277,6 +277,10 @@ pub(crate) fn owner(path: &Path) -> Result<String> {
             other => other,
         }
     })?;
+    owner_id(&value)
+}
+
+fn owner_id(value: &str) -> Result<String> {
     let id = value.trim();
     require!(
         id.len() == 32 && id.bytes().all(|x| x.is_ascii_hexdigit()),
@@ -337,25 +341,64 @@ fn registry_directory(path: &Path) -> Result<File> {
 }
 
 pub(crate) fn init(path: &Path) -> Result<String> {
-    let _guard = registry_directory(path)?;
-    if !path.join("owner").try_exists()? {
+    Ok(init_held(path)?.0)
+}
+
+pub(crate) fn init_held(path: &Path) -> Result<(String, File)> {
+    bay_reconcile::check_host_path(path)?;
+    let guard = registry_directory(path)?;
+    let id = provision(path, &guard)?;
+    Ok((id, guard))
+}
+
+fn provision(path: &Path, guard: &File) -> Result<String> {
+    use std::os::fd::AsRawFd;
+    let registry = PathBuf::from(format!("/proc/self/fd/{}", guard.as_raw_fd()));
+    let marker = registry.join("owner");
+    check_publication_dir(path, guard)?;
+    if !marker.try_exists()? {
         require!(
-            fs::read_dir(path)?.next().is_none(),
+            fs::read_dir(&registry)?.next().is_none(),
             "refusing to initialize nonempty unmarked registry"
         );
-        put(
-            &path.join("owner"),
-            format!("{}\n", Uuid::new_v4().simple()).as_bytes(),
-        )?;
+        let mut staged = tempfile::NamedTempFile::new_in(&registry)?;
+        writeln!(staged, "{}", Uuid::new_v4().simple())?;
+        staged.as_file().sync_all()?;
+        check_publication_dir(path, guard)?;
+        staged.persist_noclobber(&marker).map_err(|e| e.error)?;
+        guard.sync_all()?;
     }
-    let id = owner(path)?;
+    let id = owner_id(&read(&marker)?)?;
     // A registry with known projects may be missing a mount. Never provision
     // empty directories over the evidence of that loss.
     workspaces(path)?;
+    check_publication_dir(path, guard)?;
     for folder in ["locks", "images", "projects", "workspaces"] {
-        dir(&path.join(folder))?;
+        registration_child(guard, folder)?;
     }
+    check_publication_dir(path, guard)?;
+    require!(
+        read(&marker)?.trim() == id,
+        "registry owner changed during initialization"
+    );
     Ok(id)
+}
+
+#[test]
+fn initialization_refuses_redirected_registry_after_lock() -> Result<()> {
+    let lab = tempfile::tempdir()?;
+    let path = lab.path().join("registry");
+    let host = lab.path().join(".git");
+    let original = lab.path().join("held");
+    let guard = registry_directory(&path)?;
+    fs::rename(&path, &original)?;
+    dir(&host)?;
+    std::os::unix::fs::symlink(&host, &path)?;
+    assert!(provision(&path, &guard).is_err());
+    for location in [host, original] {
+        assert!(fs::read_dir(location)?.next().is_none());
+    }
+    Ok(())
 }
 
 fn check_publication_dir(path: &Path, held: &File) -> Result<()> {

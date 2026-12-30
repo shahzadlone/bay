@@ -193,7 +193,15 @@ impl Output {
 
     // Only directory imports accept a trailing slash or final `/.`.
     pub(crate) fn directory(root: &Path, dest: &Path) -> Result<Self> {
-        Self::new(root, dest.components().as_path(), false)
+        let output = Self::new(root, dest.components().as_path(), false)?;
+        if output
+            .path
+            .iter()
+            .any(|name| name.as_encoded_bytes().eq_ignore_ascii_case(b".git"))
+        {
+            return Err(Error::GitDestination);
+        }
+        Ok(output)
     }
 
     pub(crate) fn new(root: &Path, dest: &Path, private: bool) -> Result<Self> {
@@ -471,6 +479,26 @@ fn key_output_rechecks_private_directory_and_its_alias() -> Result<()> {
 }
 
 #[test]
+fn recovery_rechecks_parent_after_input_validation() -> Result<()> {
+    let lab = tempfile::tempdir()?;
+    let parent = lab.path().join("private");
+    let moved = lab.path().join(".git");
+    std::fs::create_dir(&parent)?;
+    let out = Output::directory(&lab.path().join("state"), &parent.join("copy"))?;
+    let stage = out.stage()?;
+    std::fs::write(stage.path().join("note"), "saved")?;
+    let result = out.install(stage, &|| {
+        std::fs::rename(&parent, &moved)?;
+        std::fs::create_dir(&parent)?;
+        Ok(())
+    });
+    assert!(matches!(result, Err(Error::Output)));
+    assert!(!moved.join("copy").exists() && !parent.join("copy").exists());
+    assert!(std::fs::read_dir(moved)?.next().is_none());
+    Ok(())
+}
+
+#[test]
 fn recovery_uses_the_open_stage_and_preserves_replacements() -> Result<()> {
     let lab = tempfile::tempdir()?;
     let dir = lab.path();
@@ -639,9 +667,9 @@ impl Stage {
 impl Output {
     pub(crate) fn install(self, mut stage: Stage, check: &InputCheck<'_>) -> Result<()> {
         stage.tree.sync_all()?;
+        check()?;
         self.check_parent(&stage.parent)?;
         stage.check_name(stage.dir.path())?;
-        check()?;
         renameat_with(
             &stage.parent,
             stage.dir.path().file_name().ok_or(Error::Output)?,
