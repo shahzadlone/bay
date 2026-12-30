@@ -167,7 +167,7 @@ fn execute(root: &Path, opts: Args) -> Result<Outcome> {
         );
     }
     let base = root.join("workspaces");
-    store::private(&base)?;
+    let reviewed = workspace::EnrollmentStorage::read(root)?;
     let storage = File::open(&base)?;
     let destination = storage.metadata()?;
     let override_limit = opts
@@ -237,10 +237,11 @@ fn execute(root: &Path, opts: Args) -> Result<Outcome> {
     } else {
         config::digest(&receipt)?
     };
-    let plan = config::digest(&("fork-publication-v1", plan, generation))?;
+    let plan = config::digest(&("fork-publication-v2", plan, generation, &reviewed))?;
     // Archive verification runs outside the lock. A competing fork may
     // already have published and been renamed while we were decrypting.
     let _guard = store::lock(root)?;
+    reviewed.verify(root)?;
     workspace::unique(root, &opts.name, None)?;
     require!(
         store::review_marker(&marker)? == generation,
@@ -261,17 +262,13 @@ fn execute(root: &Path, opts: Args) -> Result<Outcome> {
         )),
         other => other,
     })?;
-    store::private(&base)?;
-    let current = base.metadata()?;
-    require!(
-        current.dev() == destination.dev() && current.ino() == destination.ino(),
-        "workspace storage changed during recovery; review again"
-    );
+    reviewed.check(root, new)?;
     scratch.check()?;
     // A failed or interrupted publication must require another review too.
     store::put(&marker, new.to_string().as_bytes())?;
     store::publish_workspace_checked(root, &stage, &storage, new, &|| {
-        media.check().map_err(Error::from)
+        media.check()?;
+        reviewed.check(root, new)
     })?;
     Ok(Outcome::Created(new))
 }

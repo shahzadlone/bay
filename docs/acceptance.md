@@ -491,6 +491,13 @@ custody.
 
 #### Additional local controls
 
+- **R1/D0 · Partial — recovery destination.** Linux debug `e4cce2c51d74`:
+  eight stopped CLI checks passed. Single-workspace Fork and Kit Restore
+  both refused a changed registration parent without installing a workspace.
+  Returning to the reviewed storage allowed recovery. Aligned enrollment,
+  Live-to-Draft, paired and configuration-only recovery passed locally.
+  Preview again for v2 approvals; no independent machine qualification.
+
 - **D0 · Partial — enrollment storage handoff.** Linux debug `0efd25d2dcac`:
   four store and ten stopped CLI checks passed. Replace the registry
   while moving its children intact, remove or replace `registrations`,

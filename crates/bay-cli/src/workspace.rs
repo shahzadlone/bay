@@ -515,14 +515,14 @@ impl EnrollmentDirectory {
 }
 
 #[derive(PartialEq, Serialize)]
-struct EnrollmentStorage {
+pub(crate) struct EnrollmentStorage {
     registry: EnrollmentDirectory,
     workspaces: EnrollmentDirectory,
     registrations: Option<EnrollmentDirectory>,
 }
 
 impl EnrollmentStorage {
-    fn read(root: &Path) -> Result<Self> {
+    pub(crate) fn read(root: &Path) -> Result<Self> {
         let records = root.join("registrations");
         Ok(Self {
             registry: EnrollmentDirectory::read(root)?,
@@ -533,11 +533,16 @@ impl EnrollmentStorage {
         })
     }
 
-    fn check(&self, root: &Path, id: Uuid) -> Result<()> {
+    pub(crate) fn verify(&self, root: &Path) -> Result<()> {
         require!(
             *self == Self::read(root)?,
             "workspace storage changed during enrollment; review again"
         );
+        Ok(())
+    }
+
+    pub(crate) fn check(&self, root: &Path, id: Uuid) -> Result<()> {
+        self.verify(root)?;
         require!(
             !present(&root.join("registrations").join(id.to_string()))?,
             "enrollment already used; inspect the original UUID"

@@ -12408,6 +12408,19 @@ fn kit_entries_stay_private_and_inert_across_registry_loss() {
     );
     let plan = review["plan_id"].as_str().unwrap();
     let expected = plan.split_once(':').unwrap().0;
+    let markers = fresh.root.join("registrations");
+    let held = fresh.root.join("prior-markers");
+    if markers.exists() {
+        fs::rename(&markers, &held).unwrap();
+    }
+    fs::create_dir(&markers).unwrap();
+    fs::set_permissions(&markers, fs::Permissions::from_mode(0o700)).unwrap();
+    fresh.bad(&[&restore[..], &["--confirm", plan]].concat());
+    assert!(!fresh.root.join("workspaces").join(expected).exists());
+    fs::remove_dir(&markers).unwrap();
+    if held.exists() {
+        fs::rename(&held, &markers).unwrap();
+    }
     let new = stalled_receipt(
         &fresh,
         &[&restore[..], &["--confirm", plan]].concat(),
@@ -16296,6 +16309,15 @@ fn fork_approval_cannot_publish_again_after_rename() {
         &["--confirm", initial["plan_id"].as_str().unwrap()],
     ]
     .concat();
+    let markers = f.root.join("registrations");
+    let held = f.root.join("prior-markers");
+    fs::rename(&markers, &held).unwrap();
+    fs::create_dir(&markers).unwrap();
+    fs::set_permissions(&markers, fs::Permissions::from_mode(0o700)).unwrap();
+    f.bad(&confirm);
+    assert_eq!(fs::read_dir(f.root.join("workspaces")).unwrap().count(), 1);
+    fs::remove_dir(&markers).unwrap();
+    fs::rename(&held, &markers).unwrap();
     let first = f.ok(&confirm);
     f.ok(&["rename", "kept", "--id", &first]);
     let workspaces = f.root.join("workspaces");

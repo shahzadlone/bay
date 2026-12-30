@@ -971,7 +971,8 @@ imported ID before returning to the library. Check the project and
 
 New registrations keep a UUID marker in `$BAY_HOME/registrations` separate from the workspace. If a marked directory disappears, Bay refuses automatic selection, listing and reinitialization rather than silently selecting an ancestor or starting fresh. Check the storage mount and restore the missing directory. If another workspace has a damaged configuration, use the intact workspace’s full lowercase UUID, for example `bay emergency-stop --id UUID` or `bay checkpoint list --id UUID`. Name lookup still needs readable sibling configurations. A missing registered UUID never selects a legacy VM. Keep the whole registry together: markers are not backups and cannot detect loss of both copies or directories that predate registration tracking.
 
-Enrollment approvals cover the registry, workspace storage and registration
+Enrollment, single-workspace Fork and settings Kit Restore approvals
+cover the registry, workspace storage and registration
 directory identities, including creation time where available. After a
 storage switch, run a fresh preview. Adding a sibling to existing storage
 does not by itself invalidate a review. Creating the first registration

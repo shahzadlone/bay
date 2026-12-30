@@ -1,7 +1,7 @@
 use super::{Manifest, Opened, Reply, custody};
 use crate::{Result, config, recipe, store, workspace};
 use serde_json::json;
-use std::{fs::File, os::unix::fs::MetadataExt, path::Path};
+use std::{fs::File, path::Path};
 use uuid::Uuid;
 
 impl Manifest {
@@ -140,9 +140,8 @@ pub(super) fn install(
     let manifest = &opened.kit.inventory;
     let id = workspace::enrollment_id(approval)?;
     let base = root.join("workspaces");
-    store::private(&base)?;
+    let reviewed = workspace::EnrollmentStorage::read(root)?;
     let storage = File::open(&base)?;
-    let destination = storage.metadata()?;
     let capacity = bay_history::capacity(&base)?;
     capacity.check_write(1)?;
     // Resolve every section explicitly, without requiring a catalog write at
@@ -163,15 +162,9 @@ pub(super) fn install(
         "changes":"Install exact approved profile revisions and tool pins. No channel changes. Startup files can execute on first open."});
     let plan = format!(
         "{id}:{}",
-        config::digest(&(
-            "kit-restore-v1",
-            &expected,
-            &review,
-            &text,
-            destination.dev(),
-            destination.ino()
-        ))?
+        config::digest(&("kit-restore-v2", &expected, &review, &text, &reviewed))?
     );
+    reviewed.check(root, id)?;
     let Some(approval) = approval else {
         return Ok(Reply::Report(json!({"plan_id":plan,"review":review})));
     };
@@ -231,13 +224,7 @@ pub(super) fn install(
         let budget = bay_history::review_budget(&ws, Some(bytes))?;
         bay_history::set_budget(&ws, &budget)?;
     }
-    store::private(&base)?;
-    let current = base.metadata()?;
-    require!(
-        (current.dev(), current.ino()) == (destination.dev(), destination.ino()),
-        "workspace storage changed during recovery"
-    );
     scratch.check()?;
-    store::publish_workspace(root, &ws, &storage, id)?;
+    store::publish_workspace_checked(root, &ws, &storage, id, &|| reviewed.check(root, id))?;
     Ok(Reply::Restored(id))
 }
