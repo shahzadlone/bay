@@ -56,7 +56,11 @@ pub(crate) fn indicator(
     use std::fmt::Write;
     let mut label = crate::clients::tab_label(cfg);
     write!(label, " | {} | {}", cfg.barrier.kind, status.phase).unwrap();
-    if status.blocked || status.guest_attention || status.phase == "unknown" {
+    if status.blocked
+        || status.guest_attention
+        || status.phase == "unknown"
+        || (status.phase == "stopped" && runtime::check_live_root(cfg).is_err())
+    {
         label.push_str(" | check status");
     }
     if status.settings != "current" {
@@ -96,7 +100,7 @@ fn compact_status(
     let blocked = exchange_block(ws, cfg, phase).is_some();
     let settings = preference_state(root, ws, cfg);
     let guest = phase == "VM custody";
-    let guest_attention = include_recovery && recovery_label(ws, cfg, phase).is_some();
+    let guest_attention = guest && include_recovery && recovery_label(ws, cfg, phase).is_some();
     let (state, report) = if !git {
         ("not_requested", None)
     } else if guest {
@@ -425,6 +429,9 @@ fn guest_recovery(ws: &Path, cfg: &Config, phase: &str) -> Option<&'static str> 
 // Fixed labels fit the library's 13-column State cell. Keep the actual
 // phase unchanged for selection, filtering and live action guards.
 fn recovery_label(ws: &Path, cfg: &Config, phase: &str) -> Option<&'static str> {
+    if phase == "stopped" && runtime::check_live_root(cfg).is_err() {
+        return Some("Root blocked");
+    }
     match guest_recovery(ws, cfg, phase)? {
         "guest_workspace_busy" => None,
         "finish_guest_stop" => Some("Finish Stop"),
@@ -725,7 +732,7 @@ fn rows(
         if interactive {
             value["settings_review"] = preference_state(root, &ws, &cfg).into();
             if let Some(label) = recovery_label(&ws, &cfg, text(&value, "phase")) {
-                value["guest_attention"] = label.into();
+                value["recovery_label"] = label.into();
             }
             if !cfg.entries.is_empty() {
                 value["settings_pin"] = config::digest(&cfg)?.into();
@@ -760,6 +767,32 @@ fn text<'row>(row: &'row Value, key: &str) -> &'row str {
 fn name(row: &Value) -> &str {
     row["name"].as_str().unwrap_or_else(|| text(row, "id"))
 }
+#[test]
+fn recovery_rows_match_both_attention_and_the_underlying_phase() {
+    for (phase, label) in [("stopped", "Root blocked"), ("VM custody", "Finish Stop")] {
+        let row = json!({"version":2,"name":"demo","phase":phase,"recovery_label":label,"settings_review":"current"});
+        assert!(line(&row).contains(label));
+        assert!(Filters::attention(&row));
+        for (index, state) in Filters::PHASES.iter().enumerate() {
+            let filter = Filters {
+                phase: index,
+                ..Filters::default()
+            };
+            assert_eq!(
+                filter.matches(&row),
+                matches!(*state, "all" | "attention") || *state == phase,
+                "{state}: {phase}"
+            );
+        }
+    }
+}
+
+fn display_phase(row: &Value) -> &str {
+    row["recovery_label"]
+        .as_str()
+        .unwrap_or_else(|| text(row, "phase"))
+}
+
 fn line(row: &Value) -> String {
     if row["unavailable"] == true {
         return format!("Unavailable · {} · check bay.lock", text(row, "id"));
@@ -783,7 +816,7 @@ fn line(row: &Value) -> String {
         "{:<21} {:<17} {:<10} {:<10} {}",
         name(row),
         mode,
-        text(row, "phase"),
+        display_phase(row),
         text(row, "network"),
         text(row, "git")
     )
@@ -1039,7 +1072,7 @@ impl Filters {
     const BARRIERS: [&str; 6] = ["all", "process", "container", "gvisor", "microvm", "fullvm"];
 
     fn attention(row: &Value) -> bool {
-        row["guest_attention"].is_string()
+        row["recovery_label"].is_string()
             || matches!(text(row, "phase"), "unknown" | "failed" | "maintenance")
             || matches!(
                 text(row, "settings_review"),

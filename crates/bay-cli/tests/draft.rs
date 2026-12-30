@@ -18373,6 +18373,22 @@ fn older_live_git_root_keeps_saved_history_and_export_access() {
     assert_eq!(plan["entry_directory"], "git_administration");
     assert_eq!(plan["decision"], "inspect_directory_before_open");
     assert!(plan["git_report"].is_null());
+    let snapshot = f.ok(&["desktop", "snapshot"]);
+    assert!(!snapshot.contains(f.src.to_str().unwrap()));
+    let desktop: bay_inspector_model::Snapshot = serde_json::from_str(&snapshot).unwrap();
+    desktop.validate().unwrap();
+    let row = &desktop.rows[0];
+    assert!(row.attention && row.settings.contains("Root blocked"));
+    assert_eq!(row.phase, "stopped");
+    assert_eq!(f.json(&["desktop", "alerts"])["attention"], 1);
+    assert!(
+        f.ok(&["status", "--compact", "--id", &id])
+            .contains("check status")
+    );
+    let compact = f.json(&["status", "--compact", "--json", "--id", &id]);
+    assert_eq!(compact["exchange_blocked"], false);
+    assert_eq!(compact["phase"], "stopped");
+    assert_eq!(compact["attention"], compact["settings_review"] != "current");
     let status = f.ok(&["status", "--id", &id]);
     assert!(
         status.contains("Live root is inside Git administration")

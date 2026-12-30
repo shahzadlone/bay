@@ -94,7 +94,9 @@ impl Counts {
                 self.handoffs += usize::from(request_pending);
                 self.attention += usize::from(needs_attention);
             }
-            Occupancy::Stopped {} => (),
+            Occupancy::Stopped {} => {
+                self.attention += usize::from(runtime::check_live_root(cfg).is_err());
+            }
             Occupancy::Unsupported {} => {
                 require!(runtime::state(ws) == "stopped", "unknown guest state");
             }

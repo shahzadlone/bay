@@ -491,6 +491,11 @@ custody.
 
 #### Additional local controls
 
+- **D4 · Partial · Linux debug `45c8fcfb7115`.** A filter test and
+  four stopped controls exercised blocked Live and guest labels, desktop
+  snapshot privacy, custody disagreement and alert counts. `Root blocked`
+  preserves the stopped phase. No live display or PTY qualification.
+
 - **R1 · Partial · Linux debug `96f73950c22c`.** A stopped copy
   with stdout directed to `/dev/full` retained a pinned inspection
   command on stderr. Replaying it after the first lost reply, publication

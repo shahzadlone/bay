@@ -1626,6 +1626,10 @@ An older stopped Live registration rooted inside `.git` instead reports
 preset launch reviews, preset directory checks, Git status sampling and
 WIP sampling are unavailable. Saved command receipts remain readable. Use
 `bay checkpoint extract` outside `.git` or export saved work.
+The library and desktop show **Root blocked** under Attention; the
+workspace still counts as stopped. Desktop alerts count this once.
+Plain compact text suggests checking status. Schema-1 compact JSON does
+not report root policy; use `bay plan` before opening.
 
 Before taking an Open checkpoint or claiming a new command, host-managed
 barriers also check the staged tools, including explicit tool paths in
