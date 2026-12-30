@@ -491,6 +491,11 @@ custody.
 
 #### Additional local controls
 
+- **R1/W2 · Partial — recipe measurement.** Linux debug `42e571c41892`
+  (one sandbox unit and nine stopped CLI cases). Offline artifact review
+  refused an inconsistent shared pin even with matching metadata.
+  This checks the explicit review, not host provenance or live launch.
+
 - **R1 · Partial — excluded tool review.** Linux debug `1f89282e7ec6`
   (five group CLI tests). Stopped group backup
   measured one standalone and one shared tool. Replacement of the

@@ -251,12 +251,7 @@ fn resolved(ws: &Path, root: &File, path: &str) -> Result<Option<(File, Option<S
         return Ok(Some((file, None)));
     };
     drop(file);
-    let base = ws
-        .parent()
-        .filter(|p| p.ends_with("workspaces") || p.ends_with("trials") || p.ends_with("trash"))
-        .and_then(Path::parent)
-        .ok_or(Error::StagedTool)?;
-    let dir = private_store(&base.join("tool-store"))?;
+    let dir = private_store(&store_path(ws)?)?;
     let mut file = below(&dir, Path::new(&pin.sha256), READ)?;
     let stamp = object(&file)?;
     // A moved or re-materialized store must prove its bytes. The common path
@@ -278,13 +273,52 @@ pub fn installed_file(ws: &Path, name: &str) -> Result<File> {
     Ok(file)
 }
 
+fn store_path(ws: &Path) -> Result<std::path::PathBuf> {
+    let base = ws
+        .parent()
+        .filter(|p| p.ends_with("workspaces") || p.ends_with("trials") || p.ends_with("trash"))
+        .and_then(Path::parent)
+        .ok_or(Error::StagedTool)?;
+    Ok(base.join("tool-store"))
+}
+
 /// Rehash the artifact for an explicit recipe or migration review.
 pub fn installed_digest(ws: &Path, name: &str) -> Result<Option<String>> {
     if !NAMES.contains(&name) {
         return Err(Error::StagedTool);
     }
-    resolve(ws, &directory(ws)?, &format!("tools/{name}"))?
-        .as_mut()
-        .map(hash)
-        .transpose()
+    let Some((mut file, pin)) = descriptor(&directory(ws)?, &format!("tools/{name}"))? else {
+        return Ok(None);
+    };
+    if let Some(pin) = pin {
+        verify_object(&store_path(ws)?, &pin.sha256)?;
+        return Ok(Some(pin.sha256));
+    }
+    let before = object(&file)?;
+    let digest = hash(&mut file)?;
+    if object(&file)? != before {
+        return Err(Error::StagedTool);
+    }
+    Ok(Some(digest))
+}
+
+#[test]
+fn explicit_review_rejects_inconsistent_pin_even_with_matching_metadata() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let ws = dir.path().join("workspaces/demo");
+    let tools = ws.join("tools");
+    let store = dir.path().join("tool-store");
+    std::fs::create_dir_all(&tools)?;
+    std::fs::create_dir(&store)?;
+    std::fs::set_permissions(&store, Permissions::from_mode(0o700))?;
+    let digest = "0".repeat(64);
+    let path = store.join(&digest);
+    std::fs::copy("/usr/bin/true", &path)?;
+    std::fs::set_permissions(&path, Permissions::from_mode(0o500))?;
+    publish(&tools, "pi", &digest, object(&File::open(path)?)?)?;
+    assert!(matches!(
+        installed_digest(&ws, "pi"),
+        Err(Error::StagedTool)
+    ));
+    Ok(())
 }

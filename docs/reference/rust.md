@@ -7556,6 +7556,11 @@ The [same native identity rules](#keep-an-encrypted-input-outside-the-workspace)
 
 `bay recipe --id demo` prints a versioned Linux TOML recipe for the current provider, pinned image and staged OMP, Pi and Gents binaries. Save it **outside** the project. The recipe contains no installer, account or executable bytes. On another computer, prepare the same provider and place independently approved standalone binaries in a private directory named by their SHA-256 digests.
 
+An explicit recipe review rehashes staged executables even when cached
+file metadata matches. If a shared digest disagrees or a file changes
+during measurement, inspect `bay tool verify --id demo` before retrying.
+Bay does not adopt the unexpected bytes as a new pin.
+
 ```sh
 umask 077
 bay recipe --id demo > "$lab/tools.toml"
