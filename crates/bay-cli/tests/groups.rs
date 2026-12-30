@@ -2624,6 +2624,136 @@ fn single_member_kit_still_requires_selection_and_is_not_a_single_backup() {
 }
 
 #[test]
+fn backup_set_binds_direct_forks_and_checks_shared_ancestor_once_offline() {
+    use sha2::{Digest, Sha256};
+    let h = Host::new();
+    let base = h.dir.path();
+    let digest = |name: &str| format!("{:x}", Sha256::digest(fs::read(base.join(name)).unwrap()));
+    let left = h.enroll("left");
+    let right = h.enroll("right");
+    let create = |members: &[&str]| {
+        let args = [&["create", "space"][..], members].concat();
+        let plan = h.group(&[&args[..], &["-n"]].concat());
+        h.group(&[&args[..], &["--confirm", plan["plan_id"].as_str().unwrap()]].concat())
+    };
+    create(&[&left, &right]);
+    h.ok(&["keygen", "key"]);
+    h.backup("key", "prior");
+    let prior = digest("prior");
+    fs::rename(&h.root, base.join("old")).unwrap();
+    h.ok(&["init"]);
+    let fork = |name: &str, id: &str| {
+        let args = ["fork", name, "--key", "key", "--member", id, "prior"];
+        let plan: Value = serde_json::from_str(&h.ok(&[&args[..], &["-n"]].concat())).unwrap();
+        h.ok(&[&args[..], &["--confirm", plan["plan_id"].as_str().unwrap()]].concat())
+    };
+    let a = fork("copy-left", &left);
+    let b = fork("copy-right", &right);
+    let fresh = h.enroll("local");
+    let group = create(&[&a, &b, &fresh]);
+    h.backup("key", "current");
+    let pin = digest("current");
+    let key = base.join("key");
+    let file = base.join("current");
+    let compare = [
+        "compare",
+        "space",
+        "--key",
+        key.to_str().unwrap(),
+        "--sha256",
+        &pin,
+        file.to_str().unwrap(),
+        "--backup-set",
+    ];
+    let set = h.group(&compare);
+    assert_eq!(set["group"]["id"], group["id"]);
+    assert_eq!(set["group"]["revision"], group["revision"]);
+    assert!(!set.to_string().contains("copy-left"));
+    let members = set["members"].as_array().unwrap();
+    let entry = |id: &str| &members.iter().find(|m| m["workspace"] == id).unwrap()["ancestry"];
+    assert_eq!(entry(&fresh)["status"], "unrecorded");
+    assert_eq!(entry(&a)["source"], left);
+    assert_eq!(entry(&b)["source"], right);
+    for id in [&a, &b] {
+        assert_eq!(entry(id)["recorded_archive_sha256"], prior);
+    }
+    let path = base.join("list");
+    fs::write(&path, serde_json::to_vec(&set).unwrap()).unwrap();
+    let list_pin = digest("list");
+    let legacy = h.root.join("workspaces").join(&b).join("fork.json");
+    let mut legacy_receipt: Value = serde_json::from_slice(&fs::read(&legacy).unwrap()).unwrap();
+    legacy_receipt
+        .as_object_mut()
+        .unwrap()
+        .remove("archive_sha256");
+    fs::write(&legacy, serde_json::to_vec(&legacy_receipt).unwrap()).unwrap();
+    let legacy_set = h.group(&compare);
+    assert!(
+        legacy_set["members"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|m| m["workspace"] == b && m["ancestry"]["status"] == "unavailable")
+    );
+    fs::write(h.root.join("workspaces").join(&a).join("fork.json"), "{}").unwrap();
+    let unavailable = h.group(&compare);
+    assert!(
+        unavailable["members"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|m| m["workspace"] == a && m["ancestry"]["status"] == "unavailable")
+    );
+    fs::rename(&h.root, base.join("hidden")).unwrap();
+    fs::remove_file(key).unwrap();
+    let check = [
+        "verify",
+        "--set",
+        "list",
+        "--sha256",
+        &list_pin,
+        "--archive-sha256",
+        &pin,
+        "current",
+    ];
+    let missing = h.run(&check);
+    assert!(!missing.status.success());
+    let missing: Value = serde_json::from_slice(&missing.stdout).unwrap();
+    assert_eq!(missing["all_listed_media_match"], false);
+    assert_eq!(missing["missing"][&prior].as_array().unwrap().len(), 2);
+    for extra in [
+        &["--ancestor", "current"][..],
+        &["--ancestor", "prior", "--ancestor", "prior"],
+        &["--ancestor", "absent"],
+    ] {
+        assert!(!h.run(&[&check[..], extra].concat()).status.success());
+    }
+    let good = [&check[..], &["--ancestor", "prior"]].concat();
+    let verified: Value = serde_json::from_str(&h.ok(&good)).unwrap();
+    assert_eq!(verified["all_listed_media_match"], true);
+    assert_eq!(verified["listed_ancestor_archives"], 1);
+    assert_eq!(verified["unknown_ancestry"], serde_json::json!([fresh]));
+    assert_eq!(verified["lineage"], "unknown");
+    assert_eq!(verified["authenticated"], false);
+    let mut stale = good.clone();
+    stale[6] = &prior;
+    h.reject(&stale);
+    stale[6] = &pin;
+    stale[7] = "prior";
+    h.reject(&stale);
+    fs::write(path, serde_json::to_vec(&unavailable).unwrap()).unwrap();
+    h.reject(&good);
+    let other_pin = digest("list");
+    let mut no_known = check;
+    no_known[4] = &other_pin;
+    let report: Value = serde_json::from_str(&h.ok(&no_known)).unwrap();
+    assert_eq!(report["all_listed_media_match"], true);
+    assert_eq!(report["unknown_ancestry"].as_array().unwrap().len(), 3);
+    assert_eq!(report["lineage"], "unknown");
+    assert!(!h.root.exists());
+}
+
+#[test]
 fn group_fork_binds_the_whole_kit_but_restores_only_the_selected_draft() {
     let host = Host::new();
     let base = host.dir.path();

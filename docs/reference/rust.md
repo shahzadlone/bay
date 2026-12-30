@@ -4895,6 +4895,56 @@ UUID and `recorded_archive_sha256` identify earlier media from the
 local receipt, not a fresh check of those media. Compare against your
 independent pin and verify that archive separately before retiring it.
 
+### Pack a full backup and its direct ancestors
+
+On the stopped source, compare the full archive against the current
+workspace or exact group. `--backup-set` returns a **private JSON packing
+list instead of the usual comparison report**. Use a new file outside
+all workspaces. Keep its SHA-256 independently of the media, along with
+the reviewed archive pin. Do not use a digest supplied by the untrusted
+copy itself.
+
+```sh
+umask 077
+bay export --id api --compare "$disk/latest.bay" --key "$key" \
+  --sha256 "$archive_pin" --backup-set > "$disk/set.json" &&
+  sha256sum "$disk/set.json"
+# Group alternative, using absolute paths:
+bay group compare "$group_id" --revision "$revision" --key "$key" \
+  --sha256 "$group_pin" "$disk/group.bay" --backup-set > "$disk/group.json" &&
+  sha256sum "$disk/group.json"
+```
+
+The list identifies the current archive, each workspace UUID and, for
+groups, the group UUID and revision. An `excluded` row records the
+previous source UUID and original archive digest from the fork receipt.
+A lost inherited directory does not erase the receipt. `unavailable`
+means unreadable evidence; `unrecorded` means no markers, which cannot
+distinguish an original workspace from missing legacy records. Neither
+means “no ancestry”. No paths, names, keys, session contents or authority
+are included. Deltas need separate base and delta verification; use a
+full export for this list.
+
+On another host, before installing Bay data or loading any key:
+
+```sh
+bay verify --set "$disk/set.json" --sha256 "$list_pin" \
+  --archive-sha256 "$archive_pin" "$disk/latest.bay" \
+  --ancestor "$disk/previous.bay"
+```
+
+Provide each distinct recorded ancestor once, even if several members
+share a group archive. Omit `--ancestor` for a list with no known media.
+`missing` maps absent digests to affected member/source pairs. Unlisted,
+duplicate, changed or missing media fail the check. **`all_listed_media_match`
+only covers the listed ciphertext.** `lineage` remains `unknown`, even
+on success. Carry earlier packing lists, independent pins and separately
+held recovery keys for every generation. Repeat the check for each list,
+authenticate every archive with `bay verify --receipt --key KEY --sha256
+PIN ARCHIVE`, compare the source identities, and rehearse an offline
+restore. The list neither proves the local fork receipt was accurate nor
+covers separately stored tools, sealed files or identities.
+
 A busy inherited history or unfinished capture or restore blocks listing,
 verification and extraction in the CLI and inspection in the console.
 Bay does not finish local recovery on your behalf when you inspect a fork.

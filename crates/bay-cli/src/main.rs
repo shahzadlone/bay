@@ -2,6 +2,7 @@
 mod error;
 mod actions;
 mod adapter;
+mod backup_set;
 mod bounded_map;
 mod brand;
 mod clients;
@@ -72,7 +73,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay group observations GROUP --max-age-ms MS --sample git|recovery|profiles|barrier
   bay group writers GROUP [--closure]    inspect direct overlaps or count all reachable registered writers
   bay group backup GROUP --key KEY --out NEW_ARCHIVE [--skip-tool-check] -n
-  bay group compare GROUP --key KEY --sha256 DIGEST ARCHIVE   check current Drafts against a group kit
+  bay group compare GROUP --key KEY --sha256 DIGEST ARCHIVE [--backup-set]   check current Drafts against a group kit
   bay group fork --key KEY --sha256 DIGEST --out NEW_REGISTRY ARCHIVE [--defer-images] [-n | --confirm PLAN]
   bay group receipt --plan-id PLAN --sha256 DIGEST [--compare ARCHIVE --key KEY]
   bay transfer --key KEY --out NEW_ARCHIVE [--sha256 DIGEST] [--dry-run | --begin ID | --resume ID [--dry-run | --inspect | --repair [-n [--after-chunk N]] | --cancel [-n] | --publish-only [-n]]] [--stage-only] [--max-chunks N | --through-chunk N] [--bytes-per-second N] ARCHIVE
@@ -380,6 +381,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay catalog rebuild --defra -n --json --by-workspace [--limit 1..100]   separate previews for Bays with gaps
   bay keygen FILE
   bay verify --key KEY [--sha256 DIGEST] [--receipt] ARCHIVE
+  bay verify --set LIST --sha256 LIST_PIN --archive-sha256 PIN ARCHIVE [--ancestor MEDIA]...   listed bytes only, not lineage or decryption
   bay verify --receipt --key NEW --rekeyed-from ORIGINAL --source-key OLD --source-sha256 PIN [--sha256 NEW_PIN] ARCHIVE
   bay rekey --key OLD --new-key NEW --out NEW_ARCHIVE [--sha256 DIGEST] [--receipt] ARCHIVE
   bay export --key KEY --base ARCHIVE [--base-sha256 BASE_PIN] --out DELTA [-n]
@@ -396,7 +398,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay ancestry browse ID --conversation [--compare-import UUID] [--key KEY] [--adapter omp|pi --cwd project:/PATH]
   bay ancestry diff ID (--parent [--host] | --paired | TO [--host]) [--path PATH | --text FILE]   compare inherited saves
   bay export --key KEY --out ARCHIVE [--verify] [-n]  --dry-run measures space without publishing
-  bay export --compare ARCHIVE --key KEY --sha256 DIGEST  match stopped files to a full export
+  bay export --compare ARCHIVE --key KEY --sha256 DIGEST [--backup-set]  match stopped files; optionally emit a direct-media list
   bay export --compare DELTA --key KEY --base ARCHIVE --base-sha256 PIN [--sha256 DELTA_PIN]
   bay import [--vm] --key KEY [--sha256 DIGEST] --out NEW_DIR ARCHIVE
   bay export VM_ID [--preserve-guest] --key KEY --out ARCHIVE
@@ -549,6 +551,13 @@ fn run(mut args: Vec<String>) -> Result<()> {
         "version" | "--version" => {
             println!("bay {} (Rust preview)", env!("CARGO_PKG_VERSION"));
             return Ok(());
+        }
+        "verify"
+            if args
+                .get(1)
+                .is_some_and(|s| s == "--set" || s.starts_with("--set=")) =>
+        {
+            return backup_set::verify(&args);
         }
         "verify" => return Ok(bay_transfer::run(Path::new(""), &args)?),
         "combine" => return portable::combine(&args),

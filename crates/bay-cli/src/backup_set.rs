@@ -1,0 +1,238 @@
+//! A separately pinned packing list. It neither authenticates archives nor establishes lineage.
+use crate::{Result, actions, config::Config, fork};
+use clap::Parser;
+use rustix::fs::{CWD, OFlags, ResolveFlags, openat2};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use sha2::{Digest, Sha256};
+use std::{
+    collections::BTreeMap,
+    fs::File,
+    io::{self, Read},
+    os::unix::fs::MetadataExt,
+    path::{Path, PathBuf},
+};
+use uuid::Uuid;
+
+const SCHEMA: &str = "bay.direct-media.v1";
+const LIMIT: usize = 4096;
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Member {
+    workspace: Uuid,
+    ancestry: Ancestry,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)]
+enum Ancestry {
+    Unrecorded,
+    Unavailable,
+    Excluded {
+        source: Uuid,
+        recorded_archive_sha256: String,
+        local_inventory_available: bool,
+    },
+}
+
+impl Member {
+    pub(crate) fn inspect(ws: &Path, cfg: &Config) -> Self {
+        let record = fork::excluded_history(ws, cfg);
+        let ancestry = match (
+            record["source"].as_str().and_then(|s| s.parse().ok()),
+            record["recorded_archive_sha256"].as_str(),
+        ) {
+            (Some(source), Some(pin)) => Ancestry::Excluded {
+                source,
+                recorded_archive_sha256: pin.into(),
+                local_inventory_available: record["unavailable"] != true,
+            },
+            _ if record.is_null() => Ancestry::Unrecorded,
+            _ => Ancestry::Unavailable,
+        };
+        Self {
+            workspace: cfg.id,
+            ancestry,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Group {
+    id: Uuid,
+    revision: u64,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Set {
+    schema: String,
+    archive_sha256: String,
+    group: Option<Group>,
+    members: Vec<Member>,
+}
+
+pub(crate) fn emit(pin: String, group: Option<(Uuid, u64)>, members: Vec<Member>) -> Result<()> {
+    let set = Set {
+        schema: SCHEMA.into(),
+        archive_sha256: pin,
+        group: group.map(|(id, revision)| Group { id, revision }),
+        members,
+    };
+    set.validate()?;
+    actions::output(&set)
+}
+
+impl Set {
+    fn validate(&self) -> Result<()> {
+        require!(
+            self.schema == SCHEMA
+                && bay_core::valid_digest(&self.archive_sha256)
+                && (1..=LIMIT).contains(&self.members.len())
+                && self
+                    .group
+                    .as_ref()
+                    .map_or(self.members.len() == 1, |g| !g.id.is_nil()
+                        && g.revision > 0)
+                && self
+                    .members
+                    .windows(2)
+                    .all(|pair| pair[0].workspace < pair[1].workspace),
+            "invalid backup set identity or membership"
+        );
+        for m in &self.members {
+            require!(!m.workspace.is_nil(), "invalid workspace in backup set");
+            if let Ancestry::Excluded {
+                source,
+                recorded_archive_sha256: pin,
+                ..
+            } = &m.ancestry
+            {
+                require!(
+                    !source.is_nil()
+                        && source != &m.workspace
+                        && bay_core::valid_digest(pin)
+                        && pin != &self.archive_sha256,
+                    "invalid ancestor in backup set"
+                );
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Parser)]
+#[command(name = "bay verify")]
+struct Check {
+    #[arg(long)]
+    set: PathBuf,
+    #[arg(long)]
+    sha256: String,
+    #[arg(long)]
+    archive_sha256: String,
+    archive: PathBuf,
+    #[arg(long)]
+    ancestor: Vec<PathBuf>,
+}
+
+#[derive(PartialEq)]
+struct Stamp(u64, u64, u64, i64, i64);
+fn open(path: &Path) -> Result<(File, Stamp)> {
+    let file = File::from(openat2(
+        CWD,
+        path,
+        OFlags::RDONLY | OFlags::NONBLOCK | OFlags::CLOEXEC,
+        rustix::fs::Mode::empty(),
+        ResolveFlags::NO_SYMLINKS,
+    )?);
+    let m = file.metadata()?;
+    require!(
+        m.is_file() && m.len() <= (256_u64 << 30) + (512 << 20),
+        "expected regular backup media"
+    );
+    Ok((
+        file,
+        Stamp(m.dev(), m.ino(), m.len(), m.ctime(), m.ctime_nsec()),
+    ))
+}
+
+fn measure(path: &Path) -> Result<(Stamp, String)> {
+    let (file, stamp) = open(path)?;
+    let mut sha = Sha256::new();
+    require!(
+        io::copy(&mut file.take(stamp.2 + 1), &mut sha)? == stamp.2,
+        "media changed during verification"
+    );
+    Ok((stamp, format!("{:x}", sha.finalize())))
+}
+
+pub(crate) fn verify(args: &[String]) -> Result<()> {
+    let opts = Check::try_parse_from(args)?;
+    let (file, stamp) = open(&opts.set)?;
+    require!(
+        stamp.2 <= 4 << 20 && opts.ancestor.len() <= LIMIT,
+        "oversized backup set"
+    );
+    let mut raw = Vec::with_capacity(stamp.2 as usize);
+    file.take(stamp.2 + 1).read_to_end(&mut raw)?;
+    require!(
+        raw.len() as u64 == stamp.2 && format!("{:x}", Sha256::digest(&raw)) == opts.sha256,
+        "backup set SHA-256 mismatch"
+    );
+    let set: Set = serde_json::from_slice(&raw)?;
+    set.validate()?;
+    require!(
+        set.archive_sha256 == opts.archive_sha256,
+        "backup set belongs to a different archive"
+    );
+    let mut required = BTreeMap::<&str, Vec<_>>::new();
+    let mut unknown = Vec::new();
+    for m in &set.members {
+        if let Ancestry::Excluded {
+            source,
+            recorded_archive_sha256,
+            ..
+        } = &m.ancestry
+        {
+            required
+                .entry(recorded_archive_sha256)
+                .or_default()
+                .push(json!({"workspace":m.workspace,"source":source}));
+        } else {
+            unknown.push(m.workspace);
+        }
+    }
+    let mut checked = vec![(&opts.set, stamp)];
+    let (current, pin) = measure(&opts.archive)?;
+    require!(
+        pin == set.archive_sha256,
+        "current archive SHA-256 mismatch"
+    );
+    checked.push((&opts.archive, current));
+    let listed = required.len();
+    let mut unexpected = 0;
+    for path in &opts.ancestor {
+        let (revision, pin) = measure(path)?;
+        checked.push((path, revision));
+        if required.remove(pin.as_str()).is_none() {
+            unexpected += 1;
+        }
+    }
+    for (path, stamp) in checked {
+        require!(
+            open(path)?.1 == stamp,
+            "media changed during backup set verification"
+        );
+    }
+    let matched = required.is_empty();
+    actions::output(
+        &json!({"archive_sha256":pin,"set_sha256":opts.sha256,"all_listed_media_match":matched,"lineage":"unknown","authenticated":false,"unknown_ancestry":unknown,"listed_ancestor_archives":listed,"missing":required,"unexpected_or_duplicate":unexpected}),
+    )?;
+    require!(
+        matched && unexpected == 0,
+        "missing or unexpected ancestor media; check the packing list"
+    );
+    Ok(())
+}

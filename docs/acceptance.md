@@ -491,6 +491,13 @@ custody.
 
 #### Additional local controls
 
+- **R1 · Partial — direct media packing lists.** Linux debug `a6f4e005ca3f`,
+  five stopped CLI cases. Checks
+  compare a second-generation single fork and a mixed group, including
+  two members sharing one previous archive, absent and damaged lineage
+  records, wrong or duplicate media, changed pins and keyless verification
+  with the registry offline. No assertion of transitive completeness.
+
 - **R1 · Partial — second generation.** Linux debug `5f63fde1e64e`,
   six stopped CLI cases. The recorded original media pin remained
   available after ancestry loss. Full, incremental and group

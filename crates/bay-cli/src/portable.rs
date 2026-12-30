@@ -43,6 +43,8 @@ pub(crate) fn compare_export(
         key: PathBuf,
         #[arg(long)]
         compare: PathBuf,
+        #[arg(long, conflicts_with = "base")]
+        backup_set: bool,
         #[arg(long, required_unless_present = "base")]
         sha256: Option<String>,
         #[arg(long, requires = "base_sha256")]
@@ -59,6 +61,9 @@ pub(crate) fn compare_export(
         .transpose()?;
     let points = bay_history::verify_settled(ws)?;
     bay_profiles::verify_pins(ws, &cfg.pins)?;
+    let member = opts
+        .backup_set
+        .then(|| crate::backup_set::Member::inspect(ws, cfg));
     let mut report = json!({
         "comparison":"matched","workspace":cfg.id,"generation":cfg.generation,
         "verified_points":points,"coverage":["project","home","settings","history"]
@@ -75,6 +80,14 @@ pub(crate) fn compare_export(
             .ok_or_else(|| crate::Error::Refused("Expected full backup SHA-256".into()))?;
         bay_transfer::compare_export(ws,&opts.key,&opts.compare,&pin,original)
             .map_err(|_|crate::Error::Refused("Could not match the full export. Check the archive, key and SHA-256 with bay verify; current files, metadata or saved history may differ.".into()))?;
+        if let Some(member) = member {
+            if let Some(path) = live {
+                bay_history::original_directory(ws, path)?;
+            }
+            drop(_lock);
+            drop(guard);
+            return crate::backup_set::emit(pin, None, vec![member]);
+        }
         report["backup_sha256"] = pin.into();
     }
     if let Some(path) = live {

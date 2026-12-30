@@ -91,6 +91,8 @@ enum Command {
         key: std::path::PathBuf,
         #[arg(long)]
         sha256: String,
+        #[arg(long)]
+        backup_set: bool,
         archive: std::path::PathBuf,
     },
     /// Rebuild independent offline Drafts in a fresh registry.
@@ -308,6 +310,7 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
             key,
             sha256,
             archive,
+            backup_set,
         } => backup::compare(
             root,
             target.select(&registry)?,
@@ -315,6 +318,7 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
             &archive,
             &sha256,
             guard,
+            backup_set,
         ),
         Command::Bundle(opts) => {
             let selected = opts.target.select(&registry)?;

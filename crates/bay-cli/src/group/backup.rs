@@ -180,8 +180,10 @@ pub(super) fn compare(
     archive: &Path,
     pin: &str,
     guard: fs::File,
+    backup_set: bool,
 ) -> Result<()> {
     let locks = inventory::lock_members(root, &group.members)?;
+    let mut members = Vec::new();
     let base = root.join("workspaces");
     require!(
         key.canonicalize()? == key && archive.canonicalize()? == archive,
@@ -205,11 +207,17 @@ pub(super) fn compare(
         }
         bay_history::verify_settled(&ws)?;
         bay_profiles::verify_pins(&ws, &cfg.pins)?;
+        if backup_set {
+            members.push(crate::backup_set::Member::inspect(&ws, &cfg));
+        }
     }
     bay_transfer::compare_group_export(root,key,archive,pin,&kit(group)).map_err(|_|Error::Refused("Could not match the whole group. Check the kit with bay verify and review membership, revision and current Drafts.".into()))?;
     inventory::verify_locks(root, &group.members, &locks)?;
     drop(locks);
     drop(guard);
+    if backup_set {
+        return crate::backup_set::emit(pin.into(), Some((group.id, group.revision)), members);
+    }
     actions::committed(
         &json!({
             "comparison":"matched","group":group.id,"revision":group.revision,

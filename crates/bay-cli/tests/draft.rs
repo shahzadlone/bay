@@ -14623,6 +14623,9 @@ fn reexport_preserves_local_points_but_requires_separate_ancestral_media() {
     fs::rename(&f.root, base.join("offline")).unwrap();
     fs::rename(base.join("original"), base.join("hidden")).unwrap();
     f.ok(&["init"]);
+    let next_bytes = fs::read(base.join("next")).unwrap();
+    use sha2::{Digest, Sha256};
+    let next_pin = format!("{:x}", Sha256::digest(next_bytes));
     let next = fork("next", "../next");
     let points = f.json(&["ancestry", "--id", &next]);
     assert_eq!(points["source"], child);
@@ -14630,6 +14633,57 @@ fn reexport_preserves_local_points_but_requires_separate_ancestral_media() {
     assert_eq!(points["points"][0]["id"], local);
     assert_ne!(saved, local);
     assert!(!base.join("delta").exists());
+    let last = f.json(&[
+        "export", "--id", &next, "--key", "../key", "--out", "../last", "--verify",
+    ]);
+    let last_pin = last["backup_sha256"].as_str().unwrap();
+    let opts = [
+        "export",
+        "--id",
+        &next,
+        "--compare",
+        "../last",
+        "--key",
+        "../key",
+        "--sha256",
+        last_pin,
+        "--backup-set",
+    ];
+    let set = f.ok(&opts);
+    let parsed: serde_json::Value = serde_json::from_str(&set).unwrap();
+    assert_eq!(parsed["members"][0]["workspace"], next);
+    assert_eq!(parsed["members"][0]["ancestry"]["source"], child);
+    assert_eq!(
+        parsed["members"][0]["ancestry"]["recorded_archive_sha256"],
+        next_pin
+    );
+    assert!(!set.contains(initial["backup_sha256"].as_str().unwrap()));
+    f.bad(
+        &[
+            &opts[..],
+            &["--base", "../child", "--base-sha256", &next_pin],
+        ]
+        .concat(),
+    );
+    fs::write(base.join("set"), &set).unwrap();
+    let pin = format!("{:x}", Sha256::digest(set.as_bytes()));
+    fs::rename(&f.root, base.join("third")).unwrap();
+    fs::remove_file(base.join("key")).unwrap();
+    let result = f.json(&[
+        "verify",
+        "--set",
+        "../set",
+        "--sha256",
+        &pin,
+        "--archive-sha256",
+        last_pin,
+        "../last",
+        "--ancestor",
+        "../next",
+    ]);
+    assert_eq!(result["all_listed_media_match"], true);
+    assert_eq!(result["lineage"], "unknown");
+    assert!(!f.root.exists());
 }
 
 #[test]
