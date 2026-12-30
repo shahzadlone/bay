@@ -3914,6 +3914,11 @@ For a trusted status integration, `bay status --id UUID --compact --json` return
 
 During VM custody a normal active guest or a busy transition alone does not raise this alert. The desktop and `bay -i` Attention filter flag interrupted setup, capture, Stop or unreadable custody. Use Next open or full `bay status` for the recovery command. Compact output never carries a disk ID or recovery command.
 
+Compact status and desktop snapshots recheck the approved configuration
+and runtime phase after sampling. If either differs, refresh rather than
+combining an earlier stopped label with later observations. These checks
+cannot detect a transition that starts and finishes between samples.
+
 Adapter readers must require `workspace_status_guest_attention_v1` **alongside** `workspace_status_v1` or `workspace_status_git_v1` to include guest recovery in `attention`. Older readers keep their original attention rule and must check VM custody separately. Requiring the extra capability on an older server fails at handshake; it never enables Git.
 
 Git is opt-in. With `--git`, check `git_state` before using `git`: only `observed` carries a report. `not_requested`, `guest_custody` and `unavailable` mean no observation, not a clean tree. Check `kind` before interpreting `dirty`, and use `ahead` and `behind` only for `tracking: "tracked"`. `source: "local"` uses local references. If guest custody changes during inspection, discard the failed snapshot and refresh. Recheck identity and freshness before acting; this snapshot does not authorize input or focus.

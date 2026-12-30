@@ -113,11 +113,11 @@ fn compact_status(
             Ok(None) | Err(_) => ("unavailable", None),
         }
     };
-    current(root, &row)?;
     require!(
-        crate::machine::present(ws)? == guest,
-        "Guest custody changed; refresh status"
+        current(root, &row)? == *cfg,
+        "Workspace changed; refresh status"
     );
+    recheck_phase(ws, phase)?;
     let Value::String(phase) = row["phase"].take() else {
         unreachable!("local always emits a string phase")
     };
@@ -129,6 +129,46 @@ fn compact_status(
         git_state: state,
         git: report,
     })
+}
+
+// A stopped workspace can become busy without entering VM custody or
+// changing its settings. Never combine the earlier phase with later data.
+fn recheck_phase(ws: &Path, phase: &str) -> Result<()> {
+    // An unreadable custody marker and a busy host can both look unknown.
+    require!(
+        runtime::state(ws) == phase && (phase != "unknown" || !crate::machine::present(ws)?),
+        "Workspace state changed; refresh status"
+    );
+    Ok(())
+}
+
+#[test]
+fn compact_observation_refuses_late_custody_and_abandoned_endpoints() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let ws = temp.path().join("workspace");
+    store::dir(&ws)?;
+    let stopped = runtime::state(&ws);
+    assert_eq!(stopped, "stopped");
+    for marker in ["transfer.hold", "batch.sock", "machine.json"] {
+        let path = ws.join(marker);
+        std::fs::write(&path, b"unresolved")?;
+        assert!(recheck_phase(&ws, &stopped).is_err());
+        assert_eq!(std::fs::read(&path)?, b"unresolved");
+        let blocked = runtime::state(&ws);
+        std::fs::remove_file(&path)?;
+        assert!(recheck_phase(&ws, &blocked).is_err());
+        recheck_phase(&ws, &stopped)?;
+    }
+    let lease = store::lock(&ws)?;
+    let busy = runtime::state(&ws);
+    assert_eq!(busy, "unknown");
+    recheck_phase(&ws, &busy)?;
+    drop(lease);
+    std::fs::rename(&ws, temp.path().join("prior"))?;
+    std::fs::write(&ws, b"not a directory")?;
+    assert_eq!(runtime::state(&ws), busy);
+    assert!(recheck_phase(&ws, &busy).is_err());
+    Ok(())
 }
 
 pub(crate) fn indicator_snapshot(

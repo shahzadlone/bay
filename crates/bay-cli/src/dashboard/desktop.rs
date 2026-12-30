@@ -195,8 +195,8 @@ fn project(root: &Path, ws: &Path, owner: &str, observation: Observation) -> Res
             };
         }
     }
-    current(root, &local)?;
-    require!(runtime::state(ws) == row.phase, "workspace state changed");
+    require!(current(root, &local)? == cfg, "workspace settings changed");
+    super::recheck_phase(ws, &row.phase)?;
     Ok(row)
 }
 

@@ -491,6 +491,11 @@ custody.
 
 #### Additional local controls
 
+- **W4/W7 · Partial · Linux debug `313552dd5086`.** Two scoped
+  observation tests and four stopped CLI checks covered late transfer,
+  abandoned endpoint and VM custody markers, registry changes and
+  desktop privacy. No active supervisor or external client was exercised.
+
 - **D4 · Partial · Linux debug `45c8fcfb7115`.** A filter test and
   four stopped controls exercised blocked Live and guest labels, desktop
   snapshot privacy, custody disagreement and alert counts. `Root blocked`
