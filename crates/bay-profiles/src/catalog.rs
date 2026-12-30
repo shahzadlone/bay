@@ -312,6 +312,51 @@ impl ReviewInputs {
 }
 
 impl Channel {
+    pub(super) fn revisions(&self, name: &str, after: Option<&str>) -> Result<serde_json::Value> {
+        const LIMIT: usize = 16;
+        require(
+            after.is_none_or(is_digest),
+            "expected a lowercase SHA-256 cursor",
+        )?;
+        let current = self.state.current(name)?;
+        let mut page = std::collections::BTreeSet::<String>::new();
+        let mut more = false;
+        for entry in self.dir.entries()? {
+            let filename = entry?.file_name();
+            let Some(id) = filename.to_str() else {
+                continue;
+            };
+            if !is_digest(id) || after.is_some_and(|cursor| id <= cursor) {
+                continue;
+            }
+            if page.len() == LIMIT {
+                more = true;
+                if id >= page.last().unwrap().as_str() {
+                    continue;
+                }
+                page.pop_last();
+            }
+            page.insert(id.to_owned());
+        }
+        let mut revisions = Vec::with_capacity(page.len());
+        for id in &page {
+            let bundle;
+            let data = if current == Some(id.as_str()) {
+                &self.bundle
+            } else {
+                bundle = published(&self.dir, id)?;
+                &bundle
+            };
+            revisions.push(serde_json::json!({
+                "digest":id, "files":data.files.len(), "settings":!data.settings.is_empty(),
+            }));
+        }
+        Ok(serde_json::json!({
+            "channel":name, "current":current, "revisions":revisions,
+            "next_after":page.last().filter(|_| more),
+        }))
+    }
+
     pub fn review_inputs(&self) -> Result<ReviewInputs> {
         Ok(ReviewInputs([
             self.dir.inspect("channel.json")?,

@@ -6534,6 +6534,16 @@ fn group_review_covers_only_the_exact_approved_data_revision_and_recipients() {
                 && !String::from_utf8_lossy(&refused.stdout).contains("Review ID:")
         );
     }
+    let retained = f.json(&["profile", "revisions", "--channel", "team"]);
+    assert_eq!(retained["current"], updated);
+    assert!(
+        retained["revisions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["digest"] == pin)
+    );
+    assert!(!retained.to_string().contains("notes.txt"));
     let review_text = preview();
     assert!(review_text.contains("2 eligible · 3 excluded"));
     assert_eq!(

@@ -491,6 +491,13 @@ custody.
 
 #### Additional local controls
 
+- **W2 · Partial — retained profile discovery.** Offline
+  `retained_profile_pages_verify_only_the_selected_channel_and_page`
+  covers 18 retained versions, ordered continuation, a malformed
+  cursor, corrupt sibling and tail, and metadata-only output. The
+  headless kit test also reviews a listed digest before any publication.
+  This is content verification, not a signature history or active session test.
+
 - **W2 · Partial — lost profile replies.** Offline Linux `/dev/full`
   control `lost_profile_replies_identify_committed_heads_and_tracking_without_replay`
   checks publication, Track, Update and Untrack against independent

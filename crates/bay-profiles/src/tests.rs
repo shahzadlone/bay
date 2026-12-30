@@ -162,6 +162,13 @@ fn profile_kit_rebuilds_offline_without_heads_or_private_history() -> Result<()>
     assert!(!fs::read_to_string(fresh.path().join("profiles.lock"))?.contains("old.yml"));
     assert!(pin(r, "@daily").is_err());
     assert_eq!(pin(r, &pins[0])?, pins[0]);
+    let page: serde_json::Value =
+        serde_json::from_str(&command(r, &["revisions", "--channel", "daily"])?)?;
+    assert!(page["current"].is_null());
+    let saved = page["revisions"][0]["digest"].as_str().unwrap();
+    assert_eq!(format!("daily@{saved}"), pins[0]);
+    assert_eq!(review(r, "daily", Path::new(saved))?, saved);
+    assert!(pin(r, "@daily").is_err());
     assert_eq!(
         SettingsReader::try_open(r)?.resolve(&pins[0])?.1["entry"]["kind"].as_str(),
         Some("omp")
@@ -484,6 +491,62 @@ fn capture_is_stable_and_adoption_is_per_workspace() -> Result<()> {
     assert!(!seed.exists());
     root.close()?;
     verify(ws.path())?;
+    Ok(())
+}
+
+#[test]
+fn retained_profile_pages_verify_only_the_selected_channel_and_page() -> Result<()> {
+    let root = private();
+    let src = private();
+    let r = root.path();
+    let path = daily(src.path());
+    let mut ids = Vec::new();
+    for index in 0..18 {
+        put(src.path(), "rc", &format!("private text {index}"));
+        ids.push(publish(r, "daily", &path)?);
+    }
+    let active = ids.last().unwrap().clone();
+    ids.sort();
+    let args = ["revisions", "--channel", "daily"];
+    let first = command(r, &args)?;
+    assert!(
+        !first.contains("private text") && !first.contains(".vimrc") && !first.contains("argv")
+    );
+    let page: serde_json::Value = serde_json::from_str(&first)?;
+    assert_eq!(page["current"], active);
+    assert_eq!(page["next_after"], ids[15]);
+    let check = |page: &serde_json::Value, expected: &[String]| {
+        let rows = page["revisions"].as_array().unwrap();
+        assert_eq!(
+            rows.iter()
+                .map(|r| r["digest"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            expected
+        );
+        assert!(
+            rows.iter()
+                .all(|r| r["files"] == 3 && r["settings"] == true)
+        );
+    };
+    check(&page, &ids[..16]);
+    let tail = [&args[..], &["--after", &ids[15]]].concat();
+    let last: serde_json::Value = serde_json::from_str(&command(r, &tail)?)?;
+    check(&last, &ids[16..]);
+    assert!(last["next_after"].is_null());
+    assert!(command(r, &[&args[..], &["--after", "short"]].concat()).is_err());
+    let other = publish(r, "other", &path)?;
+    let break_revision = |name: &str, id: &str| -> Result<()> {
+        let target = r.join("profiles").join(name).join(id).join("profile.toml");
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o600))?;
+        fs::write(target, "broken")?;
+        Ok(())
+    };
+    break_revision("other", &other)?;
+    let damaged = ids[16..].iter().find(|id| **id != active).unwrap();
+    break_revision("daily", damaged)?;
+    assert_eq!(command(r, &args)?, first);
+    assert!(command(r, &tail).is_err());
+    assert_eq!(command(r, &["resolve", "@daily"])?, active);
     Ok(())
 }
 

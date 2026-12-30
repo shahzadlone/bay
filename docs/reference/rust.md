@@ -3429,6 +3429,27 @@ Check the channel again before publishing. `profile list` and `resolve`
 report a snapshot, not a reservation: another operator may publish
 while your terminal is still displaying it.
 
+**Find a retained version before rollback.** You don't need the original
+dotfiles or a working project. In a private terminal:
+
+```sh
+bay profile revisions --channel daily
+bay profile revisions --channel daily --after "$next_after"
+bay profile diff --channel daily "$digest"
+```
+
+`current` identifies the channel head. Each page checks up to 16 retained
+revisions and reports their digests, file counts and whether they include
+settings. `next_after: null` ends the list. This is **digest order**, not
+a timeline or evidence that a revision was ever active or signed. A
+fresh page can miss newly added digests before its cursor. A damaged head
+or selected record stops the report. `diff` shows private content and
+records a candidate; it doesn't move the channel. Review before publishing
+(or signing a new release). Existing Bays still need adoption.
+After offline kit recovery, `current: null` can coexist with retained
+pins. Use the listed digest to review that channel's restored bytes.
+The review alone does not create a head or restore signer trust.
+
 **Lost a confirmation reply?** If Bay says **Profile change committed
 but output failed**, don't repeat the operation. After Publish, Sign,
 Import or a tracked Update, compare the reported digest with

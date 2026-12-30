@@ -106,6 +106,13 @@ enum Command {
         reference: String,
     },
     List,
+    /// Verify retained revisions in digest order, without disclosing file names or text.
+    Revisions {
+        #[command(flatten)]
+        name: Named,
+        #[arg(long)]
+        after: Option<String>,
+    },
     Keygen {
         #[arg(long)]
         out: PathBuf,
@@ -200,6 +207,7 @@ pub(super) fn execute(root: &Path, args: &[String], out: &mut dyn Write) -> Resu
     let write = !matches!(
         cmd,
         Command::List
+            | Command::Revisions { .. }
             | Command::Resolve { .. }
             | Command::ExportRelease { .. }
             | Command::InspectRelease { .. }
@@ -210,6 +218,12 @@ pub(super) fn execute(root: &Path, args: &[String], out: &mut dyn Write) -> Resu
             let digest = catalog.snapshot(&reference)?.digest;
             drop(catalog);
             writeln!(out, "{digest}")?
+        }
+        Command::Revisions { name, after } => {
+            let channel = catalog.channel(&name.channel, false)?;
+            let page = channel.revisions(&name.channel, after.as_deref())?;
+            drop(catalog);
+            writeln!(out, "{page}")?;
         }
         Command::List => {
             let mut report = Vec::new();
@@ -225,7 +239,15 @@ pub(super) fn execute(root: &Path, args: &[String], out: &mut dyn Write) -> Resu
         Command::Diff { name, source } => {
             let channel = catalog.channel(&name.channel, true)?;
             let next = if is_digest(&source) {
-                catalog.snapshot(&source)?.bundle
+                // Restored pins have immutable records but no channel head.
+                // Prefer this channel even if another has published the same bytes.
+                if channel.dir.walk(&source, false)?.is_some() {
+                    catalog
+                        .snapshot(&format!("{}@{source}", name.channel))?
+                        .bundle
+                } else {
+                    catalog.snapshot(&source)?.bundle
+                }
             } else {
                 Bundle::capture(root, Path::new(&source))?
             };
