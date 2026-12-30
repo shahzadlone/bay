@@ -15,9 +15,7 @@ struct Review<'a> {
 
 fn sample(root: &Path, ws: &Path, owner: &str) -> Result<(u64, usize, usize)> {
     crate::store::private(ws)?;
-    let guard = runtime::inspect_stopped(ws)?;
-    guard.check_workspace(ws)?;
-    runtime::require_home_custody(ws)?;
+    let guard = runtime::inspect_returned(ws)?;
     let cfg = crate::config::load(root, ws)?;
     require!(cfg.owner == owner, "registry changed");
     if cfg.workspace.exchange {

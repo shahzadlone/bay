@@ -265,6 +265,15 @@ pub(crate) fn inspect_stopped(ws: &Path) -> Result<Locks> {
     settled(ws, store::lock(ws)?)
 }
 
+/// For read-only reports that need the private files back from the controller.
+/// Recheck the same directory after sampling, before releasing any results.
+pub(crate) fn inspect_returned(ws: &Path) -> Result<Locks> {
+    let guard = inspect_stopped(ws)?;
+    guard.check_workspace(ws)?;
+    require_home_custody(ws)?;
+    Ok(guard)
+}
+
 fn settled(ws: &Path, workspace: File) -> Result<Locks> {
     require_stopped(ws)?;
     require!(

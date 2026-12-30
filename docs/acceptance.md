@@ -491,6 +491,13 @@ custody.
 
 #### Additional local controls
 
+- **W2/W7 · Partial — selected tool custody.** Linux debug
+  `100ce0021621`: three units and seven stopped CLI/adapter tests
+  passed. Unresolved controller endpoints blocked tool inspection
+  without cleanup. Checked the dashboard panel output directly, not
+  a live terminal. Displaced directory guards and zero-reference cache
+  accounting were tested separately, not with a concurrent mount swap.
+
 - **W2/W7 · Partial — group managed copies.** Linux debug
   `e9be02f87728`: five units and six stopped CLI tests passed.
   Checked selected versus unrelated private copies with the published

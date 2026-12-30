@@ -278,14 +278,11 @@ pub(crate) fn group_profiles(
         store::private(&base)?;
         let ws = base.join(id.to_string());
         store::private(&ws)?;
-        let _guard = runtime::inspect_stopped(&ws)?;
-        runtime::require_custody(&ws)?;
+        let guard = runtime::inspect_returned(&ws)?;
         let cfg = config::load(root, &ws)?;
-        require!(
-            cfg.owner == owner && !runtime::endpoints_present(&ws)?,
-            "Workspace unavailable"
-        );
+        require!(cfg.owner == owner, "Workspace unavailable");
         let counts = heads.counts(root, &cfg)?;
+        guard.check_workspace(&ws)?;
         Ok(json!({"id":id,"generation":cfg.generation,"counts":counts,
             "complete":counts.unavailable == 0,"needs_review":counts.changed != 0 || counts.unavailable != 0}))
     };

@@ -834,6 +834,15 @@ fn group_tools_reader_is_scoped_and_distinguishes_missing_from_unavailable() {
             .state,
         State::PolicyDenied
     );
+    let endpoint = ws.join("broker.sock");
+    fs::write(&endpoint, "pending").unwrap();
+    let pending = reader.client.group_tools(&owner, &inventory).unwrap();
+    assert!(matches!(
+        &pending.members[position],
+        MemberTools::Unavailable { .. }
+    ));
+    assert!(matches!(&pending.members[1-position],MemberTools::Observed(o) if o.total==0));
+    fs::remove_file(endpoint).unwrap();
     fs::remove_file(state.join("tool-store").join(digest)).unwrap();
     let report = reader.client.group_tools(&owner, &inventory).unwrap();
     assert!(matches!(&report.members[position], MemberTools::Observed(o) if o.missing == 1));
@@ -932,6 +941,12 @@ fn staged_tools_observer_rechecks_custody_and_returns_only_counts() {
         Err(bay_execution::Error::Tools(State::Capacity))
     ));
     unlock(lock);
+    let pending = ws.join("batch.sock");
+    fs::write(&pending, "pending").unwrap();
+    let (reply, out, err) = pipe.call(query(), &[]);
+    assert_eq!(reply.state, State::SetupFailed);
+    assert!(out.is_empty() && err.is_empty());
+    fs::remove_file(pending).unwrap();
     let object = root.join("tool-store").join(digest);
     fs::rename(&object, host.dir.path().join("saved")).unwrap();
     assert_eq!(read(&mut pipe).unwrap().missing, 1);

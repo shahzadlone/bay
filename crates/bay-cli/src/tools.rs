@@ -388,7 +388,6 @@ fn staged(
                         .or_insert_with(|| object_state(&objects, status, sha256))
                 }
             };
-            observed.references += 1;
             *state = observed.state;
         }
     }
@@ -409,6 +408,13 @@ pub(crate) fn group_staged(
         Ok((cfg, None)) => json!({"id":id,"generation":cfg.generation,"state":"guest_image","staged":null,"complete":false}),
         Err(_) => json!({"id":id,"state":"unavailable","staged":null,"complete":false}),
     }).collect();
+    (rows, shared_totals(checked))
+}
+
+fn shared_totals(mut checked: BTreeMap<String, SharedObject>) -> serde_json::Value {
+    // A member displaced during hashing may have populated the cache.
+    // Include only objects referenced by observations that actually survived.
+    checked.retain(|_, object| object.references != 0);
     let mut verified = 0_u64;
     let mut logical = 0_u64;
     let mut unresolved = 0_usize;
@@ -420,13 +426,47 @@ pub(crate) fn group_staged(
             unresolved += object.references;
         }
     }
-    let shared = json!({
+    json!({
         "objects":checked,
         "unique_verified_bytes":verified,
         "logical_verified_bytes":logical,
         "unresolved_references":unresolved,
-    });
-    (rows, shared)
+    })
+}
+
+#[test]
+fn displaced_tool_cache_cannot_contribute_digests_or_verified_bytes() {
+    let totals = shared_totals(BTreeMap::from([
+        (
+            "displaced".into(),
+            SharedObject {
+                state: "verified",
+                verified_bytes: Some(4096),
+                references: 0,
+            },
+        ),
+        (
+            "missing".into(),
+            SharedObject {
+                state: "missing",
+                verified_bytes: None,
+                references: 0,
+            },
+        ),
+        (
+            "shared".into(),
+            SharedObject {
+                state: "verified",
+                verified_bytes: Some(64),
+                references: 2,
+            },
+        ),
+    ]));
+    assert_eq!(totals["unique_verified_bytes"], 64);
+    assert_eq!(totals["logical_verified_bytes"], 128);
+    let objects = totals["objects"].as_object().unwrap();
+    assert!(objects.contains_key("shared"));
+    assert!(!objects.contains_key("displaced") && !objects.contains_key("missing"));
 }
 
 pub(crate) fn counts(
@@ -435,13 +475,13 @@ pub(crate) fn counts(
     cfg: &config::Config,
     monotonic_ms: u64,
 ) -> Result<bay_execution::tools::Observation> {
-    let _guard = crate::runtime::inspect_stopped(ws)?;
-    crate::runtime::require_custody(ws)?;
+    let guard = crate::runtime::inspect_returned(ws)?;
     require!(
         !cfg.barrier.private_kernel() && config::load(root, ws)? == *cfg,
         "Cannot inspect staged tools"
     );
     let slots = staged(root, ws, &mut BTreeMap::new())?;
+    guard.check_workspace(ws)?;
     Ok(slot_counts(cfg, monotonic_ms, &slots))
 }
 
@@ -480,13 +520,23 @@ fn group_slots(
     store::private(&base)?;
     let ws = base.join(id.to_string());
     store::private(&ws)?;
-    let _guard = crate::runtime::inspect_stopped(&ws)?;
-    crate::runtime::require_custody(&ws)?;
+    let guard = crate::runtime::inspect_returned(&ws)?;
     let cfg = config::load(root, &ws)?;
     require!(cfg.id == id && cfg.owner == owner, "Workspace changed");
     let slots = (!cfg.barrier.private_kernel())
         .then(|| staged(root, &ws, checked))
         .transpose()?;
+    guard.check_workspace(&ws)?;
+    if let Some(slots) = &slots {
+        for slot in slots.values() {
+            if let Slot::Shared { sha256, .. } = slot {
+                checked
+                    .get_mut(sha256)
+                    .expect("staged shared object")
+                    .references += 1;
+            }
+        }
+    }
     Ok((cfg, slots))
 }
 
@@ -523,8 +573,7 @@ fn slot_counts(
 fn verify_selected(root: &Path, owner: &str, id: &str) -> Result<()> {
     let (ws, cfg) = crate::workspace::select(root, Some(id), false)?
         .ok_or_else(|| Error::Refused("unknown Bay; select a registered name or UUID".into()))?;
-    let guard = crate::runtime::inspect_stopped(&ws)?;
-    crate::runtime::require_custody(&ws)?;
+    let guard = crate::runtime::inspect_returned(&ws)?;
     require!(
         cfg.owner == owner && config::load(root, &ws)? == cfg,
         "workspace changed; inspect again"
@@ -534,6 +583,7 @@ fn verify_selected(root: &Path, owner: &str, id: &str) -> Result<()> {
         "guest tools belong to the image; not inspected"
     );
     let slots = staged(root, &ws, &mut BTreeMap::new())?;
+    guard.check_workspace(&ws)?;
     let complete = slots.values().all(Slot::inspected);
     drop(guard);
     actions::output(&json!({

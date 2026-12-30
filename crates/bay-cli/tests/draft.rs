@@ -14377,6 +14377,12 @@ fn selected_tool_check_is_local_and_distinguishes_standalone_from_shared_pins() 
     assert!(!report.to_string().contains(&other));
     assert_eq!(report, f.json(&["tool", "verify", "--id", "chosen"]));
     let ws = workspaces.join(&id);
+    let pending = ws.join("control.sock");
+    fs::write(&pending, "unsettled").unwrap();
+    let blocked = f.run(&args);
+    assert!(!blocked.status.success() && blocked.stdout.is_empty());
+    assert_eq!(read(&pending), "unsettled");
+    fs::remove_file(pending).unwrap();
     let tools = ws.join("tools");
     let pin = report["staged"]["omp"]["sha256"].as_str().unwrap();
     let object = f.root.join("tool-store").join(pin);

@@ -1459,6 +1459,24 @@ fn group_tools_reports_each_consumer_without_touching_unselected_bays() {
     assert_eq!(shared["unique_verified_bytes"], size);
     assert_eq!(shared["logical_verified_bytes"], size * 2);
     assert_eq!(shared["unresolved_references"], 0);
+    for name in [
+        "control.sock",
+        "broker.sock",
+        "batch.sock",
+        "batch-metrics.sock",
+    ] {
+        let path = paths.join(&a).join(name);
+        std::os::unix::fs::symlink("unsettled", &path).unwrap();
+        let report = partial();
+        assert_eq!(
+            report["members"][usize::from(a > b)]["state"],
+            "unavailable"
+        );
+        assert_eq!(report["shared"]["objects"][digest]["references"], 1);
+        assert_eq!(report["shared"]["logical_verified_bytes"], size);
+        assert!(path.is_symlink());
+        fs::remove_file(path).unwrap();
+    }
     fs::rename(&object, h.dir.path().join("saved")).unwrap();
     fs::copy("/usr/bin/false", &object).unwrap();
     fs::set_permissions(&object, fs::Permissions::from_mode(0o500)).unwrap();

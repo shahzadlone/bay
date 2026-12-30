@@ -8443,6 +8443,10 @@ are `invalid`. A partial report has `complete: false` and exits nonzero.
 An empty map means no staged tools, not that system tools were checked.
 This does not inspect guest images, run programs, list other references
 or authorize repairs. Restore and Prune still require the whole registry.
+A transfer hold or leftover controller endpoint blocks this inspection,
+including in the dashboard and adapter. `bay group tools` marks that Bay
+unavailable and omits its references from shared totals. Finish recovery
+and repeat the check before relying on the figures.
 
 **Check shared executables offline.** After stopping all runs, `bay tool verify` rehashes each referenced shared executable once, not once per Bay. The JSON groups pins by digest. `verified` means the object passed the local content, ownership and mode checks, not that the publisher is trustworthy. `missing` means no file was found. `unverified` means Bay could not verify the existing path. Either problem returns a nonzero exit status after reporting all digests. An unreadable pin or busy workspace prevents a complete inventory. This check excludes unreferenced objects, private standalone executables and tools inside VM images.
 

@@ -1018,15 +1018,45 @@ fn wip_compare(root: &Path, row: &Value, pin: Option<&crate::wip::ComparisonPin>
         .unwrap_or_else(|_| "Comparison unavailable. Refresh the save and workspace, then check bay wip compare in a private host shell.".into())
 }
 
+#[test]
+fn staged_panel_withholds_results_until_controller_return() -> Result<()> {
+    use crate::{config, store};
+    let temp = tempfile::tempdir()?;
+    let root = temp.path().join("state");
+    store::init(&root)?;
+    let id = uuid::Uuid::new_v4();
+    let ws = root.join("workspaces").join(id.to_string());
+    store::dir(&ws)?;
+    store::dir(&ws.join("project"))?;
+    store::dir(&ws.join("home"))?;
+    let (source, cfg) = config::isolated(&root, id, "sample")?;
+    store::put(&ws.join("bay.toml"), source.as_bytes())?;
+    store::put(&ws.join("bay.lock"), toml::to_string(&cfg)?.as_bytes())?;
+    bay_history::save(&ws, "origin", None, cfg.checkpoints.limit())?;
+    let row = super::local(&ws, &cfg, false);
+    let view = tools(&root, &row)?;
+    assert!(view.contains("No staged executables"));
+    for marker in ["transfer.hold", "control.sock"] {
+        let path = ws.join(marker);
+        store::put(&path, b"pending")?;
+        assert!(tools(&root, &row).is_err());
+        assert_eq!(store::read(&path)?, "pending");
+        std::fs::remove_file(path)?;
+    }
+    assert_eq!(tools(&root, &row)?, view);
+    Ok(())
+}
+
 fn tools(root: &Path, row: &Value) -> Result<String> {
     let ws = root.join("workspaces").join(text(row, "id"));
-    let _guard = runtime::inspect_stopped(&ws).map_err(|_| {
+    let guard = runtime::inspect_returned(&ws).map_err(|_| {
         crate::Error::Refused("Stop the workspace and finish pending recovery first".into())
     })?;
     let cfg = current(root, row)
         .map_err(|_| crate::Error::Refused("Workspace changed; refresh and reselect".into()))?;
     let mut summary = format!("Bay: {}\nBarrier: {}", cfg.id, cfg.barrier.kind);
     if cfg.barrier.private_kernel() {
+        guard.check_workspace(&ws)?;
         summary.push_str("\nGuest tools belong to the image. Not inspected.");
         return Ok(summary);
     }
@@ -1035,6 +1065,7 @@ fn tools(root: &Path, row: &Value) -> Result<String> {
             "Cannot verify staged tools. Check bay tool verify and bay recipe.".into(),
         )
     })?;
+    guard.check_workspace(&ws)?;
     Ok(summary)
 }
 
