@@ -75,19 +75,19 @@ impl StagedGroup {
     }
 }
 
-/// Caller holds all member locks in UUID order and has checked quiescence,
-/// pending configuration, tool requirements, history integrity and review ID.
-pub fn stage_group(root: &Path, group: &GroupKit, key: &Path, dest: &Path) -> Result<StagedGroup> {
-    group.validate()?;
+#[derive(Serialize)]
+pub struct GroupSpace {
+    pub archive_bytes: u64,
+    pub available_bytes: u64,
+    pub reserve_bytes: u64,
+    pub shortfall_bytes: u64,
+}
+
+fn send_group(root: &Path, group: &GroupKit, writer: &mut dyn workspace::Sink) -> Result<()> {
     let members = root.join("workspaces");
-    if key.canonicalize()?.starts_with(root) || members.canonicalize()? != members {
-        return Err(Error::Output);
+    if members.canonicalize()? != members {
+        return Err(Error::Workspace);
     }
-    let key_path = key.to_owned();
-    let key = storage::key(key)?;
-    let output = Output::new(root, dest, false)?;
-    let mut file = output.temporary()?;
-    let mut writer = Sealer::new(file.temp.as_file_mut(), &key, Version::Group)?;
     let header = serde_json::to_vec(group)?;
     writer.write(&(header.len() as u32).to_be_bytes())?;
     writer.write(&header)?;
@@ -96,11 +96,53 @@ pub fn stage_group(root: &Path, group: &GroupKit, key: &Path, dest: &Path) -> Re
         if ws.canonicalize()? != ws {
             return Err(Error::Workspace);
         }
-        workspace::send(&ws, &mut writer, None)?;
+        workspace::send(&ws, writer, None)?;
     }
+    Ok(())
+}
+
+fn measure_group(root: &Path, group: &GroupKit, output: &Output) -> Result<GroupSpace> {
+    group.validate()?;
+    let mut measure = crate::incremental::Measure::default();
+    send_group(root, group, &mut measure)?;
+    let archive_bytes = measure.archive_bytes(Version::Group)?;
+    let available_bytes = output.available_bytes()?;
+    Ok(GroupSpace {
+        archive_bytes,
+        available_bytes,
+        reserve_bytes: storage::RESERVE,
+        shortfall_bytes: storage::shortfall(available_bytes, archive_bytes)?,
+    })
+}
+
+/// Caller holds every selected member stopped. No key or output file is created.
+pub fn preview_group(root: &Path, group: &GroupKit, dest: &Path) -> Result<GroupSpace> {
+    measure_group(root, group, &Output::new(root, dest, false)?)
+}
+
+/// Caller holds all member locks in UUID order and has checked quiescence,
+/// pending configuration, tool requirements, history integrity and review ID.
+pub fn stage_group(root: &Path, group: &GroupKit, key: &Path, dest: &Path) -> Result<StagedGroup> {
+    if key.canonicalize()?.starts_with(root) {
+        return Err(Error::Output);
+    }
+    let key_path = key.to_owned();
+    let key = storage::key(key)?;
+    let output = Output::new(root, dest, false)?;
+    let space = measure_group(root, group, &output)?;
+    if space.shortfall_bytes != 0 {
+        return Err(Error::Space);
+    }
+    let mut file = output.temporary()?;
+    let mut writer = Sealer::new(file.temp.as_file_mut(), &key, Version::Group)?;
+    send_group(root, group, &mut writer)?;
     writer.finish()?;
     file.temp.as_file().sync_all()?;
     let revision = file.temp.as_file().metadata()?;
+    if revision.len() != space.archive_bytes {
+        return Err(Error::Changed);
+    }
+    output.check_space(0)?;
     let mut wire = crate::Wire {
         file: file.temp.reopen()?,
         hash: sha2::Sha256::default(),

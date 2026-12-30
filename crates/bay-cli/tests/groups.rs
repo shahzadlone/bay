@@ -692,14 +692,12 @@ fn cold_group_kit_recovers_every_member_or_publishes_nothing() {
     let key = base.join("key");
     let secret = key.to_str().unwrap();
     host.ok(&["keygen", secret]);
-    let review = || {
-        host.group(&["backup", "team", "--out", file, "--key", secret, "-n"])["plan_id"]
-            .as_str()
-            .unwrap()
-            .to_owned()
-    };
-    let stale = review();
+    let review = || host.group(&["backup", "team", "--out", file, "--key", secret, "-n"]);
+    let initial = review();
+    let stale = initial["plan_id"].as_str().unwrap();
+    assert!(!archive.exists());
     fs::write(project.join("notes"), "dirty now").unwrap();
+    fs::write(b.join("project/large"), vec![12; 600_037]).unwrap();
     host.reject(&[
         "group",
         "backup",
@@ -709,10 +707,19 @@ fn cold_group_kit_recovers_every_member_or_publishes_nothing() {
         "--key",
         secret,
         "--confirm",
-        &stale,
+        stale,
     ]);
     assert!(!archive.exists());
-    let plan = review();
+    let next = review();
+    let plan = next["plan_id"].as_str().unwrap().to_owned();
+    let space = &next["space"];
+    let forecast = space["archive_bytes"].as_u64().unwrap();
+    assert!(forecast > initial["space"]["archive_bytes"].as_u64().unwrap() + 600_037);
+    assert!(
+        space["available_bytes"].as_u64().unwrap()
+            >= forecast + space["reserve_bytes"].as_u64().unwrap()
+    );
+    assert_eq!(space["shortfall_bytes"], 0);
     let guard = fs::File::open(&b).unwrap();
     rustix::fs::flock(&guard, rustix::fs::FlockOperation::NonBlockingLockExclusive).unwrap();
     host.reject(&[
@@ -739,6 +746,7 @@ fn cold_group_kit_recovers_every_member_or_publishes_nothing() {
         &plan,
     ]);
     assert_eq!(result["verified"]["group"]["id"], group["id"]);
+    assert_eq!(archive.metadata().unwrap().len(), forecast);
     assert_eq!(result["verified"]["projects"].as_array().unwrap().len(), 2);
     use sha2::{Digest, Sha256};
     let pin = result["backup_sha256"].as_str().unwrap();

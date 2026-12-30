@@ -7211,6 +7211,14 @@ bay import --key "$keys/recovery" --sha256 "$backup_sha256" --out "$disk/inspect
 
 One authenticated archive contains the reviewed membership and revision, portable settings, each project, private home with the usual exclusions and retained local history. Bay holds all member locks and verifies the encrypted kit before publishing. It adds no checkpoint and does not prune history. Import publishes `group.json` and one inert directory per UUID together, never a partial group or active registry. A group kit is not a single-Bay fork. It does not include host originals, shared tool binaries, image layers, external volumes, live memory, credentials from the broker or access grants. Keep the toolchain and independent recovery material separately. A different filesystem alone does not prove a different failure domain.
 
+Check `space.archive_bytes` against `space.available_bytes`. The preview
+reads the eligible files across the whole selection and counts the group
+header and encrypted frames without creating an archive. `shortfall_bytes`
+includes the 256 MiB free-space reserve. Free space isn't reserved or
+part of the approval ID. Confirmation measures again before staging,
+refuses a shortfall and checks the reserve after writing. This estimates
+the backup file, not filesystem allocation, quotas or space to unpack it.
+
 Before confirming, save `review.members[].external_tools` with each
 member UUID in your private recovery notes. These are SHA-256 measurements
 by staged slot, including standalone executables. Keep matching trusted

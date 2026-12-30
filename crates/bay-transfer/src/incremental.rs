@@ -342,12 +342,15 @@ impl BaseIndex {
     }
 }
 
-/// Stream the actual v2 payload or v3 recipe, omitting encryption and output.
-/// No intermediate flushes occur in either format.
+/// Measure a canonical payload or recipe without encryption or output.
 #[derive(Default)]
-struct Measure(u64);
+pub(super) struct Measure(u64);
 
 impl Measure {
+    pub(super) fn archive_bytes(&self, version: Version) -> Result<u64> {
+        Ok(version.packed_len(usize::try_from(self.0).map_err(|_| Error::StreamLimit)?))
+    }
+
     fn count(&mut self, bytes: u64) -> Result<()> {
         self.0 = self
             .0
@@ -413,8 +416,7 @@ pub fn preview_export(
         workspace::send(ws, &mut measure, original)?;
         (Version::Workspace, measure.0, None)
     };
-    let archive_bytes =
-        version.packed_len(usize::try_from(measure.0).map_err(|_| Error::StreamLimit)?);
+    let archive_bytes = measure.archive_bytes(version)?;
     let available_bytes = output.available_bytes()?;
     if !storage::key(key).is_ok_and(|current| *current == *recovery) {
         return Err(Error::RecoveryKeyChanged);

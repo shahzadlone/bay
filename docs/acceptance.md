@@ -491,6 +491,12 @@ custody.
 
 #### Additional local controls
 
+- **R1 · Partial — group archive sizing.** Linux debug `88fa342036ff`,
+  five transfer and eight stopped CLI cases. Two stopped Drafts including
+  Git, excluded home entries and a multi-frame file. No archive on preview;
+  stale confirmation rejected and revised estimate matched the published length.
+  No claim of independent recovery or filesystem quota enforcement.
+
 - **W7 · Partial — pinned tool counts.** Linux debug `d0a75e6a0376`,
   seven SDK units and six stopped disposable registry cases:
   separate reader handshake, zero slots vs missing object vs custody hold,

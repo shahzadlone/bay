@@ -4,8 +4,8 @@
 
 mod group;
 pub use group::{
-    GroupKit, StagedGroup, compare_export, compare_fork, compare_group_export, compare_group_fork,
-    stage_group,
+    GroupKit, GroupSpace, StagedGroup, compare_export, compare_fork, compare_group_export,
+    compare_group_fork, preview_group, stage_group,
 };
 mod incremental;
 mod legacy;

@@ -210,8 +210,13 @@ pub(super) fn run(root: &Path, group: &Group, options: Backup, guard: fs::File) 
     let locks = inventory::lock_members(root, &group.members)?;
     let (plan, review) = review_backup(root, group, &options, &locks)?;
     let Some(approval) = &options.confirm else {
+        let space = bay_transfer::preview_group(root, &kit(group), &options.out)?;
+        inventory::verify_locks(root, &group.members, &locks)?;
         drop(locks);
-        return super::report(&json!({"plan_id":plan,"review":review}), guard);
+        return super::report(
+            &json!({"plan_id":plan,"review":review,"space":space}),
+            guard,
+        );
     };
     require!(
         approval == &plan,
