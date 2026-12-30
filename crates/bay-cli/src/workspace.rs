@@ -1093,16 +1093,20 @@ pub(crate) fn proposal(
 ) -> Result<Config> {
     let next = match profile {
         Some(Absorb::FollowerFile(name)) => {
-            let scoped = config::profile_candidate(root, ws, cfg, name)?;
+            let scoped = config::profile_candidate(root, ws, cfg, name, None)?;
             require!(
                 scoped == config::refresh_candidate(root, ws, cfg)?,
                 "another profile update needs individual review"
             );
             scoped
         }
-        Some(Absorb::Profile(name) | Absorb::File(name)) => {
-            config::profile_candidate(root, ws, cfg, name)?
+        Some(Absorb::Profile(selection)) => {
+            let (name, retained) = selection
+                .split_once('@')
+                .map_or((selection, None), |(name, _)| (name, Some(selection)));
+            config::profile_candidate(root, ws, cfg, name, retained)?
         }
+        Some(Absorb::File(name)) => config::profile_candidate(root, ws, cfg, name, None)?,
         None => config::refresh_candidate(root, ws, cfg)?,
     };
     checked_proposal(cfg, next)
@@ -1263,6 +1267,12 @@ pub(crate) fn preview(
             report,
             "Absorb {kind} {name} only. Other revisions remain pinned for this update. No project files exchanged."
         )?;
+        if matches!(scope, Absorb::Profile(reference) if reference.contains('@')) {
+            writeln!(
+                report,
+                "Retained revision: verify the digest independently. This is not proof of a signed release. The channel stays unchanged and followed; its current head may immediately be pending."
+            )?;
+        }
     }
     let hash = settings_review(ws, cfg, &next, Some(&mut report))?;
     for line in cfg.checkpoints.trigger_changes(

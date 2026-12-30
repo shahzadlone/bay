@@ -7245,6 +7245,135 @@ fn absorb_one_profile_preserves_sibling_pins_and_rejects_stale_or_mixed_reviews(
         &style,
     ]);
     assert_eq!(read(&ws.join("home/style")), "latest");
+
+    // A one-Bay rollback is neither channel publication nor approval of a newer head.
+    publish("style", "unrelated");
+    for bad in [
+        &second,
+        "editor@",
+        "@editor",
+        "editor@bad",
+        &format!("style@{second}"),
+    ] {
+        f.bad(&["absorb", "--profile", bad, "--id", "multi", "-n"]);
+    }
+    f.bad(&["absorb", "--profile", &retained, "--id", "fixed", "-n"]);
+    f.bad(&["absorb", "--file", &retained, "--id", "multi", "-n"]);
+    let rollback = review(&retained);
+    let head = publish("editor", "fourth");
+    f.bad(&[
+        "absorb",
+        "--profile",
+        "editor",
+        "--id",
+        "multi",
+        "--confirm",
+        &rollback,
+    ]);
+    f.bad(&["config", "refresh", "--id", "multi", "--confirm", &rollback]);
+    let args = [
+        "absorb",
+        "--profile",
+        &retained,
+        "--id",
+        "multi",
+        "--confirm",
+        &rollback,
+    ];
+    let managed = ws.join("home/editor");
+    let prior_editor = ws.join("prior-editor");
+    fs::rename(&managed, &prior_editor).unwrap();
+    fs::write(&managed, "local edit").unwrap();
+    f.bad(&args);
+    assert_eq!(read(&managed), "local edit");
+    fs::rename(&prior_editor, &managed).unwrap();
+    f.ok(&args);
+    assert_eq!(read(&ws.join("home/editor")), "second");
+    assert_eq!(read(&ws.join("home/style")), "latest");
+    assert_eq!(read(&local), original);
+    assert_eq!(f.ok(&["profile", "resolve", "@editor"]), head);
+    assert_eq!(compare("multi")["comparison"]["approved"], second);
+    f.bad(&args);
+    let current = review("editor");
+    f.ok(&[
+        "absorb",
+        "--profile",
+        "editor",
+        "--id",
+        "multi",
+        "--confirm",
+        &current,
+    ]);
+    assert_eq!(read(&ws.join("home/editor")), "fourth");
+    assert_eq!(read(&ws.join("home/style")), "latest");
+}
+
+#[test]
+fn retained_profile_restores_inheritance_without_replacing_workspace_override() {
+    let f = Fixture::new();
+    let path = f._dir.path().join("timers.toml");
+    let publish = |retain, minutes| {
+        fs::write(
+            &path,
+            format!(
+                "schema=1\n[settings.checkpoints]\nretain={retain}\ninterval_minutes={minutes}\n"
+            ),
+        )
+        .unwrap();
+        let diff = f.ok(&[
+            "profile",
+            "diff",
+            "--channel",
+            "timers",
+            path.to_str().unwrap(),
+        ]);
+        let pin = diff.split_whitespace().last().unwrap();
+        f.ok(&[
+            "profile",
+            "publish",
+            "--channel",
+            "timers",
+            "--approve-scope",
+            pin,
+        ]);
+        format!("timers@{pin}")
+    };
+    let old = publish(4, 15);
+    let latest = publish(8, 20);
+    let id = f.ok(&[
+        "enroll",
+        "target",
+        "--empty",
+        "--profile",
+        "timers",
+        "--yes",
+    ]);
+    let interval = ["checkpoint", "interval", "30", "--id", &id];
+    let plan = f.json(&[&interval[..], &["-n"]].concat());
+    f.ok(&[
+        &interval[..],
+        &["--confirm", plan["plan_id"].as_str().unwrap()],
+    ]
+    .concat());
+    let absorb = ["absorb", "--id", &id, "--profile", &old];
+    let review = f.ok(&[&absorb[..], &["-n"]].concat());
+    assert!(review.contains("not proof of a signed release"));
+    let pin = review.split_once("Review ID: ").unwrap().1.trim();
+    f.ok(&[&absorb[..], &["--confirm", pin]].concat());
+    let approved = read(&f.root.join("workspaces").join(&id).join("bay.lock"))
+        .parse::<toml::Table>()
+        .unwrap();
+    assert_eq!(
+        approved["pins"].as_array().unwrap()[0].as_str(),
+        Some(old.as_str())
+    );
+    assert_eq!(approved["checkpoints"]["retain"].as_integer(), Some(4));
+    assert_eq!(
+        approved["checkpoints"]["interval_minutes"].as_integer(),
+        Some(30)
+    );
+    let back = f.ok(&["absorb", "--id", &id, "--profile", "timers", "-n"]);
+    assert!(back.contains(&latest));
 }
 
 #[test]

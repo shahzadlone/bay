@@ -945,6 +945,7 @@ pub(crate) fn profile_candidate(
     ws: &Path,
     active: &Config,
     name: &str,
+    retained: Option<&str>,
 ) -> Result<Config> {
     let text = store::read(&ws.join("bay.toml"))?;
     require!(
@@ -968,6 +969,14 @@ pub(crate) fn profile_candidate(
         }
     }
     let slot = slot.ok_or_else(|| Error::Refused("expected one followed profile name".into()))?;
+    let reference = retained.unwrap_or(&active.profiles[slot]);
+    if let Some(pin) = retained {
+        require!(
+            bay_profiles::revision(name, pin)
+                .is_some_and(|(channel, _, follows)| follows && channel == name),
+            "expected a retained profile as NAME@SHA256"
+        );
+    }
     verify_baseline(root, ws, &text, active)?;
     let generation = next_generation(active.generation)?;
     let candidate = read_preferences(
@@ -975,7 +984,10 @@ pub(crate) fn profile_candidate(
         &text,
         generation,
         &mut Sources::default(),
-        Some((active, Some(slot))),
+        Some(ProfileFocus {
+            active,
+            selection: Some((slot, reference)),
+        }),
     )?;
     require!(
         candidate.pins[slot] != active.pins[slot],
@@ -990,7 +1002,10 @@ fn pinned_preferences(root: &Path, text: &str, active: &Config, generation: u64)
         text,
         generation,
         &mut Sources::default(),
-        Some((active, None)),
+        Some(ProfileFocus {
+            active,
+            selection: None,
+        }),
     )?;
     next.barrier.inventory.clone_from(&active.barrier.inventory);
     Ok(next)
@@ -1076,12 +1091,17 @@ pub(crate) fn read_defaults(root: &Path) -> Result<Option<String>> {
     }
 }
 
+struct ProfileFocus<'a> {
+    active: &'a Config,
+    selection: Option<(usize, &'a str)>,
+}
+
 fn read_preferences(
     root: &Path,
     text: &str,
     generation: u64,
     trace: &mut Sources,
-    focus: Option<(&Config, Option<usize>)>,
+    focus: Option<ProfileFocus<'_>>,
 ) -> Result<Config> {
     let local: toml::Table = toml::from_str(text)?;
     let mut table: toml::Table = toml::from_str(BASE)?;
@@ -1120,7 +1140,7 @@ fn read_preferences(
         .map(toml::Value::try_into)
         .transpose()?
         .unwrap_or_default();
-    if let Some((active, _)) = focus {
+    if let Some(ProfileFocus { active, .. }) = &focus {
         require!(
             active.profiles == names
                 && active.defaults_sha256.as_deref()
@@ -1132,9 +1152,13 @@ fn read_preferences(
     if !names.is_empty() {
         let catalog = bay_profiles::SettingsReader::try_open(root)?;
         for (index, name) in names.iter().enumerate() {
-            let reference = match focus {
-                Some((active, slot)) if slot != Some(index) => &active.pins[index],
-                _ => name,
+            let reference = match &focus {
+                Some(ProfileFocus {
+                    selection: Some((slot, reference)),
+                    ..
+                }) if *slot == index => *reference,
+                Some(focus) => &focus.active.pins[index],
+                None => name,
             };
             let (pin, settings) = catalog.resolve(reference)?;
             require!(

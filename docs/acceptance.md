@@ -491,6 +491,14 @@ custody.
 
 #### Additional local controls
 
+- **W1/W2 · Partial — retained profile rollback.** Linux debug `12c9c5bb6e07`,
+  seven CLI cases and one generation check. Rolling back inherited retention
+  kept the workspace timer override. One stopped Draft
+  adopted a retained editor revision after the published head advanced.
+  Local changes blocked confirmation. The sibling profile stayed pending,
+  the channel stayed current, and a separate review returned to the head.
+  No follower-wide rollback or live update.
+
 - **I2 · Partial — private restored directories.** Linux Git lab debug
   `4b4e9eb27d0f`, two publication units and ten profile tests. Restore sets
   working directories as 0700. Strict comparison rejected relaxed root

@@ -3484,6 +3484,26 @@ or change a pin. A digest alone or a moving channel name is refused.
 If the workspace is renamed or reconfigured between selection and
 inspection, run the comparison again against the intended UUID.
 
+**Roll back just this Bay.** If the Bay follows `daily`, select a retained
+revision by its full channel and digest. Verify its origin independently:
+availability in the catalog is not proof of a signed release. Inspect
+the settings and private file diff, especially startup files.
+
+```sh
+bay absorb --id demo --profile "daily@$digest" -n
+bay absorb --id demo --profile "daily@$digest" --confirm "$review_id"
+```
+
+Only this Bay changes. Other profiles keep their approved revisions.
+The channel does not move, and the Bay still follows it. If the head
+changes during review, the exact selection still targets the requested
+bytes. The head can be pending again as soon as you finish. Review
+`bay absorb --id demo --profile daily -n` to return to it. To stay
+on a fixed revision, change the profile reference in preferences and
+review `bay config refresh -n` separately. Fixed profiles, `--file` and
+follower batches do not accept this one-Bay rollback. Preserve diverged
+managed files before retrying; this is not a project or home restore.
+
 **Lost a confirmation reply?** If Bay says **Profile change committed
 but output failed**, don't repeat the operation. After Publish, Sign,
 Import or a tracked Update, compare the reported digest with

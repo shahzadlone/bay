@@ -2781,7 +2781,7 @@ pub(crate) fn stopped_at(root: &Path, ws: &Path, args: &[String], generation: u6
     {
         let [_, flag, name, options @ ..] = args else {
             return Err(Error::Refused(
-                "expected absorb --profile NAME or --file ID".into(),
+                "expected absorb --profile NAME[@SHA256] or --file ID".into(),
             ));
         };
         let scope = if flag == "--file" {
@@ -2795,7 +2795,8 @@ pub(crate) fn stopped_at(root: &Path, ws: &Path, args: &[String], generation: u6
             [flag, id] if flag == "--confirm" => Some(id),
             _ => {
                 return Err(Error::Refused(
-                    "absorb (--profile NAME | --file ID) [-n | --confirm REVIEW_ID]".into(),
+                    "absorb (--profile NAME[@SHA256] | --file ID) [-n | --confirm REVIEW_ID]"
+                        .into(),
                 ));
             }
         };

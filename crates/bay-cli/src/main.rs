@@ -291,7 +291,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay upgrade ID --as NAME --key KEY --out ARCHIVE --backup-sha256 HEX -n  older unpinned retirement recovery only
   bay apply [--from current|POINT] [--path FILE] [-n [--diff] | --confirm PLAN]
   bay absorb [--path FILE] [-n [--diff] | --confirm PLAN]
-  bay absorb --profile NAME [--id UUID] [-n | --confirm REVIEW_ID]  adopt one followed revision
+  bay absorb --profile NAME[@SHA256] [--id UUID] [-n | --confirm REVIEW_ID]  adopt the head or one retained revision
   bay absorb --file ID [--id UUID] [-n | --confirm REVIEW_ID]  adopt one published tracked file
   bay absorb --file ID --followers [UUID...] {-n | --confirm REVIEW_ID}  review opted-in managed text recipients
   bay resolve | undo                     review before writing
