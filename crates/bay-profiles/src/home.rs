@@ -955,7 +955,7 @@ fn selection(root: &Path, names: &[String]) -> Result<Vec<Snapshot>> {
         return Ok(Vec::new());
     }
     require(names.len() <= 128, "oversized profile selection")?;
-    let catalog = Catalog::open(root, false)?;
+    let catalog = Catalog::try_read(root)?;
     let mut profiles = Vec::with_capacity(names.len());
     let mut size = 0;
     for name in names {

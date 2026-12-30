@@ -1126,13 +1126,7 @@ fn read_preferences(
     }
     let mut pins = Vec::with_capacity(names.len());
     if !names.is_empty() {
-        let catalog =
-            bay_profiles::SettingsReader::try_open(root).map_err(|error| match error {
-                bay_profiles::Error::Io(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                    Error::ProfilesBusy
-                }
-                other => Error::Profiles(other),
-            })?;
+        let catalog = bay_profiles::SettingsReader::try_open(root)?;
         for (index, name) in names.iter().enumerate() {
             let reference = match focus {
                 Some((active, slot)) if slot != Some(index) => &active.pins[index],

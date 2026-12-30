@@ -40,6 +40,10 @@ pub type Result<T, E = Error> = std::result::Result<T, E>;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error(
+        "[profiles_busy] Profile catalog busy. Retry after publication; settings not reviewed."
+    )]
+    Busy,
     #[error("profile: {0}")]
     Invalid(&'static str),
     #[error("profile conflict at {0}; preserve private changes and repair before refreshing")]

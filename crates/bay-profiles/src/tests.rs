@@ -308,6 +308,52 @@ fn slow_output_cannot_overwrite_a_newer_review_or_publication() -> Result<()> {
 }
 
 #[test]
+fn paused_publication_never_holds_home_or_follower_review() -> Result<()> {
+    let root = private();
+    let src = private();
+    let ws = workspace();
+    let root = root.path();
+    let ws = ws.path();
+    publish(root, "daily", &daily(src.path()))?;
+    let pins = [pin(root, "@daily")?];
+    let publisher = catalog::Catalog::open(root, true)?;
+    std::thread::scope(|scope| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let pins = &pins;
+        scope.spawn(move || {
+            let mut output = Vec::new();
+            assert!(matches!(pin(root, "@daily"), Err(Error::Busy)));
+            assert!(matches!(
+                follower_files(root, &pins[0], &pins[0]),
+                Err(Error::Busy)
+            ));
+            assert!(matches!(
+                review_home(root, pins, &mut output),
+                Err(Error::Busy)
+            ));
+            assert!(matches!(
+                preview_install(root, ws, pins, &mut output),
+                Err(Error::Busy)
+            ));
+            assert!(output.is_empty());
+            assert!(matches!(
+                adopt(root, ws, pins, || panic!("unexpected adoption")),
+                Err(Error::Busy)
+            ));
+            let _ = tx.send(());
+        });
+        let result = rx.recv_timeout(std::time::Duration::from_secs(3));
+        drop(publisher);
+        result.expect("a profile reader waited for the publishing writer");
+    });
+    assert!(fs::read_dir(ws.join("home"))?.next().is_none());
+    verify_pins(ws, &[])?;
+    install(root, ws, &pins, false)?;
+    assert_eq!(fs::read_to_string(ws.join("home/.vimrc"))?, "set number\n");
+    Ok(())
+}
+
+#[test]
 fn capture_is_stable_and_adoption_is_per_workspace() -> Result<()> {
     let root = private();
     let src = private();

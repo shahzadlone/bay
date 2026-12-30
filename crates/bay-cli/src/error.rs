@@ -13,10 +13,6 @@ pub(crate) enum Error {
     )]
     MigrationRequired(uuid::Uuid),
     #[error(
-        "[profiles_busy] Profile catalog busy. Retry after publication; settings not reviewed."
-    )]
-    ProfilesBusy,
-    #[error(
         "Stop unconfirmed. Check status and checkpoint history before retrying; Bay did not resend the request."
     )]
     StopUnconfirmed,

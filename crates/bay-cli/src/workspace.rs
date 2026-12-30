@@ -1332,7 +1332,10 @@ pub(crate) fn offer(
         "configuration update incomplete; keep stopped and review bay config recover -n"
     );
     let pending = config::pending_candidate(root, ws, cfg);
-    if let Err(error @ (crate::Error::MigrationRequired(_) | crate::Error::ProfilesBusy)) = pending
+    if let Err(
+        error @ (crate::Error::MigrationRequired(_)
+        | crate::Error::Profiles(bay_profiles::Error::Busy)),
+    ) = pending
     {
         return Err(error);
     }

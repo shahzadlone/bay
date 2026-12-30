@@ -3395,6 +3395,12 @@ excluded Bays for that channel, including pinned copies in the excluded
 count. Unrelated projects don't count. If none qualify, there is no
 Review ID. Group approval covers only the eligible recipients.
 
+If another terminal is publishing a profile, `[profiles_busy]` means Bay
+could not read the catalog for that check. Wait for publication to finish
+and preview again. A busy recipient during review is not an approval:
+check the exclusions and requested UUIDs before confirming. Bay does
+not wait for a publisher while reviewing the private home.
+
 The preview checks each home before listing it as eligible and releases
 that workspace before printing its diff. If summary output fails before
 admission, no follower changes. If output fails after updates start,

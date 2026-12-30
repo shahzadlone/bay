@@ -6897,6 +6897,9 @@ fn observation_requires_a_unique_approved_profile_digest() {
     std::thread::scope(|scope| {
         let (tx, rx) = std::sync::mpsc::channel();
         scope.spawn(move || {
+            let review = f.run(&["profile", "refresh", "--followers", "first", "-n"]);
+            assert!(!review.status.success() && review.stdout.is_empty());
+            assert!(String::from_utf8_lossy(&review.stderr).contains("[profiles_busy]"));
             let text = f.ok(&["status", "--compact"]);
             let json = f.json(&["status", "--compact", "--json"]);
             f.ok(&["observe", "--profiles"]);

@@ -69,13 +69,13 @@ pub fn pin_vm(root: &Path, reference: &str) -> Result<String> {
 
 /// Freeze a named reference before reviewing an effective workspace configuration.
 pub fn pin(root: &Path, name: &str) -> Result<String> {
-    Ok(Catalog::open(root, false)?.snapshot(name)?.reference())
+    Ok(Catalog::try_read(root)?.snapshot(name)?.reference())
 }
 
 /// Group review is limited to text in existing managed data mappings.
 /// Startup scripts, settings, seed files and changes of scope need local review.
 pub fn follower_files(root: &Path, previous: &str, next: &str) -> Result<Vec<String>> {
-    let catalog = Catalog::open(root, false)?;
+    let catalog = Catalog::try_read(root)?;
     let old = catalog.snapshot(previous)?;
     let new = catalog.snapshot(next)?;
     require(
@@ -140,7 +140,10 @@ pub(crate) struct Catalog(Dir);
 impl Catalog {
     pub(crate) fn try_read(root: &Path) -> Result<Self> {
         let dir = Self::directory_root(root, false)?;
-        dir.try_read_lock()?;
+        dir.try_read_lock().map_err(|error| match error {
+            Error::Io(e) if e.kind() == std::io::ErrorKind::WouldBlock => Error::Busy,
+            other => other,
+        })?;
         Ok(Self(dir))
     }
 

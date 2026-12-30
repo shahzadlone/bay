@@ -491,6 +491,14 @@ custody.
 
 #### Additional local controls
 
+- **W1/W2 · Partial — profile publication contention.**
+  `paused_publication_never_holds_home_or_follower_review` holds the
+  catalog writer while resolving a channel, reviewing follower mappings
+  and home inputs, previewing installation and attempting adoption.
+  Require busy before adoption intent, no private writes and successful
+  installation after release. The stopped CLI must refuse a blocked
+  follower preview without emitting an approval ID.
+
 - **W1 · Partial — removing approval overrides.** The stopped Draft
   `empty_local_updates_table_inherits_only_reviewed_approval_sources`
   checks a commented empty workspace section, individual fallback,
