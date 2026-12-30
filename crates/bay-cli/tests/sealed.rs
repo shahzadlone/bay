@@ -522,6 +522,123 @@ fn native_age_inventory_detects_missing_publication_without_replaying_unknowns()
 
 #[test]
 #[ignore = "set BAY_TEST_AGE_DIR to a trusted directory containing age and age-keygen"]
+fn native_age_checks_export_after_source_loss_without_installing() {
+    let tools = PathBuf::from(std::env::var_os("BAY_TEST_AGE_DIR").unwrap());
+    let mut lab = Lab::new(tools.join("age"));
+    let base = lab.dir.path();
+    fs::set_permissions(base, Permissions::from_mode(0o700)).unwrap();
+    let key = base.join("identity");
+    lab.key = identity(&tools.join("age-keygen"), &key);
+    lab.portable = true;
+    assert!(lab.capture(&lab.input, Some(&lab.plan())).status.success());
+    let rows = lab.list();
+    let revision = rows[0]["revision"].as_str().unwrap();
+    let pin = rows[0]["ciphertext_sha256"].as_str().unwrap();
+    let file = base.join("backup.age");
+    let export = [
+        "sealed",
+        "export",
+        revision,
+        "--id",
+        &lab.id,
+        "--out",
+        text(&file),
+    ];
+    let review = |args: &[&str]| -> Value {
+        serde_json::from_str(&lab.ok(&[args, &["-n"]].concat())).unwrap()
+    };
+    let plan = review(&export);
+    lab.ok(&[
+        &export[..],
+        &["--confirm", plan["plan_id"].as_str().unwrap()],
+    ]
+    .concat());
+    let copy = base.join("private-filename-canary.age");
+    fs::rename(file, &copy).unwrap();
+    let file = copy;
+    fs::rename(&lab.root, base.join("offline")).unwrap();
+    lab.ok(&["init"]);
+    let new = lab.ok(&["enroll", "destination", "--empty", "--yes"]);
+    let args = [
+        "sealed",
+        "verify",
+        revision,
+        "--id",
+        &new,
+        "--identity",
+        text(&key),
+        "--age",
+        text(&lab.binary),
+        "--age-sha256",
+        &lab.digest,
+        "--export-source",
+        &lab.id,
+        "--export-file",
+        text(&file),
+        "--slot",
+        "schema",
+        "--ciphertext-sha256",
+        pin,
+    ];
+    let preview = review(&args);
+    assert_eq!(preview["review"]["standalone_export"], true);
+    assert!(preview["review"]["recipient_sha256"].is_null());
+    let confirm = |a: &[&str], p: &Value| {
+        lab.run(&[a, &["--confirm", p["plan_id"].as_str().unwrap()]].concat())
+    };
+    for at in [11, 13, 15, 17] {
+        let mut partial = args.to_vec();
+        partial.drain(at..at + 2);
+        partial.push("-n");
+        assert!(!lab.run(&partial).status.success());
+    }
+    let mut invalid = args;
+    invalid[1] = "validate";
+    assert!(!lab.run(&[&invalid[..], &["-n"]].concat()).status.success());
+    let other = uuid::Uuid::new_v4().to_string();
+    for (at, bad) in [(12, other.as_str()), (2, other.as_str()), (16, "other")] {
+        let mut wrong = args;
+        wrong[at] = bad;
+        assert!(!confirm(&wrong, &review(&wrong)).status.success());
+    }
+    let original = fs::read(&file).unwrap();
+    let mut damaged = original.clone();
+    damaged[55] ^= 1;
+    fs::write(&file, damaged).unwrap();
+    assert!(!lab.run(&[&args[..], &["-n"]].concat()).status.success());
+    fs::write(&file, original).unwrap();
+    let current = review(&args);
+    let output = confirm(&args, &current);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        report,
+        serde_json::json!({"verified":true,"revision":revision})
+    );
+    assert!(!confirm(&args, &current).status.success());
+    assert_eq!(lab.ok(&["sealed", "list", "--id", &new]), "[]");
+    let audit = lab.ok(&["sealed", "audit", "--id", &new]);
+    assert!(!audit.contains(text(base)) && !audit.contains(pin) && !audit.contains("schema"));
+    let decisions: Vec<Value> = serde_json::from_str(&audit).unwrap();
+    assert!(
+        decisions
+            .iter()
+            .all(|d| d["operation"] == "verify" && d["workspace"] == new)
+    );
+    for (outcome, expected) in [("unknown", 3), ("denied", 1), ("completed", 1)] {
+        assert_eq!(
+            decisions.iter().filter(|d| d["outcome"] == outcome).count(),
+            expected
+        );
+    }
+}
+
+#[test]
+#[ignore = "set BAY_TEST_AGE_DIR to a trusted directory containing age and age-keygen"]
 fn native_age_proves_recovery_without_export_or_key_replay() {
     let tools = PathBuf::from(std::env::var_os("BAY_TEST_AGE_DIR").unwrap());
     let mut lab = Lab::new(tools.join("age"));

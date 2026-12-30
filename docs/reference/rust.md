@@ -7058,6 +7058,26 @@ bay sealed export REVISION --id api --out "$disk/input.age" --confirm PLAN
 
 Only the ciphertext is copied. No private key or host binding travels. Holders of the recipient identity can decrypt it without Bay; this access cannot be revoked remotely. Save a trusted copy of the expected ciphertext digest separately. Listing verifies local hashes, not publisher identity or decryption. For independent recovery authenticate the entire age stream first. Check the first JSON line (`version: 1`, `workspace`, `slot`, `revision`, `portable`, `length`) against the expected record. Take exactly `length` binary bytes after the newline and check zero padding to a total of 1 MiB + 256 bytes. Never feed partially verified output to a tool.
 
+**Check a standalone export after losing the source registry.** On a
+different stopped Bay, use the original UUID, revision, slot and ciphertext
+digest saved independently at capture or export. Keep the private,
+operator-owned `0400` or `0600` copy outside Bay and project trees.
+Use an independently trusted age binary and a separately held native
+identity. Preview checks the ciphertext, not the identity contents.
+
+```sh
+bay sealed verify "$revision" --id recovery --export-file "$disk/input.age" \
+  --export-source "$source_uuid" --slot schema --ciphertext-sha256 "$pin" \
+  --identity "$private_identity" --age "$age" --age-sha256 "$age_pin" -n
+# Repeat with --confirm PLAN instead of -n after checking the review.
+```
+
+Confirmation uses the destination's Settings approval and audit, checks
+the complete stream, portable flag, binding and padding, and reports only
+the revision and verification result. A standalone copy has no trusted
+recipient fingerprint (`null`). This does not install it, enable validation,
+release plaintext or check later withdrawals at the original registry.
+
 To stop **future Bay exports here**, withdraw a portable revision. Use its revision UUID, not a slot name. Review the effect before confirming:
 
 ```sh

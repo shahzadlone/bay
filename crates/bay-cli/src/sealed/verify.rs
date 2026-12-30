@@ -22,9 +22,13 @@ struct Verify {
     revision: Uuid,
     #[arg(long,requires_all=["slot","ciphertext_sha256"])]
     kit_source: Option<Uuid>,
-    #[arg(long, requires = "kit_source")]
+    #[arg(long,requires_all=["export_file","slot","ciphertext_sha256"],conflicts_with_all=["kit_source","record"])]
+    export_source: Option<Uuid>,
+    #[arg(long, requires = "export_source")]
+    export_file: Option<PathBuf>,
+    #[arg(long)]
     slot: Option<String>,
-    #[arg(long, requires = "kit_source")]
+    #[arg(long)]
     ciphertext_sha256: Option<String>,
     #[arg(long)]
     identity: PathBuf,
@@ -127,33 +131,59 @@ struct Target {
     binding: Binding,
     path: PathBuf,
     ciphertext_sha256: String,
-    recipient_sha256: String,
+    recipient_sha256: Option<String>,
     restored: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    external: Option<source::Stamp>,
 }
 
 impl Target {
-    fn select(root: &Path, cfg: &config::Config, opts: &Verify) -> Result<Self> {
-        if let Some(source) = opts.kit_source {
+    fn select(root: &Path, registry: &File, cfg: &config::Config, opts: &Verify) -> Result<Self> {
+        if let Some(source) = opts.kit_source.or(opts.export_source) {
             let slot = opts.slot.as_deref().ok_or_else(invalid)?;
             let expected = opts.ciphertext_sha256.as_deref().ok_or_else(invalid)?;
             require!(
-                source != cfg.id && bay_core::valid_id(slot) && bay_core::valid_digest(expected),
-                "expected the original kit source, slot and trusted ciphertext digest"
+                !source.is_nil()
+                    && source != cfg.id
+                    && bay_core::valid_id(slot)
+                    && bay_core::valid_digest(expected),
+                "expected the original source, slot and trusted ciphertext digest"
             );
+            let binding = Binding {
+                workspace: source,
+                revision: opts.revision,
+                slot: slot.into(),
+                portable: true,
+            };
+            if let Some(path) = &opts.export_file {
+                source::outside(root, registry, path)?;
+                let pin = source::pin(path)?;
+                let stamp = source::Stamp::from(&pin.metadata()?);
+                require!(
+                    (age::PADDED..=age::ENVELOPE_MAX).contains(&stamp.len),
+                    "invalid portable ciphertext size"
+                );
+                let target = Self {
+                    binding,
+                    path: path.clone(),
+                    ciphertext_sha256: expected.into(),
+                    recipient_sha256: None,
+                    restored: false,
+                    external: Some(stamp),
+                };
+                target.check_digest()?;
+                return Ok(target);
+            }
             let ws = root.join("workspaces").join(cfg.id.to_string());
             let (path, recipient_sha256) =
                 super::kit::restored(&ws, source, opts.revision, expected)?;
             return Ok(Self {
-                binding: Binding {
-                    workspace: source,
-                    revision: opts.revision,
-                    slot: slot.into(),
-                    portable: true,
-                },
+                binding,
                 path,
                 ciphertext_sha256: expected.into(),
-                recipient_sha256,
+                recipient_sha256: Some(recipient_sha256),
                 restored: true,
+                external: None,
             });
         }
         let rev = receipts(root, cfg.id)?
@@ -175,17 +205,24 @@ impl Target {
             },
             path,
             ciphertext_sha256: r.ciphertext_sha256,
-            recipient_sha256: r.recipient_sha256,
+            recipient_sha256: Some(r.recipient_sha256),
             restored: false,
+            external: None,
         })
     }
 
     fn check_digest(&self) -> Result<()> {
-        let digest = if self.restored {
+        let digest = if self.restored || self.external.is_some() {
             super::kit::restored_digest(&self.path)?
         } else {
             age::verify(&self.path)?
         };
+        if let Some(stamp) = &self.external {
+            require!(
+                &source::Stamp::from(&source::pin(&self.path)?.metadata()?) == stamp,
+                "sealed export changed"
+            );
+        }
         if digest != self.ciphertext_sha256 {
             return Err(invalid());
         }
@@ -264,8 +301,14 @@ pub(super) fn run(root: &Path, ws: &Path, args: &[String]) -> Result<Reply<serde
         "--record requires sealed validate"
     );
     require!(
-        !validate || opts.kit_source.is_none(),
+        !validate || (opts.kit_source.is_none() && opts.export_source.is_none()),
         "restored records are inert; verification only"
+    );
+    require!(
+        opts.kit_source.is_some()
+            || opts.export_source.is_some()
+            || (opts.slot.is_none() && opts.ciphertext_sha256.is_none()),
+        "expected --kit-source or --export-source for an external binding"
     );
     let mut fixture = None;
     if validate && opts.record.is_none() {
@@ -291,7 +334,7 @@ pub(super) fn run(root: &Path, ws: &Path, args: &[String]) -> Result<Reply<serde
     };
     let signer = crate::operator::disclosure(ws, cfg, action, opts.confirm.as_deref())?;
     let registry = &crate::store::lock(root)?;
-    let revision = Target::select(root, cfg, &opts)?;
+    let revision = Target::select(root, registry, cfg, &opts)?;
     let shared = crate::store::DirectoryLock::Shared;
     let input = source::Input::inspect_with(root, registry, &opts.identity, shared)?;
     if let Some(path) = &opts.record {
@@ -323,6 +366,10 @@ pub(super) fn run(root: &Path, ws: &Path, args: &[String]) -> Result<Reply<serde
     };
     let mut review = json!({"action":action,"workspace":cfg.id,"source":revision.binding.workspace,"restored_kit":revision.restored,"revision":opts.revision,"ciphertext_sha256":revision.ciphertext_sha256,"recipient_sha256":revision.recipient_sha256,"age_sha256":opts.age_sha256,"effect":effect});
     review["settings_sha256"] = json!(signer);
+    if revision.external.is_some() {
+        review["standalone_export"] = true.into();
+        review["slot"] = json!(revision.binding.slot);
+    }
     let (cursor, budget) = audit::operation_cursor(root, cfg.id, opts.revision, operation)?;
     if let Some(budget) = budget {
         review["validation_budget"] = json!(budget);

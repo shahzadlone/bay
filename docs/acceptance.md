@@ -491,6 +491,12 @@ custody.
 
 #### Additional local controls
 
+- **W3/R1 · Partial — standalone sealed media.** Linux debug `c40f5381d566`,
+  five native age cases. Stopped offline verification
+  after changing registries used disposable native age identities. Missing
+  pins, wrong binding, modified ciphertext, validation and replay were
+  refused. The destination retained no installed input.
+
 - **R1 · Partial — direct media packing lists.** Linux debug `a6f4e005ca3f`,
   five stopped CLI cases. Checks
   compare a second-generation single fork and a mixed group, including
