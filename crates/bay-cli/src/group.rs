@@ -64,6 +64,8 @@ enum Command {
     },
     /// Inspect local Git counters for this selection only. Never fetch.
     Git(Target),
+    /// Report counts for approved profile channels only, never their names.
+    Profiles(Target),
     /// Inspect staged executables in selected stopped Bays without running them.
     Tools(Target),
     /// Copy approved host executables once, with one recipe per source UUID.
@@ -195,6 +197,7 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
             | Command::Observations { .. }
             | Command::Exports { .. }
             | Command::Git(_)
+            | Command::Profiles(_)
             | Command::Tools(_)
     ) {
         store::DirectoryLock::Shared.acquire(root)?
@@ -246,6 +249,7 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
             guard,
         ),
         Command::Git(ref target)
+        | Command::Profiles(ref target)
         | Command::Tools(ref target)
         | Command::Observations { ref target, .. } => {
             let selected = target.select(&registry)?;
@@ -276,11 +280,17 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
                 response["complete"] = members.iter().all(|row| row["complete"] == true).into();
                 response["members"] = members.into();
             } else {
-                let rows: Vec<_> = selected.members.iter().map(|&id| {
-                    crate::dashboard::group_git(root, &registry.owner, id).unwrap_or_else(|_| {
-                        serde_json::json!({"id":id, "git_state":"unavailable","git":null,"needs_review":true})
-                    })
-                }).collect();
+                let rows = if matches!(command, Command::Profiles(_)) {
+                    let rows = actions::group_profiles(root, &registry.owner, &selected.members);
+                    response["complete"] = rows.iter().all(|row| row["complete"] == true).into();
+                    rows
+                } else {
+                    selected.members.iter().map(|&id| {
+                        crate::dashboard::group_git(root, &registry.owner, id).unwrap_or_else(|_| {
+                            serde_json::json!({"id":id, "git_state":"unavailable","git":null,"needs_review":true})
+                        })
+                    }).collect()
+                };
                 response["needs_review"] = rows
                     .iter()
                     .filter(|row| row["needs_review"] == true)
@@ -299,10 +309,17 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
                 "group changed during observation; retry"
             );
             report(&response, guard)?;
-            require!(
-                response["complete"] != false,
-                "group tool inspection incomplete; check unavailable members and staged objects"
-            );
+            if matches!(command, Command::Profiles(_)) {
+                require!(
+                    response["complete"] != false,
+                    "group profile inspection incomplete; check unavailable members and followed channels"
+                );
+            } else {
+                require!(
+                    response["complete"] != false,
+                    "group tool inspection incomplete; check unavailable members and staged objects"
+                );
+            }
             Ok(())
         }
         Command::Compare {

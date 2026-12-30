@@ -491,6 +491,12 @@ custody.
 
 #### Additional local controls
 
+- **W1/W2 · Partial · Linux debug `861f09c9523e`.** Eight scoped
+  checks passed. `group profiles` distinguished old and current approvals
+  of one channel and a fixed pin. A busy catalog or unsettled member
+  preserved other results and returned nonzero. Stale membership was
+  rejected before reading the replacement. No live adoption or PTY trial.
+
 - **W2/W7 · Partial · Linux debug `0540621affdb`.** Nine scoped
   checks covered `profile_updates_v1`, private CLI parity, the 128-profile
   limit, stale generation, busy catalogs and workspace locks, unsettled

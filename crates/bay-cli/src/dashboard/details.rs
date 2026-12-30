@@ -1077,6 +1077,7 @@ fn groups(root: &Path, row: &Value, plain: bool) -> Result<String> {
         for (command, hint) in [
             ("git", "Local Git review, no fetch:"),
             ("tools", "Staged tools in stopped Bays, no launch:"),
+            ("profiles", "Approved profile update counts, no adoption:"),
         ] {
             write!(
                 summary,

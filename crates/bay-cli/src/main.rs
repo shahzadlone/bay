@@ -65,7 +65,8 @@ const HELP: &str = "Bay · Rust Linux preview
   bay group check GROUP --require-model  also require model access per member for the same window
   bay group git GROUP                    local dirty and tracking counts for members only
   bay group git UUID --revision N        pin membership by UUID, never name
-  bay group show UUID --revision N       also for check, tools, exports, observations, writers, backup and compare
+  bay group show UUID --revision N       also for check, profiles, tools, exports, observations, writers, backup and compare
+  bay group profiles GROUP [--revision N]  count approved profile updates per stopped Bay
   bay group tools GROUP [--revision N]   check staged tools; use UUID for pinned selection
   bay group bundle GROUP [--revision N] --out DIR {-n | --confirm PLAN}   copy shared executables once
   bay group exports GROUP --max-age-seconds N   compare historical export receipts, not archives

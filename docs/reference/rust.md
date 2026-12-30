@@ -7412,6 +7412,18 @@ by configured path. Zero outside writers means **unknown**, not exclusive
 access: external programs, mount aliases and actual activity are unproven.
 No membership changes, locks on outside writers or permission to move.
 
+**Which Bays need profile review?** Run `bay group profiles backend`
+or `bay group profiles UUID --revision N`. Each stopped member reports
+counts of fixed pins and current, changed or unavailable followed heads.
+`needs_review` counts members with changes or incomplete checks. A change
+alone is a successful inspection. Missing or busy members have null
+counts; unreadable heads count as unavailable. Incomplete reports retain
+the other results and exit nonzero. Changed membership invalidates the
+report. Each channel is sampled once per invocation, not simultaneously
+with all other channels. No profile names, digests, source paths or file
+contents are reported. No adoption or journal write. Use
+`bay profile status --updates --id UUID` for the private breakdown.
+
 **Are this group’s staged tools intact?** Run `bay group tools backend`
 or `bay group tools UUID --revision N` for the exact membership. Bay
 inspects stopped members individually and checks each shared digest

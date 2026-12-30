@@ -242,7 +242,54 @@ fn profile_observation(
     root: &Path,
     cfg: &Config,
     selected: Option<&str>,
+    private: Option<&mut Vec<serde_json::Value>>,
+) -> Result<bay_catalog::Profiles> {
+    sample_profiles(root, cfg, selected, private, None)
+}
+
+pub(crate) fn group_profiles(
+    root: &Path,
+    owner: &str,
+    members: &[uuid::Uuid],
+) -> Vec<serde_json::Value> {
+    use serde_json::json;
+    // Keep the verified result, including unavailable, for each shared
+    // channel. Never retain a catalog lease while acquiring a member.
+    let mut heads = std::collections::BTreeMap::new();
+    let base = root.join("workspaces");
+    let mut inspect = |id: uuid::Uuid| -> Result<serde_json::Value> {
+        store::private(&base)?;
+        let ws = base.join(id.to_string());
+        store::private(&ws)?;
+        let _guard = runtime::inspect_stopped(&ws)?;
+        runtime::require_custody(&ws)?;
+        let cfg = config::load(root, &ws)?;
+        require!(
+            cfg.owner == owner && !runtime::endpoints_present(&ws)?,
+            "Workspace unavailable"
+        );
+        let counts = sample_profiles(root, &cfg, None, None, Some(&mut heads))?;
+        Ok(json!({"id":id,"generation":cfg.generation,"counts":counts,
+            "complete":counts.unavailable == 0,"needs_review":counts.changed != 0 || counts.unavailable != 0}))
+    };
+    members
+        .iter()
+        .map(|&id| {
+            inspect(id).unwrap_or_else(|_| {
+                json!({
+                    "id":id,"counts":null,"complete":false,"needs_review":true
+                })
+            })
+        })
+        .collect()
+}
+
+fn sample_profiles(
+    root: &Path,
+    cfg: &Config,
+    selected: Option<&str>,
     mut private: Option<&mut Vec<serde_json::Value>>,
+    mut shared: Option<&mut std::collections::BTreeMap<String, Option<String>>>,
 ) -> Result<bay_catalog::Profiles> {
     use bay_catalog::{ProfileHead, ProfileRevision};
     require!(
@@ -254,20 +301,29 @@ fn profile_observation(
         "incomplete approved profile pins"
     );
     let mut counts = bay_catalog::Profiles::default();
-    // A busy catalog makes every follower unavailable for this sample.
-    // Fixed pins need no catalog access.
     let catalog = std::cell::OnceCell::new();
     for (reference, pin) in cfg.profiles.iter().zip(&cfg.pins) {
         let (name, digest, follows) = bay_profiles::revision(reference, pin)
             .ok_or_else(|| Error::Refused("invalid approved profile revision".into()))?;
-        let head = if follows {
+        let resolve = || {
             catalog
                 .get_or_init(|| bay_profiles::SettingsReader::try_open(root).ok())
-                .as_ref()
-                .and_then(|reader| reader.resolve(reference).ok())
+                .as_ref()?
+                .resolve(reference)
+                .ok()
                 .map(|(pin, _)| pin)
+        };
+        let single;
+        let head = if !follows {
+            &None
+        } else if let Some(heads) = shared.as_deref_mut() {
+            if !heads.contains_key(name) {
+                heads.insert(name.to_owned(), resolve());
+            }
+            &heads[name]
         } else {
-            None
+            single = resolve();
+            &single
         };
         let published = head
             .as_deref()

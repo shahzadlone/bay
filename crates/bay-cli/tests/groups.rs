@@ -284,6 +284,7 @@ fn reviewed_group_reports_and_backup_refuse_replacement_membership_before_member
         ("show", vec![]),
         ("check", vec![]),
         ("writers", vec![]),
+        ("profiles", vec![]),
         ("exports", vec!["--max-age-seconds", "300"]),
         ("observations", vec!["--max-age-ms", "30000"]),
         ("backup", vec!["--key", key, "--out", file, "-n"]),
@@ -1202,6 +1203,100 @@ fn group_bundle_deduplicates_and_restores_pinned_recipes_without_source() {
     fs::write(&artifact, data).unwrap();
     fs::copy(out.join(format!("{b}.toml")), path).unwrap();
     h.reject(&verify);
+}
+
+#[test]
+fn group_profiles_preserve_individual_approval_and_partial_results() {
+    let h = Host::new();
+    let profile = h.dir.path().join("private.toml");
+    let publish = |n| {
+        fs::write(
+            &profile,
+            format!("schema=1\n[settings.checkpoints]\nretain={n}\n"),
+        )
+        .unwrap();
+        let diff = h.ok(&[
+            "profile",
+            "diff",
+            "--channel",
+            "private-channel",
+            profile.to_str().unwrap(),
+        ]);
+        let pin = diff.split_whitespace().last().unwrap();
+        h.ok(&[
+            "profile",
+            "publish",
+            "--channel",
+            "private-channel",
+            "--approve-scope",
+            pin,
+        ]);
+        pin.to_owned()
+    };
+    let enroll = |name, pin| h.ok(&["enroll", name, "--empty", "--profile", pin, "--yes"]);
+    let old = publish(4);
+    let first = enroll("first", "@private-channel");
+    let fixed = enroll("fixed", &old);
+    let new = publish(7);
+    let second = enroll("second", "private-channel");
+    let outside = h.enroll("outside");
+    let plan = h.group(&["create", "space", &first, &second, &fixed, "-n"]);
+    h.group(&[
+        "create",
+        "space",
+        &first,
+        &second,
+        &fixed,
+        "--confirm",
+        plan["plan_id"].as_str().unwrap(),
+    ]);
+    let report = h.group(&["profiles", "space"]);
+    assert_eq!(report["complete"], true);
+    assert_eq!(report["needs_review"], 1);
+    for secret in [&*old, &*new, &*outside, "private-channel", "retain"] {
+        assert!(!report.to_string().contains(secret));
+    }
+    let member = |value: &Value, id: &str| {
+        value["members"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == id)
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(member(&report, &first)["counts"]["changed"], 1);
+    assert_eq!(member(&report, &second)["counts"]["current"], 1);
+    assert_eq!(member(&report, &fixed)["counts"]["pinned"], 1);
+    let catalog = fs::File::open(h.root.join("profiles")).unwrap();
+    rustix::fs::flock(
+        &catalog,
+        rustix::fs::FlockOperation::NonBlockingLockExclusive,
+    )
+    .unwrap();
+    let busy = h.run(&["group", "profiles", "space"]);
+    assert!(!busy.status.success());
+    let busy: Value = serde_json::from_slice(&busy.stdout).unwrap();
+    assert_eq!(busy["needs_review"], 2);
+    assert_eq!(member(&busy, &first)["counts"]["unavailable"], 1);
+    assert_eq!(member(&busy, &second)["counts"]["unavailable"], 1);
+    assert_eq!(member(&busy, &fixed), member(&report, &fixed));
+    rustix::fs::flock(&catalog, rustix::fs::FlockOperation::Unlock).unwrap();
+    let marker = h
+        .root
+        .join("workspaces")
+        .join(&second)
+        .join("transfer.hold");
+    fs::write(&marker, "interrupted").unwrap();
+    let partial = h.run(&["group", "profiles", "space"]);
+    assert!(!partial.status.success());
+    let partial: Value = serde_json::from_slice(&partial.stdout).unwrap();
+    assert_eq!(partial["complete"], false);
+    assert_eq!(partial["needs_review"], 2);
+    assert!(member(&partial, &second)["counts"].is_null());
+    assert_eq!(member(&partial, &first), member(&report, &first));
+    assert_eq!(fs::read_to_string(marker).unwrap(), "interrupted");
+    assert!(!h.root.join("catalog").exists());
 }
 
 #[test]
