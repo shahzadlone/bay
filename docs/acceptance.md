@@ -491,6 +491,12 @@ custody.
 
 #### Additional local controls
 
+- **W3 · Partial** — `2742cb7ae2b4`: one broker, two group and one
+  observer test passed, plus broker and CLI Clippy and Dylint. Filtered
+  group deadlines distinguished model and Git grants, zero matches,
+  malformed policies and stale selections. Unfiltered observer counts
+  remained redacted. No credentials resolved or provider calls made.
+
 - **W1 · Partial** — `068374064994`: seven Draft checks and one group check
   plus CLI Clippy and Dylint passed. `config explain --defaults` distinguished
   unrecorded and missing baselines, retained section changes, comment-only edits

@@ -258,6 +258,7 @@ pub(super) fn deadlines(
     group: &Group,
     now: u64,
     through: u64,
+    operation: Option<&str>,
 ) -> Vec<Value> {
     let base = root.join("workspaces");
     let read = |id: Uuid| -> Result<Value> {
@@ -272,7 +273,7 @@ pub(super) fn deadlines(
         )?);
         let cfg = config::load(root, &ws)?;
         require!(cfg.owner == owner, "registry changed");
-        let (expired, expiring) = bay_broker::deadline_counts(&ws, now, through)?;
+        let (expired, expiring) = bay_broker::deadline_counts(&ws, now, through, operation)?;
         require!(
             store::same_directory(&ws, &held)? && config::load(root, &ws)? == cfg,
             "workspace changed"

@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::time::Duration;
 use std::{collections::BTreeMap, fmt::Write};
 
-const OPERATIONS: [&str; 4] = ["model.chat", "git.fetch", "git.push", "package.download"];
+use bay_broker::OPERATIONS;
 
 fn saved(ws: &Path, needed: bool) -> Result<Vec<bay_broker::RouteSummary>> {
     if !needed {
@@ -76,7 +76,7 @@ pub(crate) fn deadline_counts(
 ) -> Result<bay_execution::deadlines::Observation> {
     use bay_execution::deadlines::{Observation, WINDOW_SECONDS};
     let now = wall_seconds()?;
-    let (expired, expiring) = bay_broker::deadline_counts(ws, now, now + WINDOW_SECONDS)?;
+    let (expired, expiring) = bay_broker::deadline_counts(ws, now, now + WINDOW_SECONDS, None)?;
     Ok(Observation {
         workspace: cfg.id,
         generation: cfg.generation,

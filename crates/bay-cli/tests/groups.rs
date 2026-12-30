@@ -1257,11 +1257,11 @@ fn group_deadlines_cover_optional_grants_without_disclosing_sibling_policies() {
         .unwrap();
     let selected = h.root.join("workspaces").join(&a);
     assert_eq!(
-        bay_broker::deadline_counts(&selected, expiration - 1, expiration).unwrap(),
+        bay_broker::deadline_counts(&selected, expiration - 1, expiration, None).unwrap(),
         (0, 1)
     );
     assert_eq!(
-        bay_broker::deadline_counts(&selected, expiration, expiration).unwrap(),
+        bay_broker::deadline_counts(&selected, expiration, expiration, None).unwrap(),
         (1, 0)
     );
     let report = sample("900");
@@ -1277,7 +1277,50 @@ fn group_deadlines_cover_optional_grants_without_disclosing_sibling_policies() {
     assert_eq!(sample("0")["needs_review"], 0);
     assert_eq!(sample("86400")["members"][first]["expiring"], 2);
     h.reject(&["group", "deadlines", "team", "--expires-within", "86401"]);
+    h.ok(&[
+        "policy",
+        "grant-git",
+        "private-fetch",
+        "--url",
+        "https://example.org/team.git",
+        "--operation",
+        "fetch",
+        "--ttl",
+        "3h",
+        "--id",
+        &a,
+    ]);
+    let group = report["group"].as_str().unwrap();
+    let args = [
+        "group",
+        "deadlines",
+        group,
+        "--revision",
+        "1",
+        "--expires-within",
+        "86400",
+        "--operation",
+    ];
+    for (op, n) in [
+        ("model.chat", 2),
+        ("git.fetch", 1),
+        ("git.push", 0),
+        ("package.download", 0),
+    ] {
+        let filtered: Value = serde_json::from_str(&h.ok(&[&args[..], &[op]].concat())).unwrap();
+        assert_eq!(filtered["operation"], op);
+        assert_eq!(filtered["members"][first]["expiring"], n);
+        assert_eq!(filtered["needs_review"], usize::from(n > 0));
+        assert!(!filtered.to_string().contains("private"));
+    }
+    h.reject(&[&args[..], &["git"]].concat());
+    assert_eq!(sample("86400")["members"][first]["expiring"], 3);
     fs::write(policy(&b), "broken").unwrap();
+    let failed = h.run(&[&args[..], &["git.push"]].concat());
+    assert!(!failed.status.success());
+    let filtered: Value = serde_json::from_slice(&failed.stdout).unwrap();
+    assert_eq!(filtered["needs_review"], 1);
+    assert!(filtered["members"][1 - first]["expiring"].is_null());
     let failed = h.run(&["group", "deadlines", "team", "--expires-within", "900"]);
     assert!(!failed.status.success());
     let partial: Value = serde_json::from_slice(&failed.stdout).unwrap();

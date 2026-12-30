@@ -1391,17 +1391,26 @@ fn expired_withdrawal_preserves_unexpired_routes_and_refuses_ambiguous_requests(
         vec![("model.chat", through)]
     );
     assert_eq!(
-        bay_broker::deadline_counts(&ws, boundary, through).unwrap(),
+        bay_broker::deadline_counts(&ws, boundary, through, None).unwrap(),
         (2, 1)
     );
     assert_eq!(
-        bay_broker::deadline_counts(&ws, through - 1, through - 1).unwrap(),
+        bay_broker::deadline_counts(&ws, through - 1, through - 1, None).unwrap(),
         (2, 0)
     );
     assert_eq!(
-        bay_broker::deadline_counts(&ws, through, through + 3600).unwrap(),
+        bay_broker::deadline_counts(&ws, through, through + 3600, None).unwrap(),
         (3, 0)
     );
+    assert_eq!(
+        bay_broker::deadline_counts(&ws, boundary, through, Some("model.chat")).unwrap(),
+        (2, 1)
+    );
+    assert_eq!(
+        bay_broker::deadline_counts(&ws, boundary, through, Some("git.fetch")).unwrap(),
+        (0, 0)
+    );
+    assert!(bay_broker::deadline_counts(&ws, boundary, through, Some("model")).is_err());
     assert!(
         bay_broker::expiring(&ws, through, None)
             .unwrap()

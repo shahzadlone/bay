@@ -77,6 +77,9 @@ enum Command {
         /// Include expiries up to this many seconds from the observation.
         #[arg(long, value_parser = clap::value_parser!(u64).range(0..=86400))]
         expires_within: u64,
+        /// Restrict the count to one saved service operation.
+        #[arg(long, value_parser = bay_broker::OPERATIONS)]
+        operation: Option<String>,
     },
     /// Inspect staged executables in selected stopped Bays without running them.
     Tools(Target),
@@ -291,10 +294,25 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
                     cutoff,
                     sample,
                 )?)?;
-            } else if let Command::Deadlines { expires_within, .. } = command {
+            } else if let Command::Deadlines {
+                expires_within,
+                ref operation,
+                ..
+            } = command
+            {
                 let now = crate::resource_view::recovery::unix_seconds()?;
                 let through = now + expires_within;
-                let rows = check::deadlines(root, &registry.owner, selected, now, through);
+                let rows = check::deadlines(
+                    root,
+                    &registry.owner,
+                    selected,
+                    now,
+                    through,
+                    operation.as_deref(),
+                );
+                if let Some(op) = operation {
+                    response["operation"] = op.as_str().into();
+                }
                 response["as_of"] = now.into();
                 response["through"] = through.into();
                 response["complete"] = rows.iter().all(|row| row["complete"] == true).into();

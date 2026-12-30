@@ -7765,6 +7765,10 @@ retry when its writer finishes.
 **Which saved grants need attention?** `bay group deadlines backend --expires-within 900`
 reports counts per member without opening credentials or contacting a
 provider. Use a group UUID and `--revision N` to pin the selection.
+Add `--operation model.chat`, `git.fetch`, `git.push` or `package.download`
+to count just one type of grant. The filtered report echoes the operation
+you requested, never a route or account name. An unreadable policy is
+still unavailable, not zero matching grants.
 Choose 0–86400 seconds. `expired` includes the `as_of` Unix second;
 `expiring` covers later deadlines up to and including `through`. Both
 include optional and withheld grants. A missing or damaged member has

@@ -453,16 +453,30 @@ pub fn boot_inventory(ws: &Path) -> Result<Vec<(&'static str, u64, &'static str)
         .collect()
 }
 
+pub const OPERATIONS: [&str; 4] = ["model.chat", "git.fetch", "git.push", "package.download"];
+
 /// Count deadlines without building a list of route details. Each valid
 /// grant needs more than 64 bytes of the 64 KiB policy document.
-pub fn deadline_counts(ws: &Path, now: u64, through: u64) -> Result<(u16, u16)> {
+pub fn deadline_counts(
+    ws: &Path,
+    now: u64,
+    through: u64,
+    operation: Option<&str>,
+) -> Result<(u16, u16)> {
+    verify(
+        operation.is_none_or(|op| OPERATIONS.contains(&op)),
+        "invalid grant operation",
+    )?;
     let Some(record) = inventory(ws)? else {
         return Ok((0, 0));
     };
     let mut expired = 0;
     let mut expiring = 0;
     for grant in &record.config.grants {
-        let expires = grant.fields().2;
+        let (_, op, expires) = grant.scope();
+        if operation.is_some_and(|selected| op != selected) {
+            continue;
+        }
         if expires <= now {
             expired += 1;
         } else if expires <= through {
