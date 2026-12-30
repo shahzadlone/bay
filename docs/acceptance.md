@@ -491,6 +491,13 @@ custody.
 
 #### Additional local controls
 
+- **W1/W2 · Partial · Linux debug `673b07211686`.** Four stopped
+  checks passed. `list --profile-review` preserved known changes alongside
+  an unavailable head, distinguished invalid approvals from empty results,
+  and reported every unreadable registration beyond the desktop row limit.
+  The desktop snapshot still refused the oversized inventory. No active
+  settings change or desktop delivery was exercised.
+
 - **W2 · Partial · Linux debug `03c6e905872f`.** Five scoped checks
   passed for desktop profile counts, group and per-Bay review, and
   notification priority. One Bay with both a changed and a missing head

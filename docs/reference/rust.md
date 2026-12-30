@@ -6651,7 +6651,14 @@ apply to the same Bay. An unreadable workspace may not contribute to
 either; check top-level `unavailable` and the exit status. Fixed pins
 don't need the catalog. This checks saved approvals, not running processes,
 unpublished edits to tracked sources, or pending settings. It never installs
-updates. Use `bay profile status --updates --id UUID` for private details.
+updates. To identify affected Rust Bays without preselecting a group, run
+`bay list --profile-review` or `bay list --profile-review --json`.
+This is a fresh scan, not a lookup of the earlier alert. Each matching
+UUID reports **channel** counts; JSON also includes the saved generation.
+Unreadable approvals have null counts and generation. Incomplete scans
+return nonzero even when some changes are known. An empty successful
+result means no followed updates were found. No Git or runtime probes.
+Use `bay profile status --updates --id UUID` for private details after Stop.
 
 Use `bay desktop alerts --retention` to check all registered Bays before
 a round of saves. The optional `retention` block counts **Bays**, not

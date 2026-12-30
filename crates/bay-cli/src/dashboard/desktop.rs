@@ -211,16 +211,21 @@ struct Inventory {
 
 impl Inventory {
     fn read(root: &Path) -> Result<Self> {
+        let inventory = Self::registry(root)?;
+        require!(
+            inventory.paths.len() <= MAX_ROWS,
+            "too many registrations for one desktop view"
+        );
+        Ok(inventory)
+    }
+
+    fn registry(root: &Path) -> Result<Self> {
         let registry = store::DirectoryLock::Shared.acquire(root)?;
         let identity = registry.metadata()?;
         let owner = store::owner(root)?;
         let directory = root.join("workspaces").symlink_metadata()?;
         require!(directory.is_dir(), "workspace storage unavailable");
         let paths = store::workspaces(root)?;
-        require!(
-            paths.len() <= MAX_ROWS,
-            "too many registrations for one desktop view"
-        );
         Ok(Self {
             registry: (identity.dev(), identity.ino()),
             owner,
@@ -233,6 +238,82 @@ impl Inventory {
             paths,
         })
     }
+}
+
+#[derive(serde::Serialize)]
+struct ProfileReview<'a> {
+    id: &'a str,
+    generation: Option<u64>,
+    changed: Option<u32>,
+    unavailable: Option<u32>,
+}
+
+/// Private drill-down for desktop counts. Only read approved settings;
+/// no agent, supervisor, home file or recovery access is needed.
+pub(super) fn profile_review(root: &Path, json: bool) -> Result<()> {
+    let inventory = Inventory::registry(root)?;
+    let mut heads = crate::actions::ProfileHeads::default();
+    let mut reviews = Vec::new();
+    let mut incomplete = false;
+    for ws in &inventory.paths {
+        // store::workspaces accepts only canonical UUID directory names.
+        let id = ws.file_name().unwrap().to_str().unwrap();
+        let sample = (|| -> Result<_> {
+            store::private(ws)?;
+            let cfg = config::load(root, ws)?;
+            require!(cfg.owner == inventory.owner, "registry changed");
+            let counts = heads.counts(root, &cfg)?;
+            require!(config::load(root, ws)? == cfg, "workspace changed");
+            Ok((cfg.generation, counts))
+        })();
+        match sample {
+            Ok((_, counts)) if counts.changed == 0 && counts.unavailable == 0 => continue,
+            Ok((generation, counts)) => {
+                incomplete |= counts.unavailable != 0;
+                reviews.push(ProfileReview {
+                    id,
+                    generation: Some(generation),
+                    changed: Some(counts.changed),
+                    unavailable: Some(counts.unavailable),
+                });
+            }
+            Err(_) => {
+                incomplete = true;
+                reviews.push(ProfileReview {
+                    id,
+                    generation: None,
+                    changed: None,
+                    unavailable: None,
+                });
+            }
+        }
+    }
+    require!(
+        Inventory::registry(root)? == inventory,
+        "registry changed; inspect again"
+    );
+    if json {
+        crate::actions::output(&reviews)?;
+    } else {
+        let mut out = io::stdout().lock();
+        for review in reviews {
+            if let (Some(changed), Some(unavailable)) = (review.changed, review.unavailable) {
+                writeln!(
+                    out,
+                    "{}  changed: {changed}  unavailable: {unavailable}",
+                    review.id
+                )?;
+            } else {
+                writeln!(out, "{}  approved settings unavailable", review.id)?;
+            }
+        }
+        out.flush()?;
+    }
+    require!(
+        !incomplete,
+        "Profile review incomplete; check unavailable Bays"
+    );
+    Ok(())
 }
 
 pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {

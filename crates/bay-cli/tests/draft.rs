@@ -396,6 +396,19 @@ fn desktop_profile_alerts_count_followers_not_channels_and_never_adopt() {
     for value in ["private-", &first, &pin, "retain", f.root.to_str().unwrap()] {
         assert!(!report.to_string().contains(value));
     }
+    let review_args = ["list", "--profile-review", "--json"];
+    let review = f.json(&review_args);
+    assert_eq!(
+        review,
+        serde_json::json!([{"id":first,"generation":1,"changed":2,"unavailable":0}])
+    );
+    assert_eq!(
+        f.ok(&review_args[..2]),
+        format!("{first}  changed: 2  unavailable: 0")
+    );
+    for flag in ["--runtime", "--git", "--git-review", "--profile-review"] {
+        f.bad(&["list", "--profile-review", flag]);
+    }
     let channel = f.root.join("profiles/private-two/channel.json");
     fs::rename(&channel, channel.with_extension("unavailable")).unwrap();
     let mixed = f.run(&["desktop", "alerts", "--profiles", "--notify"]);
@@ -406,6 +419,12 @@ fn desktop_profile_alerts_count_followers_not_channels_and_never_adopt() {
         serde_json::json!({"changed":1,"unavailable":1})
     );
     assert_eq!(mixed["unavailable"], 1);
+    let mixed_review = f.run(&review_args);
+    assert!(!mixed_review.status.success());
+    assert_eq!(
+        serde_json::from_slice::<Value>(&mixed_review.stdout).unwrap(),
+        serde_json::json!([{"id":first,"generation":1,"changed":1,"unavailable":1}])
+    );
     let catalog = fs::File::open(f.root.join("profiles")).unwrap();
     rustix::fs::flock(
         &catalog,
@@ -423,6 +442,40 @@ fn desktop_profile_alerts_count_followers_not_channels_and_never_adopt() {
     assert_eq!(partial["unavailable"], 1);
     assert_eq!(fs::read(lock).unwrap(), before);
     assert!(!f.root.join("catalog").exists());
+}
+
+#[test]
+fn profile_review_is_not_limited_by_desktop_snapshot_size() {
+    let f = Fixture::in_dir(tempfile::tempdir_in("/tmp").unwrap());
+    f.enroll();
+    let base = f.root.join("workspaces");
+    for index in 1..=bay_inspector_model::MAX_ROWS {
+        let path = base.join(uuid::Uuid::from_u128(index as u128).to_string());
+        fs::create_dir(&path).unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    f.bad(&["desktop", "snapshot"]);
+    let report = f.run(&["list", "--profile-review", "--json"]);
+    assert!(!report.status.success());
+    let rows: Vec<Value> = serde_json::from_slice(&report.stdout).unwrap();
+    assert_eq!(rows.len(), bay_inspector_model::MAX_ROWS);
+    assert!(rows.iter().all(|row| row["generation"].is_null()));
+}
+
+#[test]
+fn profile_review_distinguishes_unreadable_approvals_from_an_empty_selection() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let args = ["list", "--json", "--profile-review"];
+    assert_eq!(f.json(&args), serde_json::json!([]));
+    fs::write(ws.join("bay.lock"), "private-malformed-input").unwrap();
+    let result = f.run(&args);
+    assert!(!result.status.success());
+    assert!(!String::from_utf8_lossy(&result.stderr).contains("private-"));
+    assert_eq!(
+        serde_json::from_slice::<Value>(&result.stdout).unwrap(),
+        serde_json::json!([{"id":ws.file_name().unwrap().to_str().unwrap(),"generation":null,"changed":null,"unavailable":null}])
+    );
 }
 
 #[test]
