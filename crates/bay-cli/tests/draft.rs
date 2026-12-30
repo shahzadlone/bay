@@ -19872,6 +19872,44 @@ fn inventory_includes_ignored_files_without_disclosing_contents_or_control_seque
 }
 
 #[test]
+fn enrollment_warns_about_embedded_secrets_even_without_name_matches() {
+    let f = Fixture::new();
+    fs::write(f.src.join("settings.txt"), "synthetic-private-value").unwrap();
+    let args = ["enroll", "demo", "--from", ".", "--quiesced", "-n"];
+    for extra in [&[][..], &["--live"], &["--allow-exchange"]] {
+        let result = f.run(&[&args[..], extra].concat());
+        assert!(result.status.success());
+        let text = String::from_utf8(result.stderr).unwrap();
+        assert!(text.contains("Name hints cannot detect embedded secrets."));
+        assert!(
+            !text.contains("Check possible private input:")
+                && !text.contains("synthetic-private-value")
+        );
+    }
+    let names = [
+        ".ENV.Test",
+        ".credentials.JSON",
+        "id_ecdsa_sk",
+        "Vault.KDBX",
+        "client.pFx",
+        "auth.db",
+        "private.PEM",
+        "application_default_credentials.json",
+    ];
+    for name in names {
+        fs::write(f.src.join(name), "synthetic-private-value").unwrap();
+    }
+    let result = f.run(&args);
+    assert!(result.status.success());
+    let text = String::from_utf8(result.stderr).unwrap();
+    for name in names {
+        assert!(text.contains(&format!("Check possible private input: {name}")));
+    }
+    assert!(!text.contains("synthetic-private-value"));
+    assert_eq!(f.json(&["list", "--json"]), serde_json::json!([]));
+}
+
+#[test]
 fn enrollment_bounds_nested_private_input_warnings_and_escapes_names() {
     let f = Fixture::new();
     let dir = f.src.join("nested\nfolder");

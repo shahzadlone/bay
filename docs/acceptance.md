@@ -491,6 +491,13 @@ custody.
 
 #### Additional local controls
 
+- **D0 · Partial — source privacy warning.** Linux debug `13c7fb226be4`:
+  seven stopped enrollment tests passed. Draft, exchange and Live dry
+  runs warned even with no name matches. Mixed-case agent login, key
+  and vault fixtures were flagged without printing contents. Nested
+  paths remained escaped and limited to eight private hints; replaced
+  roots invalidated approval. This is not content scanning or exclusion.
+
 - **W2 · Partial — source grant inventory.** Linux debug `ebf2d4aabbfb`:
   eight catalog and seven stopped CLI checks passed. `profile tracking`
   distinguished legacy and current grants, an absent head, malformed file

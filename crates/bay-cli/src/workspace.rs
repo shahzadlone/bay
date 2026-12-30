@@ -348,6 +348,51 @@ pub(crate) fn enroll(root: &Path, args: &[String]) -> Result<Option<Uuid>> {
     create(root, Enroll::try_parse_from(args)?, false, None)
 }
 
+fn private_input(leaf: &str) -> bool {
+    if leaf.rsplit_once('.').is_some_and(|(_, ext)| {
+        ["pem", "key", "p12", "pfx", "kdbx"]
+            .iter()
+            .any(|candidate| ext.eq_ignore_ascii_case(candidate))
+    }) {
+        return true;
+    }
+    if leaf.starts_with('.') {
+        return leaf
+            .get(..5)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(".env."))
+            || [
+                ".env",
+                ".netrc",
+                ".npmrc",
+                ".pypirc",
+                ".git-credentials",
+                ".ssh",
+                ".aws",
+                ".gnupg",
+                ".kube",
+                ".credentials.json",
+                ".claude.json",
+                ".docker",
+                ".password-store",
+            ]
+            .iter()
+            .any(|candidate| leaf.eq_ignore_ascii_case(candidate));
+    }
+    [
+        "id_rsa",
+        "id_ed25519",
+        "id_ecdsa",
+        "id_ed25519_sk",
+        "id_ecdsa_sk",
+        "credentials.json",
+        "auth.json",
+        "auth.db",
+        "application_default_credentials.json",
+    ]
+    .iter()
+    .any(|candidate| leaf.eq_ignore_ascii_case(candidate))
+}
+
 fn review_source(
     src: &Path,
     inventory: bool,
@@ -375,25 +420,7 @@ fn review_source(
                 automation.observe(path);
             }
             let leaf = path.rsplit('/').next().unwrap();
-            if matches!(
-                leaf,
-                ".env"
-                    | ".netrc"
-                    | ".npmrc"
-                    | ".pypirc"
-                    | ".git-credentials"
-                    | ".ssh"
-                    | ".aws"
-                    | ".gnupg"
-                    | ".kube"
-                    | "id_rsa"
-                    | "id_ed25519"
-                    | "credentials.json"
-                    | "auth.json"
-            ) || leaf.starts_with(".env.")
-                || leaf.ends_with(".pem")
-                || leaf.ends_with(".key")
-            {
+            if private_input(leaf) {
                 count += 1;
                 if count <= LIMIT {
                     hints.push(format!(
@@ -434,12 +461,10 @@ fn review_source(
             count - LIMIT
         )?;
     }
-    if count > 0 {
-        writeln!(
-            out,
-            "These names are hints only. Remove private data first: workspace files are visible to the agent and retained in Beginning."
-        )?;
-    }
+    writeln!(
+        out,
+        "Remove private data first: files and Git history are visible to the agent and retained in Beginning. Name hints cannot detect embedded secrets."
+    )?;
     Ok(seed)
 }
 

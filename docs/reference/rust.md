@@ -647,6 +647,7 @@ bay init
 mkdir "$lab/example"
 cd "$lab/example"
 printf 'original\n' > hello
+# Check ignored files and Git history too. No name warnings does not mean no secrets.
 bay enroll demo --from . --quiesced --allow-exchange -n --inventory
 # Inspect the paths and settings, then paste the Enrollment review value:
 read -r review
