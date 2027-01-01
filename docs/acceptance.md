@@ -491,6 +491,13 @@ custody.
 
 #### Additional local controls
 
+- **W1/D2 · Partial** — On `6c34bf9` production code, both
+  `bay-cli --bin bay` tests under `workspace::adoption::` and CLI
+  Clippy and Dylint passed. A committed managed home with the previous
+  settings lock refused a conflicting private edit and then recovered
+  generation 2 despite broken newer preferences and defaults. One
+  Beginning remained. Constructed on-disk boundary, not a process cut.
+
 - **W1/D2 · Partial** — `088203027f91`: profile interruption, settings
   intent and four stopped CLI checks passed with Clippy and Dylint.
   Replaced identical markers, homes and workspace directories retired

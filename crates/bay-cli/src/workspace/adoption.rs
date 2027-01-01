@@ -137,6 +137,83 @@ fn settings_intent_rejects_late_edits_without_starting_recovery() -> Result<()> 
     Ok(())
 }
 
+#[test]
+fn committed_home_recovers_only_the_reviewed_generation_without_current_inputs() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path().join("registry");
+    let (_, registry) = store::init_held(&root)?;
+    drop(registry);
+    let id = uuid::Uuid::new_v4();
+    let ws = root.join("workspaces").join(id.to_string());
+    store::dir(&ws)?;
+    store::dir(&ws.join("home"))?;
+    store::dir(&ws.join("project"))?;
+    let local = ws.join("bay.toml");
+    let lock = ws.join("bay.lock");
+    let marker = ws.join("updating");
+    let text =
+        format!("schema=1\nid='{id}'\nname='test'\n[workspace]\nmode='copy'\nseed='empty'\n");
+    let active = config::resolve(&root, &text, 1)?;
+    store::put(&local, text.as_bytes())?;
+    store::put(&lock, toml::to_string_pretty(&active)?.as_bytes())?;
+    bay_history::save(&ws, "origin", None, None)?;
+
+    // Reproduce the durable boundary after a first profile installation:
+    // the managed home and its ledger are new, bay.lock is still old.
+    let bundle = r#"{"version":1,"files":[{"from":"vimrc","to":".vimrc","mode":"managed","text":"set number"}]}"#;
+    let digest = config::digest_source(bundle);
+    let kit: bay_profiles::ProfileKit = serde_json::from_value(serde_json::json!({
+        "profiles":[{"name":"daily","digest":digest,"bundle":serde_json::from_str::<serde_json::Value>(bundle)?}]
+    }))?;
+    let pin = format!("daily@{digest}");
+    kit.install(&root, &ws, std::slice::from_ref(&pin))?;
+    store::put(&local, format!("profiles=['{pin}']\n{text}").as_bytes())?;
+    let next = config::refresh_candidate(&root, &ws, &active)?;
+    let target = toml::to_string_pretty(&next)?;
+    let intent = Intent {
+        prior: config::digest(&active)?,
+        reviewed: config::digest(&next)?,
+        prior_ledger: false,
+        target: config::digest_source(&target),
+        lock: target,
+    };
+    store::put(&marker, &serde_json::to_vec(&intent)?)?;
+    store::put(&local, b"broken = [")?;
+    store::put(&root.join("defaults.toml"), b"newer = [")?;
+    let plan = recovery(&root, &ws, &active)?.plan;
+    let confirm = || {
+        let guard = crate::runtime::settings(&ws, true)?;
+        recover(
+            &root,
+            &ws,
+            &active,
+            &["--confirm".into(), plan.clone()],
+            guard,
+        )
+    };
+    let file = ws.join("home/.vimrc");
+    fs::rename(&file, ws.join("saved"))?;
+    store::put(&file, b"private edit")?;
+    assert!(recovery(&root, &ws, &active).is_err());
+    assert!(confirm().is_err());
+    assert_eq!(store::read(&file)?, "private edit");
+    assert!(marker.exists() && config::load(&root, &ws)? == active);
+    fs::rename(ws.join("saved"), &file)?;
+    let retry = recovery(&root, &ws, &active)?;
+    recover(
+        &root,
+        &ws,
+        &active,
+        &["--confirm".into(), retry.plan],
+        crate::runtime::settings(&ws, true)?,
+    )?;
+    assert!(!marker.exists() && config::load(&root, &ws)? == next);
+    assert_eq!(store::read(&file)?, "set number");
+    assert_eq!(store::read(&local)?, "broken = [");
+    assert_eq!(bay_history::list(&ws)?.len(), 1);
+    Ok(())
+}
+
 fn target(
     root: &Path,
     ws: &Path,
