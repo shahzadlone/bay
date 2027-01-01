@@ -3419,6 +3419,8 @@ fingerprint cannot select historical bytes.
 
 If `lower_retention_next_save` is present, review `expiring`, the encrypted session subset and the byte budget. No checkpoint expires during recovery. Changes to the rolling queue, pins or budget invalidate confirmation of a lower limit. Recovery refuses an unknown home ledger, conflicting managed edits or changed rollback decisions. A missing ledger is not proof that the last profile was removed.
 
+If Bay reports **Settings cleanup visible but storage sync or verification failed**, the approved settings may already be installed. Keep the Bay stopped. Check `bay status --id UUID` and `bay config explain --approved --id UUID` on the original storage. Only if the update is still interrupted, obtain a new recovery preview. Do not replay the old approval or remove the marker by hand.
+
 Recovery approval is local to the reviewed workspace directory, private
 home and interruption marker. Without creation times, metadata changes
 can also require another preview. If storage was replaced, even with an

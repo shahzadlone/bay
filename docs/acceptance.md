@@ -491,6 +491,12 @@ custody.
 
 #### Additional local controls
 
+- **W1/D2 · Partial** — `97d70ec3e8e6`: three adoption units and
+  nine stopped profile and recovery cases passed, plus Clippy and Dylint.
+  Directory displacement preserved both markers. Changed intent, pending
+  transfer and changed settings prevented cleanup or acknowledgment.
+  These were deterministic state changes, not power-loss tests.
+
 - **W1/D2 · Partial** — On `6c34bf9` production code, both
   `bay-cli --bin bay` tests under `workspace::adoption::` and CLI
   Clippy and Dylint passed. A committed managed home with the previous

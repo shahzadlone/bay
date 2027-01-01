@@ -22,13 +22,60 @@ struct Intent {
     lock: String,
 }
 
-fn finish(ws: &Path, cfg: &Config) -> Result<()> {
-    let dir = File::open(ws)?;
-    fs::remove_file(ws.join("updating"))?;
-    dir.sync_all().map_err(|_| Error::Refused(format!(
-        "Settings cleanup visible but storage sync failed. Keep stopped. Inspect bay status --id {0} and bay config explain --id {0}. If interrupted, preview bay config recover --id {0} -n. Do not repeat the old approval.",
-        cfg.id
-    )))
+struct Settlement<'a> {
+    root: &'a Path,
+    ws: &'a Path,
+    dir: File,
+    marker: &'a [u8],
+}
+
+impl<'a> Settlement<'a> {
+    fn new(root: &'a Path, ws: &'a Path, marker: &'a [u8]) -> Result<Self> {
+        Ok(Self {
+            root,
+            ws,
+            dir: File::open(ws)?,
+            marker,
+        })
+    }
+
+    fn check_dir(&self) -> Result<()> {
+        require!(
+            store::same_directory(self.ws, &self.dir)?,
+            "workspace storage changed during settings update; keep stopped"
+        );
+        Ok(())
+    }
+
+    fn pending(&self, expected: &Config) -> Result<()> {
+        self.check_dir()?;
+        require!(
+            !super::present(&self.ws.join("transfer.hold"))?
+                && config::load(self.root, self.ws)? == *expected
+                && store::read(&self.ws.join("updating"))?.as_bytes() == self.marker,
+            "settings changed during settlement; keep stopped and review recovery"
+        );
+        Ok(())
+    }
+
+    fn committed(&self, expected: &Config) -> Result<()> {
+        self.dir.sync_all()?;
+        crate::runtime::require_custody(self.ws)?;
+        require!(
+            config::load(self.root, self.ws)? == *expected,
+            "approved settings changed during cleanup"
+        );
+        self.check_dir()
+    }
+
+    fn finish(self, expected: &Config) -> Result<()> {
+        self.pending(expected)?;
+        rustix::fs::unlinkat(&self.dir, "updating", rustix::fs::AtFlags::empty())?;
+        self.committed(expected).map_err(|_| Error::Refused(format!(
+            "Settings cleanup visible but storage sync or verification failed. Keep stopped. Inspect bay status --id {0} and bay config explain --id {0}. If interrupted, preview bay config recover --id {0} -n. Do not repeat the old approval.",
+            expected.id
+        )))
+    }
 }
 
 fn check_inputs(
@@ -77,14 +124,18 @@ pub(super) fn commit(
         bytes.len() <= 1 << 20,
         "settings transaction exceeds recovery limit"
     );
+    let settlement = Settlement::new(root, ws, &bytes)?;
     bay_profiles::adopt(root, ws, &next.pins, seeds, || {
         store::put_checked(&ws.join("updating"), &bytes, &|| {
+            settlement.check_dir()?;
             check_inputs(root, ws, cfg, next, scope)
         })
         .map_err(io::Error::other)
     })?;
-    store::put(&ws.join("bay.lock"), intent.lock.as_bytes())?;
-    finish(ws, cfg)
+    store::put_checked(&ws.join("bay.lock"), intent.lock.as_bytes(), &|| {
+        settlement.pending(cfg)
+    })?;
+    settlement.finish(next)
 }
 
 #[test]
@@ -134,6 +185,49 @@ fn settings_intent_rejects_late_edits_without_starting_recovery() -> Result<()> 
     attempt()?;
     assert_eq!(config::load(&root, &ws)?, next);
     assert!(!ws.join("updating").exists());
+    Ok(())
+}
+
+#[test]
+fn settings_cleanup_preserves_replacements_and_rejects_uncertain_commit() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path().join("registry");
+    let (_, guard) = store::init_held(&root)?;
+    drop(guard);
+    let id = uuid::Uuid::new_v4();
+    let ws = root.join("workspaces").join(id.to_string());
+    let text =
+        format!("schema=1\nid='{id}'\nname='test'\n[workspace]\nmode='copy'\nseed='empty'\n");
+    let active = config::resolve(&root, &text, 1)?;
+    let lock = ws.join("bay.lock");
+    let marker = ws.join("updating");
+    let setup = || -> Result<()> {
+        store::dir(&ws)?;
+        store::put(&lock, toml::to_string_pretty(&active)?.as_bytes())?;
+        store::put(&marker, b"reviewed")
+    };
+    setup()?;
+    let open = || Settlement::new(&root, &ws, b"reviewed");
+    let held = open()?;
+    let moved = temp.path().join("moved");
+    fs::rename(&ws, &moved)?;
+    setup()?;
+    assert!(held.finish(&active).is_err());
+    assert_eq!(store::read(&moved.join("updating"))?, "reviewed");
+    assert_eq!(store::read(&marker)?, "reviewed");
+    let held = open()?;
+    store::put(&marker, b"replacement")?;
+    assert!(open()?.finish(&active).is_err());
+    assert_eq!(store::read(&marker)?, "replacement");
+    assert!(held.committed(&active).is_err());
+    fs::remove_file(&marker)?;
+    held.committed(&active)?;
+    store::put(&ws.join("transfer.hold"), b"pending")?;
+    assert!(held.committed(&active).is_err());
+    fs::remove_file(ws.join("transfer.hold"))?;
+    let other = config::resolve(&root, &text, 2)?;
+    store::put(&lock, toml::to_string_pretty(&other)?.as_bytes())?;
+    assert!(held.committed(&active).is_err());
     Ok(())
 }
 
@@ -416,7 +510,6 @@ pub(crate) fn recover(
     options: &[String],
     guard: crate::runtime::Locks,
 ) -> Result<()> {
-    let marker = ws.join("updating");
     let Recovery {
         storage,
         raw,
@@ -445,13 +538,10 @@ pub(crate) fn recover(
             "Settings recovery changed during signature review. Preview again."
         );
     }
+    let settlement = Settlement::new(root, ws, raw.as_bytes())?;
     let check = |expected: &Config, settling| -> Result<()> {
         storage.check(ws, &guard, settling)?;
-        require!(
-            store::read(&marker)? == raw && config::load(root, ws)? == *expected,
-            "settings changed during recovery"
-        );
-        Ok(())
+        settlement.pending(expected)
     };
     check(cfg, false)?;
     bay_profiles::recover_home(ws, Some(&home))?;
@@ -463,8 +553,8 @@ pub(crate) fn recover(
             &|| check(cfg, true),
         )?;
     }
-    check(selected, true)?;
-    finish(ws, cfg)?;
+    storage.check(ws, &guard, true)?;
+    settlement.finish(selected)?;
     drop(guard);
     actions::output(&review).map_err(|_| Error::Refused(format!(
         "Settings recovery committed but output failed. Do not repeat. Inspect bay status --id {0} first. Resolve any pending exchange before bay config explain --id {0}.",
