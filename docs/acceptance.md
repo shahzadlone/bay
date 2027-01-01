@@ -491,6 +491,13 @@ custody.
 
 #### Additional local controls
 
+- **W1/W2 · Partial** — `3dc9b8e38ea8`: three adoption units and
+  13 stopped CLI cases plus Clippy and Dylint passed. Replacing the
+  private home with identical managed data invalidated full refresh,
+  scoped Absorb and follower approval. Moving that same home to a
+  replacement workspace retired a new batch preview. No live activation
+  or dedicated filesystem without creation timestamps was tested.
+
 - **W1/W2 · Partial** — `38262ffa220b`: four unit and ten stopped
   integration cases plus Clippy and Dylint passed. Private reports
   refused changed approved settings at the same generation, interrupted

@@ -58,6 +58,7 @@ fn eligible(
     let mut report = Vec::new();
     let review = workspace::scoped_review(
         root,
+        workspace::adoption::ProfileDestination::read(ws, &cfg, &next)?.as_ref(),
         &cfg,
         &next,
         scope,

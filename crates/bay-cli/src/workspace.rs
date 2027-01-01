@@ -1432,12 +1432,17 @@ fn bind_releases(hash: String, approvals: &[(&str, serde_json::Value)]) -> Resul
 
 pub(crate) fn scoped_review(
     root: &Path,
+    destination: Option<&adoption::ProfileDestination>,
     cfg: &Config,
     next: &Config,
     profile: Option<Absorb<'_>>,
     hash: String,
     report: Option<&mut Vec<u8>>,
 ) -> Result<String> {
+    let hash = match destination {
+        Some(destination) => config::digest(&("profile-destination-v1", hash, destination))?,
+        None => hash,
+    };
     match profile {
         Some(Absorb::Profile(reference) | Absorb::FollowerProfile(reference)) => {
             let (name, retained) = reference
@@ -1500,6 +1505,7 @@ pub(crate) fn scoped_review(
 fn confirmation(
     root: &Path,
     ws: &Path,
+    destination: Option<&adoption::ProfileDestination>,
     cfg: &Config,
     next: &Config,
     profile: Option<Absorb<'_>>,
@@ -1508,6 +1514,7 @@ fn confirmation(
     let seeds = bay_profiles::preview_install(root, ws, &next.pins, &mut io::sink())?;
     let id = scoped_review(
         root,
+        destination,
         cfg,
         next,
         profile,
@@ -1578,6 +1585,7 @@ pub(crate) fn preview(
     )?;
     let hash = scoped_review(
         root,
+        adoption::ProfileDestination::read(ws, cfg, &next)?.as_ref(),
         cfg,
         &next,
         profile,
@@ -1698,13 +1706,14 @@ fn adopt_from(
         "configuration update incomplete; keep stopped and review bay config recover -n"
     );
     let next = proposal(root, ws, cfg, profile)?;
-    let (review, seeds) = confirmation(root, ws, cfg, &next, profile)?;
+    let destination = adoption::ProfileDestination::read(ws, cfg, &next)?;
+    let (review, seeds) = confirmation(root, ws, destination.as_ref(), cfg, &next, profile)?;
     require!(review == id, "review expired; preview again");
     if crate::operator::settings(root, ws, cfg, "adopt", id)?.is_some() {
         crate::runtime::require_custody(ws)?;
         require!(
             proposal(root, ws, cfg, profile)? == next
-                && confirmation(root, ws, cfg, &next, profile)?.0 == id,
+                && confirmation(root, ws, destination.as_ref(), cfg, &next, profile)?.0 == id,
             "Preferences changed during signature review. Preview again."
         );
         if cfg.workspace.exchange {
@@ -1721,12 +1730,23 @@ fn adopt_from(
     let _selection = if full_selection || profile.is_some() {
         let catalog = bay_profiles::SettingsReader::try_open(root)?;
         require!(
-            confirmation(root, ws, cfg, &next, profile)?.0 == id,
+            confirmation(root, ws, destination.as_ref(), cfg, &next, profile)?.0 == id,
             "profile release changed; preview again"
         );
         Some(catalog)
     } else {
         None
     };
-    adoption::commit(root, ws, cfg, &next, id, profile, seeds.as_deref())
+    adoption::commit(
+        root,
+        ws,
+        cfg,
+        &next,
+        id,
+        profile,
+        adoption::Installation {
+            seeds: seeds.as_deref(),
+            destination,
+        },
+    )
 }

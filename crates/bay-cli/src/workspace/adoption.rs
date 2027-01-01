@@ -101,6 +101,11 @@ fn check_inputs(
     crate::runtime::require_custody(ws)
 }
 
+pub(super) struct Installation<'a> {
+    pub seeds: Option<&'a [String]>,
+    pub destination: Option<ProfileDestination>,
+}
+
 pub(super) fn commit(
     root: &Path,
     ws: &Path,
@@ -108,7 +113,7 @@ pub(super) fn commit(
     next: &Config,
     id: &str,
     scope: Option<super::Absorb<'_>>,
-    seeds: Option<&[String]>,
+    installation: Installation<'_>,
 ) -> Result<()> {
     let lock = toml::to_string_pretty(next)?;
     let intent = Intent {
@@ -124,10 +129,22 @@ pub(super) fn commit(
         bytes.len() <= 1 << 20,
         "settings transaction exceeds recovery limit"
     );
+    let Installation { seeds, destination } = installation;
     let settlement = Settlement::new(root, ws, &bytes)?;
+    require!(
+        destination == ProfileDestination::read(ws, cfg, next)?,
+        "profile destination changed before adoption; review again"
+    );
     bay_profiles::adopt(root, ws, &next.pins, seeds, || {
         store::put_checked(&ws.join("updating"), &bytes, &|| {
             settlement.check_dir()?;
+            if let Some(expected) = &destination {
+                // The staged intent can change workspace ctime, not the home.
+                require!(
+                    expected.home == ProfileDestination::home(ws)?,
+                    "private home changed before adoption; review again"
+                );
+            }
             check_inputs(root, ws, cfg, next, scope)
         })
         .map_err(io::Error::other)
@@ -160,7 +177,20 @@ fn settings_intent_rejects_late_edits_without_starting_recovery() -> Result<()> 
     store::put(&local, proposed.as_bytes())?;
     let next = config::refresh_candidate(&root, &ws, &active)?;
     let review = config::digest(&next)?;
-    let attempt = || commit(&root, &ws, &active, &next, &review, None, None);
+    let attempt = || {
+        commit(
+            &root,
+            &ws,
+            &active,
+            &next,
+            &review,
+            None,
+            Installation {
+                seeds: None,
+                destination: None,
+            },
+        )
+    };
     let rejected = || -> Result<()> {
         assert!(attempt().is_err());
         assert!(!ws.join("updating").exists());
@@ -390,6 +420,31 @@ impl Identity {
             directory_entry: (meta.dev(), meta.ino(), birth),
             fallback: birth.is_none().then(|| (meta.ctime(), meta.ctime_nsec())),
         }
+    }
+}
+
+#[derive(PartialEq, Serialize)]
+pub(crate) struct ProfileDestination {
+    workspace: Identity,
+    home: Identity,
+}
+
+impl ProfileDestination {
+    fn home(ws: &Path) -> Result<Identity> {
+        let home = ws.join("home").symlink_metadata()?;
+        require!(home.is_dir(), "invalid private home");
+        Ok(Identity::read(&home))
+    }
+
+    pub(crate) fn read(ws: &Path, active: &Config, next: &Config) -> Result<Option<Self>> {
+        if active.pins == next.pins {
+            return Ok(None);
+        }
+        store::private(ws)?;
+        Ok(Some(Self {
+            workspace: Identity::read(&ws.symlink_metadata()?),
+            home: Self::home(ws)?,
+        }))
     }
 }
 

@@ -7081,8 +7081,58 @@ fn group_review_covers_only_the_exact_approved_data_revision_and_recipients() {
     let preview = || f.ok(&["profile", "refresh", "--followers", "team", "-n"]);
     let review = || preview().split_once("Review ID: ").unwrap().1.to_owned();
     let updated = publish("new", "notes.txt");
-    let stale = review();
     let left_id = left.file_name().unwrap().to_str().unwrap();
+    let old_batch = review();
+    let old_single = f.ok(&["config", "refresh", "--id", left_id, "-n"]);
+    let old_scoped = f.ok(&["absorb", "--profile", "team", "--id", left_id, "-n"]);
+    let home = left.join("home");
+    let displaced = f._dir.path().join("old-home");
+    fs::rename(&home, &displaced).unwrap();
+    fs::create_dir(&home).unwrap();
+    fs::set_permissions(&home, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::copy(displaced.join("notes.txt"), home.join("notes.txt")).unwrap();
+    for (command, previous) in [
+        (&["config", "refresh"][..], old_single),
+        (&["absorb", "--profile", "team"][..], old_scoped),
+    ] {
+        let old_id = previous.split_once("Review ID: ").unwrap().1.trim();
+        f.bad(&[command, &["--id", left_id, "--confirm", old_id]].concat());
+        let current = f.ok(&[command, &["--id", left_id, "-n"]].concat());
+        assert_ne!(current.split_once("Review ID: ").unwrap().1.trim(), old_id);
+    }
+    f.bad(&[
+        "profile",
+        "refresh",
+        "--followers",
+        "team",
+        "--confirm",
+        &old_batch,
+    ]);
+    assert_eq!(read(&home.join("notes.txt")), "old");
+    assert_eq!(read(&right.join("home/notes.txt")), "old");
+    let before_move = review();
+    assert_ne!(before_move, old_batch);
+    let previous = f._dir.path().join("previous-workspace");
+    fs::rename(&left, &previous).unwrap();
+    fs::create_dir(&left).unwrap();
+    fs::set_permissions(&left, fs::Permissions::from_mode(0o700)).unwrap();
+    let entries: Vec<_> = fs::read_dir(&previous)
+        .unwrap()
+        .map(|entry| entry.unwrap())
+        .collect();
+    for entry in entries {
+        fs::rename(entry.path(), left.join(entry.file_name())).unwrap();
+    }
+    f.bad(&[
+        "profile",
+        "refresh",
+        "--followers",
+        "team",
+        "--confirm",
+        &before_move,
+    ]);
+    let stale = review();
+    assert_ne!(stale, before_move);
     let right_id = right.file_name().unwrap().to_str().unwrap();
     let late_id = late.file_name().unwrap().to_str().unwrap();
     let profile = ["profile", "refresh", "--followers", "team"];
@@ -7288,6 +7338,8 @@ fn group_review_covers_only_the_exact_approved_data_revision_and_recipients() {
     f.bad(&[&chosen[..], &["--confirm", &chosen_id]].concat());
     assert_eq!(read(&left.join("home/notes.txt")), "latest");
     fs::remove_file(late.join("transfer.hold")).unwrap();
+    let renewed = group_id(&file);
+    let confirm = [&file[..], &["--confirm", &renewed]].concat();
     f.ok(&confirm);
     f.bad(&confirm);
     for ws in [&left, &late] {
@@ -7847,6 +7899,16 @@ fn absorb_one_profile_preserves_sibling_pins_and_rejects_stale_or_mixed_reviews(
     );
     f.bad(&["absorb", "--profile", "editor", "--id", "multi", "-n"]);
     fs::write(ws.join("bay.lock"), &lock).unwrap();
+    let renewed = review("editor");
+    let approve = [
+        "absorb",
+        "--profile",
+        "editor",
+        "--id",
+        "multi",
+        "--confirm",
+        &renewed,
+    ];
     publish("style", "latest");
     f.ok(&approve);
     assert_eq!(read(&ws.join("home/editor")), "third");

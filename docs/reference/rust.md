@@ -3699,6 +3699,13 @@ If another terminal renames the Bay or adopts settings during selection,
 Bay refuses a stale review with `Workspace changed`. Check the UUID and
 repeat the preview. This applies to scoped profile and tracked-file Absorb
 as well as host file transfers.
+
+When a profile revision changes, review covers the workspace directory
+and private home that will receive the files. Replacing either with an
+identical copy requires another preview, including for follower batches.
+On filesystems without creation times, directory metadata changes can
+also invalidate a review. Renew pending profile approvals after upgrading.
+
 `settings generation exhausted` is different: the next revision would
 not fit in `bay.lock`. Keep the existing workspace and its backup. Do
 not reset the counter by hand or reuse an earlier approval.
