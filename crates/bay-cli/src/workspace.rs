@@ -1584,7 +1584,8 @@ pub(crate) fn preview(
         home_review(root, ws, &next, hash, &mut report)?,
         Some(&mut report),
     )?;
-    guard.check_stopped_report(ws, false)?;
+    guard.check_settings_report(root, ws, cfg)?;
+    crate::runtime::require_home_custody(ws)?;
     drop(guard);
     let mut out = io::stdout().lock();
     out.write_all(&report)?;

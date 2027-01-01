@@ -244,6 +244,18 @@ impl Locks {
         self.check_workspace(ws)
     }
 
+    pub(crate) fn check_settings_report(&self, root: &Path, ws: &Path, cfg: &Config) -> Result<()> {
+        require!(
+            config::load(root, ws)? == *cfg,
+            "approved settings changed during inspection; retry"
+        );
+        // Lock-only reports can still explain a Bay with stale sockets.
+        // Private file readers must separately require a returned home.
+        require_stopped(ws)?;
+        require_custody(ws)?;
+        self.check_workspace(ws)
+    }
+
     pub(crate) fn check_workspace(&self, ws: &Path) -> Result<()> {
         require!(
             store::same_directory(ws, &self.workspace)?,

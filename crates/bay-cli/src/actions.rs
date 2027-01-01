@@ -196,7 +196,8 @@ pub(crate) fn profile_counts(
         "Profile inspection unavailable"
     );
     let counts = profile_observation(root, cfg, None, None)?;
-    guard.check_stopped_report(ws, false)?;
+    guard.check_settings_report(root, ws, cfg)?;
+    runtime::require_home_custody(ws)?;
     Ok(bay_execution::profiles::Observation {
         workspace: cfg.id,
         generation: cfg.generation,
@@ -3487,6 +3488,8 @@ fn inspect_or_change(root: &Path, ws: &Path, args: &[String], generation: u64) -
         );
         let mut profiles = Vec::with_capacity(cfg.profiles.len());
         let counts = profile_observation(root, &cfg, None, Some(&mut profiles))?;
+        _guard.check_settings_report(root, ws, &cfg)?;
+        runtime::require_home_custody(ws)?;
         drop(_guard);
         return output(&serde_json::json!({
             "workspace":cfg.id, "generation":cfg.generation, "profiles":profiles, "counts":counts,
@@ -3501,6 +3504,7 @@ fn inspect_or_change(root: &Path, ws: &Path, args: &[String], generation: u64) -
             ));
         };
         let comparison = bay_profiles::compare_revision(root, ws, &cfg.pins, reference)?;
+        _guard.check_settings_report(root, ws, &cfg)?;
         drop(_guard);
         return output(&serde_json::json!({
             "workspace":cfg.id, "generation":cfg.generation, "comparison":comparison,
@@ -3520,6 +3524,7 @@ fn inspect_or_change(root: &Path, ws: &Path, args: &[String], generation: u64) -
                     }
                 };
                 let page = bay_profiles::repair_page(ws, after)?;
+                _guard.check_settings_report(root, ws, &cfg)?;
                 drop(_guard);
                 return output(&serde_json::json!({
                     "workspace":cfg.id,
@@ -3530,6 +3535,7 @@ fn inspect_or_change(root: &Path, ws: &Path, args: &[String], generation: u64) -
         }
         if let [_, _, _, number] = args {
             let copy = bay_profiles::repair_copy(ws, number)?;
+            _guard.check_settings_report(root, ws, &cfg)?;
             drop(_guard);
             return output(&serde_json::json!({
                 "workspace":cfg.id,
@@ -3542,6 +3548,7 @@ fn inspect_or_change(root: &Path, ws: &Path, args: &[String], generation: u64) -
             "usage: bay profile status --recovery [NUMBER | --list [--after NUMBER]]"
         );
         let recovery = bay_profiles::repair_inventory(ws)?;
+        _guard.check_settings_report(root, ws, &cfg)?;
         drop(_guard);
         return output(&serde_json::json!({
             "workspace": cfg.id,
@@ -3662,6 +3669,8 @@ fn inspect_or_change(root: &Path, ws: &Path, args: &[String], generation: u64) -
             [verb, flag] if cmd == "profile" && verb == "status" && flag == "--files" => {
                 runtime::require_home_custody(ws)?;
                 let files = bay_profiles::managed_files(ws, &cfg.pins)?;
+                _guard.check_settings_report(root, ws, &cfg)?;
+                runtime::require_home_custody(ws)?;
                 drop(_guard);
                 return output(
                     &serde_json::json!({"workspace":cfg.id,"generation":cfg.generation,"managed":files}),
@@ -3722,6 +3731,7 @@ fn inspect_or_change(root: &Path, ws: &Path, args: &[String], generation: u64) -
             }
             [verb] if verb == "explain" => {
                 use std::io::Write;
+                _guard.check_settings_report(root, ws, &cfg)?;
                 drop(_guard);
                 let mut out = std::io::stdout().lock();
                 writeln!(out, "{}", toml::to_string_pretty(&cfg)?)?;
@@ -3739,19 +3749,20 @@ fn inspect_or_change(root: &Path, ws: &Path, args: &[String], generation: u64) -
                         ));
                     }
                 };
-                _guard.check_workspace(ws)?;
+                _guard.check_settings_report(root, ws, &cfg)?;
                 drop(_guard);
                 return output(&report);
             }
             [verb, flag] if cmd == "config" && verb == "explain" && flag == "--defaults" => {
                 let report = config::explain_defaults(root, &cfg)?;
-                _guard.check_workspace(ws)?;
+                _guard.check_settings_report(root, ws, &cfg)?;
                 drop(_guard);
                 return output(&report);
             }
             [verb, flag] if cmd == "config" && verb == "explain" && flag == "--preferences" => {
                 use std::io::Write;
                 let text = config::approved_preferences(&cfg)?;
+                _guard.check_settings_report(root, ws, &cfg)?;
                 drop(_guard);
                 let mut out = std::io::stdout().lock();
                 out.write_all(text.as_bytes())?;
@@ -3760,6 +3771,7 @@ fn inspect_or_change(root: &Path, ws: &Path, args: &[String], generation: u64) -
             [verb, field] if verb == "explain" => {
                 let key = (field != "--sources").then_some(field.as_str());
                 let report = config::explain_sources(root, ws, &cfg, key)?;
+                _guard.check_settings_report(root, ws, &cfg)?;
                 drop(_guard);
                 return output(&report);
             }

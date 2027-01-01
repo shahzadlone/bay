@@ -3425,8 +3425,6 @@ fingerprint cannot select historical bytes.
 
 If `lower_retention_next_save` is present, review `expiring`, the encrypted session subset and the byte budget. No checkpoint expires during recovery. Changes to the rolling queue, pins or budget invalidate confirmation of a lower limit. Recovery refuses an unknown home ledger, conflicting managed edits or changed rollback decisions. A missing ledger is not proof that the last profile was removed.
 
-If Bay reports **Settings cleanup visible but storage sync or verification failed**, the approved settings may already be installed. Keep the Bay stopped. Check `bay status --id UUID` and `bay config explain --approved --id UUID` on the original storage. Only if the update is still interrupted, obtain a new recovery preview. Do not replay the old approval or remove the marker by hand.
-
 Recovery approval is local to the reviewed workspace directory, private
 home and interruption marker. Without creation times, metadata changes
 can also require another preview. If storage was replaced, even with an
@@ -3436,11 +3434,13 @@ older versions must also be renewed. Never copy a confirmation ID as
 part of a move.
 
 **Lost recovery result?** “Recovery committed” means the settings
-transaction finished but the reply failed. “Storage sync failed” means
-cleanup is visible but might not survive a crash. Do not repeat the old
-approval. Keep the Bay stopped, inspect `bay status --id UUID` and
-`bay config explain --id UUID`, and preview recovery again only if
-the interruption remains. Check any pending exchange separately.
+transaction finished but the reply failed. “Storage sync or verification
+failed” means cleanup was visible but the final state is uncertain.
+Do not repeat the old approval. Keep the Bay stopped, inspect
+`bay status --id UUID`, and preview recovery again only if the
+interruption remains. Check any pending exchange separately. Once
+settled, use `bay config explain --approved --id UUID` to see the
+installed settings without parsing a newer proposal.
 
 `bay -i` shows preference status for the selected workspace. When opening a stopped Process or container workspace interactively, `bay` offers **review** if settings changed. Enter keeps the old approved settings for now. Type `review` to see both versions and profile file changes, then `adopt` to approve that exact version. `cancel` exits without opening. Reattaching does not prompt or replace running settings. `bay shell` bypasses the offer, not the approved policy.
 

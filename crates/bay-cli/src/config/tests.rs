@@ -40,6 +40,41 @@ fn checkpoint_workspace(root: &Path, ws: &Path) -> Result<Config> {
 }
 
 #[test]
+fn private_settings_reports_require_the_original_lock_and_stopped_custody() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let (root, ws) = registry(&temp)?;
+    let cfg = checkpoint_workspace(&root, &ws)?;
+    let guard = crate::runtime::inspect_stopped(&ws)?;
+    let check = || guard.check_settings_report(&root, &ws, &cfg);
+    check()?;
+    let alternate = resolve(&root, &preferences_for("none"), cfg.generation)?;
+    store::put(
+        &ws.join("bay.lock"),
+        toml::to_string(&alternate)?.as_bytes(),
+    )?;
+    assert!(check().is_err());
+    store::put(&ws.join("bay.lock"), toml::to_string(&cfg)?.as_bytes())?;
+    for marker in [
+        "history/capture",
+        "updating",
+        "transfer.hold",
+        "machine.json",
+    ] {
+        let path = ws.join(marker);
+        store::put(&path, b"unsettled")?;
+        assert!(check().is_err());
+        assert_eq!(store::read(&path)?, "unsettled");
+        std::fs::remove_file(path)?;
+    }
+    check()?;
+    std::fs::rename(&ws, root.join("old"))?;
+    store::dir(&ws)?;
+    store::put(&ws.join("bay.lock"), toml::to_string(&cfg)?.as_bytes())?;
+    assert!(check().is_err());
+    Ok(())
+}
+
+#[test]
 fn status_withholds_replaced_policy_even_with_the_same_name_and_generation() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let (root, ws) = registry(&temp)?;

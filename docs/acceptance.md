@@ -491,6 +491,12 @@ custody.
 
 #### Additional local controls
 
+- **W1/W2 · Partial** — `38262ffa220b`: four unit and ten stopped
+  integration cases plus Clippy and Dylint passed. Private reports
+  refused changed approved settings at the same generation, interrupted
+  custody and displaced workspace directories. Approved explanations
+  remained readable with stale sockets. No runtime or provider checks.
+
 - **W1/W2 · Partial** — `51c882db899d`: four unit and 14 stopped
   integration cases passed with CLI Clippy and Dylint. Status, refresh,
   scoped Absorb and invalid recovery preserved interrupted captures,
