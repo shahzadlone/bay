@@ -3934,6 +3934,66 @@ fn peer_file_uses_a_saved_selection_and_reversible_private_acceptance() {
 }
 
 #[test]
+fn live_peer_proposals_distinguish_host_deletion_from_incompatible_rules() {
+    let f = Fixture::new();
+    let id = f.ok(&[
+        "enroll",
+        "host",
+        "--from",
+        ".",
+        "--live",
+        "--quiesced",
+        "--yes",
+    ]);
+    let ws = f.root.join("workspaces").join(&id);
+    let prefs = ws.join("bay.toml");
+    let lock = read(&ws.join("bay.lock"));
+    let base = read(&prefs);
+    let peer = uuid::Uuid::new_v4();
+    let change = format!(
+        "[[peers.channels]]\npeer='{peer}'\nchannel='edits'\ndirection='in'\ntype='change-set.v1'\nreview='each'\npath='share/report'\nmax_bytes=1024\nttl_seconds=60\n"
+    );
+    let allowed = format!("{change}allow_live_changes=true\n");
+    let files = change
+        .replace("change-set.v1", "files.v1")
+        .replace("edits", "adds");
+    for (ceiling, rows, expected, warning) in [
+        ("none", files.clone(), "disabled", "no incoming channels"),
+        ("in", files.clone(), "add_only", "add files only"),
+        (
+            "in",
+            files.clone() + &allowed,
+            "create_replace_delete",
+            "replace or delete host files",
+        ),
+        (
+            "in",
+            files + &change,
+            "incompatible",
+            "block the entire Live endpoint",
+        ),
+    ] {
+        fs::write(
+            &prefs,
+            format!("{base}\n[peers]\ndirection='{ceiling}'\n{rows}"),
+        )
+        .unwrap();
+        let summary = f.json(&["config", "explain", "--id", &id, "--sources"]);
+        let policy = &summary["peer_policy"];
+        assert_eq!(policy["active"]["live_policy"], "disabled");
+        assert_eq!(policy["candidate"]["live_policy"], expected);
+        let review = f.ok(&["config", "refresh", "--id", &id, "-n"]);
+        assert!(review.contains(warning), "{review}");
+        assert_eq!(
+            review.contains("LIVE: accepting eligible peer files"),
+            matches!(expected, "add_only" | "create_replace_delete")
+        );
+    }
+    assert_eq!(read(&ws.join("bay.lock")), lock);
+    assert!(!f.src.join("share").exists());
+}
+
+#[test]
 fn peer_file_live_requires_a_reviewed_host_write_and_reversible_acceptance() {
     exercise_peer_file(true);
 }

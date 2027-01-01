@@ -491,6 +491,11 @@ custody.
 
 #### Additional local controls
 
+- **X1/W1 · Partial** — `34248acc7216`: four policy and four stopped
+  CLI checks passed with CLI and peer Clippy and Dylint. Live policy
+  review distinguished blocked mixed rules, disabled rows, additions
+  and reviewed host replacement/deletion. No remote or runtime claim.
+
 - **W1/X1 · Partial** — `4b391cbe977d`: two peer checks and four
   stopped CLI cases passed. Compared direction ceilings, local-only
   device suppression, changed limits and renamed channels without

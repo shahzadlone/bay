@@ -81,8 +81,30 @@ impl Endpoint {
     }
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
+enum LivePolicy {
+    Disabled,
+    Incompatible,
+    AddOnly,
+    CreateReplaceDelete,
+}
+
+impl LivePolicy {
+    fn label(&self) -> &'static str {
+        match self {
+            Self::Disabled => "no incoming channels",
+            Self::Incompatible => "incompatible rules block the entire Live endpoint",
+            Self::AddOnly => "add files only after review",
+            Self::CreateReplaceDelete => "create, replace or delete host files after review",
+        }
+    }
+}
+
 #[derive(Default, Serialize)]
 struct Scope {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    live_policy: Option<LivePolicy>,
     ceiling: Direction,
     local_only: bool,
     channels: usize,
@@ -130,7 +152,15 @@ impl fmt::Display for PolicyReview {
             "  Channels: {} added, {} edited, {} removed.",
             self.added, self.edited, self.removed
         )?;
-        if self.live && self.candidate.inbound != 0 {
+        if let (Some(active), Some(candidate)) =
+            (&self.active.live_policy, &self.candidate.live_policy)
+        {
+            write!(f, "\nLIVE: {} → {}.", active.label(), candidate.label())?;
+        }
+        if matches!(
+            self.candidate.live_policy,
+            Some(LivePolicy::AddOnly | LivePolicy::CreateReplaceDelete)
+        ) {
             write!(
                 f,
                 "\nLIVE: accepting eligible peer files writes directly to the original host folder."
@@ -141,8 +171,21 @@ impl fmt::Display for PolicyReview {
 }
 
 impl Peers {
-    fn declared_scope(&self) -> Scope {
+    fn live_policy(&self) -> LivePolicy {
+        if !self.live_compatible() {
+            LivePolicy::Incompatible
+        } else if self.direction == Direction::None || self.channels.is_empty() {
+            LivePolicy::Disabled
+        } else if self.channels.iter().any(|row| row.allow_live_changes) {
+            LivePolicy::CreateReplaceDelete
+        } else {
+            LivePolicy::AddOnly
+        }
+    }
+
+    fn declared_scope(&self, live: bool) -> Scope {
         let mut scope = Scope {
+            live_policy: live.then(|| self.live_policy()),
             ceiling: self.direction,
             local_only: self.local_only,
             channels: self.channels.len(),
@@ -182,8 +225,8 @@ impl Peers {
         }
         PolicyReview {
             live,
-            active: self.declared_scope(),
-            candidate: candidate.declared_scope(),
+            active: self.declared_scope(live),
+            candidate: candidate.declared_scope(live),
             added,
             edited,
             removed: old.len(),

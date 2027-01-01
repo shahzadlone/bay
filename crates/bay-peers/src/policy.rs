@@ -135,6 +135,16 @@ impl Peers {
         self.direction == Direction::None && self.channels.is_empty()
     }
 
+    fn live_compatible(&self) -> bool {
+        self.direction == Direction::None
+            || (self.direction == Direction::In
+                && self.channels.iter().all(|row| {
+                    (row.kind == Kind::Files
+                        || (row.kind == Kind::Change && row.allow_live_changes))
+                        && row.direction == Direction::In
+                }))
+    }
+
     fn permits(&self, row: &Channel, outbound: bool) -> bool {
         self.direction.allows(outbound)
             && row.direction.allows(outbound)
@@ -352,13 +362,7 @@ impl Endpoint {
                     && local.workspace.as_ref() == Some(&lock.workspace)
                     && !lock.workspace.exchange
                     && lock.workspace.source == lock.workspace.binding
-                    && (lock.peers.direction == Direction::None
-                        || (lock.peers.direction == Direction::In
-                            && lock.peers.channels.iter().all(|row| {
-                                (row.kind == Kind::Files
-                                    || (row.kind == Kind::Change && row.allow_live_changes))
-                                    && row.direction == Direction::In
-                            })))
+                    && lock.peers.live_compatible()
                     && store::exists(&dir.join("original.json"))? =>
             {
                 Some(lock.workspace.source.ok_or(Error::Approval)?)

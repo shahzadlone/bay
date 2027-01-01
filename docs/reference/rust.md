@@ -9159,9 +9159,13 @@ counts stay equal. Renaming a channel or changing its peer removes one
 row and adds another. Check the actual rules in private `bay.toml`.
 
 These counts describe one side, not permission to send or receive. They
-do not check pauses, the other Bay, Live eligibility or queued exchanges.
-`live` means accepting an eligible file writes to the host. After approval,
-use `bay peer channels` to check reciprocal local policy.
+do not check pauses, the other Bay, directory custody or queued exchanges.
+On Live, check `live_policy` separately on each side. `disabled` means no
+incoming channels. `incompatible` means the **entire** endpoint is blocked,
+even if some rows count as inbound. `add_only` allows reviewed additions;
+`create_replace_delete` means at least one channel also allows reviewed
+replacement or deletion. Acceptance writes to the original host folder.
+After approval, use `bay peer channels` to check reciprocal local policy.
 
 **Keep peer exchanges on this host.** Add `local_only = true` inside
 `[peers]` before the first `[[peers.channels]]` and approve the change.
