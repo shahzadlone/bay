@@ -529,6 +529,12 @@ impl<'a> GrantFilter<'a> {
         Self(Withdrawal::Expired(unix_time()))
     }
 
+    /// Select only expired grants for one exact operation, never a live grant.
+    pub fn expired_operation(operation: &'a str) -> Result<Self> {
+        verify(OPERATIONS.contains(&operation), "invalid grant operation")?;
+        Ok(Self(Withdrawal::ExpiredOperation(operation, unix_time())))
+    }
+
     pub fn other_boot() -> Result<Self> {
         let current =
             super::Budget::identity().ok_or(Error::Invalid("grant boot identity unavailable"))?;
@@ -760,6 +766,7 @@ pub fn revoke_all(ws: &Path) -> Result<()> {
 enum Withdrawal<'a> {
     All,
     Expired(u64),
+    ExpiredOperation(&'a str, u64),
     OtherBoot(Uuid, Option<u64>),
     Name(&'a str, Option<u64>),
     Account(&'a str, Option<u64>),
@@ -772,6 +779,10 @@ impl Withdrawal<'_> {
                 grant.fields().0 == route && cutoff.is_none_or(|end| grant.fields().2 <= end)
             }
             Self::Expired(cutoff) => grant.fields().2 <= cutoff,
+            Self::ExpiredOperation(operation, cutoff) => {
+                let (_, op, expires) = grant.scope();
+                op == operation && expires <= cutoff
+            }
             Self::OtherBoot(current, cutoff) => {
                 grant
                     .budget()
@@ -983,6 +994,66 @@ fn review_grant(
         )?;
     }
     Ok(Some(guard))
+}
+
+#[test]
+fn expired_operation_withdrawal_distinguishes_fetch_from_push_and_live_grants() -> Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+    let root = tempfile::tempdir()?;
+    let id = Uuid::new_v4();
+    let ws = root.path().join(id.to_string());
+    fs::DirBuilder::new().mode(0o700).create(&ws)?;
+    let future = unix_time() + 3600;
+    let git = |name: &str, operation, expires| Grant::Git {
+        name: name.into(),
+        url: "https://example.org/project.git".into(),
+        operation,
+        expires,
+        budget: None,
+        credential: None,
+    };
+    let mut config = Config {
+        version: 2,
+        revision: None,
+        grants: vec![
+            git("read", super::Operation::Fetch, 1),
+            git("write", super::Operation::Push, 1),
+            git("later", super::Operation::Push, future),
+            git("old", super::Operation::Push, 2),
+        ],
+        binding: Some(super::Binding {
+            id,
+            generation: 1,
+            uid: 0,
+            directory: (0, 0),
+            lock: Stamp::from(&ws.metadata()?),
+            digest: "fixture".into(),
+        }),
+    };
+    config.revision = Some(config.digest()?);
+    publish(&ws, &config, None, &lock(&ws)?)?;
+    assert!(GrantFilter::expired_operation("git.Push").is_err());
+    assert!(
+        GrantFilter::expired_operation("model.chat")?
+            .withdrawal(&ws)
+            .is_err()
+    );
+    let pushes = GrantFilter::expired_operation("git.push")?.expired_only();
+    let review = pushes.withdrawal(&ws)?;
+    assert_eq!(
+        review.saved,
+        [
+            json!({"operation":"git.push","expires":1}),
+            json!({"operation":"git.push","expires":2}),
+        ]
+    );
+    review.withdraw()?;
+    assert!(pushes.withdrawal(&ws).is_err());
+    assert_eq!(
+        expiring(&ws, future, None)?,
+        [("git.fetch", 1), ("git.push", future)]
+    );
+    Ok(())
 }
 
 #[test]

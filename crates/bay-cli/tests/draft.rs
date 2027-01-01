@@ -5623,6 +5623,74 @@ fn grant_inventories_withhold_results_during_exclusive_registry_changes() {
 }
 
 #[test]
+fn expired_operation_cleanup_requires_its_own_review_even_for_the_same_matches() {
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let id = ws.file_name().unwrap().to_str().unwrap();
+    for (name, ttl) in [("kept", "1h"), ("brief", "2s")] {
+        f.ok(&[
+            "policy",
+            "grant-model",
+            name,
+            "--model",
+            "demo",
+            "--ttl",
+            ttl,
+            "--url",
+            "https://api.example.org/v1/chat/completions",
+        ]);
+    }
+    let routes = f.json(&["policy", "list"]);
+    let expires = routes
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["name"] == "brief")
+        .unwrap()["expires"]
+        .as_u64()
+        .unwrap();
+    let deadline = UNIX_EPOCH + Duration::from_secs(expires);
+    if let Ok(left) = deadline.duration_since(SystemTime::now()) {
+        assert!(left <= Duration::from_secs(3));
+        std::thread::sleep(left);
+    }
+    let scoped = [
+        "policy",
+        "withdraw",
+        "--expired",
+        "--operation",
+        "model.chat",
+        id,
+    ];
+    let broad = ["policy", "withdraw", "--expired", id];
+    let narrow = f.json(&[&scoped[..], &["-n"]].concat());
+    let all = f.json(&[&broad[..], &["-n"]].concat());
+    assert_eq!(narrow["operation"], "model.chat");
+    assert_eq!(narrow["targets"], all["targets"]);
+    assert_eq!(
+        narrow["targets"][0]["saved"],
+        serde_json::json!([{"operation":"model.chat","expires":expires}])
+    );
+    let plan = narrow["plan_id"].as_str().unwrap();
+    let apply = ["--confirm", plan];
+    f.bad(&[&broad[..], &apply].concat());
+    f.bad(
+        &[
+            &scoped[..],
+            &["--confirm", all["plan_id"].as_str().unwrap()],
+        ]
+        .concat(),
+    );
+    let receipt = f.json(&[&scoped[..], &apply].concat());
+    assert_eq!(receipt["withdrawn"], serde_json::json!([id]));
+    f.bad(&[&scoped[..], &apply].concat());
+    let remaining = f.json(&["policy", "list"]);
+    assert_eq!(remaining.as_array().unwrap().len(), 1);
+    assert_eq!(remaining[0]["name"], "kept");
+}
+
+#[test]
 fn reviewed_route_withdrawal_does_not_follow_replacements_or_widen_selection() {
     let f = Fixture::new();
     let ws = f.enroll();
@@ -5713,6 +5781,18 @@ fn reviewed_route_withdrawal_does_not_follow_replacements_or_widen_selection() {
     for args in [
         &["--other-boot", id, "-n"][..],
         &["--expired", "--other-boot", id, "-n"],
+        &["--operation", "model.chat", id, "-n"],
+        &["--expired", "--operation", "model.chat", id, "-n"],
+        &["--expired", "--operation", "MODEL.CHAT", id, "-n"],
+        &[
+            "--expired",
+            "--operation",
+            "model.chat",
+            "--route",
+            "chat",
+            id,
+            "-n",
+        ],
         &["--other-boot", "--route", "chat", id, "-n"],
     ] {
         f.bad(&[&["policy", "withdraw"][..], args].concat());

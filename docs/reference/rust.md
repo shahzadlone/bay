@@ -6212,8 +6212,11 @@ procedure with `--expired` instead of `--account SLOT`. Choose 1–128 distinct
 workspace UUIDs with expired grants. This includes direct routes and all
 accounts, not just the account used for your last inventory.
 
-To restrict cleanup, put `--expired` **first**, then choose one account
-or one exact route. Every selected Bay must have an expired match.
+To restrict cleanup, put `--expired` **first**, then choose one account,
+one exact route or one operation. Every selected Bay must have an expired match.
+`--operation` covers both account and direct grants across all route names.
+Choose exactly `model.chat`, `git.fetch`, `git.push` or `package.download`;
+withdrawing expired pushes leaves expired fetches in place.
 This removes only that intersection; active grants and unrelated expired
 grants stay saved. It still interrupts **all live routes** in each
 selected Bay. Reopen to use the remaining grants. A broader withdrawal
@@ -6224,6 +6227,9 @@ bay policy inventory --expires-within 0 --account work
 bay policy withdraw --expired --account work "$a" "$b" -n
 bay policy withdraw --expired --account work "$a" "$b" --confirm "$plan"
 bay policy withdraw --expired --route chat "$a" -n
+bay policy inventory --expires-within 0 --operation git.push
+bay policy withdraw --expired --operation git.push "$a" -n
+bay policy withdraw --expired --operation git.push "$a" --confirm "$push_plan"
 ```
 
 For unfiltered expiry cleanup:

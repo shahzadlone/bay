@@ -948,11 +948,19 @@ pub(crate) fn expired_plan(
 pub(crate) fn withdraw_grants(root: &Path, owner: &str, args: &[String]) -> Result<()> {
     use bay_broker::GrantFilter;
     use serde_json::json;
-    const USAGE: &str = "policy withdraw (--account SLOT | --route NAME | --other-boot | --expired [--account SLOT | --route NAME])";
+    const USAGE: &str = "policy withdraw (--account SLOT | --route NAME | --other-boot | --expired [--account SLOT | --route NAME | --operation OP])";
     let other_boot = args.first().is_some_and(|s| s == "--other-boot");
     let expired = args.first().is_some_and(|s| s == "--expired");
     let args = if expired { &args[1..] } else { args };
-    let (filter, scope, alias, route, rest) = match args {
+    let (filter, scope, alias, route, operation, rest) = match args {
+        [flag, op, rest @ ..] if expired && flag == "--operation" => (
+            GrantFilter::expired_operation(op)?,
+            "withdraw-expired-operation-v1",
+            None,
+            None,
+            Some(op),
+            rest,
+        ),
         [flag, name, rest @ ..] if flag == "--account" => (
             GrantFilter::account(name)?,
             if expired {
@@ -961,6 +969,7 @@ pub(crate) fn withdraw_grants(root: &Path, owner: &str, args: &[String]) -> Resu
                 "withdraw-account-v1"
             },
             Some(name),
+            None,
             None,
             rest,
         ),
@@ -973,6 +982,7 @@ pub(crate) fn withdraw_grants(root: &Path, owner: &str, args: &[String]) -> Resu
             },
             None,
             Some(name),
+            None,
             rest,
         ),
         [_, rest @ ..] if other_boot => (
@@ -980,9 +990,17 @@ pub(crate) fn withdraw_grants(root: &Path, owner: &str, args: &[String]) -> Resu
             "withdraw-other-boot-v1",
             None,
             None,
+            None,
             rest,
         ),
-        rest if expired => (GrantFilter::expired(), EXPIRED_SCOPE, None, None, rest),
+        rest if expired => (
+            GrantFilter::expired(),
+            EXPIRED_SCOPE,
+            None,
+            None,
+            None,
+            rest,
+        ),
         _ => {
             return Err(Error::Refused(format!(
                 "usage: bay {USAGE} UUID... {{-n | --confirm PLAN}}"
@@ -1009,11 +1027,11 @@ pub(crate) fn withdraw_grants(root: &Path, owner: &str, args: &[String]) -> Resu
         reviews.push(withdrawal_target(&cfg, &guard));
         guards.push((id, guard));
     }
-    let plan = config::digest(&(scope, owner, alias.or(route), &reviews))?;
+    let plan = config::digest(&(scope, owner, alias.or(route).or(operation), &reviews))?;
     let Some(approval) = approval else {
         drop(guards);
         return crate::actions::output(
-            &json!({"plan_id":plan, "account":alias, "route":route, "expired_only":expired, "other_boot_only":other_boot, "targets":reviews,
+            &json!({"plan_id":plan, "account":alias, "route":route, "operation":operation, "expired_only":expired, "other_boot_only":other_boot, "targets":reviews,
             "effect":"Remove matching saved grants, interrupt all live routes in selected Bays. WIP schedules remain separate: use bay wip unschedule. Not atomic across Bays. No provider revocation."}),
         );
     };

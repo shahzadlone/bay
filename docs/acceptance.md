@@ -491,6 +491,12 @@ custody.
 
 #### Additional local controls
 
+- **W3 · Partial** — `2b8adefe9c84`: two broker units and three stopped
+  CLI cases passed with both packages' Clippy and Dylint checks. Expired
+  push cleanup kept fetch and unexpired push grants. A model-only review
+  could not approve a broader removal even when the matches were identical.
+  Saved policy only; no running listener or provider exercised.
+
 - **W1/W2 · Partial** — `3dc9b8e38ea8`: three adoption units and
   13 stopped CLI cases plus Clippy and Dylint passed. Replacing the
   private home with identical managed data invalidated full refresh,

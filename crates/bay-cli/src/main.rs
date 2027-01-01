@@ -253,7 +253,7 @@ const HELP: &str = "Bay · Rust Linux preview
   bay policy inventory --boot                distinguish this boot, other boots and legacy grants
   bay policy inventory --expires-within SECONDS [--account SLOT | --route NAME | --operation OP] [--desktop]   saved deadlines (0 = expired)
   bay policy withdraw (--account SLOT | --route NAME | --expired | --other-boot) UUID... {-n | --confirm PLAN}
-  bay policy withdraw --expired (--account SLOT | --route NAME) UUID... {-n | --confirm PLAN}
+  bay policy withdraw --expired (--account SLOT | --route NAME | --operation OP) UUID... {-n | --confirm PLAN}
   bay policy audit [--unknown | --capacity | --correlation UUID]  broker decisions or journal space
   bay policy grant-package NAME --url URL --sha256 HEX --ttl TTL {-n | --confirm PLAN}
   bay policy grant-model NAME --model ID (--url URL | --account SLOT) --ttl TTL [-n | --confirm PLAN]
