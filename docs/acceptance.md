@@ -491,6 +491,13 @@ custody.
 
 #### Additional local controls
 
+- **W1/D2 · Partial** — `088203027f91`: profile interruption, settings
+  intent and four stopped CLI checks passed with Clippy and Dylint.
+  Replaced identical markers, homes and workspace directories retired
+  recovery previews. A fresh preview settled a private Draft but could
+  not rebind an exchange-enabled Draft. Confirmed stale holds and lost
+  replies separately. No dedicated birth-time-less mount or crash run.
+
 - **W1 · Partial** — `ba81a6b26117`: four stopped CLI checks plus
   Clippy and Dylint passed. `config explain --approved` matched saved
   whole and field provenance with invalid local and global TOML,

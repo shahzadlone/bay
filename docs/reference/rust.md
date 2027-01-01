@@ -3419,6 +3419,14 @@ fingerprint cannot select historical bytes.
 
 If `lower_retention_next_save` is present, review `expiring`, the encrypted session subset and the byte budget. No checkpoint expires during recovery. Changes to the rolling queue, pins or budget invalidate confirmation of a lower limit. Recovery refuses an unknown home ledger, conflicting managed edits or changed rollback decisions. A missing ledger is not proof that the last profile was removed.
 
+Recovery approval is local to the reviewed workspace directory, private
+home and interruption marker. Without creation times, metadata changes
+can also require another preview. If storage was replaced, even with an
+identical copy, inspect it before requesting a fresh preview. This does
+not repair other bindings such as exchange custody. Previews from
+older versions must also be renewed. Never copy a confirmation ID as
+part of a move.
+
 **Lost recovery result?** “Recovery committed” means the settings
 transaction finished but the reply failed. “Storage sync failed” means
 cleanup is visible but might not survive a crash. Do not repeat the old

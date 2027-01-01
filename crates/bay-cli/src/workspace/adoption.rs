@@ -205,7 +205,68 @@ fn target(
     Ok(Some(next))
 }
 
+#[derive(PartialEq, Serialize)]
+struct Identity {
+    directory_entry: (u64, u64, Option<std::time::SystemTime>),
+    fallback: Option<(i64, i64)>,
+}
+
+impl Identity {
+    fn read(meta: &fs::Metadata) -> Self {
+        use std::os::unix::fs::MetadataExt;
+        let birth = meta.created().ok();
+        Self {
+            directory_entry: (meta.dev(), meta.ino(), birth),
+            fallback: birth.is_none().then(|| (meta.ctime(), meta.ctime_nsec())),
+        }
+    }
+}
+
+#[derive(PartialEq, Serialize)]
+struct RecoveryStorage {
+    workspace: Identity,
+    home: Identity,
+    marker: Identity,
+}
+
+impl RecoveryStorage {
+    fn read(ws: &Path) -> Result<Self> {
+        store::private(ws)?;
+        let workspace = ws.symlink_metadata()?;
+        let marker = ws.join("updating").symlink_metadata()?;
+        require!(marker.is_file(), "invalid settings recovery marker");
+        // recover_home checks ownership and permissions; unlike the registry,
+        // a workspace home may be readable but not writable by its group.
+        let home = ws.join("home").symlink_metadata()?;
+        require!(home.is_dir(), "invalid settings recovery home");
+        Ok(Self {
+            workspace: Identity::read(&workspace),
+            home: Identity::read(&home),
+            marker: Identity::read(&marker),
+        })
+    }
+
+    fn check(&self, ws: &Path, guard: &crate::runtime::Locks, settling: bool) -> Result<()> {
+        guard.check_workspace(ws)?;
+        let current = Self::read(ws)?;
+        // Settlement can change both directory ctimes, but never the marker.
+        let same = if settling {
+            self.workspace.directory_entry == current.workspace.directory_entry
+                && self.home.directory_entry == current.home.directory_entry
+                && self.marker == current.marker
+        } else {
+            *self == current
+        };
+        require!(
+            !super::present(&ws.join("transfer.hold"))? && same,
+            "settings recovery storage or custody changed; keep stopped and review again"
+        );
+        Ok(())
+    }
+}
+
 struct Recovery {
+    storage: RecoveryStorage,
     raw: String,
     home: bay_profiles::Recovery,
     next: Option<Config>,
@@ -216,6 +277,7 @@ struct Recovery {
 fn recovery(root: &Path, ws: &Path, cfg: &Config) -> Result<Recovery> {
     let marker = ws.join("updating");
     require!(marker.try_exists()?, "no interrupted configuration update");
+    let storage = RecoveryStorage::read(ws)?;
     // Older controllers could start an exchange during interrupted adoption.
     // Settle the reviewed settings first; never roll the exchange forward.
     let pending = if cfg.workspace.exchange {
@@ -243,8 +305,9 @@ fn recovery(root: &Path, ws: &Path, cfg: &Config) -> Result<Recovery> {
     };
     let plan = actions::review_id(
         cfg,
-        "config-recovery-v2",
+        "config-recovery-v3",
         (
+            &storage,
             &pending,
             config::digest_source(&raw),
             &home,
@@ -260,6 +323,7 @@ fn recovery(root: &Path, ws: &Path, cfg: &Config) -> Result<Recovery> {
         "pending_exchange":pending,
     });
     Ok(Recovery {
+        storage,
         raw,
         home,
         next,
@@ -277,12 +341,14 @@ pub(crate) fn recover(
 ) -> Result<()> {
     let marker = ws.join("updating");
     let Recovery {
+        storage,
         raw,
         home,
         next,
         plan,
         review,
     } = recovery(root, ws, cfg)?;
+    storage.check(ws, &guard, false)?;
     let selected = next.as_ref().unwrap_or(cfg);
     match options {
         args if args.is_empty() || args == ["-n"] || args == ["--dry-run"] => {
@@ -302,18 +368,25 @@ pub(crate) fn recover(
             "Settings recovery changed during signature review. Preview again."
         );
     }
+    let check = |expected: &Config, settling| -> Result<()> {
+        storage.check(ws, &guard, settling)?;
+        require!(
+            store::read(&marker)? == raw && config::load(root, ws)? == *expected,
+            "settings changed during recovery"
+        );
+        Ok(())
+    };
+    check(cfg, false)?;
     bay_profiles::recover_home(ws, Some(&home))?;
     bay_profiles::verify_pins(ws, &selected.pins)?;
-    require!(
-        store::read(&marker)? == raw && config::load(root, ws)? == *cfg,
-        "settings changed during recovery"
-    );
-    if let Some(next) = next {
-        store::put(
+    if let Some(next) = &next {
+        store::put_checked(
             &ws.join("bay.lock"),
-            toml::to_string_pretty(&next)?.as_bytes(),
+            toml::to_string_pretty(next)?.as_bytes(),
+            &|| check(cfg, true),
         )?;
     }
+    check(selected, true)?;
     finish(ws, cfg)?;
     drop(guard);
     actions::output(&review).map_err(|_| Error::Refused(format!(

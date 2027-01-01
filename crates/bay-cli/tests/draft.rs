@@ -9439,6 +9439,65 @@ fn held_cold_launch_and_export_leave_recovery_evidence_intact() {
 }
 
 #[test]
+fn config_recovery_requires_the_reviewed_storage_even_for_identical_contents() {
+    for exchange in [false, true] {
+        recovery_storage_case(exchange);
+    }
+}
+
+fn recovery_storage_case(exchange: bool) {
+    let f = Fixture::new();
+    let ws = if exchange {
+        f.enroll()
+    } else {
+        let id = f.ok(&["enroll", "demo", "--from", ".", "--quiesced", "--yes"]);
+        f.root.join("workspaces").join(id)
+    };
+    let marker = ws.join("updating");
+    let home = ws.join("home");
+    let lock = read(&ws.join("bay.lock"));
+    let raw = "b".repeat(64);
+    fs::write(&marker, &raw).unwrap();
+    fs::set_permissions(&marker, fs::Permissions::from_mode(0o600)).unwrap();
+    let preview = || {
+        f.json(&["config", "recover", "-n"])["plan_id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let first = preview();
+    fs::rename(&marker, ws.join("previous-marker")).unwrap();
+    fs::write(&marker, &raw).unwrap();
+    fs::set_permissions(&marker, fs::Permissions::from_mode(0o600)).unwrap();
+    f.bad(&["config", "recover", "--confirm", &first]);
+    let second = preview();
+    fs::rename(&home, ws.join("previous-home")).unwrap();
+    fs::create_dir(&home).unwrap();
+    fs::set_permissions(&home, fs::Permissions::from_mode(0o750)).unwrap();
+    f.bad(&["config", "recover", "--confirm", &second]);
+    let third = preview();
+    let old = f._dir.path().join("previous-workspace");
+    fs::rename(&ws, &old).unwrap();
+    fs::create_dir(&ws).unwrap();
+    fs::set_permissions(&ws, fs::Permissions::from_mode(0o700)).unwrap();
+    for entry in fs::read_dir(&old).unwrap() {
+        let entry = entry.unwrap();
+        fs::rename(entry.path(), ws.join(entry.file_name())).unwrap();
+    }
+    f.bad(&["config", "recover", "--confirm", &third]);
+    assert_eq!(read(&marker), raw);
+    if exchange {
+        // A fresh review cannot reset the independent exchange binding.
+        f.bad(&["config", "recover", "-n"]);
+        assert_eq!(read(&marker), raw);
+    } else {
+        f.ok(&["config", "recover", "--confirm", &preview()]);
+        assert!(!marker.exists());
+    }
+    assert_eq!(read(&ws.join("bay.lock")), lock);
+}
+
+#[test]
 fn config_recovery_binds_the_private_marker_and_never_adopts_newer_preferences() {
     use std::os::unix::fs::OpenOptionsExt;
     let f = Fixture::new();
@@ -9502,6 +9561,14 @@ fn config_recovery_binds_the_private_marker_and_never_adopts_newer_preferences()
     fs::remove_file(&hold).unwrap();
     assert!(!f.lost_output(&preview).contains("recovery committed"));
     assert!(marker.exists());
+    // Adding and removing the hold changes the fallback directory ctime.
+    let renewed = f.json(&preview);
+    let approve = [
+        "config",
+        "recover",
+        "--confirm",
+        renewed["plan_id"].as_str().unwrap(),
+    ];
     let message = f.lost_output(&approve);
     assert!(message.contains("Settings recovery committed but output failed"));
     assert!(message.contains(&format!(
