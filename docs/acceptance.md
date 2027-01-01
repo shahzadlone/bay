@@ -491,6 +491,13 @@ custody.
 
 #### Additional local controls
 
+- **R1 · Partial** — `1d3c6ad3791f`: single and group re-export tests,
+  CLI Clippy and Dylint passed. With the registry and keys removed,
+  direct-media checks distinguished absent fork records, damaged receipts
+  and missing inherited history. Supplying shared parent media resolved
+  the missing digest without erasing the inventory warning. No independent
+  host or end-to-end lineage claim.
+
 - **W3 · Partial** — `2b8adefe9c84`: two broker units and three stopped
   CLI cases passed with both packages' Clippy and Dylint checks. Expired
   push cleanup kept fetch and unexpired push grants. A model-only review

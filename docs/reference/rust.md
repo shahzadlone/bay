@@ -5379,6 +5379,16 @@ PIN ARCHIVE`, compare the source identities, and rehearse an offline
 restore. The list neither proves the local fork receipt was accurate nor
 covers separately stored tools, sealed files or identities.
 
+**Why is ancestry unknown when every listed file matches?** In the
+keyless report, `unavailable_fork_receipts` is the subset of
+`unknown_ancestry` where Bay could not read or validate the fork
+evidence. The remaining unknown UUIDs had no record. Check older
+lists and backups for both. `unavailable_local_inventories` is separate:
+the fork receipt identified a parent archive, but Bay could not inspect
+the local inherited history when it wrote the list. You still need that
+parent archive. Providing it clears a missing-media warning, not the
+historical inventory warning. Neither check reads the current registry.
+
 **Does this list describe the archive I have?** With the recovery key,
 check one full archive against the independently pinned list, even if
 the original registry and earlier media are gone:

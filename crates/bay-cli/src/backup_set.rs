@@ -313,19 +313,28 @@ pub(crate) fn verify(args: &[String]) -> Result<()> {
     require!(opts.ancestor.len() <= LIMIT, "too many ancestor archives");
     let mut required = BTreeMap::<&str, Vec<_>>::new();
     let mut unknown = Vec::new();
+    let mut unavailable_receipts = Vec::new();
+    let mut unavailable_inventories = Vec::new();
     for m in &set.members {
-        if let Ancestry::Excluded {
-            source,
-            recorded_archive_sha256,
-            ..
-        } = &m.ancestry
-        {
-            required
-                .entry(recorded_archive_sha256)
-                .or_default()
-                .push(json!({"workspace":m.workspace,"source":source}));
-        } else {
-            unknown.push(m.workspace);
+        match &m.ancestry {
+            Ancestry::Excluded {
+                source,
+                recorded_archive_sha256,
+                local_inventory_available,
+            } => {
+                required
+                    .entry(recorded_archive_sha256)
+                    .or_default()
+                    .push(json!({"workspace":m.workspace,"source":source}));
+                if !local_inventory_available {
+                    unavailable_inventories.push(m.workspace);
+                }
+            }
+            Ancestry::Unavailable => {
+                unavailable_receipts.push(m.workspace);
+                unknown.push(m.workspace);
+            }
+            Ancestry::Unrecorded => unknown.push(m.workspace),
         }
     }
     let mut checked = vec![(&opts.set, stamp)];
@@ -351,9 +360,13 @@ pub(crate) fn verify(args: &[String]) -> Result<()> {
         );
     }
     let matched = required.is_empty();
-    actions::output(
-        &json!({"archive_sha256":pin,"set_sha256":opts.sha256,"all_listed_media_match":matched,"lineage":"unknown","authenticated":false,"unknown_ancestry":unknown,"listed_ancestor_archives":listed,"missing":required,"unexpected_or_duplicate":unexpected}),
-    )?;
+    actions::output(&json!({
+        "archive_sha256":pin, "set_sha256":opts.sha256, "all_listed_media_match":matched,
+        "lineage":"unknown", "authenticated":false, "unknown_ancestry":unknown,
+        "unavailable_fork_receipts":unavailable_receipts,
+        "unavailable_local_inventories":unavailable_inventories,
+        "listed_ancestor_archives":listed, "missing":required, "unexpected_or_duplicate":unexpected
+    }))?;
     require!(
         matched && unexpected == 0,
         "missing or unexpected ancestor media; check the packing list"

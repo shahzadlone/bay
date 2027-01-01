@@ -3141,6 +3141,16 @@ fn backup_set_binds_direct_forks_and_checks_shared_ancestor_once_offline() {
     let path = base.join("list");
     fs::write(&path, serde_json::to_vec(&set).unwrap()).unwrap();
     let list_pin = digest("list");
+    let inherited = h.root.join("workspaces").join(&a).join("ancestry");
+    fs::rename(&inherited, base.join("lost-history")).unwrap();
+    let incomplete = h.group(&compare);
+    fs::write(
+        base.join("incomplete"),
+        serde_json::to_vec(&incomplete).unwrap(),
+    )
+    .unwrap();
+    let incomplete_pin = digest("incomplete");
+    fs::rename(base.join("lost-history"), inherited).unwrap();
     let legacy = h.root.join("workspaces").join(&b).join("fork.json");
     let mut legacy_receipt: Value = serde_json::from_slice(&fs::read(&legacy).unwrap()).unwrap();
     legacy_receipt
@@ -3297,6 +3307,26 @@ fn backup_set_binds_direct_forks_and_checks_shared_ancestor_once_offline() {
     assert_eq!(verified["all_listed_media_match"], true);
     assert_eq!(verified["listed_ancestor_archives"], 1);
     assert_eq!(verified["unknown_ancestry"], serde_json::json!([fresh]));
+    for field in ["unavailable_fork_receipts", "unavailable_local_inventories"] {
+        assert_eq!(verified[field], serde_json::json!([]));
+    }
+    let mut lost = check;
+    lost[2] = "incomplete";
+    lost[4] = &incomplete_pin;
+    let missing = h.run(&lost);
+    assert!(!missing.status.success());
+    let missing: Value = serde_json::from_slice(&missing.stdout).unwrap();
+    assert_eq!(missing["missing"][&prior].as_array().unwrap().len(), 2);
+    let supplied: Value =
+        serde_json::from_str(&h.ok(&[&lost[..], &["--ancestor", "prior"]].concat())).unwrap();
+    for report in [missing, supplied] {
+        assert_eq!(report["unknown_ancestry"], serde_json::json!([fresh]));
+        assert_eq!(
+            report["unavailable_local_inventories"],
+            serde_json::json!([a])
+        );
+        assert_eq!(report["unavailable_fork_receipts"], serde_json::json!([]));
+    }
     assert_eq!(verified["lineage"], "unknown");
     assert_eq!(verified["authenticated"], false);
     let mut stale = good.clone();
@@ -3313,6 +3343,16 @@ fn backup_set_binds_direct_forks_and_checks_shared_ancestor_once_offline() {
     let report: Value = serde_json::from_str(&h.ok(&no_known)).unwrap();
     assert_eq!(report["all_listed_media_match"], true);
     assert_eq!(report["unknown_ancestry"].as_array().unwrap().len(), 3);
+    let mut damaged = [&a, &b];
+    damaged.sort();
+    assert_eq!(
+        report["unavailable_fork_receipts"],
+        serde_json::json!(damaged)
+    );
+    assert_eq!(
+        report["unavailable_local_inventories"],
+        serde_json::json!([])
+    );
     assert_eq!(report["lineage"], "unknown");
     assert!(!h.root.exists());
 }
