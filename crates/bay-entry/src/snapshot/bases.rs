@@ -27,6 +27,7 @@ enum Payload {
 
 #[derive(Default)]
 pub(super) struct Bases {
+    pub(super) activity: super::changes::Activity,
     entries: HashMap<String, (Payload, usize)>,
     delta_count: usize,
     delta_bytes: usize,

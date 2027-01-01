@@ -776,6 +776,14 @@ fn omp_inline_changes_follow_each_file_across_gaps_deletion_and_restart() -> Res
     let source = format!("{first}\n{other}\n{edit}\n{delete}\n{first}\n");
     fs::write(&log, &source)?;
     let data = snapshot(ws, "omp", OTHER, CWD)?;
+    assert!(snapshot_summary(&data)?.get("recorded_changes").is_none());
+    let (review, _) = snapshot_inspection(&data, "omp", CWD)?;
+    assert_eq!(
+        review["recorded_changes"],
+        json!({
+            "paths":2,"write":3,"edit":1,"ast_edit":1,"gaps":1,"deletions":1,"recreations":1
+        })
+    );
     let dest = tempdir()?;
     import_snapshot(dest.path(), &data, "omp", CWD, NEW)?;
     let restored = dest
@@ -943,6 +951,10 @@ fn omp_external_changes_verify_each_reference_and_preserve_gaps() -> Result<()> 
     assert_eq!(summary["adapter_version"], 4);
     assert_eq!(summary["change_delta_count"], 2);
     assert_eq!(summary["change_base_count"], 0);
+    let (review, _) = snapshot_inspection(&data, "omp", CWD)?;
+    assert_eq!(review["recorded_changes"]["paths"], 1);
+    assert_eq!(review["recorded_changes"]["gaps"], 2);
+    assert_eq!(review["recorded_changes"]["edit"], 2);
     assert_eq!(snapshot_records(&data)?.collect::<Vec<_>>().concat(), data);
     let dest = tempdir()?;
     import_snapshot(dest.path(), &data, "omp", CWD, NEW)?;

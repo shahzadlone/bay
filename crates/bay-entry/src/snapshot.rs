@@ -412,7 +412,10 @@ pub fn snapshot_inspection(
     cwd: &str,
 ) -> Result<(serde_json::Value, Option<&'static str>)> {
     let package = decode(data, Some((adapter(kind, cwd)?, cwd)))?;
-    Ok((inventory(&package), package.journal.recorded_stop_reason))
+    Ok((
+        inspection_inventory(&package),
+        package.journal.recorded_stop_reason,
+    ))
 }
 
 #[derive(Debug)]
@@ -461,9 +464,17 @@ pub fn compare_import(
         return Ok(ImportComparison::Different);
     }
     Ok(ImportComparison::Matched {
-        inventory: inventory(&package),
+        inventory: inspection_inventory(&package),
         recorded_stop_reason: package.journal.recorded_stop_reason,
     })
+}
+
+fn inspection_inventory(package: &Package<'_>) -> serde_json::Value {
+    let mut summary = inventory(package);
+    if package.changes.is_some() {
+        summary["recorded_changes"] = serde_json::json!(package.bases.activity);
+    }
+    summary
 }
 
 fn inventory(package: &Package<'_>) -> serde_json::Value {
@@ -703,7 +714,10 @@ pub fn preview_import(
     let package = decode(data, Some((sessions, cwd)))?;
     let root = history::workspace(ws)?;
     destination(&root, sessions, cwd, &package, new_id, false)?;
-    Ok((inventory(&package), package.journal.recorded_stop_reason))
+    Ok((
+        inspection_inventory(&package),
+        package.journal.recorded_stop_reason,
+    ))
 }
 
 /// Import under the exclusive stopped-workspace lock. Never replace a journal,

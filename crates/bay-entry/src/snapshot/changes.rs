@@ -47,6 +47,18 @@ struct Change {
     sum: String,
 }
 
+// Counts describe records, not verified working files or tool invocations.
+#[derive(Default, serde::Serialize)]
+pub(super) struct Activity {
+    paths: usize,
+    write: usize,
+    edit: usize,
+    ast_edit: usize,
+    gaps: usize,
+    deletions: usize,
+    recreations: usize,
+}
+
 pub(super) fn validate(bytes: &[u8], source: &mut Source<'_, '_>) -> Result<Bases> {
     let mut bases = Bases::default();
     if !bytes.ends_with(b"\n") {
@@ -64,7 +76,6 @@ pub(super) fn validate(bytes: &[u8], source: &mut Source<'_, '_>) -> Result<Base
             .ok_or(Error::Attachment)?;
         if row.kind != "change"
             || row.agent != "Main"
-            || !matches!(row.tool.as_str(), "write" | "edit" | "ast_edit")
             || (row.base.is_some() && row.gap.is_some())
             || row.path.len() > 4096
             || path.chars().any(char::is_control)
@@ -72,6 +83,13 @@ pub(super) fn validate(bytes: &[u8], source: &mut Source<'_, '_>) -> Result<Base
         {
             return Err(Error::Attachment);
         }
+        match row.tool.as_str() {
+            "write" => bases.activity.write += 1,
+            "edit" => bases.activity.edit += 1,
+            "ast_edit" => bases.activity.ast_edit += 1,
+            _ => return Err(Error::Attachment),
+        }
+        bases.activity.gaps += usize::from(row.gap.is_some());
         let before = match row.base {
             Some(Some(key)) => bases.lines(key, source)?,
             Some(None) => 0,
@@ -95,8 +113,11 @@ pub(super) fn validate(bytes: &[u8], source: &mut Source<'_, '_>) -> Result<Base
         {
             return Err(Error::Attachment);
         }
-        tips.insert(row.path, after);
+        let previous = tips.insert(row.path, after);
+        bases.activity.deletions += usize::from(before != 0 && after == 0);
+        bases.activity.recreations += usize::from(previous == Some(0) && before == 0 && after != 0);
     }
+    bases.activity.paths = tips.len();
     Ok(bases)
 }
 

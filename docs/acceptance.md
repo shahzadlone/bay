@@ -491,6 +491,14 @@ custody.
 
 #### Additional local controls
 
+- **W5/BAY-20 · Partial** — `9dca94139a49`: seven journal and two
+  stopped recovery checks passed, plus entry and CLI Clippy and Dylint.
+  Explicit inspection counted repeated paths, gaps, deletion and
+  recreation, including external deltas. An interrupted synthetic OMP
+  branch kept its recorded write through encrypted recovery without
+  revealing text or creating the recorded project file. Pi reported no
+  OMP counts. No harness run, model or attribution evidence.
+
 - **X1/W1 · Partial** — `34248acc7216`: four policy and four stopped
   CLI checks passed with CLI and peer Clippy and Dylint. Live policy
   review distinguished blocked mixed rules, disabled rows, additions

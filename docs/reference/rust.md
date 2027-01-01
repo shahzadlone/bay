@@ -2981,6 +2981,18 @@ Review the adapter, conversation ID, working directory, sizes, retention and ava
 
 Bay accepts `Main` records from `write`, `edit` and `ast_edit` under `/work/repo`. Each file needs an initial null base (new file) or a verified copy of the previous text (existing file). Later changes can refer to that file’s previous record, including inline changes made between tool calls, deletion and recreation. Bay checks line ranges separately per file, not the resulting text against OMP’s checksum. Restoring history does **not** restore project files.
 
+**What did OMP record?** `bay checkpoint browse POINT --conversation`
+shows `inventory.recorded_changes` when the journal is present. Entry
+verification, imported journal inspection, matching import comparisons
+and conversation Restore previews use the same counts. `paths` counts
+distinct recorded path strings, never filenames in the output. `write`,
+`edit` and `ast_edit` count records, not calls or successful turns.
+`gaps` counts records with an intervening delta. `deletions` counts edits
+from nonzero lines to zero; `recreations` counts edits from zero back to
+nonzero when the previous record for that path also ended at zero.
+No project scan or replay occurs. Check the actual file comparison
+separately. An absent summary is not evidence of zero edits.
+
 **Existing-file history (adapter version 3).** `change_base_count` and `change_base_bytes` show how many unique prior file contents are included and their combined uncompressed size. These can include content that is no longer in your project.
 
 **Large edits (adapter version 4).** OMP can store a large edit or an intervening change separately from the journal. `change_delta_count` and `change_delta_bytes` show the distinct payload count and expanded size. Bay checks every referenced base and delta for native size, checksum, UTF-8 and gzip integrity. It checks each change against the line count at that point in the file’s history, even on a repeated reference. It stores each payload once and restores the original compressed bytes. Use a reader supporting the indicated version. Combined limits: 4,096 distinct payloads, 16 MiB expanded across them, 1 MiB per journal record and 16 MiB for the complete package.

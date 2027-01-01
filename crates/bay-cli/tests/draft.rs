@@ -2471,8 +2471,24 @@ fn verify_saved_branch(f: &Fixture, journal: &Path, selected: &str, usage: &str)
         reply("sibling", "stop")
     );
     fs::write(journal, &bytes).unwrap();
+    if usage == "model_usage" {
+        let side = journal.with_extension("");
+        fs::create_dir_all(side.join("blobs")).unwrap();
+        let row = serde_json::json!({"type":"change","agent":"Main","at":1,
+            "path":"/work/repo/private-target","tool":"write","base":null,
+            "edit":[[0,0,["private-body"]]],"sum":"12ab"});
+        fs::write(side.join("changes.jsonl"), format!("{row}\n")).unwrap();
+    }
     let check = |args: &[&str]| {
         let report = f.json(args);
+        let activity = report["inventory"].get("recorded_changes");
+        if usage == "model_usage" {
+            assert_eq!(activity.unwrap()["write"], 1, "{args:?}");
+            assert!(!report.to_string().contains("private-target"));
+            assert!(!report.to_string().contains("private-body"));
+        } else {
+            assert!(activity.is_none());
+        }
         assert_eq!(report["recorded_stop_reason"], "aborted", "{args:?}");
         assert!(!report.to_string().contains("private partial reply"));
         report
@@ -2566,6 +2582,7 @@ fn mixed_harness_verification_checks_pi_and_omp_in_one_history() {
         id,
         "model_usage",
     );
+    assert!(!ws.join("project/private-target").exists());
     f.ok(&["checkpoint", "verify", &second, "--include-session"]);
     let verify = ["checkpoint", "verify", "--all", "--include-session"];
     f.bad(&verify);
