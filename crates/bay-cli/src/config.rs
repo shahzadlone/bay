@@ -2249,6 +2249,11 @@ pub(crate) fn explain_sources(
     review["candidate_sources"] = display_sources(Some(winners));
     review["candidate_shutdown"] = candidate.shutdown_summary();
     review["network_effects"] = network_effects(active, &candidate);
+    review["peer_policy"] = serde_json::to_value(
+        active
+            .peers
+            .compare_policy(&candidate.peers, active.workspace.original().is_some()),
+    )?;
     review["checkpoint_trigger_changes"] = active
         .checkpoints
         .trigger_changes(

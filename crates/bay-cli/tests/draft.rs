@@ -3883,6 +3883,52 @@ fn git_signal_requires_same_event_and_reveals_only_a_historical_flag() {
 }
 
 #[test]
+fn proposed_peer_policy_separates_channel_edits_from_direction_changes() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let prefs = ws.join("bay.toml");
+    let base = read(&prefs);
+    let peer = uuid::Uuid::new_v4();
+    let candidate = format!(
+        "{base}\n[peers]\ndirection='both'\nlocal_only=true\n[[peers.channels]]\npeer='{peer}'\nchannel='private-topic'\ndirection='both'\ntype='note.v1'\nreview='each'\nmax_bytes=100\nttl_seconds=60\n"
+    );
+    let policy = || {
+        let value = f.json(&["config", "explain", "--sources"])["peer_policy"].take();
+        assert!(!value.to_string().contains("private-topic"));
+        assert!(!value.to_string().contains(&peer.to_string()));
+        value
+    };
+    fs::write(&prefs, &candidate).unwrap();
+    let first = policy();
+    assert_eq!(first["active"]["ceiling"], "none");
+    assert_eq!(first["candidate"]["inbound"], 1);
+    assert_eq!(first["candidate"]["outbound"], 1);
+    assert_eq!(first["candidate"]["channels"], 1);
+    assert_eq!(first["added"], 1);
+    let review = f.ok(&["config", "refresh", "-n"]);
+    let plan = review.split_once("Review ID: ").unwrap().1.trim();
+    f.ok(&["config", "refresh", "--confirm", plan]);
+    let lock = read(&ws.join("bay.lock"));
+    fs::write(&prefs, candidate.replacen("'both'", "'none'", 1)).unwrap();
+    let disabled = policy();
+    assert_eq!(disabled["edited"], 0);
+    assert_eq!(disabled["candidate"]["blocked"], 1);
+    assert_eq!(disabled["candidate"]["inbound"], 0);
+    assert_eq!(disabled["candidate"]["outbound"], 0);
+    fs::write(&prefs, candidate.replace("=100", "=101")).unwrap();
+    let changed = policy();
+    assert_eq!(changed["edited"], 1);
+    assert_eq!(changed["active"], changed["candidate"]);
+    fs::write(&prefs, candidate.replace("private-topic", "different")).unwrap();
+    let renamed = policy();
+    assert_eq!(renamed["added"], 1);
+    assert_eq!(renamed["removed"], 1);
+    assert_eq!(renamed["edited"], 0);
+    assert_eq!(read(&ws.join("bay.lock")), lock);
+    assert!(!f.root.join("peers").exists());
+}
+
+#[test]
 fn peer_file_uses_a_saved_selection_and_reversible_private_acceptance() {
     exercise_peer_file(false);
 }
@@ -3943,6 +3989,11 @@ ttl_seconds = 300
         ));
         fs::write(&file, text).unwrap();
         let review = f.ok(&["config", "refresh", "--id", id, "-n"]);
+        assert!(review.contains("1 added, 0 edited, 0 removed"));
+        assert_eq!(
+            review.contains("LIVE: accepting eligible peer files"),
+            live && direction == "in"
+        );
         let plan = review
             .split_once("Review ID: ")
             .unwrap()

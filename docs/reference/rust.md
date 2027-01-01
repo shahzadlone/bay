@@ -9147,6 +9147,22 @@ host edits, `reviewed_exchange` for a Draft with Apply and Absorb, and
 Original even with peer channels off. This review does not check for
 other writers. A seed or folder binding alone is not ongoing access.
 
+**What would this policy edit open?** Before approving, compare
+`peer_policy.active` and `peer_policy.candidate` in `bay config explain --sources`.
+`bay config refresh -n` also prints the comparison when peer settings change.
+Each side counts channels after applying its own ceiling and `local_only`.
+A `both` channel can count once in each direction. `blocked` counts rows
+with neither direction; `device_status` and `bridges` count rows still
+permitted locally. Changing only the ceiling can enable old rows without
+editing any. `edited` includes changes to limits, paths and pins even if
+counts stay equal. Renaming a channel or changing its peer removes one
+row and adds another. Check the actual rules in private `bay.toml`.
+
+These counts describe one side, not permission to send or receive. They
+do not check pauses, the other Bay, Live eligibility or queued exchanges.
+`live` means accepting an eligible file writes to the host. After approval,
+use `bay peer channels` to check reciprocal local policy.
+
 **Keep peer exchanges on this host.** Add `local_only = true` inside
 `[peers]` before the first `[[peers.channels]]` and approve the change.
 To keep the agent offline as well, set `[network]` separately:

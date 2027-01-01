@@ -81,7 +81,115 @@ impl Endpoint {
     }
 }
 
+#[derive(Default, Serialize)]
+struct Scope {
+    ceiling: Direction,
+    local_only: bool,
+    channels: usize,
+    inbound: usize,
+    outbound: usize,
+    blocked: usize,
+    device_status: usize,
+    bridges: usize,
+}
+
+#[derive(Serialize)]
+struct PolicyReview {
+    live: bool,
+    active: Scope,
+    candidate: Scope,
+    added: usize,
+    edited: usize,
+    removed: usize,
+}
+
+impl fmt::Display for Scope {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let limit = if self.local_only { " (local only)" } else { "" };
+        write!(
+            f,
+            "{:?}{limit} · {} channels · {} in, {} out, {} blocked · {} device status, {} bridges",
+            self.ceiling,
+            self.channels,
+            self.inbound,
+            self.outbound,
+            self.blocked,
+            self.device_status,
+            self.bridges
+        )
+    }
+}
+
+impl fmt::Display for PolicyReview {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        writeln!(f, "Peer policy (one side only, not reciprocal consent)")?;
+        writeln!(f, "  Approved: {}", self.active)?;
+        writeln!(f, "  Proposed: {}", self.candidate)?;
+        write!(
+            f,
+            "  Channels: {} added, {} edited, {} removed.",
+            self.added, self.edited, self.removed
+        )?;
+        if self.live && self.candidate.inbound != 0 {
+            write!(
+                f,
+                "\nLIVE: accepting eligible peer files writes directly to the original host folder."
+            )?;
+        }
+        Ok(())
+    }
+}
+
 impl Peers {
+    fn declared_scope(&self) -> Scope {
+        let mut scope = Scope {
+            ceiling: self.direction,
+            local_only: self.local_only,
+            channels: self.channels.len(),
+            ..Scope::default()
+        };
+        for row in &self.channels {
+            let receive = self.permits(row, false);
+            let send = self.permits(row, true);
+            if !receive && !send {
+                scope.blocked += 1;
+                continue;
+            }
+            scope.inbound += usize::from(receive);
+            scope.outbound += usize::from(send);
+            scope.device_status += usize::from(row.kind == Kind::Status);
+            scope.bridges += usize::from(row.bridge.is_some());
+        }
+        scope
+    }
+
+    /// Compare declarations only, without reading another workspace, a pause
+    /// marker or the ledger. A local direction is not reciprocal consent.
+    pub fn compare_policy(&self, candidate: &Self, live: bool) -> impl Serialize + fmt::Display {
+        let mut old: HashMap<_, _> = self
+            .channels
+            .iter()
+            .map(|row| ((row.peer, &row.channel), row))
+            .collect();
+        let mut added = 0;
+        let mut edited = 0;
+        for row in &candidate.channels {
+            match old.remove(&(row.peer, &row.channel)) {
+                None => added += 1,
+                Some(previous) if previous != row => edited += 1,
+                _ => (),
+            }
+        }
+        PolicyReview {
+            live,
+            active: self.declared_scope(),
+            candidate: candidate.declared_scope(),
+            added,
+            edited,
+            removed: old.len(),
+        }
+    }
+
     /// A snapshot, not authority. Only inspect named local peers when the
     /// selected endpoint and its candidate are current and allow that edge.
     pub fn channels(

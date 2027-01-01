@@ -491,6 +491,13 @@ custody.
 
 #### Additional local controls
 
+- **W1/X1 · Partial** — `4b391cbe977d`: two peer checks and four
+  stopped CLI cases passed. Compared direction ceilings, local-only
+  device suppression, changed limits and renamed channels without
+  disclosing identifiers in the summary. Verified the host-write warning
+  on Live, not Draft, and reversible local file acceptance in each.
+  No remote authorization, runtime or release qualification.
+
 - **W3 · Partial** — `2742cb7ae2b4`: one broker, two group and one
   observer test passed, plus broker and CLI Clippy and Dylint. Filtered
   group deadlines distinguished model and Git grants, zero matches,

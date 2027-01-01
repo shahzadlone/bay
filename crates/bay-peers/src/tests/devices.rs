@@ -95,6 +95,27 @@ fn channel_comparison_never_contacts_a_device_or_displays_its_key() -> Result<()
 }
 
 #[test]
+fn removing_local_only_exposes_unchanged_device_rows_in_policy_review() {
+    #[derive(serde::Deserialize)]
+    struct Rules {
+        peers: Peers,
+    }
+    let pair = Pair::new();
+    let rule = config(&identity(&pair), "both", 60);
+    let parse = |text: &str| toml::from_str::<Rules>(text).unwrap().peers;
+    let limited = parse(&rule.replace("[peers]", "[peers]\nlocal_only=true"));
+    let full = parse(&rule);
+    let review = serde_json::to_value(limited.compare_policy(&full, false)).unwrap();
+    assert_eq!(review["active"]["blocked"], 1);
+    assert_eq!(review["active"]["device_status"], 0);
+    assert_eq!(review["candidate"]["device_status"], 1);
+    assert_eq!(review["candidate"]["inbound"], 1);
+    assert_eq!(review["candidate"]["outbound"], 1);
+    assert_eq!(review["edited"], 0);
+    assert!(!review.to_string().contains("peer_key"));
+}
+
+#[test]
 fn local_only_prevents_status_in_either_direction_before_observation() -> Result<()> {
     for sender in [false, true] {
         let link = Link::new();

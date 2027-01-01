@@ -1547,6 +1547,14 @@ pub(crate) fn preview(
     if let Some(impact) = cfg.peer_impact() {
         writeln!(report, "{impact}")?;
     }
+    if cfg.peers != next.peers {
+        writeln!(
+            report,
+            "{}",
+            cfg.peers
+                .compare_policy(&next.peers, cfg.workspace.original().is_some())
+        )?;
+    }
     if cfg.network.mode != "off" || next.network.mode != "off" {
         config::network_changes(cfg, &next).explain(&mut report)?;
         writeln!(
