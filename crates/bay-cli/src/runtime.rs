@@ -443,6 +443,18 @@ pub(crate) fn inspect_offline(ws: &Path) -> Result<Locks> {
     settled_offline(ws, workspace, false)
 }
 
+/// Explicit preferences commands must not repair an unrelated interruption,
+/// even when given an old confirmation. Cold Open has separate recovery.
+pub(crate) fn review_settings(ws: &Path) -> Result<Locks> {
+    let lock = store::lock(ws)?;
+    require!(
+        !crate::workspace::present(&ws.join("updating"))?,
+        "configuration update incomplete; keep stopped and review bay config recover -n"
+    );
+    require_home_custody(ws)?;
+    settled_offline(ws, lock, false)
+}
+
 /// Only settings recovery may enter with an unfinished adoption. Check
 /// ownership before settling a stale runtime or touching either home ledger.
 pub(crate) fn settings(ws: &Path, recovering: bool) -> Result<Locks> {
@@ -451,10 +463,19 @@ pub(crate) fn settings(ws: &Path, recovering: bool) -> Result<Locks> {
         !crate::workspace::present(&ws.join("transfer.hold"))?,
         "finish the pending transfer before changing settings"
     );
-    require!(
-        recovering || !crate::workspace::present(&ws.join("updating"))?,
-        "configuration update incomplete; keep stopped and review bay config recover -n"
-    );
+    if recovering {
+        store::read(&ws.join("updating")).map_err(|err| match err {
+            Error::Io(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                Error::Refused("no interrupted configuration update".into())
+            }
+            other => other,
+        })?;
+    } else {
+        require!(
+            !crate::workspace::present(&ws.join("updating"))?,
+            "configuration update incomplete; keep stopped and review bay config recover -n"
+        );
+    }
     settle_offline(ws, lock, false, bay_history::reconcile)
 }
 

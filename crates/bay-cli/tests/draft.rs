@@ -9397,6 +9397,62 @@ fn held_settings_do_not_settle_history_or_activate_preferences() {
 }
 
 #[test]
+fn settings_reviews_and_confirmations_never_retire_unrelated_recovery() {
+    let f = Fixture::new();
+    let ws = f.enroll();
+    let prefs = ws.join("bay.toml");
+    fs::write(&prefs, format!("{}\n[network]\nmode='off'\n", read(&prefs))).unwrap();
+    let lock = ws.join("bay.lock");
+    let old = read(&lock);
+    let review = f.ok(&["config", "refresh", "-n"]);
+    let id = review.split_once("Review ID: ").unwrap().1;
+    for marker in [
+        "control.sock",
+        "broker.sock",
+        "history/capture",
+        "history/restore-stage",
+    ] {
+        let path = ws.join(marker);
+        if marker.ends_with(".sock") {
+            drop(std::os::unix::net::UnixListener::bind(&path).unwrap());
+        } else {
+            fs::write(&path, "").unwrap();
+        }
+        for args in [
+            &["config", "status"][..],
+            &["profile", "status"],
+            &["profile", "status", "--invalid"],
+            &["config", "status", "--invalid"],
+            &["config", "recover", "-n"],
+            &["config", "recover", "--confirm", id],
+            &["config", "refresh"],
+            &["profile", "refresh", "--dry-run"],
+            &["config", "refresh", "-n"],
+            &["config", "refresh", "--confirm", id],
+            &["profile", "refresh", "--confirm", id],
+            &["absorb", "--profile", "daily", "-n"],
+            &["absorb", "--file", "vimrc", "-n"],
+        ] {
+            f.bad(args);
+            assert!(path.exists(), "{args:?} retired {marker}");
+            assert_eq!(read(&lock), old);
+            assert!(!ws.join("updating").exists());
+        }
+        let intent = ws.join("updating");
+        fs::write(&intent, "f".repeat(64)).unwrap();
+        fs::set_permissions(&intent, std::os::unix::fs::PermissionsExt::from_mode(0o600)).unwrap();
+        f.bad(&["config", "recover", "--invalid"]);
+        f.bad(&["config", "recover", "--confirm", "invalid"]);
+        assert!(path.exists());
+        assert_eq!(read(&intent), "f".repeat(64));
+        fs::remove_file(intent).unwrap();
+        fs::remove_file(path).unwrap();
+    }
+    f.ok(&["config", "refresh", "--confirm", id]);
+    assert_eq!(f.json(&["plan"])["network"], "off");
+}
+
+#[test]
 fn held_cold_launch_and_export_leave_recovery_evidence_intact() {
     let f = Fixture::new();
     let ws = f.enroll();

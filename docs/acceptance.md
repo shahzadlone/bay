@@ -491,6 +491,12 @@ custody.
 
 #### Additional local controls
 
+- **W1/W2 · Partial** — `51c882db899d`: four unit and 14 stopped
+  integration cases passed with CLI Clippy and Dylint. Status, refresh,
+  scoped Absorb and invalid recovery preserved interrupted captures,
+  restore staging and abandoned sockets. The refusal matrix passed
+  under both `0077` and `0022` umasks. No cold Open or live controller run.
+
 - **W1/D2 · Partial** — `97d70ec3e8e6`: three adoption units and
   nine stopped profile and recovery cases passed, plus Clippy and Dylint.
   Directory displacement preserved both markers. Changed intent, pending

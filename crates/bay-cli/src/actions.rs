@@ -3161,7 +3161,7 @@ pub(crate) fn stopped_at(root: &Path, ws: &Path, args: &[String], generation: u6
                 ));
             }
         };
-        let guard = runtime::settings(ws, false)?;
+        let guard = runtime::review_settings(ws)?;
         let cfg = config::load(root, ws)?;
         require!(
             generation == cfg.generation,
@@ -3410,17 +3410,20 @@ fn inspect_or_change(root: &Path, ws: &Path, args: &[String], generation: u64) -
     {
         require!(updates, "usage: bay profile status --updates [--id UUID]");
     }
-    let managed = inventory
-        || updates
-        || args == ["profile", "status", "--files"]
-        || matches!(args, [cmd, op, ..] if cmd == "profile" && op == "repair");
     let recovering_settings = matches!(args, [cmd, op, ..] if cmd == "config" && op == "recover");
     let refreshing = matches!(args, [cmd, op, tail @ ..] if matches!(cmd.as_str(), "config" | "profile")
         && (op == "refresh" || (op == "status" && tail.is_empty())));
     let explaining = matches!(args, [cmd, op, ..] if cmd == "config" && op == "explain");
-    let retaining = matches!(args,[cmd,op,..] if cmd=="config" && op=="retain-defaults");
-    let lock = if recovering_settings || refreshing {
-        runtime::settings(ws, recovering_settings)
+    let lock = if recovering_settings {
+        require!(
+            matches!(&args[2..], [])
+                || matches!(&args[2..], [flag] if flag == "-n" || flag == "--dry-run")
+                || matches!(&args[2..], [flag, id] if flag == "--confirm" && bay_core::valid_digest(id)),
+            "usage: bay config recover [-n | --confirm PLAN_ID]"
+        );
+        runtime::settings(ws, true)
+    } else if refreshing {
+        runtime::review_settings(ws)
     } else if changing_entry
         || preview_export
         || args == ["observe"]
@@ -3428,12 +3431,9 @@ fn inspect_or_change(root: &Path, ws: &Path, args: &[String], generation: u64) -
     {
         runtime::inspect_offline(ws)
     } else if inspecting
+        || matches!(args[0].as_str(), "config" | "profile")
         || preview_extract
         || bounded_history
-        || managed
-        || compare_profile
-        || retaining
-        || explaining
         || migration_review
         || sampling
         || ancestry

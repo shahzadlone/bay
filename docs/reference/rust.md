@@ -3176,6 +3176,12 @@ The host-owned `$BAY_HOME/workspaces/UUID/bay.toml` is the candidate, not the ap
 
 **Why did this setting win?** On a stopped Bay, `bay config explain` prints approved TOML. `bay config explain --sources` compares active and candidate policy in JSON. Read `candidate_sources` for the winning input: built-in, registry `defaults.toml`, an exact profile revision, or the host-owned workspace `bay.toml`. Later profiles override earlier ones. Entry replaces the entire previous entry, so an omitted command does not leak through. A trigger attributed to `checkpoints.frequency` follows that preset unless explicitly overridden.
 
+`bay config status`, `bay profile status`, settings refresh and scoped
+`bay absorb --profile` or `--file` require a settled workspace. They
+won't retire an abandoned controller socket or finish an interrupted
+checkpoint, even with an earlier confirmation. Check `bay status` and
+finish the indicated recovery first. Then preview the settings again.
+
 **Approved versus proposed.** `active_sources` records the winning policy sources at enrollment or the last approved refresh. `candidate_sources` reports today’s inputs. For one field, compare `active_source` with `source`. A change of winner can mark settings pending even if the value is unchanged. Changes to a hidden default are not a change of winner. This is a record of effective values and sources, not a copy of every defaults file. `pending` compares the full configuration, not just the displayed sections. Reading it never approves, installs or launches anything.
 
 **Can I check the approved value when an edit is broken?** On a stopped
