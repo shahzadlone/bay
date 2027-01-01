@@ -2361,6 +2361,27 @@ pub(crate) fn approved_preferences(cfg: &Config) -> Result<String> {
     Ok(toml::to_string_pretty(&prefs)?)
 }
 
+/// Never resolve a candidate, defaults or profile heads during lock recovery.
+pub(crate) fn approved_field(active: &Config, key: &str) -> Result<serde_json::Value> {
+    let (section, name) = key.split_once('.').ok_or_else(|| {
+        Error::Refused("use section.field, for example checkpoints.retain".into())
+    })?;
+    require!(
+        matches!(
+            section,
+            "entry" | "entries" | "barrier" | "network" | "lifecycle" | "checkpoints" | "updates"
+        ),
+        "unknown approved policy section"
+    );
+    let value = explained_value(active, section, name);
+    require!(!value.is_null(), "unknown or unset approved policy field");
+    Ok(serde_json::json!({
+        "id":active.id, "generation":active.generation, "field":key,
+        "active":value,
+        "active_source":active.origins.as_ref().and_then(|saved| policy_source(saved, key)),
+    }))
+}
+
 pub(crate) fn approved_settings(active: &Config) -> serde_json::Value {
     serde_json::json!({
         "id": active.id, "generation": active.generation,

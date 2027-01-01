@@ -3727,6 +3727,22 @@ fn inspect_or_change(root: &Path, ws: &Path, args: &[String], generation: u64) -
                 writeln!(out, "{}", toml::to_string_pretty(&cfg)?)?;
                 out.flush()?;
             }
+            [verb, flag, fields @ ..]
+                if cmd == "config" && verb == "explain" && flag == "--approved" =>
+            {
+                let report = match fields {
+                    [] => config::approved_settings(&cfg),
+                    [key] => config::approved_field(&cfg, key)?,
+                    _ => {
+                        return Err(Error::Refused(
+                            "config explain --approved [SECTION.FIELD]".into(),
+                        ));
+                    }
+                };
+                _guard.check_workspace(ws)?;
+                drop(_guard);
+                return output(&report);
+            }
             [verb, flag] if cmd == "config" && verb == "explain" && flag == "--defaults" => {
                 let report = config::explain_defaults(root, &cfg)?;
                 _guard.check_workspace(ws)?;
@@ -3758,7 +3774,7 @@ fn inspect_or_change(root: &Path, ws: &Path, args: &[String], generation: u64) -
             }
             _ => {
                 return Err(Error::Refused(
-                    "config explain [--preferences | --defaults | --sources | entry | barrier | SECTION.FIELD] | config refresh [-n | --confirm PLAN]".into(),
+                    "config explain [--approved [SECTION.FIELD] | --preferences | --defaults | --sources | entry | barrier | SECTION.FIELD] | config refresh [-n | --confirm PLAN]".into(),
                 ));
             }
         },

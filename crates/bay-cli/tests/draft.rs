@@ -830,6 +830,14 @@ fn removed_named_entry_explains_only_the_exact_approved_name() {
     let deleted = f.json(&args);
     assert_eq!(deleted["active"], addition["candidate"]);
     assert_eq!(deleted["active_source"], "bay.toml");
+    let approved = f.json(&["config", "explain", "--approved", "entries.check.all"]);
+    assert_eq!(approved["active"], deleted["active"]);
+    assert_eq!(approved["active_source"], "bay.toml");
+    assert!(
+        !f.ok(&["config", "explain", "--approved", "network.mode"])
+            .contains("private")
+    );
+    f.bad(&["config", "explain", "--approved", "entries.check"]);
     assert_eq!(deleted["pending"], true);
     assert_eq!(deleted["candidate"], Value::Null);
     assert_eq!(deleted["source"], Value::Null);
@@ -6833,6 +6841,56 @@ fn explain_attributes_current_inputs_without_rewriting_the_approved_lock() {
     f.bad(&["config", "explain", "owner"]);
     fs::write(local, "invalid = [").unwrap();
     f.bad(&explain);
+    fs::write(&defaults, "invalid = [").unwrap();
+    let approved = f.json(&["config", "explain", "--approved"]);
+    for field in [
+        "id",
+        "generation",
+        "active",
+        "active_sources",
+        "active_shutdown",
+    ] {
+        assert_eq!(approved[field], before[field]);
+    }
+    assert!(approved.get("pending").is_none() && approved.get("candidate").is_none());
+    for (field, expected, source) in [
+        (
+            "checkpoints.retain",
+            serde_json::json!(6),
+            before["active"]["pins"][0].as_str().unwrap(),
+        ),
+        (
+            "checkpoints.on_open",
+            serde_json::json!(true),
+            "checkpoints.frequency",
+        ),
+        (
+            "lifecycle.on_empty",
+            serde_json::json!("keep"),
+            "defaults.toml",
+        ),
+        ("network.required", serde_json::json!([]), "built-in"),
+        (
+            "updates.approval",
+            serde_json::json!("individual"),
+            "built-in",
+        ),
+    ] {
+        let single = f.json(&["config", "explain", "--approved", field]);
+        assert_eq!(single["active"], expected);
+        assert_eq!(single["active_source"], source);
+        assert!(single.get("candidate").is_none());
+    }
+    for bad in [
+        "--sources",
+        "owner",
+        "profiles.0",
+        "checkpoints.unknown",
+        "barrier.image",
+    ] {
+        f.bad(&["config", "explain", "--approved", bad]);
+    }
+    f.bad(&["config", "explain", "--approved", "entry.argv", "entry.cwd"]);
     assert_eq!(f.ok(&["config", "explain"]), lock.trim());
     assert_eq!(read(&ws.join("bay.lock")), lock);
 }
@@ -11498,6 +11556,8 @@ fn settings_explanations_leave_interrupted_work_and_stale_socket_intact() {
     for args in [
         &["config", "explain"][..],
         &["config", "explain", "--sources"],
+        &["config", "explain", "--approved"],
+        &["config", "explain", "--approved", "checkpoints.retain"],
         &["config", "explain", "checkpoints.retain"],
         &["config", "explain", "entry"],
         &["migrate", "check"],

@@ -491,6 +491,12 @@ custody.
 
 #### Additional local controls
 
+- **W1 · Partial** — `ba81a6b26117`: four stopped CLI checks plus
+  Clippy and Dylint passed. `config explain --approved` matched saved
+  whole and field provenance with invalid local and global TOML,
+  including a qualified profile pin and a dotted preset. Interrupted
+  operations stayed blocked. No launch or activation evidence.
+
 - **W5/BAY-20 · Partial** — `9dca94139a49`: seven journal and two
   stopped recovery checks passed, plus entry and CLI Clippy and Dylint.
   Explicit inspection counted repeated paths, gaps, deletion and

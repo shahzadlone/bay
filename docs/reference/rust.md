@@ -3178,6 +3178,16 @@ The host-owned `$BAY_HOME/workspaces/UUID/bay.toml` is the candidate, not the ap
 
 **Approved versus proposed.** `active_sources` records the winning policy sources at enrollment or the last approved refresh. `candidate_sources` reports today’s inputs. For one field, compare `active_source` with `source`. A change of winner can mark settings pending even if the value is unchanged. Changes to a hidden default are not a change of winner. This is a record of effective values and sources, not a copy of every defaults file. `pending` compares the full configuration, not just the displayed sections. Reading it never approves, installs or launches anything.
 
+**Can I check the approved value when an edit is broken?** On a stopped
+Bay, `bay config explain --approved checkpoints.on_stop` reports the UUID,
+generation, field, effective `active` value and `active_source` in JSON.
+It does not read today's defaults, proposed preferences or profile heads.
+Use `entries.check.all` for a named preset called `check.all`. Omit the
+field for the approved settings view from `--sources`, including shutdown
+behavior. Keep this output private: a startup field or full view can
+contain arguments. No candidate or `pending` verdict means **not checked**,
+not that settings are current. Legacy provenance can be null.
+
 Enrollment and `--sources` include implicit settings too. For example,
 `lifecycle.empty_grace_seconds: lifecycle.empty_preset` means the delay
 comes from the chosen preset. An explicit zero instead names the file or
